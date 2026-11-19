@@ -255,10 +255,10 @@ KubernetesLeaseOwnershipAdapter::~KubernetesLeaseOwnershipAdapter() = default;
 
 bool KubernetesLeaseOwnershipAdapter::refresh() {
   const auto now = std::chrono::system_clock::now();
-  const auto steady_now = std::chrono::steady_clock::now();
-  auto mark_uncertain = [this, steady_now]() {
-    permit_.report_renewal_uncertainty(steady_now);
-    permit_.evaluate_at(steady_now);
+  const auto attempt_started = std::chrono::steady_clock::now();
+  auto mark_uncertain = [this, attempt_started]() {
+    permit_.report_renewal_uncertainty(attempt_started);
+    permit_.evaluate_at(std::chrono::steady_clock::now());
     return false;
   };
 
@@ -359,7 +359,8 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
     return mark_uncertain();
   }
 
-  return permit_.confirm_renewal(expected_identity_, steady_now);
+  return permit_.confirm_renewal(expected_identity_,
+                                 std::chrono::steady_clock::now());
 }
 
 } // namespace simplematch::matching

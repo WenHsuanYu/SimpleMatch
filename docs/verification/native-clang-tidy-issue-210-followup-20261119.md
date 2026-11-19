@@ -105,3 +105,64 @@ state invariant, not an equivalence certification with the complete LMAX
 Disruptor's sequencer, barriers, or consumer dependency graph. A separate
 review is needed to establish concurrent producer ownership and the ordering
 of command admission against terminal shutdown; no live cluster was exercised.
+
+## 2026-11-20: current-source advisory report and Lease renewal gate
+
+Before the next source change, the full `full-clang-tidy-report` preset built
+successfully against clean `master` at
+`daf1e0598086c0738930c03513f4adeca26a37b7`, using LLVM clang-tidy 21.1.8.
+The report contained **3,754 emitted owned-source warnings**, **1,230** distinct
+`(repository path, line, complete check tag)` sites in **44** owned files,
+**42** check-tag kinds and **zero** Clang errors. The report SHA-256 is
+`23f0d8517d915bf5c51c50be72dc6ce7cc721c4b1fad3d74a414f9ba8be8fe7f`.
+These counts represent warnings, not confirmed defects. The current policy
+already excludes `modernize-use-trailing-return-type` in deference to Google
+leading-return style; unlike the original 956-site Hosted LLVM 21.1.6 scan,
+the sources and effective policy have changed. Only 268 historical site keys
+were backed by byte-identical current source blobs; 267 of those appeared in
+this run. Do **not** subtract the two totals to infer fixes, false positives,
+or the still-actionable site count. The 956-site historical ledger is unchanged.
+This report predates the Lease changes below and is not a post-fix baseline.
+
+Independent current-source inspection found a separate five-second Lease
+uncertainty correctness defect: `confirm_renewal()` ignored its observation
+time and could erase an already elapsed uncertainty period, restore the
+`kPermitted` state, and reopen Kafka external-effect admission. A public Permit
+test first failed five assertions with a delayed successful observation, then
+passed after a narrow C++20 fix under the existing Lease mutex. A second
+test independently failed five assertions when a stale observation timestamp
+cleared newer uncertainty, then passed after rejecting regressed timestamps.
+A third positive test preserves a successful renewal inside the grace period.
+The fix preserves the first self-fence reason and refuses further renewal once
+`kSelfFenced`. `KubernetesLeaseOwnershipAdapter::refresh()` now evaluates
+failed requests at their **completion** monotonic time and passes the
+post-PATCH monotonic time to successful renewal confirmation; request-start
+time remains the uncertainty anchor for a failed request. The existing
+Lease-to-Supervisor short admission lock order and no-I/O-under-lock design
+remain unchanged. Matching hot-path event, Kafka offset, and wire contracts
+were not modified.
+
+Source-aligned verification after this fix: `dev-debug` **144/144**,
+`ci-fast` **144/144**, `ci-sanitize` (ASan/UBSan) **144/144**,
+`full-native-dev` **161/161**, and focused GCC ThreadSanitizer **95/95**,
+all PASS. Focused public Permit regression tests passed **7/7**. The current
+full advisory report remains report-only; no lint blocking gate was added.
+The touched-unit clang-tidy command exited 0 with 70 warning lines and
+zero Clang errors; these remaining advisories were not bulk-fixed.
+
+**Scope limit:** The corrected Permit rejects expired or stale renewals at
+observation/confirmation checkpoints. It does not enforce a hard wall-clock
+five-second cutoff while a configurable HTTP GET/PATCH callback remains
+blocked: `allows_processing()` and admission currently inspect local state,
+not a fresh monotonic deadline, until an observer update completes. A highly
+delayed successful PATCH might also acknowledge an old `renewTime` because
+the Kubernetes timestamp is still sampled before GET. Strict deadline
+enforcement during blocked network I/O and remote Lease-time freshness require
+separate design and tests. In addition, the adapter currently treats an
+observed **unexpired foreign holder** as renewal uncertainty rather than
+immediately terminal ownership loss; a previously confirmed local holder may
+remain admitted during that grace window. This conditional exclusivity concern
+needs a separately validated adapter-level decision and integration test, not
+an assumption of safety from the Permit-only regression. Neither Kubernetes/
+broker-connected testing, Hosted CI nor complete `./gradlew verifyAll` was run
+for this follow-up.

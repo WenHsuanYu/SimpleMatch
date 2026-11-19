@@ -24,9 +24,8 @@ LeaseFencedPartitionOwnershipPermit::LeaseFencedPartitionOwnershipPermit(
 }
 
 bool LeaseFencedPartitionOwnershipPermit::confirm_renewal(
-    const PartitionOwnershipIdentity &observed_identity,
+    const PartitionOwnershipIdentity& observed_identity,
     std::chrono::steady_clock::time_point observed_at) {
-  static_cast<void>(observed_at);
   std::scoped_lock lock(mutex_);
   if (state_.load(std::memory_order_acquire) == PartitionOwnershipState::kSelfFenced) {
     return false;
@@ -34,6 +33,15 @@ bool LeaseFencedPartitionOwnershipPermit::confirm_renewal(
   if (observed_identity != expected_identity_) {
     self_fence_locked("LEASE_HOLDER_IDENTITY_MISMATCH");
     return false;
+  }
+  if (uncertainty_started_at_.has_value()) {
+    if (observed_at < *uncertainty_started_at_) {
+      return false;
+    }
+    if (observed_at - *uncertainty_started_at_ >= self_fence_after_) {
+      self_fence_locked("LEASE_RENEWAL_UNCONFIRMED");
+      return false;
+    }
   }
   {
     uncertainty_started_at_.reset();

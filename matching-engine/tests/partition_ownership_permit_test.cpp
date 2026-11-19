@@ -33,6 +33,54 @@ TEST(LeaseFencedPartitionOwnershipPermitTest, SelfFencesAfterFiveSecondsOfUnconf
   EXPECT_EQ(permit.status().reason, "LEASE_RENEWAL_UNCONFIRMED");
 }
 
+TEST(LeaseFencedPartitionOwnershipPermitTest,
+     LateRenewalCannotBypassExpiredGracePeriod) {
+  const std::chrono::steady_clock::time_point started_at{};
+  LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s);
+
+  ASSERT_TRUE(permit.confirm_renewal(expected_identity(), started_at));
+  permit.report_renewal_uncertainty(started_at + 1s);
+  ASSERT_TRUE(permit.allows_processing());
+
+  EXPECT_FALSE(permit.confirm_renewal(expected_identity(), started_at + 6s));
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_EQ(permit.status().reason, "LEASE_RENEWAL_UNCONFIRMED");
+  EXPECT_FALSE(permit.try_begin_external_admission().has_value());
+  EXPECT_FALSE(permit.confirm_renewal(expected_identity(), started_at + 7s));
+}
+
+TEST(LeaseFencedPartitionOwnershipPermitTest,
+     RenewalBeforeGraceDeadlineRestoresPermission) {
+  const std::chrono::steady_clock::time_point started_at{};
+  LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s);
+
+  ASSERT_TRUE(permit.confirm_renewal(expected_identity(), started_at));
+  permit.report_renewal_uncertainty(started_at + 1s);
+
+  EXPECT_TRUE(permit.confirm_renewal(expected_identity(), started_at + 5s));
+  permit.evaluate_at(started_at + 6s);
+  EXPECT_TRUE(permit.allows_processing());
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kPermitted);
+  EXPECT_EQ(permit.status().reason, "LEASE_RENEWED");
+}
+
+TEST(LeaseFencedPartitionOwnershipPermitTest,
+     StaleRenewalCannotClearNewerUncertainty) {
+  const std::chrono::steady_clock::time_point started_at{};
+  LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s);
+
+  ASSERT_TRUE(permit.confirm_renewal(expected_identity(), started_at));
+  permit.report_renewal_uncertainty(started_at + 2s);
+
+  EXPECT_FALSE(permit.confirm_renewal(expected_identity(), started_at + 1s));
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kLeaseUncertain);
+  EXPECT_EQ(permit.status().reason, "LEASE_RENEWAL_UNCERTAIN");
+
+  permit.evaluate_at(started_at + 7s);
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_EQ(permit.status().reason, "LEASE_RENEWAL_UNCONFIRMED");
+}
+
 TEST(LeaseFencedPartitionOwnershipPermitTest, InitialLeaseUncertaintyDoesNotPermitProcessing) {
   LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s);
   const std::chrono::steady_clock::time_point started_at{};
