@@ -85,6 +85,53 @@ TEST(KubernetesLeaseTimestampTest, DoesNotTreatUnknownHeldLeaseAsExpired) {
   EXPECT_TRUE(observation->expired);
 }
 
+TEST(KubernetesLeaseTimestampTest,
+     ConfirmedForeignHolderFencesBeforeLeasePatch) {
+  const auto now =
+      std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
+  const nlohmann::json spec = {{"holderIdentity", "replacement-pod"},
+                               {"leaseDurationSeconds", 15},
+                               {"renewTime", "2026-01-01T00:00:00Z"}};
+  const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
+  ASSERT_TRUE(observation.has_value());
+  ASSERT_FALSE(observation->expired);
+
+  const PartitionOwnershipIdentity identity{0, "original-pod",
+                                            "regular-session"};
+  const std::chrono::steady_clock::time_point started_at{};
+  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
+  ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
+
+  EXPECT_FALSE(detail::apply_lease_observation_for_patch(
+      permit, identity, *observation, started_at + std::chrono::seconds(1)));
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_EQ(permit.status().reason, "LEASE_HOLDER_IDENTITY_MISMATCH");
+  EXPECT_FALSE(permit.try_begin_external_admission().has_value());
+  EXPECT_FALSE(
+      permit.confirm_renewal(identity, started_at + std::chrono::seconds(2)));
+}
+
+TEST(KubernetesLeaseTimestampTest, ExpiredForeignHolderCanAttemptLeasePatch) {
+  const auto now =
+      std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
+  const nlohmann::json spec = {{"holderIdentity", "replacement-pod"},
+                               {"leaseDurationSeconds", 15},
+                               {"renewTime", "2025-12-31T23:59:44Z"}};
+  const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
+  ASSERT_TRUE(observation.has_value());
+  ASSERT_TRUE(observation->expired);
+
+  const PartitionOwnershipIdentity identity{0, "original-pod",
+                                            "regular-session"};
+  const std::chrono::steady_clock::time_point started_at{};
+  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
+  ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
+
+  EXPECT_TRUE(detail::apply_lease_observation_for_patch(
+      permit, identity, *observation, started_at + std::chrono::seconds(1)));
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kPermitted);
+}
+
 TEST(KubernetesLeaseTimestampTest, RejectsMalformedPresentRenewTimeForUnheldLease) {
   const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   nlohmann::json spec = {{"holderIdentity", ""}, {"leaseDurationSeconds", 15}};

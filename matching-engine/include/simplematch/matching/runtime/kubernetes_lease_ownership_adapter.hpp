@@ -31,6 +31,13 @@ struct KubernetesLeaseObservation {
 std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
     const nlohmann::json &spec, std::chrono::system_clock::time_point now);
 
+/** A live foreign holder is terminal, not a transient renewal uncertainty. */
+[[nodiscard]] bool apply_lease_observation_for_patch(
+    LeaseFencedPartitionOwnershipPermit& permit,
+    const PartitionOwnershipIdentity& expected_identity,
+    const KubernetesLeaseObservation& observation,
+    std::chrono::steady_clock::time_point observed_at);
+
 } // namespace detail
 
 /**

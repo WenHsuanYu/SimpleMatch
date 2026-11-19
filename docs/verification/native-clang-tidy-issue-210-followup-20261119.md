@@ -181,3 +181,83 @@ contract explicit without changing its parameters, object layout, binary
 identity, Kafka events, or runtime path. The diagnostic belongs to a narrow
 C++20 safety-of-use/style category, **not** a proven runtime bug. It does not
 resolve the remainder of the 1,230-site current-source advisory inventory.
+
+## 2026-11-20: confirmed foreign Lease holder fencing
+
+The previous Kubernetes Lease GET decision treated an **unexpired, foreign**
+`holderIdentity` as ordinary renewal uncertainty. A previously renewed local
+permit remained able to admit external effects during its five-second grace
+period, even though the adapter had observed a current conflicting holder.
+This condition violates ADR 0010's one-owner-per-partition contract if the
+old runtime remains active during a holder transfer or abnormal delay.
+
+The regression uses the existing public `inspect_kubernetes_lease_spec()`
+plus the narrow, shared `apply_lease_observation_for_patch()` seam called by
+the real adapter. Against the original adapter decision, the new test failed
+four assertions: no self-fence, wrong terminal reason, admission still open,
+and later local renewal still accepted. After the correction, confirmed live
+foreign ownership invokes the existing identity-mismatch self-fence under the
+Permit mutex, and `refresh()` returns without PATCH. Expired foreign holder
+observations continue to the existing resourceVersion-conditional PATCH path;
+unknown or malformed Lease facts still report uncertainty rather than
+pretending to establish ownership. The focused Lease tests passed **17/17**.
+This public policy seam does **not** simulate HTTPS or a live competing Pod.
+
+Across this fix and the scoped advisory changes below, Native CTest passed
+**144/144** (`dev-debug`), **144/144** (`ci-fast`), and **163/163**
+(`full-native-dev`). `ci-sanitize` passed **144/144** on rerun, but its first
+complete run failed **1/144** on the pre-existing
+`MatchingPartitionRuntimeDriverTest.CoordinatorDrainFailureIsTerminalInTheSameDriverStep`.
+The isolated sanitizer test passed **3/5** repetitions and failed **2/5**;
+the failure depends on whether the independent writer drains the queues
+before the test's conditional failure injector sees outstanding work.
+Do not classify the sanitizer suite as unconditionally stable or mask the
+failure by treating one rerun as deterministic acceptance. No related Driver
+production or test code was changed in this narrow follow-up. The focused
+ThreadSanitizer build passed **95/95** relevant concurrency tests, but its
+messaging-disabled configuration does **not** exercise the new Adapter policy
+seam; the full-native messaging tests are the direct behavioral evidence.
+
+The already documented remaining Lease limitations still apply: an observer
+blocked in network I/O does not provide a hard wall-clock five-second fence,
+and comparing client-written RFC3339 times across nodes assumes bounded
+clock skew; excessively delayed PATCH can store a stale `renewTime`.
+
+## 2026-11-20: selected clang-tidy automatic-fix pilot
+
+The unchanged current-source LLVM 21.1.8 advisory baseline reports 1,230
+unique `(path, line, check tag)` sites; these are **not** all eligible for
+automatic fixes. The historical full fix-it inventory had 919 fixable
+byte-offset/check identities, 1,777 unique replacement operations, and
+34 same-position alternative operations. Those offsets and identities belong
+to an earlier source revision and must never be applied wholesale here.
+
+Two single-check, single-translation-unit previews generated **fresh** YAML
+and were inspected before applying `clang-tidy -fix`:
+
+- `readability-implicit-bool-conversion`: in
+  `src/market_reference_artifact.cpp`, two `std::isspace` conditions produced
+  four insertion operations. The isolated automatic fix adds `!= 0`, retaining
+  the mandatory `unsigned char` cast and existing whitespace semantics.
+- `readability-math-missing-parentheses`: in
+  `tests/disruptor_sequencing_test.cpp`, four arithmetic grouping diagnostics
+  produced fix-its for only two locations (four insertions). The isolated
+  automatic fix adds those parentheses; the other two macro-argument sites
+  had no tool-proposed replacement and were inspected and fixed manually.
+  Only built-in integer multiplication-before-addition was grouped; the
+  Disruptor sequence/ring behavior and expected values did not change.
+
+Afterward, both focused LLVM checks reported **zero** warnings in their
+respective translation units, compared with two and four beforehand; both
+commands exited 0 with zero compiler errors. This is a **six-site pilot**,
+not a report-wide clearance. No `-fix-errors`, fix-all pass, old YAML
+reapplication, generated-code mutation or policy change was performed.
+Google changed-line formatting and Native suites were checked as above.
+
+Bulk fix-it categories deliberately excluded: trailing-return rewrites
+conflicting with the approved Google leading-return policy; `include-cleaner`
+with transitive headers and conflicting insertion offsets; aggregate
+designated-initializers, `const`/move/value-parameter, ring atomic default
+initialization, ABI and callback, Kafka/FIX/protocol identity and domain
+magic-number rewrites. All require a source-specific proof, not just a YAML
+replacement. Remaining reviewed and conditional findings stay open under #210.

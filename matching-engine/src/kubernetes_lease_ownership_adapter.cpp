@@ -209,6 +209,23 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
   return KubernetesLeaseObservation{holder, duration_seconds, expired};
 }
 
+bool apply_lease_observation_for_patch(
+    LeaseFencedPartitionOwnershipPermit& permit,
+    const PartitionOwnershipIdentity& expected_identity,
+    const KubernetesLeaseObservation& observation,
+    std::chrono::steady_clock::time_point observed_at) {
+  if (!observation.holder_identity.empty() &&
+      observation.holder_identity != expected_identity.holder_identity &&
+      !observation.expired) {
+    return permit.confirm_renewal(
+        PartitionOwnershipIdentity{expected_identity.partition_id,
+                                   observation.holder_identity,
+                                   expected_identity.trading_session_id},
+        observed_at);
+  }
+  return true;
+}
+
 } // namespace detail
 
 struct KubernetesLeaseOwnershipAdapter::Implementation {
@@ -305,11 +322,13 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
   }
   const std::string resource_version = metadata["resourceVersion"].get<std::string>();
   const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
-  if (!observation.has_value() ||
-      (!observation->holder_identity.empty() &&
-       observation->holder_identity != expected_identity_.holder_identity &&
-       !observation->expired)) {
+  if (!observation.has_value()) {
     return mark_uncertain();
+  }
+  if (!detail::apply_lease_observation_for_patch(
+          permit_, expected_identity_, *observation,
+          std::chrono::steady_clock::now())) {
+    return false;
   }
 
   const std::string &holder = observation->holder_identity;

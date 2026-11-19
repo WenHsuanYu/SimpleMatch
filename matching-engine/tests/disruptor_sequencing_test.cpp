@@ -29,12 +29,12 @@ TEST(DisruptorSequencingTest, SpscChannelPreservesWrapAndCapacity) {
   EXPECT_EQ(channel.available_to_write(), 4U);
   for (int cycle = 0; cycle < 100; ++cycle) {
     for (int index = 0; index < 4; ++index) {
-      ASSERT_TRUE(channel.try_push(cycle * 4 + index));
+      ASSERT_TRUE(channel.try_push((cycle * 4) + index));
     }
     EXPECT_EQ(channel.available_to_write(), 0U);
     EXPECT_FALSE(channel.try_push(-1));
     for (int index = 0; index < 4; ++index) {
-      ASSERT_EQ(channel.try_pop(), cycle * 4 + index);
+      ASSERT_EQ(channel.try_pop(), (cycle * 4) + index);
     }
     EXPECT_EQ(channel.size(), 0U);
     EXPECT_EQ(channel.available_to_write(), 4U);
@@ -270,7 +270,7 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
   for (int thread = 0; thread < kThreads; ++thread) {
     producers.emplace_back([&ring, thread](std::stop_token stop) {
       for (int count = 0; count < kEventsPerThread; ++count) {
-        while (!ring.try_publish(thread * kEventsPerThread + count)) {
+        while (!ring.try_publish((thread * kEventsPerThread) + count)) {
           if (stop.stop_requested()) {
             return;
           }
@@ -800,7 +800,7 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
   ASSERT_EQ(delivered.size(), 8U);
   for (std::size_t index = 0; index < 2; ++index) {
     const auto& event = std::get<RuntimeEventOutput>(delivered[index * 2]);
-    const auto& end = std::get<RuntimeEndOfInput>(delivered[index * 2 + 1]);
+    const auto& end = std::get<RuntimeEndOfInput>(delivered[(index * 2) + 1]);
     EXPECT_EQ(event.input_sequence, 42U + index);
     EXPECT_EQ(event.output_index, 0U);
     EXPECT_EQ(event.event.type, CoreEventType::kOrderRested);
