@@ -87,6 +87,13 @@ AssignedCommandRecord open_record(std::int64_t offset) {
   return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
 }
 
+AssignedCommandRecord close_record(std::int64_t offset) {
+  auto command = base_command("0198a001-0000-7000-8000-000000000009");
+  command.mutable_close_barrier();
+  return {assignment(), offset, command.header().command_id(),
+          command.SerializeAsString()};
+}
+
 AssignedCommandRecord order_record(
     std::int64_t offset,
     std::string_view command_id,
@@ -117,6 +124,60 @@ TEST(PartitionReplayCoordinatorTest, RequiresOnePinnedOpenBarrierBeforeOrders) {
           simplematch::common::v2::SIDE_BUY)),
       PartitionReplayResult::kFailedClosed);
   EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     PendingOpenBarrierCannotContinueAfterRuntimeFailure) {
+  auto runtime = coordinator();
+  ASSERT_EQ(runtime.ingest_for_threaded_writer(open_record(10)),
+            PartitionReplayResult::kAccepted);
+  ASSERT_EQ(runtime.status().pending_input_count, 1U);
+
+  runtime.record_runtime_failure("MATCHING_TEST_TERMINAL_FAILURE");
+
+  EXPECT_EQ(runtime.continue_processing(),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(runtime.status().reason, "MATCHING_TEST_TERMINAL_FAILURE");
+  EXPECT_EQ(runtime.status().pending_input_count, 1U);
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_FALSE(runtime.acknowledge_commit(11));
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     LateOpenBarrierEndMarkerCannotReviveRuntimeFailure) {
+  auto runtime = coordinator();
+  ASSERT_EQ(runtime.ingest_for_threaded_writer(open_record(10)),
+            PartitionReplayResult::kAccepted);
+  ASSERT_EQ(runtime.runtime().process_one(), MatchingRuntimeStep::kProcessed);
+
+  runtime.record_runtime_failure("MATCHING_TEST_TERMINAL_FAILURE");
+
+  EXPECT_EQ(runtime.drain_threaded_outputs(),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(runtime.status().reason, "MATCHING_TEST_TERMINAL_FAILURE");
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_FALSE(runtime.acknowledge_commit(11));
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     LateCloseBarrierEndMarkerCannotReviveRuntimeFailure) {
+  auto runtime = coordinator();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_TRUE(runtime.acknowledge_commit(11));
+  ASSERT_EQ(runtime.ingest_for_threaded_writer(close_record(11)),
+            PartitionReplayResult::kAccepted);
+  ASSERT_EQ(runtime.runtime().process_one(), MatchingRuntimeStep::kProcessed);
+
+  runtime.record_runtime_failure("MATCHING_TEST_TERMINAL_FAILURE");
+
+  EXPECT_EQ(runtime.drain_threaded_outputs(),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(runtime.status().reason, "MATCHING_TEST_TERMINAL_FAILURE");
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_FALSE(runtime.acknowledge_commit(12));
 }
 
 TEST(PartitionReplayCoordinatorTest, AcknowledgesOutputsBeforeAdvancingTheContiguousWatermark) {

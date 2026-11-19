@@ -278,6 +278,9 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_for_threaded_writer(
 }
 
 PartitionReplayResult PartitionReplayCoordinator::continue_processing() {
+  if (state_ == PartitionSessionState::kFailedClosed) {
+    return PartitionReplayResult::kFailedClosed;
+  }
   if (!ownership_permitted()) {
     return PartitionReplayResult::kOwnershipDenied;
   }
@@ -288,6 +291,9 @@ PartitionReplayResult PartitionReplayCoordinator::continue_processing() {
 }
 
 PartitionReplayResult PartitionReplayCoordinator::drain_threaded_outputs() {
+  if (state_ == PartitionSessionState::kFailedClosed) {
+    return PartitionReplayResult::kFailedClosed;
+  }
   if (!ownership_permitted()) {
     return PartitionReplayResult::kOwnershipDenied;
   }
@@ -410,6 +416,9 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
 }
 
 PartitionReplayResult PartitionReplayCoordinator::drive_active_command() {
+  if (state_ == PartitionSessionState::kFailedClosed) {
+    return PartitionReplayResult::kFailedClosed;
+  }
   if (!ownership_permitted()) {
     return PartitionReplayResult::kOwnershipDenied;
   }
@@ -431,6 +440,9 @@ PartitionReplayResult PartitionReplayCoordinator::drive_active_command() {
 }
 
 PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs() {
+  if (state_ == PartitionSessionState::kFailedClosed) {
+    return PartitionReplayResult::kFailedClosed;
+  }
   if (!active_command_.has_value()) {
     return PartitionReplayResult::kAccepted;
   }

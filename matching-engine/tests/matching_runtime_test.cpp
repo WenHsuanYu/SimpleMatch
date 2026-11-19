@@ -1,14 +1,19 @@
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
@@ -93,6 +98,54 @@ public:
 class RefusingAffinity final : public RuntimeCpuAffinity {
 public:
   bool pin_current_thread() override { return false; }
+};
+
+// Exiting the writer thread destroys TLS after writer_loop() marks it stopped.
+class ExitNotifyingAffinity final : public RuntimeCpuAffinity {
+ public:
+  explicit ExitNotifyingAffinity(std::binary_semaphore& writer_exited)
+      : writer_exited_(writer_exited) {}
+
+  bool pin_current_thread() override {
+    struct ExitSignal final {
+      explicit ExitSignal(std::binary_semaphore& signal) : signal_(signal) {}
+      ~ExitSignal() { signal_.release(); }
+      std::binary_semaphore& signal_;
+    };
+    thread_local std::optional<ExitSignal> exit_signal;
+    exit_signal.emplace(writer_exited_);
+    return true;
+  }
+
+ private:
+  std::binary_semaphore& writer_exited_;
+};
+
+// Models a revoked Lease observed by the Driver before the writer thread
+// performs its next periodic ownership check.
+class DriverObservedFencePermit final : public PartitionOwnershipPermit {
+ public:
+  DriverObservedFencePermit() : driver_thread_(std::this_thread::get_id()) {}
+
+  [[nodiscard]] std::int32_t partition_id() const override { return 0; }
+
+  [[nodiscard]] bool allows_processing() const override {
+    return std::this_thread::get_id() != driver_thread_ ||
+           !fenced_.load(std::memory_order_acquire);
+  }
+
+  [[nodiscard]] PartitionOwnershipStatus status() const override {
+    return {fenced_.load(std::memory_order_acquire)
+                ? PartitionOwnershipState::kSelfFenced
+                : PartitionOwnershipState::kPermitted,
+            {}};
+  }
+
+  void fence() noexcept { fenced_.store(true, std::memory_order_release); }
+
+ private:
+  const std::thread::id driver_thread_;
+  std::atomic<bool> fenced_{};
 };
 
 // Holds the writer before process_one() and the submitter immediately before
@@ -257,6 +310,176 @@ TEST(MatchingRuntimeSupervisorTest, TerminalAlertStopsTheWriterWithoutUsingAData
 
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
   EXPECT_EQ(supervisor.failure_reason(), "TEST_TERMINAL_ALERT");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ExternalEffectGuardDelaysTerminalTransitionWithoutBlockingFailure) {
+  static_assert(!std::is_copy_constructible_v<
+                MatchingRuntimeSupervisor::ExternalEffectPermit>);
+  static_assert(!std::is_copy_assignable_v<
+                MatchingRuntimeSupervisor::ExternalEffectPermit>);
+  static_assert(std::is_nothrow_move_constructible_v<
+                MatchingRuntimeSupervisor::ExternalEffectPermit>);
+  static_assert(std::is_nothrow_move_assignable_v<
+                MatchingRuntimeSupervisor::ExternalEffectPermit>);
+  static_assert(std::is_nothrow_destructible_v<
+                MatchingRuntimeSupervisor::ExternalEffectPermit>);
+
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       sanitizer_tolerant_supervisor_options());
+
+  ASSERT_FALSE(supervisor.try_begin_external_effect().has_value());
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_FALSE(supervisor.try_begin_external_effect().has_value());
+  ASSERT_TRUE(supervisor.release_startup());
+  auto effect = supervisor.try_begin_external_effect();
+  ASSERT_TRUE(effect.has_value());
+  auto transferred = std::move(effect);
+  effect.reset();
+
+  // A reentrant failure must close admission without waiting for the effect.
+  supervisor.fail_closed("MATCHING_TEST_EXTERNAL_EFFECT_FAILURE");
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailing);
+  EXPECT_FALSE(supervisor.try_begin_external_effect().has_value());
+  supervisor.fail_closed("MATCHING_TEST_LATE_FAILURE");
+  EXPECT_EQ(supervisor.failure_reason(),
+            "MATCHING_TEST_EXTERNAL_EFFECT_FAILURE");
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailing);
+
+  transferred.reset();
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_FALSE(supervisor.try_begin_external_effect().has_value());
+  ASSERT_TRUE(supervisor.wait_until_stopped(std::chrono::seconds(2)));
+  supervisor.shutdown(std::chrono::seconds(2));
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_EQ(supervisor.failure_reason(),
+            "MATCHING_TEST_EXTERNAL_EFFECT_FAILURE");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     BackgroundOwnershipObserverCannotAdmitEffectsAfterFailure) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  std::binary_semaphore release_observer{0};
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_observer = [&release_observer]() -> bool {
+    if (release_observer.try_acquire_for(std::chrono::seconds(2))) {
+      throw std::runtime_error(
+          "simulated asynchronous ownership observer failure");
+    }
+    return true;
+  };
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       std::move(options));
+
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  auto effect = supervisor.try_begin_external_effect();
+  ASSERT_TRUE(effect.has_value());
+
+  release_observer.release();
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (supervisor.state() != MatchingRuntimeSupervisorState::kFailing &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailing);
+  EXPECT_FALSE(supervisor.try_begin_external_effect().has_value());
+  EXPECT_EQ(supervisor.failure_reason(),
+            "MATCHING_OWNERSHIP_OBSERVER_EXCEPTION:simulated asynchronous "
+            "ownership observer failure");
+
+  effect.reset();
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_TRUE(supervisor.wait_until_stopped(std::chrono::seconds(10)));
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ExternalEffectAdmissionRejectsOwnershipRevokedBeforeObserverFailure) {
+  const auto ownership = std::make_shared<DriverObservedFencePermit>();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  ASSERT_TRUE(supervisor.try_begin_external_effect().has_value());
+
+  ownership->fence();
+  EXPECT_FALSE(supervisor.try_begin_external_effect().has_value());
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_EQ(supervisor.failure_reason(), "MATCHING_OWNERSHIP_LOST");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ShutdownDoesNotReportStoppedWithExternalEffectStillInFlight) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  auto effect = supervisor.try_begin_external_effect();
+  ASSERT_TRUE(effect.has_value());
+
+  supervisor.shutdown(std::chrono::seconds(5));
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kQuiescing);
+  effect.reset();
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ShutdownMustNotMaskFailureFromAnInFlightOwnershipObserver) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  std::binary_semaphore observer_entered{0};
+  std::binary_semaphore release_observer{0};
+  std::binary_semaphore writer_exited{0};
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_observer = [&]() -> bool {
+    observer_entered.release();
+    if (release_observer.try_acquire_for(std::chrono::seconds(10))) {
+      throw std::runtime_error("observer failure during shutdown");
+    }
+    return true;
+  };
+  MatchingRuntimeSupervisor supervisor(
+      runtime, ownership,
+      std::make_unique<ExitNotifyingAffinity>(writer_exited),
+      std::move(options));
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  ASSERT_TRUE(observer_entered.try_acquire_for(std::chrono::seconds(2)));
+  auto effect = supervisor.try_begin_external_effect();
+  ASSERT_TRUE(effect.has_value());
+
+  std::jthread shutdown_thread(
+      [&] { supervisor.shutdown(std::chrono::seconds(10)); });
+  // The writer's thread-local destructor runs after mark_writer_stopped().
+  // The observer remains blocked until the last effect has been released.
+  const bool writer_stopped =
+      writer_exited.try_acquire_for(std::chrono::seconds(5));
+  const auto before_release = supervisor.state();
+  effect.reset();
+  const auto after_release = supervisor.state();
+  release_observer.release();
+  shutdown_thread.join();
+
+  EXPECT_TRUE(writer_stopped);
+  EXPECT_EQ(before_release, MatchingRuntimeSupervisorState::kQuiescing);
+  EXPECT_EQ(after_release, MatchingRuntimeSupervisorState::kQuiescing);
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_EQ(supervisor.failure_reason(),
+            "MATCHING_OWNERSHIP_OBSERVER_EXCEPTION:"
+            "observer failure during shutdown");
 }
 
 TEST(MatchingRuntimeSupervisorTest,

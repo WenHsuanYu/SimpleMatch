@@ -160,3 +160,155 @@ This local verification record does not change either Issue's status or
 authorize a push, Hosted CI execution, or cluster modification. New
 broker-connected and performance-parity acceptance work needs its own
 explicitly scoped issue and source-aligned evidence.
+
+## Follow-up: terminal-state and concurrent-effect hardening
+
+### Scope and acceptance contract
+
+This follow-up was implemented against `491c9c019e46a99fdd1734ad527a6b42e0fe117c`
+on local `master`, with eight scoped Native production/header/test changes.
+The original Gate A/B results above (119/119 and 136/136 Native, and
+67/67 TSan) remain historical evidence for the earlier implementation.
+The results below apply to the follow-up working tree, **not** retroactively
+to that earlier source revision.
+
+Three additional correctness obligations motivated this work:
+
+1. A Coordinator already in `kFailedClosed` must not consume a pending
+   Open/Close Barrier end-of-input marker, revive `kOpen`/`kClosed`, or
+   reopen Kafka commit eligibility. Four terminal guards now cover
+   `continue_processing`, `drain_threaded_outputs`, active command
+   processing, and active command output draining.
+2. A Coordinator failure first observed during threaded drain must surface
+   as `MatchingPartitionDriverStep::kFailedClosed` in that same Driver
+   `run_once()`, not `kBackpressured`.
+3. Supervisor failure must close admission to **new local external Kafka
+   operations**, including synchronous publish, asynchronous submit, and
+   synchronous input offset commit. An atomic-only state recheck does not
+   close the gap between checking and entering a potentially blocking
+   publisher/commit call.
+
+### Test-first evidence and regression scenarios
+
+Thirteen permanent regression tests were added through public
+Coordinator/Driver/Supervisor seams:
+
+| Target | New tests | Verified behavior |
+| --- | ---: | --- |
+| Coordinator | 3 | Pending Open and late Open/Close EOI cannot revive a failed session or expose a commit offset. |
+| Driver drain | 1 | Coordinator terminal failure returns `kFailedClosed` in the same step. |
+| Supervisor effect/lifecycle | 5 | In-flight effect delays final failure; background observer failure closes admission; observed ownership revocation closes admission; shutdown does not report stopped with a live effect or before its active observer completes. |
+| Driver shutdown | 4 | Delayed async persisted ACK, missing ACK, permanent publisher rejection, and self-fence while draining. |
+
+The three Coordinator tests were RED against the original source (3/3
+failed), including a previously reopened commit offset. The Driver drain
+regression was RED as `kBackpressured` instead of `kFailedClosed`.
+The first Supervisor effect test was compile-RED because the RAII admission
+API and `kFailing` did not exist. Subsequent independent review exposed
+three further GREEN-after-RED defects: ownership already revoked without a
+Supervisor observer notification still admitted a new effect; shutdown
+reported `kStopped` with a live external effect permit; and the last permit
+could promote `kQuiescing` to `kStopped` while an ownership observer was
+still executing, masking a later observer failure. The latter test first
+failed with `kStopped` and an empty failure reason, then passed after the
+release path also required `ownership_stopped_`; its blocked-observer
+interleaving was subsequently strengthened with a C++20 thread-local
+writer-exit notifier, whose destructor runs after `mark_writer_stopped()`.
+This provides a semaphore-synchronized public test seam without a
+sleep-based writer-stop guess. The strengthened test was RED against a
+temporary source-aligned reversion of the release predicate (misreported
+`kStopped` and swallowed observer failure), then the minimal fix was
+restored. The earlier timing-window variant passed 20 GREEN repetitions.
+The four shutdown scenarios principally
+close **test coverage gaps**; they do not establish four independent
+pre-existing production defects.
+
+The delayed-ACK shutdown test injects a real `kPersisted` completion on the
+third publisher service callback and requires pending work to drain before
+success; it does **not** claim an in-memory eligible offset was committed to
+Kafka. The missing-ACK test requires shutdown failure with pending state
+retained. The permanently unavailable publisher test drives a real order
+through the Driver to register a pending publication, then rejects through
+the bounded shutdown interval. The ownership-revocation test uses the
+public Lease permit's renewal-uncertainty/evaluation methods and requires
+failure without any additional publication or offset commit.
+
+### External-effect admission, ordering, and limits
+
+`MatchingRuntimeSupervisor::try_begin_external_effect()` checks observable
+ownership validity outside the control mutex; admission and its in-flight
+counter increment are then serialized under a **short control-mutex
+critical section**. A move-only, `noexcept` RAII
+`ExternalEffectPermit` releases that counter on all Driver exit paths.
+`fail_closed()` closes future admissions, preserves the first reason,
+requests writer stop, and transitions to `kFailing` while any previously
+admitted external effect is still outstanding. The last release transitions
+`kFailing` to final `kFailedClosed`. Driver treats both as failed states.
+`shutdown()` also cannot mark `kStopped` while an effect is outstanding,
+or promote it from the release path before the ownership observer has stopped.
+The new `kFailing` enum value is appended **after** existing enum values
+so previously assigned underlying integers remain unchanged.
+
+No Supervisor control mutex is held across publisher, commit, ownership
+adapter callbacks, or thread joins. This avoids blocking failure admission
+behind Kafka I/O and avoids callback-reentrant deadlock. The guarantee is
+local: no **new** guarded publish/submit/commit call starts after the
+Supervisor reaches final `kFailedClosed`; an earlier admitted call may
+continue while state is `kFailing`, and its broker ACK may arrive later.
+This does not retract an already submitted remote Kafka effect.
+
+The ownership permit and Supervisor mutex are separate synchronization
+domains. If Lease revocation becomes observable **before** the ownership
+check, admission fails and the Supervisor records
+`MATCHING_OWNERSHIP_LOST`. Revocation **after** that check, but before the
+mutex-protected admission, is not proven globally atomic with admission;
+no claim of strict linearizability across remote Kubernetes Lease changes
+is made. `ExternalEffectPermit` borrows the Supervisor and **must be
+destroyed before its Supervisor**; the Driver enforces this with lexical
+scopes, but misuse of the public permit outside that lifetime remains an
+API precondition, not a shared-ownership guarantee.
+
+The async publisher's `service()` polls previously submitted rdKafka
+delivery callbacks, so a late completion is distinct from initiating a new
+publish. The Driver checks terminal state on either side of service and
+before actual submit/commit. Shutdown deadline handling remains
+**cooperative**, not hard real-time: publisher calls, callback service,
+external ownership adapters and thread joins can block longer than the
+requested interval. No deterministic injected-clock late-after-deadline
+test or full Driver-vs-observer concurrent publish/commit latch test was
+completed in this slice.
+
+### Source-aligned follow-up verification
+
+| Local verification | Result | Qualification |
+| --- | --- | --- |
+| `dev-debug` CMake build and CTest | **132/132 PASS** | Full preset, final Native test inputs |
+| `ci-fast` CMake build and CTest | **132/132 PASS** | Full preset |
+| `ci-sanitize` CMake build and CTest | **132/132 PASS** | ASan/UBSan preset |
+| `full-native-dev` CMake build and CTest | **149/149 PASS** | Includes native messaging-adapter fixtures |
+| Isolated GCC 15.2 ThreadSanitizer | **80/80 PASS** | Five selected suites, halt-on-error, no race report |
+| Changed-line Google format | **PASS** | `git clang-format --diff 491c9c01` found no delta |
+| Whitespace errors | **PASS** | `git diff --check` |
+| LLVM 21 `clang-tidy` (report-only) | **Exit 0, no errors, with warnings** | Six changed Native translation units; 556 `warning:` lines in the final report, not warning-free |
+
+The final ThreadSanitizer pass used ignored `out/build/gate-a-tsan`,
+`-fsanitize=thread -fno-omit-frame-pointer -O1`, and
+`TSAN_OPTIONS=halt_on_error=1`; the final run rebuilt changed sources and
+executed the five selected
+`MatchingRuntimeSupervisorTest`, `MatchingPartitionRuntimeDriverTest`,
+`PartitionReplayCoordinatorTest`, `DisruptorSequencingTest`, and
+`MatchingRuntimeTest` suites. Third-party dependencies were not all
+instrumented. A final report-only `clang-tidy` pass was executed after the
+behavioral changes (with only two subsequent changed-line wrapping edits
+in the last test), and returned zero parser/compiler errors but 556
+`warning:` lines, versus 545 lines in the earlier interim scan. These
+warnings are not adjudicated or resolved by this change; exit code zero
+must not be interpreted as a warning-free quality gate.
+
+The remaining work beyond this local Native scope is broker-connected
+fatal/late-ACK behavior, multi-output async shutdown under real Kafka
+callbacks, absolute wall-clock deadline proof, full-driver deterministic
+concurrent failure injection, full-stack sanitizer coverage,
+Kubernetes/Lease deployment testing, `./gradlew verifyAll`, and Hosted CI.
+No Docker, canonical kind cluster, registry, or Hosted CI resources were
+changed; no remote Git push or issue-status mutation was performed.

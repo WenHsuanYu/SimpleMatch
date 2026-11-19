@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "matching_runtime_v1.pb.h"
@@ -59,6 +61,39 @@ PartitionReplayCoordinator coordinator() {
   return PartitionReplayCoordinator(
       assignment(), identity(), ready_permit(), core(), 4, 32, 32, 64);
 }
+
+// Injects a Coordinator-owned failure on the Driver's output-drain call,
+// without failing the independent Supervisor or crossing thread ownership.
+class FailingDrainPermit final : public PartitionOwnershipPermit {
+ public:
+  FailingDrainPermit() : driver_thread_(std::this_thread::get_id()) {}
+
+  [[nodiscard]] std::int32_t partition_id() const override { return 0; }
+
+  [[nodiscard]] bool allows_processing() const override {
+    if (std::this_thread::get_id() == driver_thread_ && armed_ &&
+        (coordinator_->runtime().input_size() != 0 ||
+         coordinator_->runtime().output_size() != 0)) {
+      armed_ = false;
+      coordinator_->record_runtime_failure("MATCHING_TEST_DRAIN_FAILURE");
+    }
+    return true;
+  }
+
+  [[nodiscard]] PartitionOwnershipStatus status() const override {
+    return {PartitionOwnershipState::kPermitted, "TEST_PERMITTED"};
+  }
+
+  void arm(PartitionReplayCoordinator& value) {
+    coordinator_ = &value;
+    armed_ = true;
+  }
+
+ private:
+  std::thread::id driver_thread_;
+  PartitionReplayCoordinator* coordinator_{};
+  mutable bool armed_{};
+};
 
 RuntimeSupervisorOptions sanitizer_tolerant_supervisor_options() {
   RuntimeSupervisorOptions options;
@@ -199,6 +234,13 @@ public:
 
   bool supports_async() const noexcept override { return true; }
 
+  void service() override {
+    ++service_calls;
+    if (on_service) {
+      on_service();
+    }
+  }
+
   MatchingPublicationSubmitResult submit_async(
       const MatchingEventRecord &record, std::uint64_t publication_id) override {
     submissions.push_back({publication_id, record});
@@ -221,6 +263,8 @@ public:
   };
 
   bool available{true};
+  std::size_t service_calls{};
+  std::function<void()> on_service;
   std::vector<Submission> submissions;
   std::deque<MatchingPublicationCompletion> completions;
 };
@@ -324,6 +368,31 @@ TEST(MatchingPartitionRuntimeDriverTest, LeavesPublicationAndCommitPendingWhenPu
   publisher.available = true;
   EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
   EXPECT_EQ(consumer.committed_offsets, (std::vector<std::int64_t>{11, 12}));
+}
+
+TEST(MatchingPartitionRuntimeDriverTest,
+     CoordinatorDrainFailureIsTerminalInTheSameDriverStep) {
+  auto permit = std::make_shared<FailingDrainPermit>();
+  PartitionReplayCoordinator replay(assignment(), identity(), permit, core(), 4,
+                                    32, 32, 64);
+  RecordingConsumer consumer;
+  consumer.records.push_back(open_record(10));
+  consumer.records.push_back(order_record(11));
+  RecordingPublisher publisher;
+  MatchingPartitionRuntimeDriver driver(
+      consumer, replay, publisher, nullptr,
+      sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(driver.start());
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
+
+  permit->arm(replay);
+  EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kFailedClosed);
+  EXPECT_EQ(replay.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(replay.status().reason, "MATCHING_TEST_DRAIN_FAILURE");
+  EXPECT_TRUE(publisher.records.empty());
+  EXPECT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
 }
 
 TEST(MatchingPartitionRuntimeDriverTest,
@@ -566,6 +635,125 @@ TEST(MatchingPartitionRuntimeDriverTest,
   EXPECT_EQ(replay.status().pending_publication_count, 0U);
   EXPECT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
   EXPECT_EQ(replay.next_commit_offset(), std::optional<std::int64_t>{12});
+}
+
+TEST(MatchingPartitionRuntimeDriverTest,
+     ShutdownDrainsDelayedAsyncAcknowledgementWithoutForgingCommit) {
+  auto replay = coordinator();
+  RecordingConsumer consumer;
+  consumer.records.push_back(open_record(10));
+  consumer.records.push_back(order_record(11));
+  AsyncRecordingPublisher publisher;
+  MatchingPartitionRuntimeDriver driver(
+      consumer, replay, publisher, nullptr,
+      sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(driver.start());
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(publisher.submissions.size(), 1U);
+  ASSERT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
+
+  const auto first_shutdown_service = publisher.service_calls;
+  publisher.on_service = [&] {
+    if (publisher.service_calls == first_shutdown_service + 3) {
+      publisher.completions.push_back(
+          {publisher.submissions.front().publication_id,
+           MatchingPublicationDelivery::kPersisted});
+    }
+  };
+
+  EXPECT_TRUE(driver.shutdown(std::chrono::seconds(5)));
+  EXPECT_EQ(publisher.submissions.size(), 1U);
+  EXPECT_EQ(replay.status().pending_input_count, 0U);
+  EXPECT_EQ(replay.status().pending_publication_count, 0U);
+  EXPECT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
+  EXPECT_EQ(replay.next_commit_offset(), std::optional<std::int64_t>{12});
+}
+
+TEST(MatchingPartitionRuntimeDriverTest,
+     ShutdownCannotCompleteWithoutAsyncAcknowledgement) {
+  auto replay = coordinator();
+  RecordingConsumer consumer;
+  consumer.records.push_back(open_record(10));
+  consumer.records.push_back(order_record(11));
+  AsyncRecordingPublisher publisher;
+  MatchingPartitionRuntimeDriver driver(
+      consumer, replay, publisher, nullptr,
+      sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(driver.start());
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(publisher.submissions.size(), 1U);
+  ASSERT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
+
+  EXPECT_FALSE(driver.shutdown(std::chrono::milliseconds(40)));
+  EXPECT_EQ(replay.status().pending_input_count, 1U);
+  EXPECT_EQ(replay.status().pending_publication_count, 1U);
+  EXPECT_EQ(publisher.submissions.size(), 1U);
+  EXPECT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
+  EXPECT_FALSE(replay.next_commit_offset().has_value());
+}
+
+TEST(MatchingPartitionRuntimeDriverTest,
+     ShutdownRejectsPermanentPublisherUnavailabilityAtDeadline) {
+  auto replay = coordinator();
+  RecordingConsumer consumer;
+  consumer.records.push_back(open_record(10));
+  consumer.records.push_back(order_record(11));
+  RecordingPublisher publisher;
+  publisher.available = false;
+  MatchingPartitionRuntimeDriver driver(
+      consumer, replay, publisher, nullptr,
+      sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(driver.start());
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(driver.run_once(),
+            MatchingPartitionDriverStep::kPublicationUnavailable);
+  ASSERT_EQ(replay.status().pending_publication_count, 1U);
+
+  EXPECT_FALSE(driver.shutdown(std::chrono::milliseconds(40)));
+  EXPECT_TRUE(publisher.records.empty());
+  EXPECT_EQ(replay.status().pending_input_count, 1U);
+  EXPECT_EQ(replay.status().pending_publication_count, 1U);
+  EXPECT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
+  EXPECT_FALSE(replay.next_commit_offset().has_value());
+}
+
+TEST(MatchingPartitionRuntimeDriverTest,
+     ShutdownFailsClosedWhenOwnershipIsRevokedDuringAsyncDrain) {
+  auto permit = ready_permit();
+  PartitionReplayCoordinator replay(assignment(), identity(), permit, core(), 4,
+                                    32, 32, 64);
+  RecordingConsumer consumer;
+  consumer.records.push_back(open_record(10));
+  consumer.records.push_back(order_record(11));
+  AsyncRecordingPublisher publisher;
+  MatchingPartitionRuntimeDriver driver(
+      consumer, replay, publisher, nullptr,
+      sanitizer_tolerant_supervisor_options());
+
+  ASSERT_TRUE(driver.start());
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
+  ASSERT_EQ(publisher.submissions.size(), 1U);
+  const auto first_shutdown_service = publisher.service_calls;
+  publisher.on_service = [&] {
+    if (publisher.service_calls == first_shutdown_service + 1) {
+      permit->report_renewal_uncertainty(
+          std::chrono::steady_clock::time_point{});
+      permit->evaluate_at(std::chrono::steady_clock::time_point{} +
+                          std::chrono::seconds(5));
+    }
+  };
+
+  EXPECT_FALSE(driver.shutdown(std::chrono::seconds(5)));
+  EXPECT_EQ(permit->status().state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_EQ(replay.status().pending_publication_count, 1U);
+  EXPECT_EQ(publisher.submissions.size(), 1U);
+  EXPECT_EQ(consumer.committed_offsets, std::vector<std::int64_t>{11});
 }
 
 TEST(MatchingPartitionRuntimeDriverTest,

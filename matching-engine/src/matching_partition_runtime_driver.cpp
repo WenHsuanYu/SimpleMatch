@@ -69,8 +69,7 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
   while (std::chrono::steady_clock::now() < end) {
     const auto status = coordinator_.status();
     if (status.state == PartitionSessionState::kFailedClosed ||
-        !coordinator_.ownership_permitted() ||
-        supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
+        !coordinator_.ownership_permitted() || supervisor_failed()) {
       drain_failed = true;
       break;
     }
@@ -89,9 +88,7 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
     }
     if (!publish_pending_events() &&
         (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
-         !coordinator_.ownership_permitted() ||
-         supervisor_->state() ==
-             MatchingRuntimeSupervisorState::kFailedClosed)) {
+         !coordinator_.ownership_permitted() || supervisor_failed())) {
       drain_failed = true;
       break;
     }
@@ -110,11 +107,9 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
                              ? std::chrono::duration_cast<std::chrono::milliseconds>(end - now)
                              : std::chrono::milliseconds::zero();
   supervisor_->shutdown(remaining);
-  if (supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
-    coordinator_.record_runtime_failure(supervisor_->failure_reason());
-  }
+  const bool failed = supervisor_failed();
   const auto status = coordinator_.status();
-  return !drain_failed &&
+  return !drain_failed && !failed &&
          status.state != PartitionSessionState::kFailedClosed &&
          coordinator_.ownership_permitted() &&
          status.pending_input_count == 0 &&
@@ -123,12 +118,8 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
 }
 
 MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() {
-  if (supervisor_ == nullptr ||
-      supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
-    if (supervisor_ != nullptr &&
-        supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
-      coordinator_.record_runtime_failure(supervisor_->failure_reason());
-    }
+  if (supervisor_ == nullptr || supervisor_failed() ||
+      supervisor_->state() == MatchingRuntimeSupervisorState::kStopped) {
     return coordinator_.ownership_permitted() ? MatchingPartitionDriverStep::kFailedClosed
                                               : MatchingPartitionDriverStep::kOwnershipDenied;
   }
@@ -138,10 +129,12 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
   if (!publish_pending_events()) {
     return coordinator_.status().state ==
                        PartitionSessionState::kFailedClosed ||
-                   supervisor_->state() ==
-                       MatchingRuntimeSupervisorState::kFailedClosed
+                   supervisor_failed()
                ? MatchingPartitionDriverStep::kFailedClosed
                : MatchingPartitionDriverStep::kPublicationUnavailable;
+  }
+  if (supervisor_failed()) {
+    return MatchingPartitionDriverStep::kFailedClosed;
   }
   if (coordinator_.publication_retry_pending()) {
     return MatchingPartitionDriverStep::kBackpressured;
@@ -154,23 +147,28 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
     return mapped;
   }
   if (!drain_threaded_output_until_complete()) {
-    if (supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
-      coordinator_.record_runtime_failure(supervisor_->failure_reason());
-      return MatchingPartitionDriverStep::kFailedClosed;
-    }
-    return supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed
+    return coordinator_.status().state ==
+                       PartitionSessionState::kFailedClosed ||
+                   supervisor_failed()
                ? MatchingPartitionDriverStep::kFailedClosed
                : MatchingPartitionDriverStep::kBackpressured;
   }
   if (!publish_pending_events()) {
     return coordinator_.status().state ==
                        PartitionSessionState::kFailedClosed ||
-                   supervisor_->state() ==
-                       MatchingRuntimeSupervisorState::kFailedClosed
+                   supervisor_failed()
                ? MatchingPartitionDriverStep::kFailedClosed
                : MatchingPartitionDriverStep::kPublicationUnavailable;
   }
+  auto effect = supervisor_->try_begin_external_effect();
+  if (!effect.has_value()) {
+    return MatchingPartitionDriverStep::kFailedClosed;
+  }
   static_cast<void>(input_driver_.commit_completed_synchronously());
+  effect.reset();
+  if (supervisor_failed()) {
+    return MatchingPartitionDriverStep::kFailedClosed;
+  }
   return result == PartitionReplayResult::kAccepted ? MatchingPartitionDriverStep::kProcessed
                                                     : mapped;
 }
@@ -179,7 +177,13 @@ bool MatchingPartitionRuntimeDriver::drain_threaded_output_until_complete() {
   const auto deadline =
       std::chrono::steady_clock::now() + supervisor_options_.output_drain_timeout;
   while (std::chrono::steady_clock::now() < deadline) {
+    if (supervisor_failed()) {
+      return false;
+    }
     const auto result = coordinator_.drain_threaded_outputs();
+    if (supervisor_failed()) {
+      return false;
+    }
     if (result == PartitionReplayResult::kAccepted ||
         result == PartitionReplayResult::kDuplicate) {
       return true;
@@ -267,7 +271,13 @@ bool MatchingPartitionRuntimeDriver::publish_pending_events() {
     return service_async_publications() && submit_async_publications();
   }
   while (const auto publication = coordinator_.next_unacknowledged_publication()) {
-    if (!publisher_.publish(*publication)) {
+    auto effect = supervisor_->try_begin_external_effect();
+    if (!effect.has_value()) {
+      return false;
+    }
+    const bool persisted = publisher_.publish(*publication);
+    effect.reset();
+    if (supervisor_failed() || !persisted) {
       return false;
     }
     const auto result = coordinator_.acknowledge_published(
@@ -278,11 +288,17 @@ bool MatchingPartitionRuntimeDriver::publish_pending_events() {
       return false;
     }
   }
-  return true;
+  return !supervisor_failed();
 }
 
 bool MatchingPartitionRuntimeDriver::service_async_publications() {
+  if (supervisor_failed()) {
+    return false;
+  }
   publisher_.service();
+  if (supervisor_failed()) {
+    return false;
+  }
   while (const auto completion = publisher_.next_completion()) {
     const auto result = coordinator_.acknowledge_published(
         completion->publication_id, completion->delivery);
@@ -301,9 +317,17 @@ bool MatchingPartitionRuntimeDriver::submit_async_publications() {
     if (!publication_id.has_value()) {
       return false;
     }
+    auto effect = supervisor_->try_begin_external_effect();
+    if (!effect.has_value()) {
+      return false;
+    }
     const auto submission = publisher_.submit_async(*publication, *publication_id);
+    effect.reset();
     if (submission == MatchingPublicationSubmitResult::kFailedClosed) {
       supervisor_->fail_closed("MATCHING_PUBLICATION_SUBMIT_FATAL");
+      return false;
+    }
+    if (supervisor_failed()) {
       return false;
     }
     if (submission != MatchingPublicationSubmitResult::kSubmitted) {
@@ -316,6 +340,19 @@ bool MatchingPartitionRuntimeDriver::submit_async_publications() {
       return false;
     }
   }
+  return !supervisor_failed();
+}
+
+bool MatchingPartitionRuntimeDriver::supervisor_failed() {
+  if (supervisor_ == nullptr) {
+    return false;
+  }
+  const auto state = supervisor_->state();
+  if (state != MatchingRuntimeSupervisorState::kFailing &&
+      state != MatchingRuntimeSupervisorState::kFailedClosed) {
+    return false;
+  }
+  coordinator_.record_runtime_failure(supervisor_->failure_reason());
   return true;
 }
 

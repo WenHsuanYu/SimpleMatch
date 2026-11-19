@@ -91,6 +91,8 @@ private:
   [[nodiscard]] bool publish_pending_events();
   [[nodiscard]] bool service_async_publications();
   [[nodiscard]] bool submit_async_publications();
+  /** Latches an asynchronous Supervisor failure into the Coordinator. */
+  [[nodiscard]] bool supervisor_failed();
   [[nodiscard]] bool prepare_recovery(const PvcBaselineMetadataStore *baseline_store);
   [[nodiscard]] bool recover_before_live_processing();
   [[nodiscard]] MatchingPartitionDriverStep run_threaded_once();

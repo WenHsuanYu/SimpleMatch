@@ -23,7 +23,8 @@ enum class MatchingRuntimeSupervisorState {
   kBackpressured,
   kQuiescing,
   kFailedClosed,
-  kStopped
+  kStopped,
+  kFailing
 };
 
 /** The deliberately small wait policy used by the single writer when its input ring is empty. */
@@ -80,6 +81,27 @@ struct RuntimeSupervisorOptions {
  */
 class MatchingRuntimeSupervisor final {
 public:
+ /**
+  * Admission for one external side effect. A permit must be released before
+  * its Supervisor is destroyed; the Driver enforces this by lexical scope.
+  */
+ class ExternalEffectPermit final {
+  public:
+   ExternalEffectPermit(const ExternalEffectPermit&) = delete;
+   ExternalEffectPermit& operator=(const ExternalEffectPermit&) = delete;
+   ExternalEffectPermit(ExternalEffectPermit&& other) noexcept;
+   ExternalEffectPermit& operator=(ExternalEffectPermit&& other) noexcept;
+   ~ExternalEffectPermit() noexcept;
+
+  private:
+   friend class MatchingRuntimeSupervisor;
+   explicit ExternalEffectPermit(
+       MatchingRuntimeSupervisor* supervisor) noexcept;
+   void release() noexcept;
+
+   MatchingRuntimeSupervisor* supervisor_{};
+ };
+
   MatchingRuntimeSupervisor(
       MatchingRuntime &runtime,
       std::shared_ptr<const PartitionOwnershipPermit> ownership_permit,
@@ -103,13 +125,16 @@ public:
   [[nodiscard]] std::optional<RuntimeOutput> take_output();
   [[nodiscard]] std::size_t output_size() const;
 
+  /** Admits an external call only while ownership and runtime state permit. */
+  [[nodiscard]] std::optional<ExternalEffectPermit> try_begin_external_effect();
+
   /** Wakes all waiters and records the first terminal failure reason. */
   void fail_closed(std::string reason);
 
   /** Quiesces ingress and drains only while ownership remains valid and the deadline permits. */
   void shutdown(std::chrono::milliseconds deadline);
 
-  /** Waits for a terminal state and joins the owned threads when they have stopped. */
+  /** Joins stopped writer threads; in-flight effects may still be quiescing. */
   [[nodiscard]] bool wait_until_stopped(std::chrono::milliseconds timeout);
 
   [[nodiscard]] MatchingRuntimeSupervisorState state() const noexcept;
@@ -122,6 +147,7 @@ private:
   void mark_writer_stopped();
   void notify_all();
   void join_threads();
+  void release_external_effect() noexcept;
   [[nodiscard]] bool stop_requested() const noexcept;
 
   MatchingRuntime &runtime_;
@@ -139,6 +165,7 @@ private:
   mutable std::mutex control_mutex_;
   std::condition_variable control_condition_;
   std::string failure_reason_;
+  std::size_t active_external_effects_{};
   std::optional<std::chrono::steady_clock::time_point> shutdown_deadline_;
   std::thread writer_thread_;
   std::thread ownership_thread_;
