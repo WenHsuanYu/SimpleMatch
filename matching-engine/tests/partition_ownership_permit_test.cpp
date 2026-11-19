@@ -1,8 +1,10 @@
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
-#include <chrono>
-
 #include <gtest/gtest.h>
+
+#include <chrono>
+#include <semaphore>
+#include <thread>
 
 namespace simplematch::matching {
 namespace {
@@ -53,6 +55,34 @@ TEST(LeaseFencedPartitionOwnershipPermitTest, RefusesALeaseHeldByAnotherRuntimeI
   EXPECT_EQ(permit.status().reason, "LEASE_HOLDER_IDENTITY_MISMATCH");
   EXPECT_FALSE(permit.confirm_renewal(expected_identity(), std::chrono::steady_clock::time_point{}));
   EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
+}
+
+TEST(LeaseFencedPartitionOwnershipPermitTest,
+     ExternalAdmissionSerializesWithSelfFenceWithoutHoldingKafkaIo) {
+  const std::chrono::steady_clock::time_point started_at{};
+  LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s);
+  ASSERT_TRUE(permit.confirm_renewal(expected_identity(), started_at));
+  auto admission = permit.try_begin_external_admission();
+  ASSERT_TRUE(admission.has_value());
+
+  std::binary_semaphore fence_attempted{0};
+  std::binary_semaphore fence_completed{0};
+  std::jthread fencer([&] {
+    fence_attempted.release();
+    permit.report_renewal_uncertainty(started_at);
+    permit.evaluate_at(started_at + 5s);
+    fence_completed.release();
+  });
+  const bool attempted = fence_attempted.try_acquire_for(2s);
+  const bool completed_before_admission_release =
+      fence_completed.try_acquire_for(50ms);
+  admission.reset();
+  fencer.join();
+
+  EXPECT_TRUE(attempted);
+  EXPECT_FALSE(completed_before_admission_release);
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_FALSE(permit.try_begin_external_admission().has_value());
 }
 
 } // namespace

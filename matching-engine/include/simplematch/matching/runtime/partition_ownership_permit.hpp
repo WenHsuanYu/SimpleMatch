@@ -1,11 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <atomic>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace simplematch::matching {
 
@@ -37,11 +38,40 @@ struct PartitionOwnershipStatus {
  */
 class PartitionOwnershipPermit {
 public:
+ /**
+  * Short-lived ownership admission for an external effect. A concrete Lease
+  * keeps its revocation mutex here only until the Supervisor admits or
+  * denies the effect, never across Kafka I/O.
+  */
+ class ExternalAdmission final {
+  public:
+   explicit ExternalAdmission(std::unique_lock<std::mutex> lock) noexcept
+       : lock_(std::move(lock)) {}
+   ExternalAdmission(const ExternalAdmission&) = delete;
+   ExternalAdmission& operator=(const ExternalAdmission&) = delete;
+   ExternalAdmission(ExternalAdmission&&) noexcept = default;
+   ExternalAdmission& operator=(ExternalAdmission&&) noexcept = default;
+
+  private:
+   std::unique_lock<std::mutex> lock_;
+ };
+
   virtual ~PartitionOwnershipPermit() = default;
 
   [[nodiscard]] virtual std::int32_t partition_id() const = 0;
   [[nodiscard]] virtual bool allows_processing() const = 0;
   [[nodiscard]] virtual PartitionOwnershipStatus status() const = 0;
+
+  // Existing immutable/test permits retain their snapshot semantics.
+  // Concurrently revocable permits must override to serialize revocation
+  // with the lifetime of the returned short critical-section guard.
+  [[nodiscard]] virtual std::optional<ExternalAdmission>
+  try_begin_external_admission() const {
+    if (!allows_processing()) {
+      return std::nullopt;
+    }
+    return ExternalAdmission(std::unique_lock<std::mutex>{});
+  }
 };
 
 /**
@@ -71,8 +101,10 @@ public:
   [[nodiscard]] std::int32_t partition_id() const override;
   [[nodiscard]] bool allows_processing() const override;
   [[nodiscard]] PartitionOwnershipStatus status() const override;
+  [[nodiscard]] std::optional<ExternalAdmission> try_begin_external_admission()
+      const override;
 
-private:
+ private:
   void self_fence(std::string reason);
   void self_fence_locked(std::string reason);
 

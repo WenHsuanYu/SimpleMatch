@@ -312,3 +312,168 @@ concurrent failure injection, full-stack sanitizer coverage,
 Kubernetes/Lease deployment testing, `./gradlew verifyAll`, and Hosted CI.
 No Docker, canonical kind cluster, registry, or Hosted CI resources were
 changed; no remote Git push or issue-status mutation was performed.
+
+## Second follow-up: two-axis safety and concurrency review
+
+### Baseline and evidence discipline
+
+The following review started from committed local `master`
+`c97e3f7ab9d1f5ef3d15278cecb230693cd7b9ee`. It covers a further,
+separate revision of Matching Supervisor and the Lease ownership permit;
+the 132/149 Native and 80/80 TSan figures above remain results of that
+previous commit, **not** results of this follow-up.
+
+Three independent read-only review axes were used repeatedly:
+
+- **Spec/protocol:** Kafka persisted-ACK-before-contiguous-commit,
+  two existing Disruptor SPSC rings, immutable Coordinator failure,
+  local ownership fencing, asynchronous publication and graceful drain.
+- **Safety/concurrency:** lock ordering, observable Lease self-fence versus
+  effect admission, lifecycle start/shutdown/join overlap, observer failures,
+  callback reentrancy and bounded wait behavior.
+- **C++20/standards:** RAII ownership, move/noexcept contracts,
+  exception/lifetime safety, Google changed-line format, and Jason
+  Turner-style minimal, explicit synchronization.
+
+Every source-confirmed problem below received a public-seam regression
+before the production fix; the original failures are not inferred merely
+from the fact that a new test passes. The scope deliberately retains the
+existing Kafka driver and both Matching rings.
+
+### Confirmed defects and fixes
+
+1. `release_startup()` previously invoked a virtual ownership callback
+   while holding Supervisor `control_mutex_`. A blocked callback prevented
+   an independent `fail_closed()` from completing; the new test
+   `StartupOwnershipCheckMustNotBlockConcurrentFailClosed` was RED with a
+   2-second bounded completion check. The callback now runs **outside**
+   the control lock and the resulting Supervisor state is rechecked inside
+   the short critical section. The test is GREEN.
+2. `started_` and `std::thread::joinable()/join()` were accessed through
+   different public lifecycle methods without one serialization point.
+   `ConcurrentLifecycleCallersCannotRaceStartupAndShutdown` reproduced
+   an actual GCC ThreadSanitizer race between `start()` and `shutdown()`
+   (TSan exit 66 before the fix). A distinct `lifecycle_mutex_` now
+   protects startup state, thread-handle construction and joining.
+   `ConcurrentWaitersCannotJoinTheSameWriterOrObserverTwice` exercises
+   overlapping public waiters. No `control_mutex_` is held across joins.
+3. `wait_until_stopped(timeout)` previously returned from its predicate
+   after the writer exited and could then block past its timeout while
+   joining an active ownership observer. The bounded public test
+   `WaitUntilStoppedMustRespectTimeoutWithObserverStillInFlight` was RED;
+   the predicate now requires both writer and observer completion.
+4. The stricter wait initially exposed a **production-relevant shutdown
+   regression**: a healthy ownership observer would not stop on ordinary
+   `kQuiescing` until `stop_requested_` became true, but the wait had to
+   complete before that signal was issued. A public observer-enabled
+   `ShutdownWithHealthyOwnershipObserverStopsWithoutFabricatedFailure`
+   test was RED with `MATCHING_SHUTDOWN_DEADLINE_EXCEEDED`. Once the writer
+   has actually drained and stopped in `kQuiescing`,
+   `mark_writer_stopped()` now sets `stop_requested_` under control lock
+   and notifies the observer. An in-flight observer callback still runs to
+   completion and may record its fatal failure **before**
+   `ownership_stopped_` is published. Healthy shutdown is GREEN and the
+   existing late-observer-fatal regression continues to pass.
+5. With lifecycle methods made concurrently callable, a shutdown during
+   blocked writer startup could be misclassified as
+   `MATCHING_WRITER_STARTUP_TIMEOUT`, changing a clean stop into
+   `kFailedClosed`. The semaphore-driven
+   `ConcurrentShutdownDuringStartupDoesNotInventAStartupFailure`
+   was RED; `start()` now treats `kQuiescing`/`kStopped` as
+   cancellation and returns false without inventing a failure or trying
+   to join the shutdown caller's threads.
+6. A later hostile re-audit found the analogous race in
+   `release_startup()`: a blocked ownership check could return after
+   another thread had requested normal shutdown, and unconditionally
+   record `MATCHING_STARTUP_GATE_REJECTED`, poisoning `kQuiescing`.
+   `ShutdownCancelsBlockedStartupGateWithoutFabricatingFailure` was
+   deterministic RED with a still-running observer and
+   `kFailedClosed`/an invented reason. `start()` and
+   `release_startup()` now use the same
+   `transition_to_failure(reason, FailureMode)` helper. With
+   `kUnlessShuttingDown`, the normal-cancellation check and the actual
+   failure transition happen **under the same control mutex**, so there
+   is no separate check-to-failure TOCTOU. The public `fail_closed()`
+   uses `kAlways` and still records a real late observer failure
+   during `kQuiescing`. The new test and existing first-failure and
+   startup-cancellation regressions are GREEN.
+7. The previous `try_begin_external_effect()` checked
+   `allows_processing()` and only later acquired the Supervisor mutex.
+   A Lease could self-fence **between** that snapshot and the counter
+   increment, causing a new Kafka effect admission after local self-fence.
+   `ExternalEffectCannotAdmitAStaleOwnershipSnapshotAfterSelfFence` was
+   RED: a snapshot returned true even though the fake had self-fenced
+   before admission. The concrete
+   `LeaseFencedPartitionOwnershipPermit::try_begin_external_admission()`
+   now returns a move-only short-lived RAII ownership lock acquired under
+   the permit's existing Lease mutex, checking ownership while locked.
+   Supervisor holds that token only while briefly locking
+   `control_mutex_` and incrementing its admitted-effect count.
+   The order is **Lease mutex → Supervisor control mutex**; both are
+   released **before** Kafka publication or input commit, and no reverse
+   nested path was found. A real-Lease test
+   `ExternalAdmissionSerializesWithSelfFenceWithoutHoldingKafkaIo`
+   exercises this shared mutex. Both tests are GREEN.
+
+These are nine new public Native regression tests in total (eight
+Supervisor and one Lease permit). The concurrent-waiters test is
+high-signal stress plus sanitizer coverage, **not** a claim that the old
+unsynchronized double join was deterministically triggered without UB.
+The real Lease test uses a bounded negative scheduling check; its
+mutex-protected production linearization is established from the exact
+shared critical sections as well as the test, not a 50 ms wait alone.
+
+### Precise safety contract and remaining limits
+
+The new concrete Lease admission critical section **strengthens** the
+previous follow-up's documented local Lease-vs-admission limitation:
+the permit's local `kSelfFenced` transition and a **new**
+Supervisor external-effect admission are now serialized. An admission
+that linearizes *before* self-fence remains in flight and its Kafka
+API call or broker ACK may happen *after* self-fence; no assertion is
+made that remote Kubernetes Lease state changes, the local observer's
+refresh and a remote broker transaction are one atomic operation.
+The new virtual method on the abstract permit has a snapshot-only
+compatibility fallback for immutable or existing test permits;
+concurrently revocable permit subclasses must supply their own
+serialized admission implementation.
+
+The concrete production callback only refreshes Kubernetes Lease
+ownership and does not recursively call Supervisor lifecycle methods.
+Custom writer/ownership callbacks **must not** call `start()`,
+`shutdown()` or `wait_until_stopped()` on their own Supervisor: those
+operations may join the callback's thread or contend with a joiner.
+They may report failure through `fail_closed()`. An
+`ExternalEffectPermit` still must not outlive its Supervisor.
+Shutdown is cooperative and cannot impose a hard wall-clock bound on
+blocking Kafka APIs, external adapters or joins. Concurrency between
+the higher-level Driver's public `run_once()` and `shutdown()` is
+not part of the deployed single-caller event loop; real broker
+interleavings and transient health/readiness publication remain
+separate integration-verification work.
+
+### Latest source-aligned local verification
+
+| Verification | Result | Scope |
+| --- | --- | --- |
+| `dev-debug` full CTest | **141/141 PASS** | Rebuilt current sources |
+| `ci-fast` full CTest | **141/141 PASS** | Rebuilt current sources |
+| `ci-sanitize` full CTest | **141/141 PASS** | ASan/UBSan preset |
+| `full-native-dev` full CTest | **158/158 PASS** | Includes messaging fixtures |
+| Isolated GCC ThreadSanitizer | **92/92 PASS** | Six selected suites; `TSAN_OPTIONS=halt_on_error=1`, no race report |
+| Google changed-line formatting | **PASS** | `git clang-format --diff c97e3f7a` on six scoped source/test files |
+| Whitespace check | **PASS** | `git diff --check` |
+| LLVM 21 `clang-tidy` (report-only) | **Exit 0; 0 errors, 254 warning lines** | Four changed source/test translation units, warnings retained in ignored `out/verification/matching-fail-closed-two-axis-followup-clang-tidy.log` |
+
+The latest TSan suite explicitly includes
+`LeaseFencedPartitionOwnershipPermitTest` in addition to the previous
+five ingress/runtime/Driver/Coordinator/Disruptor suites. Its failure
+reports in test logs are deliberate fail-closed fault injections, not
+sanitizer findings. ThreadSanitizer does not prove that every possible
+interleaving or every uninstrumented third-party operation is safe.
+The `clang-tidy` warning count is for this second follow-up's four
+translation units; it is not comparable to the earlier follow-up's six-unit
+556-warning scan, and is not a warning-free certification.
+No `./gradlew verifyAll`, broker-connected destructive fault injection,
+Kubernetes integration, Hosted CI, remote push, or cluster change was
+performed in this second local follow-up.

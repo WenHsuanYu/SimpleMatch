@@ -179,22 +179,26 @@ MatchingRuntimeSupervisor::~MatchingRuntimeSupervisor() {
 
 bool MatchingRuntimeSupervisor::start() {
   {
-    std::scoped_lock lock(control_mutex_);
-    const auto current = state_.load(std::memory_order_acquire);
-    if (started_ || current == MatchingRuntimeSupervisorState::kFailing ||
-        current == MatchingRuntimeSupervisorState::kFailedClosed ||
-        current == MatchingRuntimeSupervisorState::kStopped) {
-      return false;
+    std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+    {
+      std::scoped_lock lock(control_mutex_);
+      const auto current = state_.load(std::memory_order_acquire);
+      if (started_ || current == MatchingRuntimeSupervisorState::kFailing ||
+          current == MatchingRuntimeSupervisorState::kFailedClosed ||
+          current == MatchingRuntimeSupervisorState::kStopped) {
+        return false;
+      }
+      started_ = true;
+      state_.store(MatchingRuntimeSupervisorState::kStarting,
+                   std::memory_order_release);
     }
-    started_ = true;
-    state_.store(MatchingRuntimeSupervisorState::kStarting,
-                 std::memory_order_release);
-  }
-  writer_thread_ = std::thread(&MatchingRuntimeSupervisor::writer_loop, this);
-  if (options_.ownership_observer) {
-    ownership_thread_ = std::thread(&MatchingRuntimeSupervisor::ownership_loop, this);
-  } else {
-    ownership_stopped_.store(true, std::memory_order_release);
+    writer_thread_ = std::thread(&MatchingRuntimeSupervisor::writer_loop, this);
+    if (options_.ownership_observer) {
+      ownership_thread_ =
+          std::thread(&MatchingRuntimeSupervisor::ownership_loop, this);
+    } else {
+      ownership_stopped_.store(true, std::memory_order_release);
+    }
   }
 
   std::unique_lock lock(control_mutex_);
@@ -207,34 +211,43 @@ bool MatchingRuntimeSupervisor::start() {
                    MatchingRuntimeSupervisorState::kFailedClosed;
       });
   lock.unlock();
+  const auto current = state_.load(std::memory_order_acquire);
+  const bool started_and_alive =
+      current == MatchingRuntimeSupervisorState::kParked ||
+      current == MatchingRuntimeSupervisorState::kRunning ||
+      current == MatchingRuntimeSupervisorState::kBackpressured;
   if (!ready || !writer_pinned_.load(std::memory_order_acquire) ||
-      state_.load(std::memory_order_acquire) ==
-          MatchingRuntimeSupervisorState::kFailing ||
-      state_.load(std::memory_order_acquire) ==
-          MatchingRuntimeSupervisorState::kFailedClosed) {
-    fail_closed("MATCHING_WRITER_STARTUP_TIMEOUT");
-    join_threads();
+      !started_and_alive) {
+    // The cancellation decision and failure transition share control_mutex_.
+    // If shutdown already won, its caller owns the join.
+    if (transition_to_failure("MATCHING_WRITER_STARTUP_TIMEOUT",
+                              FailureMode::kUnlessShuttingDown)) {
+      join_threads();
+    }
     return false;
   }
-  const auto current = state_.load(std::memory_order_acquire);
-  return current != MatchingRuntimeSupervisorState::kFailing &&
-         current != MatchingRuntimeSupervisorState::kFailedClosed;
+  return true;
 }
 
 bool MatchingRuntimeSupervisor::release_startup() {
+  // A custom ownership adapter may block or report a reentrant failure.
+  // Never invoke it with the Supervisor control mutex held.
+  const bool ownership_permitted = ownership_permit_->allows_processing();
   bool accepted = false;
   {
     std::scoped_lock lock(control_mutex_);
     accepted = writer_pinned_.load(std::memory_order_acquire) &&
-               state_.load(std::memory_order_acquire) == MatchingRuntimeSupervisorState::kParked &&
-               ownership_permit_->allows_processing();
+               state_.load(std::memory_order_acquire) ==
+                   MatchingRuntimeSupervisorState::kParked &&
+               ownership_permitted;
     if (accepted) {
       startup_released_.store(true, std::memory_order_release);
       state_.store(MatchingRuntimeSupervisorState::kRunning, std::memory_order_release);
     }
   }
   if (!accepted) {
-    fail_closed("MATCHING_STARTUP_GATE_REJECTED");
+    static_cast<void>(transition_to_failure("MATCHING_STARTUP_GATE_REJECTED",
+                                            FailureMode::kUnlessShuttingDown));
     return false;
   }
   notify_all();
@@ -273,9 +286,11 @@ std::size_t MatchingRuntimeSupervisor::output_size() const {
 
 std::optional<MatchingRuntimeSupervisor::ExternalEffectPermit>
 MatchingRuntimeSupervisor::try_begin_external_effect() {
-  // Do not hold the Supervisor control mutex while calling an ownership
-  // adapter. The deployed permit is atomic; other adapters may block.
-  if (!ownership_permit_->allows_processing()) {
+  // The Lease admission guard serializes local revocation with this brief
+  // Supervisor admission, but is released before an external Kafka call.
+  // Never call a possibly blocking ownership adapter with control_mutex_ held.
+  auto ownership_admission = ownership_permit_->try_begin_external_admission();
+  if (!ownership_admission.has_value()) {
     fail_closed("MATCHING_OWNERSHIP_LOST");
     return std::nullopt;
   }
@@ -291,13 +306,23 @@ MatchingRuntimeSupervisor::try_begin_external_effect() {
 }
 
 void MatchingRuntimeSupervisor::fail_closed(std::string reason) {
+  static_cast<void>(
+      transition_to_failure(std::move(reason), FailureMode::kAlways));
+}
+
+bool MatchingRuntimeSupervisor::transition_to_failure(std::string reason,
+                                                      FailureMode mode) {
   {
     std::scoped_lock lock(control_mutex_);
     const auto current = state_.load(std::memory_order_acquire);
+    if (current == MatchingRuntimeSupervisorState::kStopped ||
+        (mode == FailureMode::kUnlessShuttingDown &&
+         current == MatchingRuntimeSupervisorState::kQuiescing)) {
+      return false;
+    }
     if (current == MatchingRuntimeSupervisorState::kFailing ||
-        current == MatchingRuntimeSupervisorState::kFailedClosed ||
-        current == MatchingRuntimeSupervisorState::kStopped) {
-      return;
+        current == MatchingRuntimeSupervisorState::kFailedClosed) {
+      return true;
     }
     failure_reason_ = std::move(reason);
     stop_requested_.store(true, std::memory_order_release);
@@ -308,11 +333,15 @@ void MatchingRuntimeSupervisor::fail_closed(std::string reason) {
   }
   notify_all();
   spdlog::error("Matching runtime failed closed: {}", failure_reason_);
+  return true;
 }
 
 void MatchingRuntimeSupervisor::shutdown(std::chrono::milliseconds deadline) {
-  if (!started_) {
-    return;
+  {
+    std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+    if (!started_) {
+      return;
+    }
   }
   bool quiescing_requested = false;
   {
@@ -337,12 +366,17 @@ void MatchingRuntimeSupervisor::shutdown(std::chrono::milliseconds deadline) {
 }
 
 bool MatchingRuntimeSupervisor::wait_until_stopped(std::chrono::milliseconds timeout) {
-  if (!started_) {
-    return true;
+  {
+    std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+    if (!started_) {
+      return true;
+    }
   }
   std::unique_lock lock(control_mutex_);
-  const bool stopped = control_condition_.wait_for(
-      lock, timeout, [this] { return writer_stopped_.load(std::memory_order_acquire); });
+  const bool stopped = control_condition_.wait_for(lock, timeout, [this] {
+    return writer_stopped_.load(std::memory_order_acquire) &&
+           ownership_stopped_.load(std::memory_order_acquire);
+  });
   lock.unlock();
   if (stopped) {
     join_threads();
@@ -500,6 +534,12 @@ void MatchingRuntimeSupervisor::mark_writer_stopped() {
   {
     std::scoped_lock lock(control_mutex_);
     writer_stopped_.store(true, std::memory_order_release);
+    if (state_.load(std::memory_order_acquire) ==
+        MatchingRuntimeSupervisorState::kQuiescing) {
+      // Once the writer has drained, the ownership observer may stop. Keep
+      // the observer alive until this point so its late failure stays fatal.
+      stop_requested_.store(true, std::memory_order_release);
+    }
   }
   notify_all();
 }
@@ -509,6 +549,9 @@ void MatchingRuntimeSupervisor::notify_all() {
 }
 
 void MatchingRuntimeSupervisor::join_threads() {
+  // Serialize access to the two std::thread handles. This lock is separate
+  // from control_mutex_, which callbacks must be free to acquire while joining.
+  std::scoped_lock lifecycle_lock(lifecycle_mutex_);
   stop_requested_.store(true, std::memory_order_release);
   notify_all();
   if (writer_thread_.joinable()) {

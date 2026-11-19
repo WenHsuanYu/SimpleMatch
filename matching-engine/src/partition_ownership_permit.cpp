@@ -80,6 +80,15 @@ bool LeaseFencedPartitionOwnershipPermit::allows_processing() const {
          (state == PartitionOwnershipState::kLeaseUncertain && confirmed);
 }
 
+std::optional<PartitionOwnershipPermit::ExternalAdmission>
+LeaseFencedPartitionOwnershipPermit::try_begin_external_admission() const {
+  std::unique_lock lock(mutex_);
+  if (!allows_processing()) {
+    return std::nullopt;
+  }
+  return ExternalAdmission(std::move(lock));
+}
+
 PartitionOwnershipStatus LeaseFencedPartitionOwnershipPermit::status() const {
   std::scoped_lock lock(mutex_);
   return {state_.load(std::memory_order_acquire), reason_};

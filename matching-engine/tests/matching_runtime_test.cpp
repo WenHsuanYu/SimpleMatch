@@ -1,6 +1,7 @@
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -98,6 +99,138 @@ public:
 class RefusingAffinity final : public RuntimeCpuAffinity {
 public:
   bool pin_current_thread() override { return false; }
+};
+
+class BlockingStartupAffinity final : public RuntimeCpuAffinity {
+ public:
+  BlockingStartupAffinity(std::binary_semaphore& pin_entered,
+                          std::binary_semaphore& allow_pin)
+      : pin_entered_(pin_entered), allow_pin_(allow_pin) {}
+
+  bool pin_current_thread() override {
+    pin_entered_.release();
+    return allow_pin_.try_acquire_for(std::chrono::seconds(10));
+  }
+
+ private:
+  std::binary_semaphore& pin_entered_;
+  std::binary_semaphore& allow_pin_;
+};
+
+// Holds a public ownership check while another thread reports terminal
+// failure. The caller releases this gate even if the assertion fails.
+class BlockingStartupOwnershipPermit final : public PartitionOwnershipPermit {
+ public:
+  explicit BlockingStartupOwnershipPermit(
+      std::thread::id blocked_thread = std::thread::id{})
+      : blocked_thread_(blocked_thread) {}
+
+  [[nodiscard]] std::int32_t partition_id() const override { return 0; }
+
+  [[nodiscard]] bool allows_processing() const override {
+    if (block_check_.load(std::memory_order_acquire) &&
+        (blocked_thread_ == std::thread::id{} ||
+         blocked_thread_ == std::this_thread::get_id())) {
+      check_entered_.release();
+      return release_check_.try_acquire_for(std::chrono::seconds(5));
+    }
+    return true;
+  }
+
+  [[nodiscard]] PartitionOwnershipStatus status() const override {
+    return {PartitionOwnershipState::kPermitted, {}};
+  }
+
+  void block_next_check() noexcept {
+    block_check_.store(true, std::memory_order_release);
+  }
+
+  [[nodiscard]] bool wait_for_check() {
+    return check_entered_.try_acquire_for(std::chrono::seconds(2));
+  }
+
+  void release_check() noexcept {
+    block_check_.store(false, std::memory_order_release);
+    release_check_.release();
+  }
+
+ private:
+  const std::thread::id blocked_thread_;
+  std::atomic<bool> block_check_{};
+  mutable std::binary_semaphore check_entered_{0};
+  mutable std::binary_semaphore release_check_{0};
+};
+
+// Models a Lease self-fence after the Driver's ownership snapshot but before
+// the Supervisor's external-effect admission is serialized.
+class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
+ public:
+  SnapshotBeforeFencePermit() : driver_thread_(std::this_thread::get_id()) {}
+
+  [[nodiscard]] std::int32_t partition_id() const override { return 0; }
+
+  [[nodiscard]] bool allows_processing() const override {
+    if (std::this_thread::get_id() != driver_thread_) {
+      // The writer has not observed this revocation yet.
+      return true;
+    }
+    const bool permitted = !fenced_.load(std::memory_order_acquire);
+    if (pause_snapshot_.load(std::memory_order_acquire)) {
+      snapshot_entered_.release();
+      if (!release_snapshot_.try_acquire_for(std::chrono::seconds(5))) {
+        return false;
+      }
+    }
+    return permitted;
+  }
+
+  [[nodiscard]] PartitionOwnershipStatus status() const override {
+    return {fenced_.load(std::memory_order_acquire)
+                ? PartitionOwnershipState::kSelfFenced
+                : PartitionOwnershipState::kPermitted,
+            {}};
+  }
+
+  [[nodiscard]] std::optional<ExternalAdmission> try_begin_external_admission()
+      const override {
+    if (std::this_thread::get_id() == driver_thread_ &&
+        pause_snapshot_.load(std::memory_order_acquire)) {
+      snapshot_entered_.release();
+      if (!release_snapshot_.try_acquire_for(std::chrono::seconds(5))) {
+        return std::nullopt;
+      }
+    }
+    std::unique_lock lock(fence_mutex_);
+    if (fenced_.load(std::memory_order_acquire)) {
+      return std::nullopt;
+    }
+    return ExternalAdmission(std::move(lock));
+  }
+
+  void pause_next_snapshot() noexcept {
+    pause_snapshot_.store(true, std::memory_order_release);
+  }
+
+  [[nodiscard]] bool wait_for_snapshot() {
+    return snapshot_entered_.try_acquire_for(std::chrono::seconds(2));
+  }
+
+  void fence_and_release() noexcept {
+    {
+      std::scoped_lock lock(fence_mutex_);
+      fenced_.store(true, std::memory_order_release);
+      pause_snapshot_.store(false, std::memory_order_release);
+    }
+    release_snapshot_.release();
+  }
+
+ private:
+  const std::thread::id driver_thread_;
+  mutable std::mutex fence_mutex_;
+  std::atomic<bool> fenced_{};
+  std::atomic<bool> pause_snapshot_{};
+  mutable std::binary_semaphore snapshot_entered_{0};
+  mutable std::binary_semaphore release_snapshot_{0};
 };
 
 // Exiting the writer thread destroys TLS after writer_loop() marks it stopped.
@@ -280,6 +413,24 @@ TEST(MatchingRuntimeSupervisorTest, KeepsWriterParkedUntilStartupGateIsReleased)
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
 }
 
+TEST(MatchingRuntimeSupervisorTest,
+     ShutdownWithHealthyOwnershipObserverStopsWithoutFabricatedFailure) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_poll_interval = std::chrono::milliseconds(1);
+  options.ownership_observer = [] { return true; };
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       std::move(options));
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+
+  supervisor.shutdown(std::chrono::seconds(2));
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
+  EXPECT_TRUE(supervisor.failure_reason().empty());
+}
+
 TEST(MatchingRuntimeSupervisorTest, ConvertsWriterPinFailureIntoTerminalFailure) {
   const auto permit = ready_permit();
   MatchingRuntime runtime(core(), 2, 4, permit);
@@ -310,6 +461,305 @@ TEST(MatchingRuntimeSupervisorTest, TerminalAlertStopsTheWriterWithoutUsingAData
 
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
   EXPECT_EQ(supervisor.failure_reason(), "TEST_TERMINAL_ALERT");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     StartupOwnershipCheckMustNotBlockConcurrentFailClosed) {
+  const auto ownership = std::make_shared<BlockingStartupOwnershipPermit>();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       sanitizer_tolerant_supervisor_options());
+  ASSERT_TRUE(supervisor.start());
+  ownership->block_next_check();
+
+  bool startup_released = false;
+  std::jthread startup_thread(
+      [&] { startup_released = supervisor.release_startup(); });
+  const bool check_entered = ownership->wait_for_check();
+  if (!check_entered) {
+    ownership->release_check();
+    startup_thread.join();
+    FAIL() << "release_startup did not reach the ownership check";
+    return;
+  }
+
+  std::binary_semaphore failure_started{0};
+  std::binary_semaphore failure_completed{0};
+  std::jthread failure_thread([&] {
+    failure_started.release();
+    supervisor.fail_closed("MATCHING_TEST_FAILURE_DURING_STARTUP_CHECK");
+    failure_completed.release();
+  });
+  const bool failure_started_in_time =
+      failure_started.try_acquire_for(std::chrono::seconds(2));
+  const bool failure_completed_before_adapter_release =
+      failure_completed.try_acquire_for(std::chrono::seconds(2));
+
+  ownership->release_check();
+  startup_thread.join();
+  failure_thread.join();
+  EXPECT_TRUE(failure_started_in_time);
+  EXPECT_TRUE(failure_completed_before_adapter_release);
+  EXPECT_FALSE(startup_released);
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_EQ(supervisor.failure_reason(),
+            "MATCHING_TEST_FAILURE_DURING_STARTUP_CHECK");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ShutdownCancelsBlockedStartupGateWithoutFabricatingFailure) {
+  const auto ownership = std::make_shared<BlockingStartupOwnershipPermit>(
+      std::this_thread::get_id());
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  std::binary_semaphore observer_entered{0};
+  std::binary_semaphore allow_observer{0};
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_observer = [&] {
+    observer_entered.release();
+    return allow_observer.try_acquire_for(std::chrono::seconds(10));
+  };
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       std::move(options));
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(observer_entered.try_acquire_for(std::chrono::seconds(2)));
+  ownership->block_next_check();
+
+  std::binary_semaphore release_returned{0};
+  bool check_entered = false;
+  bool quiescing_before_release = false;
+  bool startup_gate_returned = false;
+  std::jthread canceller([&] {
+    check_entered = ownership->wait_for_check();
+    if (check_entered) {
+      std::jthread stopper(
+          [&] { supervisor.shutdown(std::chrono::seconds(5)); });
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (supervisor.state() != MatchingRuntimeSupervisorState::kQuiescing &&
+             std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+      }
+      quiescing_before_release =
+          supervisor.state() == MatchingRuntimeSupervisorState::kQuiescing;
+      ownership->release_check();
+      startup_gate_returned =
+          release_returned.try_acquire_for(std::chrono::seconds(2));
+      allow_observer.release();
+      stopper.join();
+    } else {
+      ownership->release_check();
+      allow_observer.release();
+    }
+  });
+
+  const bool accepted = supervisor.release_startup();
+  const auto state_after_gate = supervisor.state();
+  const auto reason_after_gate = supervisor.failure_reason();
+  release_returned.release();
+  canceller.join();
+
+  EXPECT_TRUE(check_entered);
+  EXPECT_TRUE(quiescing_before_release);
+  EXPECT_TRUE(startup_gate_returned);
+  EXPECT_FALSE(accepted);
+  EXPECT_EQ(state_after_gate, MatchingRuntimeSupervisorState::kQuiescing);
+  EXPECT_TRUE(reason_after_gate.empty());
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ConcurrentLifecycleCallersCannotRaceStartupAndShutdown) {
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    const auto ownership = ready_permit();
+    MatchingRuntime runtime(core(), 2, 4, ownership);
+    MatchingRuntimeSupervisor supervisor(
+        runtime, ownership, std::make_unique<AlwaysPinnedAffinity>(),
+        sanitizer_tolerant_supervisor_options());
+    std::barrier launch{3};
+    std::exception_ptr startup_failure;
+    std::exception_ptr shutdown_failure;
+    std::jthread starter([&] {
+      launch.arrive_and_wait();
+      try {
+        static_cast<void>(supervisor.start());
+      } catch (...) {
+        startup_failure = std::current_exception();
+      }
+    });
+    std::jthread stopper([&] {
+      launch.arrive_and_wait();
+      try {
+        supervisor.shutdown(std::chrono::seconds(2));
+      } catch (...) {
+        shutdown_failure = std::current_exception();
+      }
+    });
+    launch.arrive_and_wait();
+    starter.join();
+    stopper.join();
+    EXPECT_EQ(startup_failure, nullptr);
+    EXPECT_EQ(shutdown_failure, nullptr);
+    supervisor.shutdown(std::chrono::seconds(2));
+    EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
+  }
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ConcurrentShutdownDuringStartupDoesNotInventAStartupFailure) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  std::binary_semaphore pin_entered{0};
+  std::binary_semaphore allow_pin{0};
+  std::binary_semaphore observer_entered{0};
+  std::binary_semaphore allow_observer{0};
+  std::atomic<bool> first_observer_call{true};
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_observer = [&] {
+    if (first_observer_call.exchange(false, std::memory_order_acq_rel)) {
+      observer_entered.release();
+    }
+    return allow_observer.try_acquire_for(std::chrono::seconds(10));
+  };
+  MatchingRuntimeSupervisor supervisor(
+      runtime, ownership,
+      std::make_unique<BlockingStartupAffinity>(pin_entered, allow_pin),
+      std::move(options));
+
+  bool started = true;
+  std::jthread starter([&] { started = supervisor.start(); });
+  const bool writer_pinning =
+      pin_entered.try_acquire_for(std::chrono::seconds(2));
+  const bool observer_running =
+      observer_entered.try_acquire_for(std::chrono::seconds(2));
+  std::jthread stopper([&] { supervisor.shutdown(std::chrono::seconds(10)); });
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (supervisor.state() != MatchingRuntimeSupervisorState::kQuiescing &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  const bool shutdown_started =
+      supervisor.state() == MatchingRuntimeSupervisorState::kQuiescing;
+  allow_pin.release();
+  starter.join();
+  const auto state_after_cancel = supervisor.state();
+  const auto reason_after_cancel = supervisor.failure_reason();
+  allow_observer.release();
+  stopper.join();
+
+  EXPECT_TRUE(writer_pinning);
+  EXPECT_TRUE(observer_running);
+  EXPECT_TRUE(shutdown_started);
+  EXPECT_FALSE(started);
+  EXPECT_EQ(state_after_cancel, MatchingRuntimeSupervisorState::kQuiescing);
+  EXPECT_TRUE(reason_after_cancel.empty());
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ConcurrentWaitersCannotJoinTheSameWriterOrObserverTwice) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  std::binary_semaphore observer_entered{0};
+  std::binary_semaphore release_observer{0};
+  std::binary_semaphore writer_exited{0};
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_observer = [&]() -> bool {
+    observer_entered.release();
+    return release_observer.try_acquire_for(std::chrono::seconds(10));
+  };
+  MatchingRuntimeSupervisor supervisor(
+      runtime, ownership,
+      std::make_unique<ExitNotifyingAffinity>(writer_exited),
+      std::move(options));
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  ASSERT_TRUE(observer_entered.try_acquire_for(std::chrono::seconds(2)));
+  supervisor.fail_closed("MATCHING_TEST_CONCURRENT_JOIN");
+  const bool writer_stopped =
+      writer_exited.try_acquire_for(std::chrono::seconds(5));
+
+  std::barrier launch{3};
+  bool first_stopped = false;
+  bool second_stopped = false;
+  std::exception_ptr first_failure;
+  std::exception_ptr second_failure;
+  std::jthread first([&] {
+    launch.arrive_and_wait();
+    try {
+      first_stopped = supervisor.wait_until_stopped(std::chrono::seconds(5));
+    } catch (...) {
+      first_failure = std::current_exception();
+    }
+  });
+  std::jthread second([&] {
+    launch.arrive_and_wait();
+    try {
+      second_stopped = supervisor.wait_until_stopped(std::chrono::seconds(5));
+    } catch (...) {
+      second_failure = std::current_exception();
+    }
+  });
+  launch.arrive_and_wait();
+  // Both waiters have been released; the observer remains blocked.
+  release_observer.release();
+  first.join();
+  second.join();
+
+  EXPECT_TRUE(writer_stopped);
+  EXPECT_EQ(first_failure, nullptr);
+  EXPECT_EQ(second_failure, nullptr);
+  EXPECT_TRUE(first_stopped);
+  EXPECT_TRUE(second_stopped);
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_EQ(supervisor.failure_reason(), "MATCHING_TEST_CONCURRENT_JOIN");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     WaitUntilStoppedMustRespectTimeoutWithObserverStillInFlight) {
+  const auto ownership = ready_permit();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  std::binary_semaphore observer_entered{0};
+  std::binary_semaphore release_observer{0};
+  std::binary_semaphore writer_exited{0};
+  auto options = sanitizer_tolerant_supervisor_options();
+  options.ownership_observer = [&]() -> bool {
+    observer_entered.release();
+    return release_observer.try_acquire_for(std::chrono::seconds(10));
+  };
+  MatchingRuntimeSupervisor supervisor(
+      runtime, ownership,
+      std::make_unique<ExitNotifyingAffinity>(writer_exited),
+      std::move(options));
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  ASSERT_TRUE(observer_entered.try_acquire_for(std::chrono::seconds(2)));
+  supervisor.fail_closed("MATCHING_TEST_OBSERVER_STILL_IN_FLIGHT");
+  const bool writer_stopped =
+      writer_exited.try_acquire_for(std::chrono::seconds(5));
+
+  std::binary_semaphore waiter_started{0};
+  std::binary_semaphore waiter_returned{0};
+  bool stopped = true;
+  std::jthread waiter([&] {
+    waiter_started.release();
+    stopped = supervisor.wait_until_stopped(std::chrono::milliseconds(40));
+    waiter_returned.release();
+  });
+  const bool started = waiter_started.try_acquire_for(std::chrono::seconds(2));
+  const bool returned_before_observer_release =
+      waiter_returned.try_acquire_for(std::chrono::milliseconds(500));
+  release_observer.release();
+  waiter.join();
+
+  EXPECT_TRUE(writer_stopped);
+  EXPECT_TRUE(started);
+  EXPECT_TRUE(returned_before_observer_release);
+  EXPECT_FALSE(stopped);
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
 }
 
 TEST(MatchingRuntimeSupervisorTest,
@@ -413,6 +863,31 @@ TEST(MatchingRuntimeSupervisorTest,
 
   ownership->fence();
   EXPECT_FALSE(supervisor.try_begin_external_effect().has_value());
+  EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
+  EXPECT_EQ(supervisor.failure_reason(), "MATCHING_OWNERSHIP_LOST");
+}
+
+TEST(MatchingRuntimeSupervisorTest,
+     ExternalEffectCannotAdmitAStaleOwnershipSnapshotAfterSelfFence) {
+  const auto ownership = std::make_shared<SnapshotBeforeFencePermit>();
+  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntimeSupervisor supervisor(runtime, ownership,
+                                       std::make_unique<AlwaysPinnedAffinity>(),
+                                       sanitizer_tolerant_supervisor_options());
+  ASSERT_TRUE(supervisor.start());
+  ASSERT_TRUE(supervisor.release_startup());
+  ownership->pause_next_snapshot();
+
+  bool snapshot_observed = false;
+  std::jthread fencer([&] {
+    snapshot_observed = ownership->wait_for_snapshot();
+    ownership->fence_and_release();
+  });
+  auto effect = supervisor.try_begin_external_effect();
+  fencer.join();
+
+  EXPECT_TRUE(snapshot_observed);
+  EXPECT_FALSE(effect.has_value());
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
   EXPECT_EQ(supervisor.failure_reason(), "MATCHING_OWNERSHIP_LOST");
 }
