@@ -1,5 +1,6 @@
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <utility>
@@ -62,19 +63,62 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
     return true;
   }
   const auto end = std::chrono::steady_clock::now() + deadline;
-  while (coordinator_.status().pending_publication_count != 0 &&
-         std::chrono::steady_clock::now() < end) {
-    if (!drain_threaded_output_until_complete() || !publish_pending_events()) {
+  bool drain_failed = false;
+  // An accepted command can still be in the writer or awaiting its EOI even
+  // when no publication has been registered with the coordinator.
+  while (std::chrono::steady_clock::now() < end) {
+    const auto status = coordinator_.status();
+    if (status.state == PartitionSessionState::kFailedClosed ||
+        !coordinator_.ownership_permitted() ||
+        supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
+      drain_failed = true;
       break;
     }
-    std::this_thread::yield();
+    if (status.pending_input_count == 0 &&
+        status.pending_publication_count == 0) {
+      break;
+    }
+    const auto result = coordinator_.drain_threaded_outputs();
+    if (result == PartitionReplayResult::kOwnershipDenied ||
+        result == PartitionReplayResult::kFailedClosed ||
+        result == PartitionReplayResult::kIdentityMismatch ||
+        result == PartitionReplayResult::kMissingRetainedOpenBarrier ||
+        result == PartitionReplayResult::kRetentionInsufficient) {
+      drain_failed = true;
+      break;
+    }
+    if (!publish_pending_events() &&
+        (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
+         !coordinator_.ownership_permitted() ||
+         supervisor_->state() ==
+             MatchingRuntimeSupervisorState::kFailedClosed)) {
+      drain_failed = true;
+      break;
+    }
+    // A transient broker rejection or an in-flight ACK is not a terminal
+    // failure. Bound the non-hot-path wait by the same shutdown deadline.
+    const auto now = std::chrono::steady_clock::now();
+    if (now < end) {
+      std::this_thread::sleep_for(std::min(
+          end - now,
+          std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+              std::chrono::milliseconds{1})));
+    }
   }
   const auto now = std::chrono::steady_clock::now();
   const auto remaining = now < end
                              ? std::chrono::duration_cast<std::chrono::milliseconds>(end - now)
                              : std::chrono::milliseconds::zero();
   supervisor_->shutdown(remaining);
-  return coordinator_.status().pending_publication_count == 0 &&
+  if (supervisor_->state() == MatchingRuntimeSupervisorState::kFailedClosed) {
+    coordinator_.record_runtime_failure(supervisor_->failure_reason());
+  }
+  const auto status = coordinator_.status();
+  return !drain_failed &&
+         status.state != PartitionSessionState::kFailedClosed &&
+         coordinator_.ownership_permitted() &&
+         status.pending_input_count == 0 &&
+         status.pending_publication_count == 0 &&
          supervisor_->state() == MatchingRuntimeSupervisorState::kStopped;
 }
 
@@ -88,8 +132,16 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
     return coordinator_.ownership_permitted() ? MatchingPartitionDriverStep::kFailedClosed
                                               : MatchingPartitionDriverStep::kOwnershipDenied;
   }
+  if (coordinator_.status().state == PartitionSessionState::kFailedClosed) {
+    return MatchingPartitionDriverStep::kFailedClosed;
+  }
   if (!publish_pending_events()) {
-    return MatchingPartitionDriverStep::kPublicationUnavailable;
+    return coordinator_.status().state ==
+                       PartitionSessionState::kFailedClosed ||
+                   supervisor_->state() ==
+                       MatchingRuntimeSupervisorState::kFailedClosed
+               ? MatchingPartitionDriverStep::kFailedClosed
+               : MatchingPartitionDriverStep::kPublicationUnavailable;
   }
   if (coordinator_.publication_retry_pending()) {
     return MatchingPartitionDriverStep::kBackpressured;
@@ -111,7 +163,12 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
                : MatchingPartitionDriverStep::kBackpressured;
   }
   if (!publish_pending_events()) {
-    return MatchingPartitionDriverStep::kPublicationUnavailable;
+    return coordinator_.status().state ==
+                       PartitionSessionState::kFailedClosed ||
+                   supervisor_->state() ==
+                       MatchingRuntimeSupervisorState::kFailedClosed
+               ? MatchingPartitionDriverStep::kFailedClosed
+               : MatchingPartitionDriverStep::kPublicationUnavailable;
   }
   static_cast<void>(input_driver_.commit_completed_synchronously());
   return result == PartitionReplayResult::kAccepted ? MatchingPartitionDriverStep::kProcessed

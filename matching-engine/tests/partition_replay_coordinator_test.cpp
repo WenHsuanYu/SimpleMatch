@@ -145,6 +145,48 @@ TEST(PartitionReplayCoordinatorTest, AcknowledgesOutputsBeforeAdvancingTheContig
   EXPECT_EQ(runtime.next_commit_offset(), 13);
 }
 
+TEST(PartitionReplayCoordinatorTest,
+     FatalDeliveryStopsFurtherPublicationAndCommit) {
+  auto runtime = coordinator();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_EQ(
+      runtime.ingest(order_record(11, "0198a001-0000-7000-8000-000000000002",
+                                  "0198a001-0000-7000-8000-000000000012",
+                                  simplematch::common::v2::SIDE_BUY)),
+      PartitionReplayResult::kAccepted);
+  ASSERT_EQ(
+      runtime.ingest(order_record(12, "0198a001-0000-7000-8000-000000000003",
+                                  "0198a001-0000-7000-8000-000000000013",
+                                  simplematch::common::v2::SIDE_BUY)),
+      PartitionReplayResult::kAccepted);
+
+  const auto first_id = runtime.publication_id_for(11, 0);
+  const auto second_id = runtime.publication_id_for(12, 0);
+  ASSERT_TRUE(first_id.has_value());
+  ASSERT_TRUE(second_id.has_value());
+  ASSERT_EQ(runtime.mark_publication_submitted(11, 0, *first_id),
+            PartitionReplayResult::kAccepted);
+  const auto remaining = runtime.next_unacknowledged_publication();
+  ASSERT_TRUE(remaining.has_value());
+  ASSERT_EQ(remaining->source_input_offset, 12);
+  ASSERT_EQ(runtime.next_commit_offset(), 11);
+
+  EXPECT_EQ(runtime.acknowledge_published(*first_id,
+                                          MatchingPublicationDelivery::kFatal),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(runtime.status().reason, "MATCHING_PUBLICATION_FATAL_FAILURE");
+  EXPECT_FALSE(runtime.next_unacknowledged_publication().has_value());
+  EXPECT_EQ(runtime.mark_publication_submitted(12, 0, *second_id),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.acknowledge_published(
+                *first_id, MatchingPublicationDelivery::kPersisted),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_FALSE(runtime.acknowledge_commit(11));
+  EXPECT_EQ(runtime.status().reason, "MATCHING_PUBLICATION_FATAL_FAILURE");
+}
+
 TEST(PartitionReplayCoordinatorTest, AssignsASequenceToDeduplicatedInputsBeforeCommittingThem) {
   auto runtime = coordinator();
 

@@ -494,7 +494,8 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
 
 std::optional<MatchingEventRecord>
 PartitionReplayCoordinator::next_unacknowledged_publication() const {
-  if (!ownership_permitted()) {
+  if (state_ == PartitionSessionState::kFailedClosed ||
+      !ownership_permitted()) {
     return std::nullopt;
   }
   if (retry_publication_id_.has_value()) {
@@ -543,6 +544,9 @@ std::optional<std::uint64_t> PartitionReplayCoordinator::publication_id_for(
 
 PartitionReplayResult PartitionReplayCoordinator::mark_publication_submitted(
     std::int64_t input_offset, std::int32_t output_index, std::uint64_t publication_id) {
+  if (state_ == PartitionSessionState::kFailedClosed) {
+    return PartitionReplayResult::kFailedClosed;
+  }
   const auto publication = std::find_if(
       pending_publications_.begin(), pending_publications_.end(),
       [input_offset, output_index](const PendingPublication &candidate) {
@@ -586,6 +590,9 @@ PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
 
 PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
     std::uint64_t publication_id, MatchingPublicationDelivery delivery) {
+  if (state_ == PartitionSessionState::kFailedClosed) {
+    return PartitionReplayResult::kFailedClosed;
+  }
   const auto publication = std::find_if(
       pending_publications_.begin(), pending_publications_.end(),
       [publication_id](const PendingPublication &candidate) {
@@ -642,14 +649,16 @@ PartitionReplayResult PartitionReplayCoordinator::acknowledge_publication(
 }
 
 std::optional<std::int64_t> PartitionReplayCoordinator::next_commit_offset() const {
-  if (!ownership_permitted()) {
+  if (state_ == PartitionSessionState::kFailedClosed ||
+      !ownership_permitted()) {
     return std::nullopt;
   }
   return input_ledger_.next_commit_offset();
 }
 
 bool PartitionReplayCoordinator::acknowledge_commit(std::int64_t next_offset) {
-  if (!input_ledger_.acknowledge_commit(next_offset)) {
+  if (state_ == PartitionSessionState::kFailedClosed ||
+      !input_ledger_.acknowledge_commit(next_offset)) {
     return false;
   }
   committed_offset_ = next_offset - 1;
