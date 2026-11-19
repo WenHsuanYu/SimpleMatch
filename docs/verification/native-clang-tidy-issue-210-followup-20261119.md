@@ -166,3 +166,18 @@ needs a separately validated adapter-level decision and integration test, not
 an assumption of safety from the Permit-only regression. Neither Kubernetes/
 broker-connected testing, Hosted CI nor complete `./gradlew verifyAll` was run
 for this follow-up.
+
+## Separate selective `[[nodiscard]]` contract remediation
+
+The LLVM 21.1.8 current-source advisory still flagged
+`MarketReferenceArtifactLoader::load()` at
+`matching-engine/include/simplematch/matching/config/market_reference_artifact.hpp:21`
+with `modernize-use-nodiscard`. The focused analyzer reproduced one diagnostic
+before changing the declaration and **zero** afterwards, with no Clang errors
+on either invocation. The startup caller already checks the returned
+`Proceed`/`Stop` decision; all existing fixture tests inspect the result.
+Adding `[[nodiscard]]` to this method declaration makes the must-use result
+contract explicit without changing its parameters, object layout, binary
+identity, Kafka events, or runtime path. The diagnostic belongs to a narrow
+C++20 safety-of-use/style category, **not** a proven runtime bug. It does not
+resolve the remainder of the 1,230-site current-source advisory inventory.

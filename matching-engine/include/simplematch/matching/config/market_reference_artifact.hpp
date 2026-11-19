@@ -18,9 +18,9 @@ struct MarketReferenceArtifactDecision {
 /** Validates the shared JSON artifact and its external SHA-256 before native startup. */
 class MarketReferenceArtifactLoader {
 public:
-  MarketReferenceArtifactDecision load(std::string_view artifact_json,
-                                       std::string_view external_checksum,
-                                       std::string_view expected_trading_day) const;
+ [[nodiscard]] MarketReferenceArtifactDecision load(
+     std::string_view artifact_json, std::string_view external_checksum,
+     std::string_view expected_trading_day) const;
 };
 
 } // namespace simplematch::matching
