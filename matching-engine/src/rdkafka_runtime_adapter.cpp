@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -19,7 +21,7 @@ namespace simplematch::matching {
 namespace {
 
 struct KafkaConfigurationDeleter {
-  void operator()(rd_kafka_conf_t *configuration) const {
+  void operator()(rd_kafka_conf_t* configuration) const noexcept {
     if (configuration != nullptr) {
       rd_kafka_conf_destroy(configuration);
     }
@@ -27,12 +29,83 @@ struct KafkaConfigurationDeleter {
 };
 
 struct KafkaMessageDeleter {
-  void operator()(rd_kafka_message_t *message) const {
+  void operator()(rd_kafka_message_t* message) const noexcept {
     if (message != nullptr) {
       rd_kafka_message_destroy(message);
     }
   }
 };
+
+struct KafkaHandleDeleter {
+  void operator()(rd_kafka_t* handle) const noexcept {
+    if (handle != nullptr) {
+      rd_kafka_destroy(handle);
+    }
+  }
+};
+
+struct KafkaPartitionsDeleter {
+  void operator()(rd_kafka_topic_partition_list_t* partitions) const noexcept {
+    if (partitions != nullptr) {
+      rd_kafka_topic_partition_list_destroy(partitions);
+    }
+  }
+};
+
+struct KafkaErrorDeleter {
+  void operator()(rd_kafka_error_t* error) const noexcept {
+    if (error != nullptr) {
+      rd_kafka_error_destroy(error);
+    }
+  }
+};
+
+using KafkaConfiguration =
+    std::unique_ptr<rd_kafka_conf_t, KafkaConfigurationDeleter>;
+using KafkaHandle = std::unique_ptr<rd_kafka_t, KafkaHandleDeleter>;
+using KafkaPartitions =
+    std::unique_ptr<rd_kafka_topic_partition_list_t, KafkaPartitionsDeleter>;
+using KafkaMessage = std::unique_ptr<rd_kafka_message_t, KafkaMessageDeleter>;
+using KafkaError = std::unique_ptr<rd_kafka_error_t, KafkaErrorDeleter>;
+
+KafkaConfiguration new_configuration() {
+  KafkaConfiguration configuration(rd_kafka_conf_new());
+  if (configuration == nullptr) {
+    throw std::runtime_error("unable to allocate Kafka configuration");
+  }
+  return configuration;
+}
+
+KafkaHandle new_kafka_handle(rd_kafka_type_t type,
+                             KafkaConfiguration& configuration,
+                             std::string_view failure_prefix) {
+  std::array<char, 512> error{};
+  KafkaHandle handle(
+      rd_kafka_new(type, configuration.get(), error.data(), error.size()));
+  if (handle == nullptr) {
+    throw std::runtime_error(std::string(failure_prefix) + error.data());
+  }
+  // librdkafka assumes ownership of the configuration only on success.
+  static_cast<void>(configuration.release());
+  return handle;
+}
+
+KafkaPartitions new_partition_list(const std::string& topic,
+                                   std::int32_t partition,
+                                   std::int64_t offset) {
+  KafkaPartitions partitions(rd_kafka_topic_partition_list_new(1));
+  if (partitions == nullptr) {
+    throw std::runtime_error(
+        "unable to allocate Matching Kafka partition list");
+  }
+  auto* entry = rd_kafka_topic_partition_list_add(partitions.get(),
+                                                  topic.c_str(), partition);
+  if (entry == nullptr) {
+    throw std::runtime_error("unable to add Matching Kafka partition");
+  }
+  entry->offset = offset;
+  return partitions;
+}
 
 void set_required_configuration(
     rd_kafka_conf_t *configuration, const char *name, const std::string &value) {
@@ -112,7 +185,7 @@ KafkaOffsetQueryAttempt kafka_offset_query_with_retry(
 } // namespace detail
 
 struct RdkafkaDirectPartitionKafkaConsumer::Implementation {
-  rd_kafka_t *consumer{};
+  KafkaHandle consumer;
 };
 
 RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
@@ -126,8 +199,7 @@ RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
         "Kafka consumer requires brokers, group, and poll timeout between 1 "
         "and INT_MAX milliseconds");
   }
-  std::unique_ptr<rd_kafka_conf_t, KafkaConfigurationDeleter> configuration(
-      rd_kafka_conf_new());
+  auto configuration = new_configuration();
   set_required_configuration(configuration.get(), "bootstrap.servers", bootstrap_servers);
   set_required_configuration(configuration.get(), "group.id", consumer_group);
   set_required_configuration(configuration.get(), "enable.auto.commit", "false");
@@ -135,25 +207,19 @@ RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
   set_required_configuration(configuration.get(), "auto.offset.reset", "earliest");
   set_required_configuration(configuration.get(), "allow.auto.create.topics", "false");
 
-  std::array<char, 512> error{};
-  implementation_->consumer = rd_kafka_new(
-      RD_KAFKA_CONSUMER, configuration.release(), error.data(), error.size());
-  if (implementation_->consumer == nullptr) {
-    throw std::runtime_error(std::string("unable to create Kafka consumer: ") +
-                             error.data());
-  }
-  const auto poll_error = rd_kafka_poll_set_consumer(implementation_->consumer);
+  implementation_->consumer = new_kafka_handle(
+      RD_KAFKA_CONSUMER, configuration, "unable to create Kafka consumer: ");
+  const auto poll_error =
+      rd_kafka_poll_set_consumer(implementation_->consumer.get());
   if (poll_error != RD_KAFKA_RESP_ERR_NO_ERROR) {
-    rd_kafka_destroy(implementation_->consumer);
-    implementation_->consumer = nullptr;
     throw std::runtime_error("unable to initialize Kafka consumer polling: " + kafka_error(poll_error));
   }
 }
 
 RdkafkaDirectPartitionKafkaConsumer::~RdkafkaDirectPartitionKafkaConsumer() {
   if (implementation_ != nullptr && implementation_->consumer != nullptr) {
-    rd_kafka_consumer_close(implementation_->consumer);
-    rd_kafka_destroy(implementation_->consumer);
+    static_cast<void>(rd_kafka_consumer_close(implementation_->consumer.get()));
+    implementation_->consumer.reset();
   }
 }
 
@@ -163,12 +229,10 @@ void RdkafkaDirectPartitionKafkaConsumer::assign(
   if (assignment.topic.empty()) {
     throw std::invalid_argument("Matching Kafka assignment topic must not be empty");
   }
-  rd_kafka_topic_partition_list_t *partitions = rd_kafka_topic_partition_list_new(1);
-  auto *entry = rd_kafka_topic_partition_list_add(
-      partitions, assignment.topic.c_str(), assignment.partition);
-  entry->offset = RD_KAFKA_OFFSET_STORED;
-  const auto error = rd_kafka_assign(implementation_->consumer, partitions);
-  rd_kafka_topic_partition_list_destroy(partitions);
+  auto partitions = new_partition_list(assignment.topic, assignment.partition,
+                                       RD_KAFKA_OFFSET_STORED);
+  const auto error =
+      rd_kafka_assign(implementation_->consumer.get(), partitions.get());
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
     throw std::runtime_error("unable to assign Matching Kafka partition: " + kafka_error(error));
   }
@@ -177,11 +241,11 @@ void RdkafkaDirectPartitionKafkaConsumer::assign(
 
 std::optional<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::poll() {
   const auto timeout = static_cast<int>(poll_timeout_.count());
-  rd_kafka_message_t *message = rd_kafka_consumer_poll(implementation_->consumer, timeout);
+  KafkaMessage message(
+      rd_kafka_consumer_poll(implementation_->consumer.get(), timeout));
   if (message == nullptr) {
     return std::nullopt;
   }
-  const std::unique_ptr<rd_kafka_message_t, KafkaMessageDeleter> cleanup(message);
   if (message->err == RD_KAFKA_RESP_ERR__TIMED_OUT ||
       message->err == RD_KAFKA_RESP_ERR__PARTITION_EOF) {
     return std::nullopt;
@@ -210,14 +274,11 @@ void RdkafkaDirectPartitionKafkaConsumer::commit_synchronously(std::int64_t next
   if (!assignment_.has_value()) {
     throw std::logic_error("cannot commit a Matching Kafka partition before assign");
   }
-  rd_kafka_topic_partition_list_t *partitions = rd_kafka_topic_partition_list_new(1);
-  auto *entry = rd_kafka_topic_partition_list_add(
-      partitions,
-      assignment_->topic.c_str(),
-      checked_partition(assignment_->partition));
-  entry->offset = checked_offset(next_offset);
-  const auto error = rd_kafka_commit(implementation_->consumer, partitions, 1);
-  rd_kafka_topic_partition_list_destroy(partitions);
+  auto partitions = new_partition_list(
+      assignment_->topic, checked_partition(assignment_->partition),
+      checked_offset(next_offset));
+  const auto error =
+      rd_kafka_commit(implementation_->consumer.get(), partitions.get(), 1);
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
     throw std::runtime_error("unable to commit Matching Kafka offset: " + kafka_error(error));
   }
@@ -232,11 +293,8 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
   const int query_timeout_millis = static_cast<int>(
       detail::kafka_offset_query_timeout(poll_timeout_).count());
   const auto watermark_error = rd_kafka_query_watermark_offsets(
-      implementation_->consumer,
-      assignment_->topic.c_str(),
-      checked_partition(assignment_->partition),
-      &earliest,
-      &end,
+      implementation_->consumer.get(), assignment_->topic.c_str(),
+      checked_partition(assignment_->partition), &earliest, &end,
       query_timeout_millis);
   if (watermark_error != RD_KAFKA_RESP_ERR_NO_ERROR) {
     throw std::runtime_error(
@@ -244,13 +302,19 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
   }
 
   const auto result = detail::kafka_offset_query_with_retry([&] {
-    rd_kafka_topic_partition_list_t *partitions = rd_kafka_topic_partition_list_new(1);
-    auto *entry = rd_kafka_topic_partition_list_add(
-        partitions, assignment_->topic.c_str(), checked_partition(assignment_->partition));
-    entry->offset = RD_KAFKA_OFFSET_INVALID;
-    const auto committed_error = rd_kafka_committed(
-        implementation_->consumer, partitions, query_timeout_millis);
+    auto partitions = new_partition_list(
+        assignment_->topic, checked_partition(assignment_->partition),
+        RD_KAFKA_OFFSET_INVALID);
+    const auto committed_error =
+        rd_kafka_committed(implementation_->consumer.get(), partitions.get(),
+                           query_timeout_millis);
     const bool query_failed = committed_error != RD_KAFKA_RESP_ERR_NO_ERROR;
+    const auto* entry = rd_kafka_topic_partition_list_find(
+        partitions.get(), assignment_->topic.c_str(),
+        checked_partition(assignment_->partition));
+    if (entry == nullptr) {
+      throw std::logic_error("Matching Kafka committed partition is missing");
+    }
     const auto entry_error = entry->err;
     const bool entry_failed = !query_failed && entry_error != RD_KAFKA_RESP_ERR_NO_ERROR &&
                               entry_error != RD_KAFKA_RESP_ERR__NO_OFFSET;
@@ -263,7 +327,6 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
     } else if (entry->offset != RD_KAFKA_OFFSET_INVALID && entry->offset >= 0) {
       result.committed_offset = entry->offset;
     }
-    rd_kafka_topic_partition_list_destroy(partitions);
     return result;
   });
   if (result.error != RD_KAFKA_RESP_ERR_NO_ERROR) {
@@ -324,17 +387,15 @@ void RdkafkaDirectPartitionKafkaConsumer::seek(std::int64_t next_offset) {
   if (!assignment_.has_value()) {
     throw std::logic_error("cannot seek Matching Kafka before assign");
   }
-  rd_kafka_topic_partition_list_t *partitions = rd_kafka_topic_partition_list_new(1);
-  auto *entry = rd_kafka_topic_partition_list_add(
-      partitions, assignment_->topic.c_str(), checked_partition(assignment_->partition));
-  entry->offset = checked_offset(next_offset);
-  rd_kafka_error_t *seek_error = rd_kafka_seek_partitions(
-      implementation_->consumer, partitions, static_cast<int>(poll_timeout_.count()));
-  rd_kafka_topic_partition_list_destroy(partitions);
+  auto partitions = new_partition_list(
+      assignment_->topic, checked_partition(assignment_->partition),
+      checked_offset(next_offset));
+  KafkaError seek_error(rd_kafka_seek_partitions(
+      implementation_->consumer.get(), partitions.get(),
+      static_cast<int>(poll_timeout_.count())));
   if (seek_error != nullptr) {
-    const auto error = rd_kafka_error_code(seek_error);
-    const std::string message = rd_kafka_error_string(seek_error);
-    rd_kafka_error_destroy(seek_error);
+    const auto error = rd_kafka_error_code(seek_error.get());
+    const std::string message = rd_kafka_error_string(seek_error.get());
     throw std::runtime_error("unable to seek Matching Kafka partition: " +
                              kafka_error(error) + " (" + message + ")");
   }
@@ -403,9 +464,10 @@ struct RdkafkaMatchingEventPublisher::Implementation {
     }
   }
 
-  rd_kafka_t *producer{};
   DeliveryState delivery_state;
   std::vector<DeliveryContext> contexts;
+  // Destroy the producer before callback contexts and their state.
+  KafkaHandle producer;
   std::size_t next_context{};
   std::uint64_t next_synchronous_id{1};
 };
@@ -432,8 +494,7 @@ RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
         "Kafka publisher requires brokers, topic, and flush timeout between 1 "
         "and INT_MAX milliseconds");
   }
-  std::unique_ptr<rd_kafka_conf_t, KafkaConfigurationDeleter> configuration(
-      rd_kafka_conf_new());
+  auto configuration = new_configuration();
   rd_kafka_conf_set_dr_msg_cb(configuration.get(), delivery_report);
   set_required_configuration(configuration.get(), "bootstrap.servers", bootstrap_servers);
   set_required_configuration(configuration.get(), "enable.idempotence", "true");
@@ -442,20 +503,15 @@ RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
   set_required_configuration(
       configuration.get(), "queue.buffering.max.messages", std::to_string(maximum_in_flight_));
 
-  std::array<char, 512> error{};
-  implementation_->producer = rd_kafka_new(
-      RD_KAFKA_PRODUCER, configuration.release(), error.data(), error.size());
-  if (implementation_->producer == nullptr) {
-    throw std::runtime_error(std::string("unable to create Kafka producer: ") +
-                             error.data());
-  }
+  implementation_->producer = new_kafka_handle(
+      RD_KAFKA_PRODUCER, configuration, "unable to create Kafka producer: ");
 }
 
 RdkafkaMatchingEventPublisher::~RdkafkaMatchingEventPublisher() {
   if (implementation_ != nullptr && implementation_->producer != nullptr) {
-    rd_kafka_flush(implementation_->producer,
-                   static_cast<int>(flush_timeout_.count()));
-    rd_kafka_destroy(implementation_->producer);
+    static_cast<void>(rd_kafka_flush(implementation_->producer.get(),
+                                     static_cast<int>(flush_timeout_.count())));
+    implementation_->producer.reset();
   }
 }
 
@@ -479,7 +535,7 @@ bool RdkafkaMatchingEventPublisher::publish(const MatchingEventRecord &record) {
   if (submit_async(record, id) != MatchingPublicationSubmitResult::kSubmitted) {
     return false;
   }
-  if (rd_kafka_flush(implementation_->producer,
+  if (rd_kafka_flush(implementation_->producer.get(),
                      static_cast<int>(flush_timeout_.count())) !=
       RD_KAFKA_RESP_ERR_NO_ERROR) {
     return false;
@@ -522,14 +578,13 @@ MatchingPublicationSubmitResult RdkafkaMatchingEventPublisher::submit_async(
   context->publication_id = publication_id;
   context->occupied.store(true, std::memory_order_release);
   const auto error = rd_kafka_producev(
-      implementation_->producer,
-      RD_KAFKA_V_TOPIC(topic_.c_str()),
+      implementation_->producer.get(), RD_KAFKA_V_TOPIC(topic_.c_str()),
       RD_KAFKA_V_PARTITION(record.partition_id),
       RD_KAFKA_V_KEY(record.key.data(), record.key.size()),
-      RD_KAFKA_V_VALUE(const_cast<char *>(record.value.data()), record.value.size()),
+      RD_KAFKA_V_VALUE(const_cast<char*>(record.value.data()),
+                       record.value.size()),
       RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY),
-      RD_KAFKA_V_OPAQUE(static_cast<void *>(context)),
-      RD_KAFKA_V_END);
+      RD_KAFKA_V_OPAQUE(static_cast<void*>(context)), RD_KAFKA_V_END);
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
     context->occupied.store(false, std::memory_order_release);
     return error == RD_KAFKA_RESP_ERR__QUEUE_FULL
@@ -542,7 +597,7 @@ MatchingPublicationSubmitResult RdkafkaMatchingEventPublisher::submit_async(
 }
 
 void RdkafkaMatchingEventPublisher::service() {
-  static_cast<void>(rd_kafka_poll(implementation_->producer, 0));
+  static_cast<void>(rd_kafka_poll(implementation_->producer.get(), 0));
 }
 
 std::optional<MatchingPublicationCompletion> RdkafkaMatchingEventPublisher::next_completion() {

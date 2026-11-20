@@ -78,17 +78,37 @@ std::optional<MemorySample> memory_sample() {
   bool saw_size = false;
   std::string line;
   while (std::getline(status, line)) {
-    const auto read_field = [&](std::string_view name,
-                                std::uint64_t* destination, bool* found) {
-      if (!line.starts_with(name)) {
-        return;
-      }
+    const auto parse_field =
+        [&](std::string_view name) -> std::optional<std::uint64_t> {
       std::istringstream input(line.substr(name.size()));
-      *found = static_cast<bool>(input >> *destination);
+      std::uint64_t value{};
+      if (!(input >> value)) {
+        return std::nullopt;
+      }
+      return value;
     };
-    read_field("VmRSS:", &result.vm_rss_kib, &saw_rss);
-    read_field("VmHWM:", &result.vm_hwm_kib, &saw_hwm);
-    read_field("VmSize:", &result.vm_size_kib, &saw_size);
+    if (line.starts_with("VmRSS:")) {
+      if (const auto value = parse_field("VmRSS:")) {
+        result.vm_rss_kib = *value;
+        saw_rss = true;
+      } else {
+        saw_rss = false;
+      }
+    } else if (line.starts_with("VmHWM:")) {
+      if (const auto value = parse_field("VmHWM:")) {
+        result.vm_hwm_kib = *value;
+        saw_hwm = true;
+      } else {
+        saw_hwm = false;
+      }
+    } else if (line.starts_with("VmSize:")) {
+      if (const auto value = parse_field("VmSize:")) {
+        result.vm_size_kib = *value;
+        saw_size = true;
+      } else {
+        saw_size = false;
+      }
+    }
   }
   struct rusage usage{};
   if (!saw_rss || !saw_hwm || !saw_size ||

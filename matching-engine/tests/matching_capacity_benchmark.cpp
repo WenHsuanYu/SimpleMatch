@@ -143,7 +143,8 @@ CoreUuid uuid(std::uint64_t sequence, std::uint8_t marker) {
   CoreUuid value{};
   value.bytes[0] = marker;
   for (std::size_t index = 0; index < sizeof(sequence); ++index) {
-    value.bytes[15 - index] = static_cast<std::uint8_t>(sequence >> (index * 8));
+    value.bytes.at(value.bytes.size() - 1 - index) =
+        static_cast<std::uint8_t>(sequence >> (index * 8));
   }
   value.bytes[6] = static_cast<std::uint8_t>((value.bytes[6] & 0x0F) | 0x70);
   value.bytes[8] = static_cast<std::uint8_t>((value.bytes[8] & 0x3F) | 0x80);

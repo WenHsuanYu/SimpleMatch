@@ -9,10 +9,12 @@
 #include <ctime>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -34,20 +36,157 @@ struct CurlGlobalLifecycle {
 
 const CurlGlobalLifecycle kCurlGlobalLifecycle;
 
+struct CurlEasyDeleter {
+  void operator()(CURL* handle) const noexcept { curl_easy_cleanup(handle); }
+};
+
+struct CurlSlistDeleter {
+  void operator()(curl_slist* headers) const noexcept {
+    curl_slist_free_all(headers);
+  }
+};
+
+using CurlEasy = std::unique_ptr<CURL, CurlEasyDeleter>;
+using CurlHeaders = std::unique_ptr<curl_slist, CurlSlistDeleter>;
+
+struct CurlResponseBuffer {
+  std::string body;
+  bool write_failed = false;
+};
+
 std::size_t append_response(char* data, std::size_t size, std::size_t count,
                             void* context) noexcept {
+  auto& response = *static_cast<CurlResponseBuffer*>(context);
   if (count != 0 && size > std::numeric_limits<std::size_t>::max() / count) {
+    response.write_failed = true;
     return 0;
   }
   const std::size_t bytes = size * count;
+  if (bytes == 0) {
+    return 0;
+  }
   try {
-    static_cast<std::string*>(context)->append(data, bytes);
+    response.body.append(data, bytes);
   } catch (...) {
     // Report a failed transfer instead of unwinding through libcurl's C ABI.
+    response.write_failed = true;
     return 0;
   }
   return bytes;
 }
+
+void append_header(CurlHeaders& headers, const std::string& value) {
+  // libcurl returns the existing head for non-empty lists. On an empty list,
+  // adopt the new head only after allocation succeeds.
+  curl_slist* const appended = curl_slist_append(headers.get(), value.c_str());
+  if (appended == nullptr) {
+    throw std::runtime_error(
+        "unable to allocate Kubernetes Lease HTTP headers");
+  }
+  if (headers.get() != appended) {
+    static_cast<void>(headers.release());
+    headers.reset(appended);
+  }
+}
+
+enum class CurlRequestResult : std::uint8_t {
+  kSuccess,
+  kSetupFailure,
+  kCallbackFailure,
+  kTransferFailure,
+  kStatusFailure,
+  kHttpFailure
+};
+
+enum class CurlRequestMethod : std::uint8_t { kGet, kPatch };
+
+class CurlRequest final {
+ public:
+  explicit CurlRequest(CURL* handle) noexcept : handle_(handle) {
+    curl_easy_reset(handle_);
+  }
+
+  CurlRequest(const CurlRequest&) = delete;
+  CurlRequest& operator=(const CurlRequest&) = delete;
+
+  ~CurlRequest() noexcept {
+    // libcurl borrows the header list, callback context and PATCH body. Reset
+    // all retained pointers before this request's owned buffers are destroyed.
+    curl_easy_reset(handle_);
+  }
+
+  void add_header(const std::string& value) { append_header(headers_, value); }
+
+  [[nodiscard]] CurlRequestResult configure(
+      const std::string& url, const std::string& ca_certificate_path,
+      std::chrono::milliseconds timeout,
+      const std::string* patch_body = nullptr) {
+    if (timeout <= std::chrono::milliseconds::zero() ||
+        timeout.count() > LONG_MAX) {
+      return CurlRequestResult::kSetupFailure;
+    }
+    const auto timeout_ms = static_cast<long>(timeout.count());
+    if (curl_easy_setopt(handle_, CURLOPT_URL, url.c_str()) != CURLE_OK ||
+        curl_easy_setopt(handle_, CURLOPT_WRITEFUNCTION, append_response) !=
+            CURLE_OK ||
+        curl_easy_setopt(handle_, CURLOPT_WRITEDATA, &response_) != CURLE_OK ||
+        curl_easy_setopt(handle_, CURLOPT_TIMEOUT_MS, timeout_ms) != CURLE_OK ||
+        curl_easy_setopt(handle_, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+        curl_easy_setopt(handle_, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK) {
+      return CurlRequestResult::kSetupFailure;
+    }
+    if (!ca_certificate_path.empty() &&
+        curl_easy_setopt(handle_, CURLOPT_CAINFO,
+                         ca_certificate_path.c_str()) != CURLE_OK) {
+      return CurlRequestResult::kSetupFailure;
+    }
+    if (patch_body != nullptr) {
+      if (patch_body->size() > static_cast<std::size_t>(LONG_MAX) ||
+          curl_easy_setopt(handle_, CURLOPT_CUSTOMREQUEST, "PATCH") !=
+              CURLE_OK ||
+          curl_easy_setopt(handle_, CURLOPT_POSTFIELDS, patch_body->c_str()) !=
+              CURLE_OK ||
+          curl_easy_setopt(handle_, CURLOPT_POSTFIELDSIZE,
+                           static_cast<long>(patch_body->size())) != CURLE_OK) {
+        return CurlRequestResult::kSetupFailure;
+      }
+    }
+    return curl_easy_setopt(handle_, CURLOPT_HTTPHEADER, headers_.get()) ==
+                   CURLE_OK
+               ? CurlRequestResult::kSuccess
+               : CurlRequestResult::kSetupFailure;
+  }
+
+  [[nodiscard]] CurlRequestResult perform(CurlRequestMethod method) noexcept {
+    const CURLcode transfer_result = curl_easy_perform(handle_);
+    long status = 0;  // CURLINFO_RESPONSE_CODE requires a long* output.
+    const CURLcode status_result =
+        curl_easy_getinfo(handle_, CURLINFO_RESPONSE_CODE, &status);
+    if (response_.write_failed) {
+      return CurlRequestResult::kCallbackFailure;
+    }
+    if (transfer_result != CURLE_OK) {
+      return CurlRequestResult::kTransferFailure;
+    }
+    if (status_result != CURLE_OK) {
+      return CurlRequestResult::kStatusFailure;
+    }
+    if (method == CurlRequestMethod::kGet ? status != 200
+                                          : status < 200 || status >= 300) {
+      return CurlRequestResult::kHttpFailure;
+    }
+    return CurlRequestResult::kSuccess;
+  }
+
+  [[nodiscard]] std::string take_response() noexcept {
+    return std::move(response_.body);
+  }
+
+ private:
+  CURL* handle_;  // Borrowed from Implementation; never owns the easy handle.
+  CurlHeaders headers_;
+  CurlResponseBuffer response_;
+};
 
 std::optional<SystemTime> parse_timestamp(std::string_view value) {
   if (value.size() < 20 || value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
@@ -144,14 +283,6 @@ std::string format_timestamp(SystemTime value) {
   return output.str();
 }
 
-void append_header(curl_slist **headers, const std::string &value) {
-  curl_slist* const appended = curl_slist_append(*headers, value.c_str());
-  if (appended == nullptr) {
-    throw std::runtime_error("unable to allocate Kubernetes Lease HTTP headers");
-  }
-  *headers = appended;
-}
-
 } // namespace
 
 namespace detail {
@@ -240,13 +371,7 @@ bool apply_lease_observation_for_patch(
 } // namespace detail
 
 struct KubernetesLeaseOwnershipAdapter::Implementation {
-  CURL *curl{curl_easy_init()};
-
-  ~Implementation() {
-    if (curl != nullptr) {
-      curl_easy_cleanup(curl);
-    }
-  }
+  CurlEasy curl{curl_easy_init()};
 };
 
 KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
@@ -291,35 +416,20 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
     return false;
   };
 
-  curl_easy_reset(implementation_->curl);
   const std::string url = api_server_ + "/apis/coordination.k8s.io/v1/namespaces/" +
                           namespace_name_ + "/leases/" + lease_name_;
   std::string response;
-  curl_easy_setopt(implementation_->curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(implementation_->curl, CURLOPT_WRITEFUNCTION, append_response);
-  curl_easy_setopt(implementation_->curl, CURLOPT_WRITEDATA, &response);
-  curl_easy_setopt(implementation_->curl, CURLOPT_TIMEOUT_MS,
-                   static_cast<long>(request_timeout_.count()));
-  curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYPEER, 1L);
-  curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYHOST, 2L);
-  if (!ca_certificate_path_.empty()) {
-    curl_easy_setopt(implementation_->curl, CURLOPT_CAINFO, ca_certificate_path_.c_str());
-  }
-  curl_slist *headers = nullptr;
-  try {
-    append_header(&headers, "Authorization: Bearer " + bearer_token_);
-    append_header(&headers, "Accept: application/json");
-  } catch (...) {
-    curl_slist_free_all(headers);
-    throw;
-  }
-  curl_easy_setopt(implementation_->curl, CURLOPT_HTTPHEADER, headers);
-  const CURLcode get_result = curl_easy_perform(implementation_->curl);
-  long http_status = 0;
-  curl_easy_getinfo(implementation_->curl, CURLINFO_RESPONSE_CODE, &http_status);
-  curl_slist_free_all(headers);
-  if (get_result != CURLE_OK || http_status != 200) {
-    return mark_uncertain();
+  {
+    CurlRequest request(implementation_->curl.get());
+    request.add_header("Authorization: Bearer " + bearer_token_);
+    request.add_header("Accept: application/json");
+    if (request.configure(url, ca_certificate_path_, request_timeout_) !=
+            CurlRequestResult::kSuccess ||
+        request.perform(CurlRequestMethod::kGet) !=
+            CurlRequestResult::kSuccess) {
+      return mark_uncertain();
+    }
+    response = request.take_response();
   }
 
   Json lease;
@@ -358,42 +468,21 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
     patch["spec"]["leaseTransitions"] = spec.value("leaseTransitions", 0) + 1;
   }
 
-  response.clear();
-  curl_easy_reset(implementation_->curl);
-  curl_easy_setopt(implementation_->curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(implementation_->curl, CURLOPT_CUSTOMREQUEST, "PATCH");
   const std::string patch_body = patch.dump();
   if (patch_body.size() > static_cast<std::size_t>(LONG_MAX)) {
     return mark_uncertain();
   }
-  curl_easy_setopt(implementation_->curl, CURLOPT_POSTFIELDS, patch_body.c_str());
-  curl_easy_setopt(implementation_->curl, CURLOPT_POSTFIELDSIZE,
-                   static_cast<long>(patch_body.size()));
-  curl_easy_setopt(implementation_->curl, CURLOPT_WRITEFUNCTION, append_response);
-  curl_easy_setopt(implementation_->curl, CURLOPT_WRITEDATA, &response);
-  curl_easy_setopt(implementation_->curl, CURLOPT_TIMEOUT_MS,
-                   static_cast<long>(request_timeout_.count()));
-  curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYPEER, 1L);
-  curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYHOST, 2L);
-  if (!ca_certificate_path_.empty()) {
-    curl_easy_setopt(implementation_->curl, CURLOPT_CAINFO, ca_certificate_path_.c_str());
-  }
-  headers = nullptr;
-  try {
-    append_header(&headers, "Authorization: Bearer " + bearer_token_);
-    append_header(&headers, "Accept: application/json");
-    append_header(&headers, "Content-Type: application/merge-patch+json");
-  } catch (...) {
-    curl_slist_free_all(headers);
-    throw;
-  }
-  curl_easy_setopt(implementation_->curl, CURLOPT_HTTPHEADER, headers);
-  const CURLcode patch_result = curl_easy_perform(implementation_->curl);
-  http_status = 0;
-  curl_easy_getinfo(implementation_->curl, CURLINFO_RESPONSE_CODE, &http_status);
-  curl_slist_free_all(headers);
-  if (patch_result != CURLE_OK || http_status < 200 || http_status >= 300) {
-    return mark_uncertain();
+  {
+    CurlRequest request(implementation_->curl.get());
+    request.add_header("Authorization: Bearer " + bearer_token_);
+    request.add_header("Accept: application/json");
+    request.add_header("Content-Type: application/merge-patch+json");
+    if (request.configure(url, ca_certificate_path_, request_timeout_,
+                          &patch_body) != CurlRequestResult::kSuccess ||
+        request.perform(CurlRequestMethod::kPatch) !=
+            CurlRequestResult::kSuccess) {
+      return mark_uncertain();
+    }
   }
 
   return permit_.confirm_renewal(expected_identity_,

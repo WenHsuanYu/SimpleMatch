@@ -76,7 +76,7 @@ private:
     if (size_ == bytes_.size()) {
       throw std::invalid_argument("deterministic identity input exceeds fixed capacity");
     }
-    bytes_[size_++] = value;
+    bytes_.at(size_++) = value;
   }
 
   std::array<unsigned char, kHashInputCapacity> bytes_{};

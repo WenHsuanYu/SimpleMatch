@@ -418,7 +418,7 @@ std::uint64_t DeterministicMatchingCore::deterministic_state_checksum() const {
     }
     mix_byte(value.symbol_length);
     for (std::size_t index = 0; index < value.symbol_length; ++index) {
-      mix_byte(static_cast<std::uint8_t>(value.symbol[index]));
+      mix_byte(static_cast<std::uint8_t>(value.symbol.at(index)));
     }
   };
   const auto mix_order = [&](const RestingOrder &order) {

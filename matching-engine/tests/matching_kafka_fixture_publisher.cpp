@@ -36,6 +36,35 @@ struct DeliveryState {
   rd_kafka_resp_err_t error{RD_KAFKA_RESP_ERR_NO_ERROR};
 };
 
+struct KafkaConfigurationDeleter {
+  void operator()(rd_kafka_conf_t* configuration) const noexcept {
+    if (configuration != nullptr) {
+      rd_kafka_conf_destroy(configuration);
+    }
+  }
+};
+
+struct KafkaHandleDeleter {
+  void operator()(rd_kafka_t* handle) const noexcept {
+    if (handle != nullptr) {
+      rd_kafka_destroy(handle);
+    }
+  }
+};
+
+struct KafkaHeadersDeleter {
+  void operator()(rd_kafka_headers_t* headers) const noexcept {
+    if (headers != nullptr) {
+      rd_kafka_headers_destroy(headers);
+    }
+  }
+};
+
+using KafkaConfiguration =
+    std::unique_ptr<rd_kafka_conf_t, KafkaConfigurationDeleter>;
+using KafkaHandle = std::unique_ptr<rd_kafka_t, KafkaHandleDeleter>;
+using KafkaHeaders = std::unique_ptr<rd_kafka_headers_t, KafkaHeadersDeleter>;
+
 struct BarrierBootstrapConfiguration {
   std::string_view trading_day;
   std::string_view trading_session;
@@ -185,20 +214,45 @@ void set_configuration(rd_kafka_conf_t *configuration, const char *name,
   }
 }
 
-rd_kafka_headers_t *fixture_headers() {
-  auto *headers = rd_kafka_headers_new(1);
+KafkaHeaders fixture_headers() {
+  KafkaHeaders headers(rd_kafka_headers_new(1));
   if (headers == nullptr) {
     throw std::runtime_error("unable to allocate fixture Kafka headers");
   }
   const auto error = rd_kafka_header_add(
-      headers, kFixtureHeaderName.data(), kFixtureHeaderName.size(),
+      headers.get(), kFixtureHeaderName.data(), kFixtureHeaderName.size(),
       kFixtureHeaderValue.data(), kFixtureHeaderValue.size());
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
-    rd_kafka_headers_destroy(headers);
     throw std::runtime_error(std::string("unable to create fixture Kafka header: ") +
                              rd_kafka_err2str(error));
   }
   return headers;
+}
+
+KafkaHandle fixture_producer(std::string_view brokers,
+                             DeliveryState& delivery_state,
+                             std::string_view failure_prefix) {
+  KafkaConfiguration configuration(rd_kafka_conf_new());
+  if (configuration == nullptr) {
+    throw std::runtime_error("unable to allocate fixture Kafka configuration");
+  }
+  rd_kafka_conf_set_dr_msg_cb(configuration.get(), delivery_report);
+  rd_kafka_conf_set_opaque(configuration.get(), &delivery_state);
+  set_configuration(configuration.get(), "bootstrap.servers",
+                    std::string(brokers).c_str());
+  set_configuration(configuration.get(), "enable.idempotence", "true");
+  set_configuration(configuration.get(), "acks", "all");
+  set_configuration(configuration.get(), "allow.auto.create.topics", "false");
+
+  std::array<char, 512> error{};
+  KafkaHandle producer(rd_kafka_new(RD_KAFKA_PRODUCER, configuration.get(),
+                                    error.data(), error.size()));
+  if (producer == nullptr) {
+    throw std::runtime_error(std::string(failure_prefix) + error.data());
+  }
+  // librdkafka takes the configuration only after the producer was created.
+  static_cast<void>(configuration.release());
+  return producer;
 }
 
 simplematch::matching::runtime::v1::MatchingCommand
@@ -279,18 +333,20 @@ void publish(
     const simplematch::matching::runtime::v1::MatchingCommand &command) {
   const std::string key = command.header().command_id();
   std::string value = command.SerializeAsString();
-  auto *headers = fixture_headers();
+  auto headers = fixture_headers();
   const auto error = rd_kafka_producev(
       producer, RD_KAFKA_V_TOPIC(topic.data()), RD_KAFKA_V_PARTITION(0),
       RD_KAFKA_V_KEY(key.data(), key.size()),
-      RD_KAFKA_V_VALUE(value.data(), value.size()), RD_KAFKA_V_HEADERS(headers),
+      RD_KAFKA_V_VALUE(value.data(), value.size()),
+      RD_KAFKA_V_HEADERS(headers.get()),
       RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY), RD_KAFKA_V_END);
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
-    rd_kafka_headers_destroy(headers);
     throw std::runtime_error(
         std::string("fixture command publication failed: ") +
         rd_kafka_err2str(error));
   }
+  // Successful publication transfers ownership of the headers to librdkafka.
+  static_cast<void>(headers.release());
 }
 
 void publish_to_partition(
@@ -298,102 +354,61 @@ void publish_to_partition(
     const simplematch::matching::runtime::v1::MatchingCommand &command) {
   const std::string key = command.header().command_id();
   std::string value = command.SerializeAsString();
-  auto *headers = fixture_headers();
+  auto headers = fixture_headers();
   const auto error = rd_kafka_producev(
       producer, RD_KAFKA_V_TOPIC(topic.data()), RD_KAFKA_V_PARTITION(partition),
       RD_KAFKA_V_KEY(key.data(), key.size()),
-      RD_KAFKA_V_VALUE(value.data(), value.size()), RD_KAFKA_V_HEADERS(headers),
+      RD_KAFKA_V_VALUE(value.data(), value.size()),
+      RD_KAFKA_V_HEADERS(headers.get()),
       RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY), RD_KAFKA_V_END);
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
-    rd_kafka_headers_destroy(headers);
     throw std::runtime_error(
         std::string("barrier command publication failed: ") +
         rd_kafka_err2str(error));
   }
+  static_cast<void>(headers.release());
 }
 
 void publish_fixture(std::string_view brokers, std::string_view topic) {
-  rd_kafka_conf_t *configuration = rd_kafka_conf_new();
   DeliveryState delivery_state;
-  rd_kafka_conf_set_dr_msg_cb(configuration, delivery_report);
-  rd_kafka_conf_set_opaque(configuration, &delivery_state);
-  set_configuration(configuration, "bootstrap.servers",
-                    std::string(brokers).c_str());
-  set_configuration(configuration, "enable.idempotence", "true");
-  set_configuration(configuration, "acks", "all");
-  set_configuration(configuration, "allow.auto.create.topics", "false");
-
-  std::array<char, 512> error{};
-  rd_kafka_t* producer = rd_kafka_new(RD_KAFKA_PRODUCER, configuration,
-                                      error.data(), error.size());
-  if (producer == nullptr) {
-    throw std::runtime_error(
-        std::string("unable to create fixture producer: ") + error.data());
+  auto producer = fixture_producer(brokers, delivery_state,
+                                   "unable to create fixture producer: ");
+  publish(producer.get(), topic, open_barrier());
+  publish(producer.get(), topic,
+          limit_order("0198a001-0000-7000-8000-000000000002",
+                      "0198a001-0000-7000-8000-000000000012",
+                      "0198a001-0000-7000-8000-0000000000aa",
+                      simplematch::common::v2::SIDE_SELL));
+  publish(producer.get(), topic,
+          limit_order("0198a001-0000-7000-8000-000000000003",
+                      "0198a001-0000-7000-8000-000000000013",
+                      "0198a001-0000-7000-8000-0000000000bb",
+                      simplematch::common::v2::SIDE_BUY));
+  const auto flush_error = rd_kafka_flush(producer.get(), 10'000);
+  if (flush_error != RD_KAFKA_RESP_ERR_NO_ERROR || delivery_state.failed) {
+    const auto report_error =
+        delivery_state.failed ? delivery_state.error : flush_error;
+    throw std::runtime_error(std::string("fixture command delivery failed: ") +
+                             rd_kafka_err2str(report_error));
   }
-  try {
-    publish(producer, topic, open_barrier());
-    publish(producer, topic,
-            limit_order("0198a001-0000-7000-8000-000000000002",
-                        "0198a001-0000-7000-8000-000000000012",
-                        "0198a001-0000-7000-8000-0000000000aa",
-                        simplematch::common::v2::SIDE_SELL));
-    publish(producer, topic,
-            limit_order("0198a001-0000-7000-8000-000000000003",
-                        "0198a001-0000-7000-8000-000000000013",
-                        "0198a001-0000-7000-8000-0000000000bb",
-                        simplematch::common::v2::SIDE_BUY));
-    const auto flush_error = rd_kafka_flush(producer, 10'000);
-    if (flush_error != RD_KAFKA_RESP_ERR_NO_ERROR || delivery_state.failed) {
-      const auto report_error =
-          delivery_state.failed ? delivery_state.error : flush_error;
-      throw std::runtime_error(
-          std::string("fixture command delivery failed: ") +
-          rd_kafka_err2str(report_error));
-    }
-  } catch (...) {
-    rd_kafka_destroy(producer);
-    throw;
-  }
-  rd_kafka_destroy(producer);
 }
 
 void publish_open_barriers(std::string_view brokers, std::string_view topic,
-                           const BarrierBootstrapConfiguration &configuration) {
-  rd_kafka_conf_t *producer_configuration = rd_kafka_conf_new();
+                           const BarrierBootstrapConfiguration& configuration) {
   DeliveryState delivery_state;
-  rd_kafka_conf_set_dr_msg_cb(producer_configuration, delivery_report);
-  rd_kafka_conf_set_opaque(producer_configuration, &delivery_state);
-  set_configuration(producer_configuration, "bootstrap.servers",
-                    std::string(brokers).c_str());
-  set_configuration(producer_configuration, "enable.idempotence", "true");
-  set_configuration(producer_configuration, "acks", "all");
-  set_configuration(producer_configuration, "allow.auto.create.topics",
-                    "false");
-
-  std::array<char, 512> error{};
-  rd_kafka_t* producer = rd_kafka_new(RD_KAFKA_PRODUCER, producer_configuration,
-                                      error.data(), error.size());
-  if (producer == nullptr) {
-    throw std::runtime_error(
-        std::string("unable to create barrier producer: ") + error.data());
+  auto producer = fixture_producer(brokers, delivery_state,
+                                   "unable to create barrier producer: ");
+  for (std::int32_t partition = 0; partition < 15; ++partition) {
+    publish_to_partition(producer.get(), topic, partition,
+                         configured_open_barrier(partition, configuration));
   }
-  try {
-    for (std::int32_t partition = 0; partition < 15; ++partition) {
-      publish_to_partition(producer, topic, partition,
-                           configured_open_barrier(partition, configuration));
-    }
-    const auto flush_error = rd_kafka_flush(producer, 10'000);
-    if (flush_error != RD_KAFKA_RESP_ERR_NO_ERROR || delivery_state.failed) {
-      const auto report_error =
-          delivery_state.failed ? delivery_state.error : flush_error;
-      throw std::runtime_error(std::string("barrier delivery failed: ") +
-                               rd_kafka_err2str(report_error));
-    }
-  } catch (...) {
-    rd_kafka_destroy(producer);
-    throw;
+  const auto flush_error = rd_kafka_flush(producer.get(), 10'000);
+  if (flush_error != RD_KAFKA_RESP_ERR_NO_ERROR || delivery_state.failed) {
+    const auto report_error =
+        delivery_state.failed ? delivery_state.error : flush_error;
+    throw std::runtime_error(std::string("barrier delivery failed: ") +
+                             rd_kafka_err2str(report_error));
   }
-  rd_kafka_destroy(producer);
 }
 
 } // namespace

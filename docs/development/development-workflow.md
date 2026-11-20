@@ -23,6 +23,12 @@ Design the solution before implementation, but keep it small enough to deliver i
 - Keep dependencies pointed inward and responsibilities narrow.
 - Choose the simplest design that can satisfy the acceptance criteria.
 - Document key decisions: ownership, idempotency, retries, consistency, and failure handling.
+- Before selecting implementation tools, identify the problem's invariants, valid and invalid
+  states, resource lifetimes, concurrency and failure model, and expected workload. Compare
+  appropriate data structures, algorithms, and design patterns by their correctness guarantees,
+  asymptotic and measured costs, maintainability, and compatibility constraints. Prefer the
+  smallest interface that makes the chosen guarantees clear; do not select a pattern merely
+  because it is modern or appears in an example.
 - For PostgreSQL changes, design the versioned Flyway migration, compatibility expectations, and
   verification plan before editing.
 - If the change involves a distributed system concern, evaluate the relevant cloud design patterns
@@ -34,6 +40,23 @@ Design the solution before implementation, but keep it small enough to deliver i
 - Prefer single-responsibility components with clear boundaries.
 - Use abstractions for policies and infrastructure details for implementation.
 - Avoid adding generality before the third proven use case.
+- **Make invariants structural.** Prefer types, construction rules, validated operations, and
+  appropriately bounded data structures that make invalid states difficult to represent and
+  prevent callers from repeatedly re-establishing the same preconditions. Examine lifetime,
+  mutability, capacity, ordering, and concurrency constraints as part of the design; do not
+  mistake a local assertion or checked accessor for an end-to-end invariant proof.
+- **Isolate incompatible interfaces at deliberate seams.** Keep platform, protocol, vendor,
+  persistence, and other low-level contracts behind focused, type-safe interfaces when doing
+  so reduces caller knowledge and centralizes lifecycle, ownership transfer, validation, and
+  error translation. Apply RAII or other suitable lifetime-management patterns for acquired
+  resources, but choose an abstraction that matches the resource's actual semantics; a thin
+  wrapper that only moves unsafe operations elsewhere is insufficient.
+- **Separate correctness from optimization and tool compliance.** Establish observable
+  behavior, failure guarantees, allocation/concurrency budgets, performance requirements, and
+  compatibility constraints before changing code. Use tests, static analysis, source-level
+  reasoning, and measurements as complementary evidence. Treat warnings as design signals,
+  not independent defects or targets for cosmetic suppression; retain a justified low-level
+  exception when replacing it would weaken a required contract.
 
 ### Cloud design pattern checklist
 
