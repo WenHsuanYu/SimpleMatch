@@ -219,7 +219,7 @@ class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
 
   void fence_and_release() noexcept {
     {
-      std::scoped_lock lock(fence_mutex_);
+      const std::scoped_lock lock(fence_mutex_);
       fenced_.store(true, std::memory_order_release);
       pause_snapshot_.store(false, std::memory_order_release);
     }
@@ -318,7 +318,7 @@ class InterleavedOwnershipPermit final : public PartitionOwnershipPermit {
   }
 
   void mark_submitter() {
-    std::scoped_lock lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     submitter_thread_ = std::this_thread::get_id();
   }
 
@@ -335,13 +335,13 @@ class InterleavedOwnershipPermit final : public PartitionOwnershipPermit {
   }
 
   void release_submitter() {
-    std::scoped_lock lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     release_submitter_ = true;
     condition_.notify_all();
   }
 
   void release_writer() {
-    std::scoped_lock lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     release_writer_ = true;
     condition_.notify_all();
   }

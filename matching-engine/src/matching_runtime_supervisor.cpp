@@ -69,8 +69,8 @@ std::vector<int> parse_cpu_set(std::string_view encoded) {
     }
     token_start = comma + 1;
   }
-  std::sort(cpus.begin(), cpus.end());
-  cpus.erase(std::unique(cpus.begin(), cpus.end()), cpus.end());
+  std::ranges::sort(cpus);
+  cpus.erase(std::ranges::unique(cpus).begin(), cpus.end());
   if (cpus.empty()) {
     throw std::invalid_argument("Matching CPU set must contain one CPU");
   }

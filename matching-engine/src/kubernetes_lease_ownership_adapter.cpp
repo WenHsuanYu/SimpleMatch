@@ -206,7 +206,9 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
       std::chrono::floor<std::chrono::microseconds>(now) >=
           std::chrono::time_point_cast<std::chrono::microseconds>(*renewed_at) +
               std::chrono::seconds(duration_seconds);
-  return KubernetesLeaseObservation{holder, duration_seconds, expired};
+  return KubernetesLeaseObservation{.holder_identity = holder,
+                                    .duration_seconds = duration_seconds,
+                                    .expired = expired};
 }
 
 bool apply_lease_observation_for_patch(
@@ -218,9 +220,10 @@ bool apply_lease_observation_for_patch(
       observation.holder_identity != expected_identity.holder_identity &&
       !observation.expired) {
     return permit.confirm_renewal(
-        PartitionOwnershipIdentity{expected_identity.partition_id,
-                                   observation.holder_identity,
-                                   expected_identity.trading_session_id},
+        PartitionOwnershipIdentity{
+            .partition_id = expected_identity.partition_id,
+            .holder_identity = observation.holder_identity,
+            .trading_session_id = expected_identity.trading_session_id},
         observed_at);
   }
   return true;

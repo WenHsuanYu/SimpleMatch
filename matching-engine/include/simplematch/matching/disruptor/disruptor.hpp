@@ -60,10 +60,10 @@ class GatingSequences final {
  public:
   explicit GatingSequences(std::span<const Sequence* const> sequences)
       : sequences_(sequences.begin(), sequences.end()) {
-    if (sequences_.empty() || std::any_of(sequences_.begin(), sequences_.end(),
-                                          [](const Sequence* sequence) {
-                                            return sequence == nullptr;
-                                          })) {
+    if (sequences_.empty() ||
+        std::ranges::any_of(sequences_, [](const Sequence* sequence) {
+          return sequence == nullptr;
+        })) {
       throw std::invalid_argument(
           "Disruptor requires live terminal consumer sequences");
     }
@@ -422,7 +422,7 @@ enum class WaitStrategy { kBusySpin, kYield, kBlocking };
 class PipelineFailure final {
  public:
   void fail(std::exception_ptr reason) {
-    std::scoped_lock lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     if (failed_.load(std::memory_order_relaxed)) {
       return;
     }
@@ -435,7 +435,7 @@ class PipelineFailure final {
   }
 
   [[nodiscard]] std::exception_ptr reason() const {
-    std::scoped_lock lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     return reason_;
   }
 

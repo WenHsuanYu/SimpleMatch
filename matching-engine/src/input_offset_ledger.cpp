@@ -33,7 +33,8 @@ InputLedgerResult InputOffsetLedger::append(
 
   const std::size_t index = (head_index_ + pending_count_) % entries_.size();
   Entry &entry = entries_[index];
-  entry = Entry{sequence, kafka_offset, false};
+  entry = Entry{
+      .sequence = sequence, .kafka_offset = kafka_offset, .completed = false};
   ++pending_count_;
   ++next_sequence_;
   next_kafka_offset_ = kafka_offset + 1;

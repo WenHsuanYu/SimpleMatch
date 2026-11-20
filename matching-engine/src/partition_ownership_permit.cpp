@@ -99,7 +99,7 @@ LeaseFencedPartitionOwnershipPermit::try_begin_external_admission() const {
 
 PartitionOwnershipStatus LeaseFencedPartitionOwnershipPermit::status() const {
   std::scoped_lock const lock(mutex_);
-  return {state_.load(std::memory_order_acquire), reason_};
+  return {.state = state_.load(std::memory_order_acquire), .reason = reason_};
 }
 
 void LeaseFencedPartitionOwnershipPermit::self_fence(std::string reason) {

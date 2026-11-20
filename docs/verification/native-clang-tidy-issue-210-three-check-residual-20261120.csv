@@ -1,0 +1,4 @@
+path,line,check_tag,decision,reason
+matching-engine/src/rdkafka_runtime_adapter.cpp,388,misc-const-correctness,RETAIN_CONTRACT,Atomic compare_exchange_strong expected parameter must be a mutable pointer reference; const pointee changes atomic type.
+matching-engine/tests/matching_core_allocation_test.cpp,36,misc-const-correctness,RETAIN_CONTRACT,Allocation shim returns mutable void*; const pointee cannot satisfy allocator return type; const_cast would undermine safety.
+matching-engine/tests/matching_core_allocation_test.cpp,53,misc-const-correctness,RETAIN_CONTRACT,Allocation shim returns mutable void*; const pointee cannot satisfy allocator return type; const_cast would undermine safety.

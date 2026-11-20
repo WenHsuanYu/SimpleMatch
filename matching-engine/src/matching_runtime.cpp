@@ -43,7 +43,8 @@ std::optional<InputSequence> MatchingRuntime::submit(CoreCommand command) {
     return std::nullopt;
   }
   const InputSequence sequence = next_input_sequence_;
-  if (!input_ring_.try_push(RuntimeInput{sequence, std::move(command)})) {
+  if (!input_ring_.try_push(
+          RuntimeInput{.sequence = sequence, .command = std::move(command)})) {
     return std::nullopt;
   }
   update_high_watermark(input_high_watermark_, input_ring_.size());
@@ -80,14 +81,17 @@ MatchingRuntimeStep MatchingRuntime::process_one() {
   }
   std::size_t output_index = 0;
   for (const CoreEvent &event : core_->events()) {
-    if (!output_ring_.try_push(RuntimeEventOutput{
-            command->sequence, output_index, event})) {
+    if (!output_ring_.try_push(
+            RuntimeEventOutput{.input_sequence = command->sequence,
+                               .output_index = output_index,
+                               .event = event})) {
       throw std::logic_error("output ring capacity changed while the single writer was processing");
     }
     update_high_watermark(output_high_watermark_, output_ring_.size());
     ++output_index;
   }
-  if (!output_ring_.try_push(RuntimeEndOfInput{command->sequence, output_index})) {
+  if (!output_ring_.try_push(RuntimeEndOfInput{
+          .input_sequence = command->sequence, .output_count = output_index})) {
     throw std::logic_error("output ring lost its reserved end-of-input slot");
   }
   update_high_watermark(output_high_watermark_, output_ring_.size());
@@ -111,12 +115,14 @@ std::optional<RuntimeOutput> MatchingRuntime::take_output() {
 }
 
 MatchingRuntimeMetrics MatchingRuntime::metrics() const {
-  return {input_ring_.capacity(),
-          input_ring_.size(),
-          input_high_watermark_.load(std::memory_order_relaxed),
-          output_ring_.capacity(),
-          output_ring_.size(),
-          output_high_watermark_.load(std::memory_order_relaxed)};
+  return {.input_capacity = input_ring_.capacity(),
+          .input_occupancy = input_ring_.size(),
+          .input_high_watermark =
+              input_high_watermark_.load(std::memory_order_relaxed),
+          .output_capacity = output_ring_.capacity(),
+          .output_occupancy = output_ring_.size(),
+          .output_high_watermark =
+              output_high_watermark_.load(std::memory_order_relaxed)};
 }
 
 } // namespace simplematch::matching

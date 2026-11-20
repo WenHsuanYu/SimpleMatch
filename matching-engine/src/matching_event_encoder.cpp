@@ -117,14 +117,14 @@ std::optional<ArtifactParts> artifact_parts(std::string_view identity) {
     return std::nullopt;
   }
   const std::string_view sha256 = identity.substr(separator + 1);
-  const bool canonical = std::all_of(
-      sha256.begin(), sha256.end(), [](unsigned char value) {
-        return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f');
-      });
+  const bool canonical = std::ranges::all_of(sha256, [](unsigned char value) {
+    return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f');
+  });
   if (!canonical) {
     return std::nullopt;
   }
-  return ArtifactParts{identity.substr(0, separator), sha256};
+  return ArtifactParts{.trading_day = identity.substr(0, separator),
+                       .content_sha256 = sha256};
 }
 
 std::string uuid_text(const CoreUuid &value) {
@@ -335,12 +335,11 @@ std::optional<MatchingEventRecord> MatchingEventEncoder::encode(
   if (!serialize_deterministically(wire, &value)) {
     return std::nullopt;
   }
-  return MatchingEventRecord{
-      event_id_bytes,
-      context.partition_id,
-      source_input_offset,
-      event.output_index,
-      std::move(value)};
+  return MatchingEventRecord{.key = event_id_bytes,
+                             .partition_id = context.partition_id,
+                             .source_input_offset = source_input_offset,
+                             .output_index = event.output_index,
+                             .value = std::move(value)};
 }
 
 } // namespace simplematch::matching

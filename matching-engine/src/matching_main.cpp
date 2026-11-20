@@ -134,7 +134,7 @@ bool boolean_environment(std::string_view name, bool fallback) {
 }
 
 std::string read_file(const std::string &path) {
-  std::ifstream input(path, std::ios::binary);
+  const std::ifstream input(path, std::ios::binary);
   if (!input) {
     throw std::runtime_error("unable to read Matching file: " + path);
   }
@@ -160,34 +160,55 @@ std::string trim_text(std::string value) {
 
 RuntimeConfiguration load_configuration() {
   RuntimeConfiguration configuration{
-      required_environment("MATCHING_KAFKA_BROKERS"),
-      environment_value("MATCHING_CONSUMER_GROUP", "matching-partition-consumer"),
-      environment_value("MATCHING_COMMANDS_TOPIC", "matching.commands"),
-      environment_value("MATCHING_EVENTS_TOPIC", "matching.events"),
-      required_environment("MATCHING_ARTIFACT_PATH"),
-      environment_value("MATCHING_ARTIFACT_CHECKSUM_PATH", "/etc/simplematch/market-reference/market_reference.sha256"),
-      required_environment("MATCHING_TRADING_DAY"),
-      required_environment("MATCHING_TRADING_SESSION_ID"),
-      required_environment("MATCHING_MATCHING_IMAGE_DIGEST"),
-      environment_value("MATCHING_BASELINE_PATH", "/var/lib/simplematch/matching/partition-baseline.json"),
-      environment_value("MATCHING_STATUS_PATH", std::string(kDefaultStatusPath)),
-      environment_value("MATCHING_METRICS_PATH", std::string(kDefaultMetricsPath)),
-      non_negative_environment<std::int32_t>("MATCHING_PARTITION_ID", -1),
-      positive_environment<std::size_t>("MATCHING_INPUT_CAPACITY", 1024),
-      positive_environment<std::size_t>("MATCHING_OUTPUT_CAPACITY", 524288),
-      positive_environment<std::size_t>("MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT", 1024),
-      positive_environment<std::size_t>("MATCHING_MAX_DISTINCT_COMMANDS", 500000),
-      positive_environment<std::size_t>("MATCHING_MAX_PENDING_PUBLICATIONS", 524288),
-      std::chrono::milliseconds(
-          positive_environment<std::int64_t>("MATCHING_POLL_TIMEOUT_MILLIS", 100)),
-      std::chrono::milliseconds(
-          positive_environment<std::int64_t>("MATCHING_FLUSH_TIMEOUT_MILLIS", 5000)),
-      std::chrono::milliseconds(
-          positive_environment<std::int64_t>("MATCHING_LEASE_REQUEST_TIMEOUT_MILLIS", 1000)),
-      std::chrono::seconds(
-          positive_environment<std::int64_t>("MATCHING_LEASE_UNCERTAINTY_FENCE_SECONDS", 5)),
-      environment_value("MATCHING_LEASE_MODE", "kubernetes"),
-      boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false)};
+      .brokers = required_environment("MATCHING_KAFKA_BROKERS"),
+      .consumer_group = environment_value("MATCHING_CONSUMER_GROUP",
+                                          "matching-partition-consumer"),
+      .commands_topic =
+          environment_value("MATCHING_COMMANDS_TOPIC", "matching.commands"),
+      .events_topic =
+          environment_value("MATCHING_EVENTS_TOPIC", "matching.events"),
+      .artifact_path = required_environment("MATCHING_ARTIFACT_PATH"),
+      .checksum_path = environment_value(
+          "MATCHING_ARTIFACT_CHECKSUM_PATH",
+          "/etc/simplematch/market-reference/market_reference.sha256"),
+      .trading_day = required_environment("MATCHING_TRADING_DAY"),
+      .trading_session_id = required_environment("MATCHING_TRADING_SESSION_ID"),
+      .matching_image_digest =
+          required_environment("MATCHING_MATCHING_IMAGE_DIGEST"),
+      .baseline_path = environment_value(
+          "MATCHING_BASELINE_PATH",
+          "/var/lib/simplematch/matching/partition-baseline.json"),
+      .status_path = environment_value("MATCHING_STATUS_PATH",
+                                       std::string(kDefaultStatusPath)),
+      .metrics_path = environment_value("MATCHING_METRICS_PATH",
+                                        std::string(kDefaultMetricsPath)),
+      .partition_id =
+          non_negative_environment<std::int32_t>("MATCHING_PARTITION_ID", -1),
+      .input_capacity =
+          positive_environment<std::size_t>("MATCHING_INPUT_CAPACITY", 1024),
+      .output_capacity =
+          positive_environment<std::size_t>("MATCHING_OUTPUT_CAPACITY", 524288),
+      .maximum_resting_orders = positive_environment<std::size_t>(
+          "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT", 1024),
+      .maximum_distinct_commands = positive_environment<std::size_t>(
+          "MATCHING_MAX_DISTINCT_COMMANDS", 500000),
+      .maximum_pending_publications = positive_environment<std::size_t>(
+          "MATCHING_MAX_PENDING_PUBLICATIONS", 524288),
+      .poll_timeout =
+          std::chrono::milliseconds(positive_environment<std::int64_t>(
+              "MATCHING_POLL_TIMEOUT_MILLIS", 100)),
+      .flush_timeout =
+          std::chrono::milliseconds(positive_environment<std::int64_t>(
+              "MATCHING_FLUSH_TIMEOUT_MILLIS", 5000)),
+      .lease_request_timeout =
+          std::chrono::milliseconds(positive_environment<std::int64_t>(
+              "MATCHING_LEASE_REQUEST_TIMEOUT_MILLIS", 1000)),
+      .lease_uncertainty_deadline =
+          std::chrono::seconds(positive_environment<std::int64_t>(
+              "MATCHING_LEASE_UNCERTAINTY_FENCE_SECONDS", 5)),
+      .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
+      .static_ownership_confirmed =
+          boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false)};
   if (configuration.partition_id < 0 || configuration.partition_id >= kPartitionCount) {
     throw std::invalid_argument("MATCHING_PARTITION_ID must be between 0 and 14");
   }
@@ -356,7 +377,7 @@ std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
 }
 
 int run_runtime() {
-  RuntimeConfiguration configuration = load_configuration();
+  const RuntimeConfiguration configuration = load_configuration();
   shutdown_requested.store(false, std::memory_order_relaxed);
   std::signal(SIGINT, request_shutdown);
   std::signal(SIGTERM, request_shutdown);
@@ -376,9 +397,10 @@ int run_runtime() {
         configuration.trading_day + ":" + trim_text(checksum);
     const std::string artifact_id = "market-reference-" + configuration.trading_day;
     const PartitionOwnershipIdentity ownership_identity{
-        configuration.partition_id,
-        required_environment("MATCHING_POD_NAME") + ":" + required_environment("MATCHING_POD_UID"),
-        configuration.trading_session_id};
+        .partition_id = configuration.partition_id,
+        .holder_identity = required_environment("MATCHING_POD_NAME") + ":" +
+                           required_environment("MATCHING_POD_UID"),
+        .trading_session_id = configuration.trading_session_id};
     auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
         ownership_identity, configuration.lease_uncertainty_deadline);
     auto lease_adapter = create_lease_adapter(configuration, *permit, ownership_identity);
@@ -389,19 +411,20 @@ int run_runtime() {
     }
 
     const PinnedMatchingIdentity pinned_identity{
-        artifact_identity,
-        configuration.trading_session_id,
-        artifact_routing_version(artifact_json),
-        configuration.matching_image_digest,
-        1,
-        1,
-        1};
+        .artifact_identity = artifact_identity,
+        .trading_session_id = configuration.trading_session_id,
+        .routing_algorithm_version = artifact_routing_version(artifact_json),
+        .matching_image_digest = configuration.matching_image_digest,
+        .command_schema_version = 1,
+        .event_schema_version = 1,
+        .event_identity_version = 1};
     auto core = std::make_unique<DeterministicMatchingCore>(
         assigned_instruments(artifact_json, configuration.partition_id),
         configuration.maximum_resting_orders,
         configuration.partition_id);
     const DirectKafkaPartitionAssignment assignment{
-        configuration.commands_topic, configuration.partition_id};
+        .topic = configuration.commands_topic,
+        .partition = configuration.partition_id};
     RdkafkaDirectPartitionKafkaConsumer consumer(
         configuration.brokers,
         configuration.consumer_group + "-" + std::to_string(configuration.partition_id),
@@ -417,7 +440,7 @@ int run_runtime() {
         configuration.output_capacity,
         configuration.maximum_distinct_commands,
         configuration.maximum_pending_publications);
-    PvcBaselineMetadataStore baseline_store(configuration.baseline_path);
+    const PvcBaselineMetadataStore baseline_store(configuration.baseline_path);
     std::unique_ptr<RuntimeCpuAffinity> cpu_affinity;
     const auto requested_cpu_set = environment_value("MATCHING_WRITER_CPU_SET");
     if (!requested_cpu_set.empty()) {

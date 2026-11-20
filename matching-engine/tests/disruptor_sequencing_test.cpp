@@ -245,7 +245,7 @@ TEST(DisruptorSequencingTest, CapacityPreflightStopsAtSequenceExhaustion) {
 }
 
 TEST(DisruptorSequencingTest, OutOfOrderMultiProducerPublishCannotExposeAHole) {
-  Sequence consumer;
+  const Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
   RingBuffer<int, MultiProducerSequencer> ring(4, gates);
   auto first = ring.try_claim();
@@ -314,7 +314,7 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
     producer.join();
   }
   ASSERT_TRUE(completed) << "Multi-producer publication stalled";
-  for (bool value : seen) {
+  for (const bool value : seen) {
     EXPECT_TRUE(value);
   }
 }
@@ -507,7 +507,7 @@ TEST(DisruptorSequencingTest,
 }
 
 TEST(DisruptorSequencingTest, SingleProducerCannotPublishClaimsOutOfOrder) {
-  Sequence consumed;
+  const Sequence consumed;
   const std::array<const Sequence*, 1> gates{&consumed};
   RingBuffer<int, SingleProducerSequencer> ring(4, gates);
   auto first = ring.try_claim();
@@ -592,9 +592,9 @@ TEST(DisruptorSequencingTest,
 }
 
 TEST(DisruptorSequencingTest, BarrierCanWaitAndHaltWithoutPublishing) {
-  Sequence consumer;
+  const Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
-  RingBuffer<int, SingleProducerSequencer> ring(4, gates);
+  const RingBuffer<int, SingleProducerSequencer> ring(4, gates);
   SequenceBarrier barrier(ring.sequencer(), {});
   std::promise<bool> stopped;
   auto future = stopped.get_future();
@@ -614,7 +614,7 @@ TEST(DisruptorSequencingTest, BarrierCanWaitAndHaltWithoutPublishing) {
 }
 
 TEST(DisruptorSequencingTest, BlockingBarrierWakesForPublishedInput) {
-  Sequence consumer;
+  const Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
   RingBuffer<int, SingleProducerSequencer> ring(4, gates);
   SequenceBarrier barrier(ring.sequencer(), {});
@@ -635,7 +635,7 @@ TEST(DisruptorSequencingTest, BlockingBarrierWakesForPublishedInput) {
 }
 
 TEST(DisruptorSequencingTest, RejectsInvalidCapacityAndMissingGates) {
-  Sequence consumer;
+  const Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
   EXPECT_THROW((RingBuffer<int, SingleProducerSequencer>(3, gates)),
                std::invalid_argument);

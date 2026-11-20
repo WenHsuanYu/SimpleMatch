@@ -48,7 +48,7 @@ bool is_lower_sha256(std::string_view value) {
 
 std::string sha256(std::string_view content) {
   using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
-  Context context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+  const Context context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
   if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1 ||
       EVP_DigestUpdate(context.get(), content.data(), content.size()) != 1) {
     return {};
@@ -205,16 +205,18 @@ MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
     std::string_view expected_trading_day) const {
   const auto checksum = trim(external_checksum);
   if (!is_lower_sha256(checksum)) {
-    return {MarketReferenceArtifactAction::kStop, kChecksumInvalid};
+    return {.action = MarketReferenceArtifactAction::kStop,
+            .reason = kChecksumInvalid};
   }
   if (sha256(artifact_json) != checksum) {
-    return {MarketReferenceArtifactAction::kStop, kChecksumMismatch};
+    return {.action = MarketReferenceArtifactAction::kStop,
+            .reason = kChecksumMismatch};
   }
   const auto artifact = Json::parse(artifact_json, nullptr, false);
   if (artifact.is_discarded() || !valid_artifact(artifact, expected_trading_day)) {
-    return {MarketReferenceArtifactAction::kStop, kInvalid};
+    return {.action = MarketReferenceArtifactAction::kStop, .reason = kInvalid};
   }
-  return {MarketReferenceArtifactAction::kProceed, kReady};
+  return {.action = MarketReferenceArtifactAction::kProceed, .reason = kReady};
 }
 
 } // namespace simplematch::matching

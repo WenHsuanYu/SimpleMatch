@@ -120,16 +120,22 @@ PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
     throw std::runtime_error("invalid partition baseline metadata numeric field");
   }
   const PartitionBaselineMetadata metadata{
-      {value.at("topic").get<std::string>(), partition.get<std::int32_t>()},
-      {value.at("artifactIdentity").get<std::string>(),
-       value.at("tradingSessionId").get<std::string>(),
-       value.at("routingAlgorithmVersion").get<std::string>(),
-       value.at("matchingImageDigest").get<std::string>(),
-       command_schema.get<std::int32_t>(),
-       event_schema.get<std::int32_t>(),
-       event_identity.get<std::int32_t>()},
-      open_offset.get<std::int64_t>(),
-      committed_offset.get<std::int64_t>()};
+      .assignment = {.topic = value.at("topic").get<std::string>(),
+                     .partition = partition.get<std::int32_t>()},
+      .identity = {.artifact_identity =
+                       value.at("artifactIdentity").get<std::string>(),
+                   .trading_session_id =
+                       value.at("tradingSessionId").get<std::string>(),
+                   .routing_algorithm_version =
+                       value.at("routingAlgorithmVersion").get<std::string>(),
+                   .matching_image_digest =
+                       value.at("matchingImageDigest").get<std::string>(),
+                   .command_schema_version = command_schema.get<std::int32_t>(),
+                   .event_schema_version = event_schema.get<std::int32_t>(),
+                   .event_identity_version =
+                       event_identity.get<std::int32_t>()},
+      .open_barrier_offset = open_offset.get<std::int64_t>(),
+      .committed_offset = committed_offset.get<std::int64_t>()};
   if (!valid_assignment(metadata.assignment) || !valid_identity(metadata.identity) ||
       metadata.open_barrier_offset < 0 ||
       metadata.committed_offset < metadata.open_barrier_offset ||
@@ -354,10 +360,13 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     if (!accepts_next_offset(record.offset)) {
       return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
     }
-    pending_inputs_.emplace(
-        record.offset,
-        std::make_unique<PendingInput>(
-            PendingInput{*input_sequence, decoded.command.context, 0, {}, true}));
+    pending_inputs_.emplace(record.offset,
+                            std::make_unique<PendingInput>(
+                                PendingInput{.input_sequence = *input_sequence,
+                                             .context = decoded.command.context,
+                                             .expected_output_count = 0,
+                                             .acknowledged_output_indices = {},
+                                             .processed = true}));
     mark_completed(record.offset);
     return PartitionReplayResult::kDuplicate;
   }
@@ -401,17 +410,19 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
   if (!accepts_next_offset(record.offset)) {
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
-  pending_inputs_.emplace(
-      record.offset,
-      std::make_unique<PendingInput>(
-          PendingInput{*input_sequence, decoded.command.context, 0, {}, false}));
-  active_command_ = ActiveCommand{
-      *input_sequence,
-      record.offset,
-      decoded.command.context,
-      decoded.command.type,
-      suppress_publication,
-      0};
+  pending_inputs_.emplace(record.offset,
+                          std::make_unique<PendingInput>(
+                              PendingInput{.input_sequence = *input_sequence,
+                                           .context = decoded.command.context,
+                                           .expected_output_count = 0,
+                                           .acknowledged_output_indices = {},
+                                           .processed = false}));
+  active_command_ = ActiveCommand{.input_sequence = *input_sequence,
+                                  .input_offset = record.offset,
+                                  .context = decoded.command.context,
+                                  .type = decoded.command.type,
+                                  .suppress_publication = suppress_publication,
+                                  .output_count = 0};
   return process_immediately ? drive_active_command() : PartitionReplayResult::kAccepted;
 }
 
@@ -482,7 +493,10 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
       return fail_closed("MATCHING_PUBLICATION_ID_EXHAUSTED");
     }
     pending_publications_.push_back(
-        PendingPublication{*encoded, false, false, next_publication_id_++});
+        PendingPublication{.record = *encoded,
+                           .acknowledged = false,
+                           .submitted = false,
+                           .publication_id = next_publication_id_++});
   }
   if (!saw_end_of_input) {
     return PartitionReplayResult::kInputBackpressured;
@@ -511,9 +525,8 @@ PartitionReplayCoordinator::next_unacknowledged_publication() const {
     return std::nullopt;
   }
   if (retry_publication_id_.has_value()) {
-    const auto retry = std::find_if(
-        pending_publications_.begin(), pending_publications_.end(),
-        [this](const PendingPublication &publication) {
+    const auto retry = std::ranges::find_if(
+        pending_publications_, [this](const PendingPublication& publication) {
           const auto pending = pending_inputs_.find(publication.record.source_input_offset);
           return publication.publication_id == *retry_publication_id_ &&
                  pending != pending_inputs_.end() && pending->second->processed;
@@ -523,9 +536,8 @@ PartitionReplayCoordinator::next_unacknowledged_publication() const {
     }
     return retry->record;
   }
-  const auto next = std::find_if(
-      pending_publications_.begin(), pending_publications_.end(),
-      [this](const PendingPublication &publication) {
+  const auto next = std::ranges::find_if(
+      pending_publications_, [this](const PendingPublication& publication) {
         const auto pending = pending_inputs_.find(publication.record.source_input_offset);
         return !publication.acknowledged && !publication.submitted &&
                pending != pending_inputs_.end() && pending->second->processed;
@@ -542,9 +554,9 @@ bool PartitionReplayCoordinator::publication_retry_pending() const noexcept {
 
 std::optional<std::uint64_t> PartitionReplayCoordinator::publication_id_for(
     std::int64_t input_offset, std::int32_t output_index) const {
-  const auto publication = std::find_if(
-      pending_publications_.begin(), pending_publications_.end(),
-      [input_offset, output_index](const PendingPublication &candidate) {
+  const auto publication = std::ranges::find_if(
+      pending_publications_,
+      [input_offset, output_index](const PendingPublication& candidate) {
         return candidate.record.source_input_offset == input_offset &&
                candidate.record.output_index == output_index;
       });
@@ -559,9 +571,9 @@ PartitionReplayResult PartitionReplayCoordinator::mark_publication_submitted(
   if (state_ == PartitionSessionState::kFailedClosed) {
     return PartitionReplayResult::kFailedClosed;
   }
-  const auto publication = std::find_if(
-      pending_publications_.begin(), pending_publications_.end(),
-      [input_offset, output_index](const PendingPublication &candidate) {
+  const auto publication = std::ranges::find_if(
+      pending_publications_,
+      [input_offset, output_index](const PendingPublication& candidate) {
         return candidate.record.source_input_offset == input_offset &&
                candidate.record.output_index == output_index;
       });
@@ -584,9 +596,9 @@ PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
   if (!ownership_permitted()) {
     return PartitionReplayResult::kOwnershipDenied;
   }
-  const auto publication = std::find_if(
-      pending_publications_.begin(), pending_publications_.end(),
-      [input_offset, output_index](const PendingPublication &candidate) {
+  const auto publication = std::ranges::find_if(
+      pending_publications_,
+      [input_offset, output_index](const PendingPublication& candidate) {
         return candidate.record.source_input_offset == input_offset &&
                candidate.record.output_index == output_index;
       });
@@ -605,9 +617,9 @@ PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
   if (state_ == PartitionSessionState::kFailedClosed) {
     return PartitionReplayResult::kFailedClosed;
   }
-  const auto publication = std::find_if(
-      pending_publications_.begin(), pending_publications_.end(),
-      [publication_id](const PendingPublication &candidate) {
+  const auto publication = std::ranges::find_if(
+      pending_publications_,
+      [publication_id](const PendingPublication& candidate) {
         return candidate.publication_id == publication_id;
       });
   if (publication == pending_publications_.end() || publication->acknowledged) {
@@ -681,18 +693,21 @@ std::optional<PartitionBaselineMetadata> PartitionReplayCoordinator::baseline_me
   if (!open_barrier_offset_.has_value() || !committed_offset_.has_value()) {
     return std::nullopt;
   }
-  return PartitionBaselineMetadata{
-      assignment_, identity_, *open_barrier_offset_, *committed_offset_};
+  return PartitionBaselineMetadata{.assignment = assignment_,
+                                   .identity = identity_,
+                                   .open_barrier_offset = *open_barrier_offset_,
+                                   .committed_offset = *committed_offset_};
 }
 
 PartitionReplayStatus PartitionReplayCoordinator::status() const {
-  return {state_,
-          ownership_permit_->status(),
-          input_ledger_.highest_contiguous_completed_offset(),
-          next_commit_offset(),
-          pending_inputs_.size(),
-          pending_publications_.size(),
-          failure_reason_};
+  return {.state = state_,
+          .ownership = ownership_permit_->status(),
+          .highest_contiguous_completed_offset =
+              input_ledger_.highest_contiguous_completed_offset(),
+          .next_commit_offset = next_commit_offset(),
+          .pending_input_count = pending_inputs_.size(),
+          .pending_publication_count = pending_publications_.size(),
+          .reason = failure_reason_};
 }
 
 void PartitionReplayCoordinator::record_runtime_failure(std::string reason) {
@@ -880,9 +895,11 @@ PartitionReplayResult PartitionReplayCoordinator::recover_from_retained_batches(
     return PartitionReplayResult::kMissingRetainedOpenBarrier;
   }
   return recover(
-      PartitionBaselineMetadata{assignment_, identity_, *open_offset, committed_offset},
-      earliest_retained_offset,
-      reader);
+      PartitionBaselineMetadata{.assignment = assignment_,
+                                .identity = identity_,
+                                .open_barrier_offset = *open_offset,
+                                .committed_offset = committed_offset},
+      earliest_retained_offset, reader);
 }
 
 PartitionReplayResult PartitionReplayCoordinator::recover_from_retained_batches_threaded(
@@ -937,10 +954,11 @@ PartitionReplayResult PartitionReplayCoordinator::recover_from_retained_batches_
     return PartitionReplayResult::kMissingRetainedOpenBarrier;
   }
   return recover_threaded(
-      PartitionBaselineMetadata{assignment_, identity_, *open_offset, committed_offset},
-      earliest_retained_offset,
-      reader,
-      execution_step);
+      PartitionBaselineMetadata{.assignment = assignment_,
+                                .identity = identity_,
+                                .open_barrier_offset = *open_offset,
+                                .committed_offset = committed_offset},
+      earliest_retained_offset, reader, execution_step);
 }
 
 bool PartitionReplayCoordinator::validate_recovery_baseline(
@@ -990,7 +1008,10 @@ PartitionReplayCoordinator::discover_retained_recovery_baseline(
   if (!open_offset.has_value()) {
     return std::nullopt;
   }
-  return PartitionBaselineMetadata{assignment_, identity_, *open_offset, committed_offset};
+  return PartitionBaselineMetadata{.assignment = assignment_,
+                                   .identity = identity_,
+                                   .open_barrier_offset = *open_offset,
+                                   .committed_offset = committed_offset};
 }
 
 bool PartitionReplayCoordinator::accepts_context(const MatchingCommandContext &context) const {

@@ -142,7 +142,8 @@ class ScopedAddressSpaceLimit final {
     if (effective_limit <= current_virtual_bytes) {
       return false;
     }
-    const struct rlimit bounded{effective_limit, original_.rlim_max};
+    const struct rlimit bounded{.rlim_cur = effective_limit,
+                                .rlim_max = original_.rlim_max};
     if (setrlimit(RLIMIT_AS, &bounded) != 0) {
       return false;
     }
@@ -493,8 +494,8 @@ TEST(MatchingMemoryEnvelopeTest,
     ASSERT_TRUE(after_core.has_value());
     print_sample("full_core", *baseline, *after_core);
 
-    MatchingRuntime runtime(std::move(core), kFullInputSlots, kFullOutputSlots,
-                            permit);
+    const MatchingRuntime runtime(std::move(core), kFullInputSlots,
+                                  kFullOutputSlots, permit);
     const auto after_runtime = memory_sample();
     ASSERT_TRUE(after_runtime.has_value());
     print_sample("full_runtime", *after_core, *after_runtime);

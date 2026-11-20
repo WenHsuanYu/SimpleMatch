@@ -166,3 +166,11 @@ the five-second admission boundary, monotonic watchdog, clock-offset-safe
 takeover proposal, missing cross-node fencing guarantees, and future public
 RED tests. It is **design only** and does not close ADR 0010's unfinished
 execution proof or Issue 210's outstanding source classification work.
+
+**Later follow-up (same date):** The 1,122-site catalog and results above
+are immutable evidence for the worktree before the next dedicated three-check
+cleanup. See `native-clang-tidy-issue-210-three-check-review-20261120.md`
+and its 96-row decisions CSV for the source-aligned follow-up covering all
+58 designated initializers, 23 const-correctness advisories, and 15 ranges
+diagnostics. Do not treat this earlier CSV as a refreshed post-follow-up
+inventory.

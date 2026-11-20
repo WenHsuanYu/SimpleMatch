@@ -224,7 +224,9 @@ bool MatchingPartitionRuntimeDriver::prepare_recovery(
             *baseline, offsets.earliest_retained_offset, *offsets.committed_offset)) {
       return false;
     }
-    recovery_plan_ = RecoveryPlan{*baseline, offsets.earliest_retained_offset};
+    recovery_plan_ = RecoveryPlan{
+        .baseline = *baseline,
+        .earliest_retained_offset = offsets.earliest_retained_offset};
     return true;
   }
 
@@ -239,7 +241,9 @@ bool MatchingPartitionRuntimeDriver::prepare_recovery(
           *discovered, offsets.earliest_retained_offset, *offsets.committed_offset)) {
     return false;
   }
-  recovery_plan_ = RecoveryPlan{*discovered, offsets.earliest_retained_offset};
+  recovery_plan_ = RecoveryPlan{
+      .baseline = *discovered,
+      .earliest_retained_offset = offsets.earliest_retained_offset};
   return true;
 }
 

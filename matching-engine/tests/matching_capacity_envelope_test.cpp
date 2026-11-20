@@ -522,7 +522,7 @@ TEST(MatchingCapacityEnvelopeTest,
                          {.books = 150, .maximum_events = 1'228'801}};
   for (const Case& sample : cases) {
     SCOPED_TRACE(sample.books);
-    DeterministicMatchingCore core(instruments(sample.books), 4096, 0);
+    const DeterministicMatchingCore core(instruments(sample.books), 4096, 0);
     EXPECT_EQ(core.maximum_output_events(), sample.maximum_events);
   }
 }

@@ -23,7 +23,7 @@ std::string load_fixture(const std::string &name) {
 
 std::string sha256(const std::string &content) {
   using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
-  Context context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+  const Context context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
   if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1 ||
       EVP_DigestUpdate(context.get(), content.data(), content.size()) != 1) {
     return {};

@@ -190,12 +190,15 @@ std::optional<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::poll()
     throw std::runtime_error("Kafka consumer poll failed: " + kafka_error(error));
   }
   AssignedCommandRecord record{
-      {rd_kafka_topic_name(message->rkt), message->partition},
-      message->offset,
-      message->key == nullptr
-          ? std::string{}
-          : std::string(static_cast<const char *>(message->key), message->key_len),
-      std::string(static_cast<const char *>(message->payload), message->len)};
+      .assignment = {.topic = rd_kafka_topic_name(message->rkt),
+                     .partition = message->partition},
+      .offset = message->offset,
+      .key = message->key == nullptr
+                 ? std::string{}
+                 : std::string(static_cast<const char*>(message->key),
+                               message->key_len),
+      .value = std::string(static_cast<const char*>(message->payload),
+                           message->len)};
   return record;
 }
 
@@ -267,7 +270,9 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
     throw std::runtime_error(
         "unable to read Matching Kafka committed offset: " + kafka_error(result.error));
   }
-  return {earliest, end, result.committed_offset};
+  return {.earliest_retained_offset = earliest,
+          .end_offset = end,
+          .committed_offset = result.committed_offset};
 }
 
 std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_retained_batch(
@@ -377,7 +382,9 @@ void delivery_report(rd_kafka_t* /*unused*/, const rd_kafka_message_t* message,
   }
   DeliveryState &state = *context->state;
   if (!state.completions.try_push(
-          DeliveryCompletion{context->publication_id, delivery_status(message), context})) {
+          DeliveryCompletion{.publication_id = context->publication_id,
+                             .delivery = delivery_status(message),
+                             .context = context})) {
     DeliveryContext *expected = nullptr;
     static_cast<void>(state.first_lost_context.compare_exchange_strong(
         expected, context, std::memory_order_release, std::memory_order_relaxed));
@@ -543,15 +550,18 @@ std::optional<MatchingPublicationCompletion> RdkafkaMatchingEventPublisher::next
       return std::nullopt;
     }
     state.fatal_reported = true;
-    return MatchingPublicationCompletion{lost->publication_id,
-                                         MatchingPublicationDelivery::kFatal};
+    return MatchingPublicationCompletion{
+        .publication_id = lost->publication_id,
+        .delivery = MatchingPublicationDelivery::kFatal};
   }
   const auto completion = state.completions.try_pop();
   if (!completion.has_value()) {
     return std::nullopt;
   }
   completion->context->occupied.store(false, std::memory_order_release);
-  return MatchingPublicationCompletion{completion->publication_id, completion->delivery};
+  return MatchingPublicationCompletion{
+      .publication_id = completion->publication_id,
+      .delivery = completion->delivery};
 }
 
 } // namespace simplematch::matching

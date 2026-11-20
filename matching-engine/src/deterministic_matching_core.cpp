@@ -32,7 +32,7 @@ char uppercase(char value) {
 
 bool valid_symbol(std::string_view value) {
   return !value.empty() && value.size() <= 12 &&
-         std::all_of(value.begin(), value.end(), [](unsigned char character) {
+         std::ranges::all_of(value, [](unsigned char character) {
            return std::isalnum(character) != 0;
          });
 }
@@ -79,7 +79,7 @@ QuotientRemainder divide_price_difference(std::uint64_t quantity,
   // The common case fits in 64 bits and needs only one multiply and division.
   if (difference <= std::numeric_limits<std::uint64_t>::max() / quantity) {
     const std::uint64_t product = quantity * difference;
-    return {product / total, product % total};
+    return {.quotient = product / total, .remainder = product % total};
   }
 
   std::uint64_t quotient = 0;
@@ -99,7 +99,7 @@ QuotientRemainder divide_price_difference(std::uint64_t quantity,
       }
     }
   }
-  return {quotient, remainder};
+  return {.quotient = quotient, .remainder = remainder};
 }
 
 // Maintains floor(sum(quantity * price) / sum(quantity)) with its exact
@@ -245,7 +245,10 @@ std::optional<MatchingCommandContext> MatchingCommandContext::create(
       partition_id_value < 0) {
     return std::nullopt;
   }
-  return MatchingCommandContext{*artifact, *session, *algorithm, partition_id_value};
+  return MatchingCommandContext{.artifact_identity = *artifact,
+                                .trading_session_id = *session,
+                                .routing_algorithm_version = *algorithm,
+                                .partition_id = partition_id_value};
 }
 
 CoreCommand CoreCommand::new_order(
@@ -259,25 +262,30 @@ CoreCommand CoreCommand::new_order(
     FixedPrice limit_price,
     CoreOrderType order_type,
     CoreTimeInForce time_in_force) {
-  return {context,
-          CoreCommandType::kNewOrder,
-          command_id,
-          0,
-          {command_id,
-           order_id,
-           account_id,
-           instrument,
-           side,
-           quantity,
-           limit_price,
-           order_type,
-           time_in_force},
-          {}};
+  return {.context = context,
+          .type = CoreCommandType::kNewOrder,
+          .command_id = command_id,
+          .expected_partition_count = 0,
+          .new_order_payload = {.command_id = command_id,
+                                .order_id = order_id,
+                                .account_id = account_id,
+                                .instrument = instrument,
+                                .side = side,
+                                .quantity = quantity,
+                                .limit_price = limit_price,
+                                .order_type = order_type,
+                                .time_in_force = time_in_force},
+          .cancel_order_payload = {}};
 }
 
 CoreCommand CoreCommand::open(
     MatchingCommandContext context, CoreUuid command_id, std::int32_t expected_partition_count) {
-  return {context, CoreCommandType::kOpenBarrier, command_id, expected_partition_count, {}, {}};
+  return {.context = context,
+          .type = CoreCommandType::kOpenBarrier,
+          .command_id = command_id,
+          .expected_partition_count = expected_partition_count,
+          .new_order_payload = {},
+          .cancel_order_payload = {}};
 }
 
 CoreCommand CoreCommand::cancel(
@@ -287,16 +295,25 @@ CoreCommand CoreCommand::cancel(
     CoreUuid account_id,
     CoreInstrument instrument,
     CoreSide side) {
-  return {context,
-          CoreCommandType::kCancelOrder,
-          command_id,
-          0,
-          {},
-          {command_id, order_id, account_id, instrument, side}};
+  return {.context = context,
+          .type = CoreCommandType::kCancelOrder,
+          .command_id = command_id,
+          .expected_partition_count = 0,
+          .new_order_payload = {},
+          .cancel_order_payload = {.command_id = command_id,
+                                   .order_id = order_id,
+                                   .account_id = account_id,
+                                   .instrument = instrument,
+                                   .side = side}};
 }
 
 CoreCommand CoreCommand::close(MatchingCommandContext context, CoreUuid command_id) {
-  return {context, CoreCommandType::kCloseBarrier, command_id, 0, {}, {}};
+  return {.context = context,
+          .type = CoreCommandType::kCloseBarrier,
+          .command_id = command_id,
+          .expected_partition_count = 0,
+          .new_order_payload = {},
+          .cancel_order_payload = {}};
 }
 
 const CoreNewOrder &CoreCommand::new_order() const {
@@ -436,7 +453,7 @@ std::uint64_t DeterministicMatchingCore::deterministic_state_checksum() const {
 
 DeterministicMatchingCore::Book *DeterministicMatchingCore::find_book(
     const CoreInstrument &instrument) {
-  const auto found = std::find_if(books_.begin(), books_.end(), [&](const Book &book) {
+  const auto found = std::ranges::find_if(books_, [&](const Book& book) {
     return same_instrument(book.instrument, instrument);
   });
   return found == books_.end() ? nullptr : &*found;
@@ -444,7 +461,7 @@ DeterministicMatchingCore::Book *DeterministicMatchingCore::find_book(
 
 const DeterministicMatchingCore::Book *DeterministicMatchingCore::find_book(
     const CoreInstrument &instrument) const {
-  const auto found = std::find_if(books_.begin(), books_.end(), [&](const Book &book) {
+  const auto found = std::ranges::find_if(books_, [&](const Book& book) {
     return same_instrument(book.instrument, instrument);
   });
   return found == books_.end() ? nullptr : &*found;
@@ -552,15 +569,15 @@ MatchingProcessResult DeterministicMatchingCore::process_new_order(
   }
   if (incoming.order_type == CoreOrderType::kLimit &&
       incoming.time_in_force == CoreTimeInForce::kRod) {
-    RestingOrder resting{incoming.order_id,
-                         incoming.account_id,
-                         incoming.side,
-                         incoming.quantity,
-                         ShareQuantity(remaining),
-                         incoming.limit_price,
-                         arrival_sequence_++};
+    RestingOrder resting{.order_id = incoming.order_id,
+                         .account_id = incoming.account_id,
+                         .side = incoming.side,
+                         .original_quantity = incoming.quantity,
+                         .remaining = ShareQuantity(remaining),
+                         .price = incoming.limit_price,
+                         .arrival_sequence = arrival_sequence_++};
     const auto before =
-        std::find_if(same_side.begin(), same_side.end(), [&](const RestingOrder &entry) {
+        std::ranges::find_if(same_side, [&](const RestingOrder& entry) {
           if (incoming.side == CoreSide::kBuy) {
             return resting.price.value() > entry.price.value() ||
                    (resting.price.value() == entry.price.value() &&
@@ -606,9 +623,10 @@ MatchingProcessResult DeterministicMatchingCore::process_cancel_order(
     const CoreCommand &command, Book &book) {
   const CoreCancelOrder &cancel = command.cancel_order();
   std::vector<RestingOrder> &orders = cancel.side == CoreSide::kBuy ? book.buys : book.sells;
-  const auto found = std::find_if(orders.begin(), orders.end(), [&](const RestingOrder &entry) {
-    return entry.order_id == cancel.order_id;
-  });
+  const auto found =
+      std::ranges::find_if(orders, [&](const RestingOrder& entry) {
+        return entry.order_id == cancel.order_id;
+      });
   if (found == orders.end()) {
     return MatchingProcessResult::kApplied;
   }
