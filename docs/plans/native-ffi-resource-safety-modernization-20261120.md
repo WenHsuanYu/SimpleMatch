@@ -313,3 +313,23 @@ and performance-sensitive typed producer migration require their own
 evidence before any further behavior or ABI changes. These constraints
 are not a reason to introduce warning suppression or assert that all
 remaining diagnostics are defects.
+
+## 9. Residual continuation and disposition
+
+The next authorized implementation slice addressed the remaining 35
+positions without relaxing the above contracts. Two test-fixture Kafka
+vararg calls now use typed `rd_kafka_produceva` plus owned error objects;
+the redundant SPSC gate-pointer member was eliminated after proving its
+constructor copied the temporary pointer array. The source-aligned
+result is **35 → 32** remaining positions, and the overall unique native
+inventory is **916 → 913**. Full messaging ASan/UBSan was additionally
+run, unlike the original narrow `ci-sanitize` closure.
+
+The [continuation report](../verification/native-ffi-remaining-diagnostics-20261120.md)
+records the pinned vendor source proof, tests, exact retained 32
+diagnostics and limits. The production Kafka call intentionally remains
+`producev` because `produceva` introduces failure-path error allocations;
+the other retained platform, instrumentation, atomic and layout cases
+also require their existing semantics. This is a completed bounded
+implementation and review, **not** a claim of zero analyzer warnings or
+complete live deployment certification.

@@ -60,10 +60,19 @@ struct KafkaHeadersDeleter {
   }
 };
 
+struct KafkaErrorDeleter {
+  void operator()(rd_kafka_error_t* error) const noexcept {
+    if (error != nullptr) {
+      rd_kafka_error_destroy(error);
+    }
+  }
+};
+
 using KafkaConfiguration =
     std::unique_ptr<rd_kafka_conf_t, KafkaConfigurationDeleter>;
 using KafkaHandle = std::unique_ptr<rd_kafka_t, KafkaHandleDeleter>;
 using KafkaHeaders = std::unique_ptr<rd_kafka_headers_t, KafkaHeadersDeleter>;
+using KafkaError = std::unique_ptr<rd_kafka_error_t, KafkaErrorDeleter>;
 
 struct BarrierBootstrapConfiguration {
   std::string_view trading_day;
@@ -328,45 +337,53 @@ limit_order(std::string_view command_id, std::string_view order_id,
   return command;
 }
 
-void publish(
-    rd_kafka_t *producer, std::string_view topic,
-    const simplematch::matching::runtime::v1::MatchingCommand &command) {
-  const std::string key = command.header().command_id();
+void publish_command(
+    rd_kafka_t* producer, std::string_view topic, std::int32_t partition,
+    const simplematch::matching::runtime::v1::MatchingCommand& command,
+    std::string_view failure_prefix) {
+  std::string key = command.header().command_id();
   std::string value = command.SerializeAsString();
   auto headers = fixture_headers();
-  const auto error = rd_kafka_producev(
-      producer, RD_KAFKA_V_TOPIC(topic.data()), RD_KAFKA_V_PARTITION(0),
-      RD_KAFKA_V_KEY(key.data(), key.size()),
-      RD_KAFKA_V_VALUE(value.data(), value.size()),
-      RD_KAFKA_V_HEADERS(headers.get()),
-      RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY), RD_KAFKA_V_END);
-  if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
-    throw std::runtime_error(
-        std::string("fixture command publication failed: ") +
-        rd_kafka_err2str(error));
+
+  // The pinned librdkafka API consumes a counted array of tagged arguments.
+  // Key and payload buffers remain alive through the synchronous COPY call.
+  const std::array<rd_kafka_vu_t, 6> arguments{{
+      {.vtype = RD_KAFKA_VTYPE_TOPIC, .u = {.cstr = topic.data()}},
+      {.vtype = RD_KAFKA_VTYPE_PARTITION, .u = {.i32 = partition}},
+      {.vtype = RD_KAFKA_VTYPE_KEY,
+       .u = {.mem = {.ptr = key.data(), .size = key.size()}}},
+      {.vtype = RD_KAFKA_VTYPE_VALUE,
+       .u = {.mem = {.ptr = value.data(), .size = value.size()}}},
+      {.vtype = RD_KAFKA_VTYPE_HEADERS, .u = {.headers = headers.get()}},
+      {.vtype = RD_KAFKA_VTYPE_MSGFLAGS, .u = {.i = RD_KAFKA_MSG_F_COPY}},
+  }};
+  const KafkaError error(
+      rd_kafka_produceva(producer, arguments.data(), arguments.size()));
+  if (error != nullptr) {
+    // producev reports the generic FATAL code at its preflight check.
+    // produceva instead wraps the underlying fatal cause in an error object.
+    const auto code = rd_kafka_error_is_fatal(error.get()) != 0
+                          ? RD_KAFKA_RESP_ERR__FATAL
+                          : rd_kafka_error_code(error.get());
+    throw std::runtime_error(std::string(failure_prefix) +
+                             rd_kafka_err2str(code));
   }
-  // Successful publication transfers ownership of the headers to librdkafka.
+  // Only successful publication transfers the header list to librdkafka.
   static_cast<void>(headers.release());
 }
 
+void publish(
+    rd_kafka_t* producer, std::string_view topic,
+    const simplematch::matching::runtime::v1::MatchingCommand& command) {
+  publish_command(producer, topic, 0, command,
+                  "fixture command publication failed: ");
+}
+
 void publish_to_partition(
-    rd_kafka_t *producer, std::string_view topic, std::int32_t partition,
-    const simplematch::matching::runtime::v1::MatchingCommand &command) {
-  const std::string key = command.header().command_id();
-  std::string value = command.SerializeAsString();
-  auto headers = fixture_headers();
-  const auto error = rd_kafka_producev(
-      producer, RD_KAFKA_V_TOPIC(topic.data()), RD_KAFKA_V_PARTITION(partition),
-      RD_KAFKA_V_KEY(key.data(), key.size()),
-      RD_KAFKA_V_VALUE(value.data(), value.size()),
-      RD_KAFKA_V_HEADERS(headers.get()),
-      RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY), RD_KAFKA_V_END);
-  if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
-    throw std::runtime_error(
-        std::string("barrier command publication failed: ") +
-        rd_kafka_err2str(error));
-  }
-  static_cast<void>(headers.release());
+    rd_kafka_t* producer, std::string_view topic, std::int32_t partition,
+    const simplematch::matching::runtime::v1::MatchingCommand& command) {
+  publish_command(producer, topic, partition, command,
+                  "barrier command publication failed: ");
 }
 
 void publish_fixture(std::string_view brokers, std::string_view topic) {

@@ -18,8 +18,11 @@ namespace simplematch::matching::disruptor {
 template <typename T>
 class DisruptorSpscChannel final {
  public:
+  // The sequencer copies these gate pointers before the temporary array
+  // expires.
   explicit DisruptorSpscChannel(std::size_t capacity)
-      : gates_{&consumed_}, ring_(capacity, gates_), capacity_(capacity) {}
+      : ring_(capacity, std::array<const Sequence*, 1>{&consumed_}),
+        capacity_(capacity) {}
 
   DisruptorSpscChannel(const DisruptorSpscChannel&) = delete;
   DisruptorSpscChannel& operator=(const DisruptorSpscChannel&) = delete;
@@ -61,7 +64,6 @@ class DisruptorSpscChannel final {
 
  private:
   Sequence consumed_;
-  std::array<const Sequence*, 1> gates_;
   RingBuffer<T, SingleProducerSequencer> ring_;
   std::size_t capacity_;
 };
