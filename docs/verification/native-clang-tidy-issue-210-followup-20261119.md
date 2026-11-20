@@ -261,3 +261,51 @@ designated-initializers, `const`/move/value-parameter, ring atomic default
 initialization, ABI and callback, Kafka/FIX/protocol identity and domain
 magic-number rewrites. All require a source-specific proof, not just a YAML
 replacement. Remaining reviewed and conditional findings stay open under #210.
+
+## 2026-11-20: Driver test determinism and two ranges diagnostics
+
+At committed `499db5c5f2002817a9074ce76ee15cabad9f0937`, the existing
+`MatchingPartitionRuntimeDriverTest.CoordinatorDrainFailureIsTerminalInTheSameDriverStep`
+was independently rerun twelve times under `ci-sanitize`: **11 passed and one
+failed**. The previous complete sanitizer suite had failed this same test on
+its first pass. Its test-only `FailingDrainPermit` injected Coordinator
+failure only when `MatchingRuntime::input_size()` or `output_size()` was
+nonzero. These are instantaneous Disruptor ring occupancies: the writer can
+dequeue an input and drain its output independently before the Driver thread
+checks them. Absence of queued frames is not evidence that an accepted input
+has been published or committed.
+
+The replacement test fixture uses the **public Coordinator status**
+`pending_input_count`, which remains nonzero for the output-producing order
+until its publication is acknowledged. The fixture temporarily disarms the
+test-only permit before querying `status()`, because that query computes
+`next_commit_offset()` and reenters `allows_processing()` on the same Driver
+thread. A permit query from the writer thread does not touch this
+Driver-thread-owned injection flag. This
+preserves the original public Driver assertions for immediate failed-closed
+status, stable reason, no publication, and no new Kafka input commit without
+modifying Driver or Matching production behavior. After the change, **100/100**
+source-aligned focused `ci-sanitize` repetitions passed, with **0 failures**.
+This demonstrates repeatability across these executions, not a proof for
+every possible scheduler interleaving.
+
+Two more narrow LLVM 21.1.8 `modernize-use-ranges` advisories were reviewed
+from fresh `-export-fixes` YAML. In `src/matching_command_decoder.cpp`, the
+single `std::all_of(value.begin(), value.end(), predicate)` site was changed
+using three inspected automatic replacements to `std::ranges::all_of(value,
+predicate)`. In `src/matching_runtime_observation.cpp`, a second canonical
+SHA-256 validator was changed by hand because that TU's auto-fix export also
+proposed edits to the unrelated shared `disruptor.hpp` and an unnecessary
+`<algorithm>` insertion. Both retained their exact unsigned-character
+predicate, fixed 64-character length condition, C++20 behavior and
+no-allocation semantics. Focused post-change analysis reported **zero**
+`modernize-use-ranges` warnings at the two owned `.cpp` sites; the existing
+Disruptor header warning remains intentionally untouched.
+
+The source-aligned four Native CTest presets passed: `dev-debug` **144/144**,
+`ci-fast` **144/144**, `ci-sanitize` **144/144**, and `full-native-dev`
+**163/163**. A focused GCC ThreadSanitizer run passed **95/95** matching
+concurrency tests. No new warning suppression, checker-policy change, broad
+fix-it application, production semantics, or external broker/Kubernetes run was
+included. This result is another bounded pilot, not closure of the #210
+source-current advisory inventory or a `verifyAll` acceptance run.

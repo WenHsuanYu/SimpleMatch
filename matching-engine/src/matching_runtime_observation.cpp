@@ -17,7 +17,7 @@ constexpr std::int32_t kPartitionCount = 15;
 
 bool canonical_sha256(std::string_view value) {
   return value.size() == 64 &&
-         std::all_of(value.begin(), value.end(), [](unsigned char character) {
+         std::ranges::all_of(value, [](unsigned char character) {
            return (character >= '0' && character <= '9') ||
                   (character >= 'a' && character <= 'f');
          });

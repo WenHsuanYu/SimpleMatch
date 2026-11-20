@@ -71,11 +71,15 @@ class FailingDrainPermit final : public PartitionOwnershipPermit {
   [[nodiscard]] std::int32_t partition_id() const override { return 0; }
 
   [[nodiscard]] bool allows_processing() const override {
-    if (std::this_thread::get_id() == driver_thread_ && armed_ &&
-        (coordinator_->runtime().input_size() != 0 ||
-         coordinator_->runtime().output_size() != 0)) {
+    if (std::this_thread::get_id() == driver_thread_ && armed_) {
+      // This input stays pending until its publication is acknowledged.
+      // Disarm before status(), which rechecks this permit for commit status.
       armed_ = false;
-      coordinator_->record_runtime_failure("MATCHING_TEST_DRAIN_FAILURE");
+      if (coordinator_->status().pending_input_count != 0) {
+        coordinator_->record_runtime_failure("MATCHING_TEST_DRAIN_FAILURE");
+      } else {
+        armed_ = true;
+      }
     }
     return true;
   }
