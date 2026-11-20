@@ -1,12 +1,7 @@
-#include "simplematch/matching/config/market_reference_artifact.hpp"
-#include "simplematch/matching/core/deterministic_matching_core.hpp"
-#include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
-#include "simplematch/matching/runtime/matching_runtime_observation.hpp"
-#include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
-#include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
+#include <spdlog/spdlog.h>
 
-#include <charconv>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -15,7 +10,9 @@
 #include <fstream>
 #include <iomanip>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -24,8 +21,12 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-#include <spdlog/spdlog.h>
+#include "simplematch/matching/config/market_reference_artifact.hpp"
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
+#include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
+#include "simplematch/matching/runtime/matching_runtime_observation.hpp"
+#include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
 
 namespace simplematch::matching {
 namespace {
@@ -92,7 +93,7 @@ Integer positive_environment(std::string_view name, Integer fallback) {
   }
   Integer value{};
   const auto *begin = text.data();
-  const auto *end = begin + text.size();
+  const auto* end = std::to_address(text.end());
   const auto parsed = std::from_chars(begin, end, value);
   if (parsed.ec != std::errc{} || parsed.ptr != end || value <= 0) {
     throw std::invalid_argument("Matching environment variable must be positive: " +
@@ -109,7 +110,7 @@ Integer non_negative_environment(std::string_view name, Integer fallback) {
   }
   Integer value{};
   const auto *begin = text.data();
-  const auto *end = begin + text.size();
+  const auto* end = std::to_address(text.end());
   const auto parsed = std::from_chars(begin, end, value);
   if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0) {
     throw std::invalid_argument("Matching environment variable must not be negative: " +
@@ -535,11 +536,12 @@ int run_runtime() {
 
 int main(int argc, char **argv) {
   try {
+    const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
     spdlog::set_pattern("%Y-%m-%dT%H:%M:%S.%e [%l] %v");
     spdlog::flush_on(spdlog::level::err);
-    if (argc == 2 && (std::string_view(argv[1]) == "readiness" ||
-                      std::string_view(argv[1]) == "liveness")) {
-      return simplematch::matching::run_probe(argv[1]);
+    if (argc == 2 && (std::string_view(arguments[1]) == "readiness" ||
+                      std::string_view(arguments[1]) == "liveness")) {
+      return simplematch::matching::run_probe(arguments[1]);
     }
     if (argc == 1) {
       return simplematch::matching::run_runtime();

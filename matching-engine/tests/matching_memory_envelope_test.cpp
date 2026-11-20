@@ -340,7 +340,7 @@ TEST(MatchingMemoryEnvelopeTest,
   for (std::uint64_t index = 0; index < kProxyNodes; ++index) {
     std::array<std::uint8_t, 16> key{};
     for (std::size_t byte = 0; byte < sizeof(index); ++byte) {
-      key[byte] = static_cast<std::uint8_t>(index >> (byte * 8));
+      key.at(byte) = static_cast<std::uint8_t>(index >> (byte * 8));
     }
     fingerprints.emplace(key, std::array<char, 65>{});
   }
@@ -426,7 +426,7 @@ TEST(MatchingMemoryEnvelopeTest,
   for (std::uint64_t index = 0; index < kFullMaximumDistinct; ++index) {
     std::array<std::uint8_t, 16> key{};
     for (std::size_t byte = 0; byte < sizeof(index); ++byte) {
-      key[byte] = static_cast<std::uint8_t>(index >> (byte * 8));
+      key.at(byte) = static_cast<std::uint8_t>(index >> (byte * 8));
     }
     if (!fingerprints.emplace(key, std::array<char, 65>{}).second) {
       FAIL() << "Duplicate proxy key at index " << index;

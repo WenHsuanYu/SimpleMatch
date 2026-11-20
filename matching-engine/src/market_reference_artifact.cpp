@@ -15,10 +15,12 @@
 namespace simplematch::matching {
 namespace {
 
-constexpr char kReady[] = "MARKET_REFERENCE_ARTIFACT_READY";
-constexpr char kChecksumInvalid[] = "MARKET_REFERENCE_ARTIFACT_CHECKSUM_INVALID";
-constexpr char kChecksumMismatch[] = "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH";
-constexpr char kInvalid[] = "MARKET_REFERENCE_ARTIFACT_INVALID";
+constexpr std::string_view kReady = "MARKET_REFERENCE_ARTIFACT_READY";
+constexpr std::string_view kChecksumInvalid =
+    "MARKET_REFERENCE_ARTIFACT_CHECKSUM_INVALID";
+constexpr std::string_view kChecksumMismatch =
+    "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH";
+constexpr std::string_view kInvalid = "MARKET_REFERENCE_ARTIFACT_INVALID";
 constexpr std::int32_t kPartitionCount = 15;
 constexpr std::int32_t kMaximumInstrumentsPerPartition = 150;
 
@@ -59,12 +61,12 @@ std::string sha256(std::string_view content) {
       digest_size != 32) {
     return {};
   }
-  constexpr char kHex[] = "0123456789abcdef";
+  constexpr std::string_view kHex = "0123456789abcdef";
   std::string encoded;
   encoded.reserve(digest_size * 2);
   for (std::size_t index = 0; index < digest_size; ++index) {
-    encoded.push_back(kHex[digest[index] >> 4]);
-    encoded.push_back(kHex[digest[index] & 0x0f]);
+    encoded.push_back(kHex[digest.at(index) >> 4]);
+    encoded.push_back(kHex[digest.at(index) & 0x0f]);
   }
   return encoded;
 }
@@ -176,7 +178,8 @@ bool validate_routes(const Json &routing_policy,
     const auto partition = partition_id.get<std::int32_t>();
     if (!eligible_instruments.contains(key) ||
         !routed_instruments.insert(key).second ||
-        ++loads[partition] > kMaximumInstrumentsPerPartition) {
+        ++loads.at(static_cast<std::size_t>(partition)) >
+            kMaximumInstrumentsPerPartition) {
       return false;
     }
   }
@@ -206,17 +209,19 @@ MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
   const auto checksum = trim(external_checksum);
   if (!is_lower_sha256(checksum)) {
     return {.action = MarketReferenceArtifactAction::kStop,
-            .reason = kChecksumInvalid};
+            .reason = std::string(kChecksumInvalid)};
   }
   if (sha256(artifact_json) != checksum) {
     return {.action = MarketReferenceArtifactAction::kStop,
-            .reason = kChecksumMismatch};
+            .reason = std::string(kChecksumMismatch)};
   }
   const auto artifact = Json::parse(artifact_json, nullptr, false);
   if (artifact.is_discarded() || !valid_artifact(artifact, expected_trading_day)) {
-    return {.action = MarketReferenceArtifactAction::kStop, .reason = kInvalid};
+    return {.action = MarketReferenceArtifactAction::kStop,
+            .reason = std::string(kInvalid)};
   }
-  return {.action = MarketReferenceArtifactAction::kProceed, .reason = kReady};
+  return {.action = MarketReferenceArtifactAction::kProceed,
+          .reason = std::string(kReady)};
 }
 
 } // namespace simplematch::matching

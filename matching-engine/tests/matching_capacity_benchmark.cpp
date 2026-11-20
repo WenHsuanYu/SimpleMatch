@@ -1,6 +1,3 @@
-#include "simplematch/matching/core/deterministic_matching_core.hpp"
-#include "simplematch/matching/runtime/matching_event_encoder.hpp"
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -9,7 +6,9 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -18,6 +17,9 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
 
 #ifdef __linux__
 #include <sched.h>
@@ -152,8 +154,8 @@ std::size_t parse_positive_size(std::string_view name, std::string_view value) {
   std::size_t parsed = 0;
   if (!value.empty()) {
     const auto [end, error] =
-        std::from_chars(value.data(), value.data() + value.size(), parsed);
-    if (error == std::errc{} && end == value.data() + value.size() &&
+        std::from_chars(value.data(), std::to_address(value.end()), parsed);
+    if (error == std::errc{} && end == std::to_address(value.end()) &&
         parsed != 0) {
       return parsed;
     }
@@ -164,8 +166,9 @@ std::size_t parse_positive_size(std::string_view name, std::string_view value) {
 
 Options parse_options(int argc, char **argv) {
   Options options;
+  const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
   for (int index = 1; index < argc; ++index) {
-    const std::string_view argument(argv[index]);
+    const std::string_view argument(arguments[static_cast<std::size_t>(index)]);
     if (argument == "--help") {
       std::cout << "Usage: simplematch-matching-capacity-benchmark [--warmup N] "
                    "[--iterations N] [--maximum-resting-orders N]\n";
@@ -174,7 +177,7 @@ Options parse_options(int argc, char **argv) {
     if (index + 1 >= argc) {
       throw std::invalid_argument("missing value for " + std::string(argument));
     }
-    const std::string_view value(argv[++index]);
+    const std::string_view value(arguments[static_cast<std::size_t>(++index)]);
     if (argument == "--warmup") {
       options.warmup_iterations = parse_positive_size(argument, value);
     } else if (argument == "--iterations") {

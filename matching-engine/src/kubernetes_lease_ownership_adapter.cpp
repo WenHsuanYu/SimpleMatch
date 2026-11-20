@@ -1,19 +1,20 @@
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 
+#include <curl/curl.h>
+
 #include <chrono>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <iomanip>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
-
-#include <curl/curl.h>
-#include <nlohmann/json.hpp>
 
 namespace simplematch::matching {
 namespace {
@@ -33,12 +34,18 @@ struct CurlGlobalLifecycle {
 
 const CurlGlobalLifecycle kCurlGlobalLifecycle;
 
-std::size_t append_response(char *data, std::size_t size, std::size_t count, void *context) {
+std::size_t append_response(char* data, std::size_t size, std::size_t count,
+                            void* context) noexcept {
   if (count != 0 && size > std::numeric_limits<std::size_t>::max() / count) {
     return 0;
   }
   const std::size_t bytes = size * count;
-  static_cast<std::string *>(context)->append(data, bytes);
+  try {
+    static_cast<std::string*>(context)->append(data, bytes);
+  } catch (...) {
+    // Report a failed transfer instead of unwinding through libcurl's C ABI.
+    return 0;
+  }
   return bytes;
 }
 
@@ -138,10 +145,11 @@ std::string format_timestamp(SystemTime value) {
 }
 
 void append_header(curl_slist **headers, const std::string &value) {
-  *headers = curl_slist_append(*headers, value.c_str());
-  if (*headers == nullptr) {
+  curl_slist* const appended = curl_slist_append(*headers, value.c_str());
+  if (appended == nullptr) {
     throw std::runtime_error("unable to allocate Kubernetes Lease HTTP headers");
   }
+  *headers = appended;
 }
 
 } // namespace
@@ -259,11 +267,12 @@ KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
       ca_certificate_path_(std::move(ca_certificate_path)),
       request_timeout_(request_timeout),
       implementation_(std::make_unique<Implementation>()) {
-  if (expected_identity_.partition_id < 0 || expected_identity_.holder_identity.empty() ||
+  if (expected_identity_.partition_id < 0 ||
+      expected_identity_.holder_identity.empty() ||
       expected_identity_.trading_session_id.empty() || lease_name_.empty() ||
       namespace_name_.empty() || api_server_.empty() || bearer_token_.empty() ||
       request_timeout_ <= std::chrono::milliseconds::zero() ||
-      implementation_->curl == nullptr) {
+      request_timeout_.count() > LONG_MAX || implementation_->curl == nullptr) {
     throw std::invalid_argument("incomplete Kubernetes Lease adapter configuration");
   }
   if (!api_server_.starts_with("https://")) {
@@ -289,7 +298,8 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
   curl_easy_setopt(implementation_->curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(implementation_->curl, CURLOPT_WRITEFUNCTION, append_response);
   curl_easy_setopt(implementation_->curl, CURLOPT_WRITEDATA, &response);
-  curl_easy_setopt(implementation_->curl, CURLOPT_TIMEOUT_MS, request_timeout_.count());
+  curl_easy_setopt(implementation_->curl, CURLOPT_TIMEOUT_MS,
+                   static_cast<long>(request_timeout_.count()));
   curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYHOST, 2L);
   if (!ca_certificate_path_.empty()) {
@@ -353,11 +363,16 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
   curl_easy_setopt(implementation_->curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(implementation_->curl, CURLOPT_CUSTOMREQUEST, "PATCH");
   const std::string patch_body = patch.dump();
+  if (patch_body.size() > static_cast<std::size_t>(LONG_MAX)) {
+    return mark_uncertain();
+  }
   curl_easy_setopt(implementation_->curl, CURLOPT_POSTFIELDS, patch_body.c_str());
-  curl_easy_setopt(implementation_->curl, CURLOPT_POSTFIELDSIZE, patch_body.size());
+  curl_easy_setopt(implementation_->curl, CURLOPT_POSTFIELDSIZE,
+                   static_cast<long>(patch_body.size()));
   curl_easy_setopt(implementation_->curl, CURLOPT_WRITEFUNCTION, append_response);
   curl_easy_setopt(implementation_->curl, CURLOPT_WRITEDATA, &response);
-  curl_easy_setopt(implementation_->curl, CURLOPT_TIMEOUT_MS, request_timeout_.count());
+  curl_easy_setopt(implementation_->curl, CURLOPT_TIMEOUT_MS,
+                   static_cast<long>(request_timeout_.count()));
   curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(implementation_->curl, CURLOPT_SSL_VERIFYHOST, 2L);
   if (!ca_certificate_path_.empty()) {

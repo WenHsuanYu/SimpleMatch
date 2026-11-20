@@ -19,7 +19,7 @@ namespace {
 
 constexpr std::int32_t kPartitionCount = 15;
 constexpr std::string_view kCommandsTopic = "matching.commands";
-constexpr char kHex[] = "0123456789abcdef";
+constexpr std::string_view kHex = "0123456789abcdef";
 
 bool canonical_sha256(std::string_view value) {
   return value.size() == 64 &&
@@ -60,8 +60,8 @@ std::string uuid_text(const CoreUuid &value) {
     if (index == 4 || index == 6 || index == 8 || index == 10) {
       encoded.push_back('-');
     }
-    encoded.push_back(kHex[value.bytes[index] >> 4]);
-    encoded.push_back(kHex[value.bytes[index] & 0x0F]);
+    encoded.push_back(kHex[value.bytes.at(index) >> 4]);
+    encoded.push_back(kHex[value.bytes.at(index) & 0x0F]);
   }
   return encoded;
 }
@@ -72,8 +72,8 @@ std::array<char, 65> payload_fingerprint(std::string_view value) {
       reinterpret_cast<const unsigned char *>(value.data()), value.size(), digest.data());
   std::array<char, 65> encoded{};
   for (std::size_t index = 0; index < digest.size(); ++index) {
-    encoded[index * 2] = kHex[digest[index] >> 4];
-    encoded[(index * 2) + 1] = kHex[digest[index] & 0x0F];
+    encoded.at(index * 2) = kHex[digest.at(index) >> 4];
+    encoded.at((index * 2) + 1) = kHex[digest.at(index) & 0x0F];
   }
   return encoded;
 }

@@ -1,17 +1,19 @@
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
-#include "simplematch/matching/disruptor/spsc_channel.hpp"
 
+#include <librdkafka/rdkafka.h>
+
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
-#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
 
-#include <librdkafka/rdkafka.h>
+#include "simplematch/matching/disruptor/spsc_channel.hpp"
 
 namespace simplematch::matching {
 namespace {
@@ -34,10 +36,11 @@ struct KafkaMessageDeleter {
 
 void set_required_configuration(
     rd_kafka_conf_t *configuration, const char *name, const std::string &value) {
-  char error[512]{};
-  if (rd_kafka_conf_set(configuration, name, value.c_str(), error, sizeof(error)) !=
-      RD_KAFKA_CONF_OK) {
-    throw std::invalid_argument(std::string("invalid Kafka configuration ") + name + ": " + error);
+  std::array<char, 512> error{};
+  if (rd_kafka_conf_set(configuration, name, value.c_str(), error.data(),
+                        error.size()) != RD_KAFKA_CONF_OK) {
+    throw std::invalid_argument(std::string("invalid Kafka configuration ") +
+                                name + ": " + error.data());
   }
 }
 
@@ -132,11 +135,12 @@ RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
   set_required_configuration(configuration.get(), "auto.offset.reset", "earliest");
   set_required_configuration(configuration.get(), "allow.auto.create.topics", "false");
 
-  char error[512]{};
+  std::array<char, 512> error{};
   implementation_->consumer = rd_kafka_new(
-      RD_KAFKA_CONSUMER, configuration.release(), error, sizeof(error));
+      RD_KAFKA_CONSUMER, configuration.release(), error.data(), error.size());
   if (implementation_->consumer == nullptr) {
-    throw std::runtime_error(std::string("unable to create Kafka consumer: ") + error);
+    throw std::runtime_error(std::string("unable to create Kafka consumer: ") +
+                             error.data());
   }
   const auto poll_error = rd_kafka_poll_set_consumer(implementation_->consumer);
   if (poll_error != RD_KAFKA_RESP_ERR_NO_ERROR) {
@@ -438,11 +442,12 @@ RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
   set_required_configuration(
       configuration.get(), "queue.buffering.max.messages", std::to_string(maximum_in_flight_));
 
-  char error[512]{};
+  std::array<char, 512> error{};
   implementation_->producer = rd_kafka_new(
-      RD_KAFKA_PRODUCER, configuration.release(), error, sizeof(error));
+      RD_KAFKA_PRODUCER, configuration.release(), error.data(), error.size());
   if (implementation_->producer == nullptr) {
-    throw std::runtime_error(std::string("unable to create Kafka producer: ") + error);
+    throw std::runtime_error(std::string("unable to create Kafka producer: ") +
+                             error.data());
   }
 }
 

@@ -196,7 +196,7 @@ std::optional<CoreUuid> CoreUuid::parse(std::string_view text) {
     if (high < 0 || low < 0 || target >= parsed.bytes.size()) {
       return std::nullopt;
     }
-    parsed.bytes[target++] = static_cast<std::uint8_t>((high << 4) | low);
+    parsed.bytes.at(target++) = static_cast<std::uint8_t>((high << 4) | low);
   }
   return target == parsed.bytes.size() ? std::optional(parsed) : std::nullopt;
 }
@@ -219,17 +219,13 @@ std::optional<CoreInstrument> CoreInstrument::create(
     return std::nullopt;
   }
   CoreInstrument instrument;
-  for (std::size_t index = 0; index < venue_value.size(); ++index) {
-    instrument.venue[index] = uppercase(venue_value[index]);
-  }
+  std::ranges::transform(venue_value, instrument.venue.begin(), uppercase);
   if (std::string_view(instrument.venue.data(), instrument.venue.size()) != "XTAI" &&
       std::string_view(instrument.venue.data(), instrument.venue.size()) != "ROCO") {
     return std::nullopt;
   }
   instrument.symbol_length = static_cast<std::uint8_t>(symbol_value.size());
-  for (std::size_t index = 0; index < symbol_value.size(); ++index) {
-    instrument.symbol[index] = uppercase(symbol_value[index]);
-  }
+  std::ranges::transform(symbol_value, instrument.symbol.begin(), uppercase);
   return instrument;
 }
 

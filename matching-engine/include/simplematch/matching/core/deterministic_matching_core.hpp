@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -67,9 +68,7 @@ struct FixedText {
       return std::nullopt;
     }
     FixedText text;
-    for (std::size_t index = 0; index < value.size(); ++index) {
-      text.bytes[index] = value[index];
-    }
+    std::ranges::copy(value, text.bytes.begin());
     text.length = value.size();
     return text;
   }

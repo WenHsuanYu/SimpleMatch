@@ -1,17 +1,18 @@
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl_lite.h>
+#include <openssl/sha.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-
-#include <google/protobuf/io/coded_stream.h>
-#include <google/protobuf/io/zero_copy_stream_impl_lite.h>
-#include <openssl/sha.h>
 
 #include "matching_runtime_v1.pb.h"
 
@@ -21,7 +22,7 @@ namespace {
 constexpr std::size_t kSha256HexLength = 64;
 constexpr std::size_t kHashInputCapacity = 256;
 constexpr std::int32_t kIdentityVersion = 1;
-constexpr char kHex[] = "0123456789abcdef";
+constexpr std::string_view kHex = "0123456789abcdef";
 
 struct ArtifactParts {
   std::string_view trading_day;
@@ -66,7 +67,8 @@ private:
     if (value.size() > bytes_.size() - size_) {
       throw std::invalid_argument("deterministic identity input exceeds fixed capacity");
     }
-    std::memcpy(bytes_.data() + size_, value.data(), value.size());
+    std::memcpy(std::span(bytes_).subspan(size_).data(), value.data(),
+                value.size());
     size_ += value.size();
   }
 
@@ -107,7 +109,9 @@ std::array<unsigned char, SHA256_DIGEST_LENGTH> trade_id(
 
 template <std::size_t Size>
 std::string raw_bytes(const std::array<unsigned char, Size> &value) {
-  return {reinterpret_cast<const char *>(value.data()), value.size()};
+  std::string bytes(value.size(), '\0');
+  std::memcpy(bytes.data(), value.data(), value.size());
+  return bytes;
 }
 
 std::optional<ArtifactParts> artifact_parts(std::string_view identity) {
@@ -134,8 +138,8 @@ std::string uuid_text(const CoreUuid &value) {
     if (index == 4 || index == 6 || index == 8 || index == 10) {
       encoded.push_back('-');
     }
-    encoded.push_back(kHex[value.bytes[index] >> 4]);
-    encoded.push_back(kHex[value.bytes[index] & 0x0F]);
+    encoded.push_back(kHex[value.bytes.at(index) >> 4]);
+    encoded.push_back(kHex[value.bytes.at(index) & 0x0F]);
   }
   return encoded;
 }

@@ -1,12 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string_view>
-
-#include <nlohmann/json.hpp>
 
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
@@ -28,7 +28,7 @@ TEST(KubernetesLeaseTimestampTest, ParsesCanonicalUtcWithUpToMicrosecondPrecisio
     std::string_view timestamp;
     int expected_microseconds;
   };
-  constexpr Case cases[] = {
+  constexpr auto cases = std::to_array<Case>({
       {.timestamp = "2026-01-01T00:00:00Z", .expected_microseconds = 0},
       {.timestamp = "2026-01-01T00:00:00.1Z", .expected_microseconds = 100000},
       {.timestamp = "2026-01-01T00:00:00.123Z",
@@ -43,7 +43,7 @@ TEST(KubernetesLeaseTimestampTest, ParsesCanonicalUtcWithUpToMicrosecondPrecisio
        .expected_microseconds = 123457},
       {.timestamp = "2026-01-01T00:00:00.999999999Z",
        .expected_microseconds = 1000000},
-  };
+  });
   for (const auto &test_case : cases) {
     SCOPED_TRACE(test_case.timestamp);
     const auto parsed = detail::parse_kubernetes_lease_timestamp(test_case.timestamp);
@@ -54,7 +54,7 @@ TEST(KubernetesLeaseTimestampTest, ParsesCanonicalUtcWithUpToMicrosecondPrecisio
 }
 
 TEST(KubernetesLeaseTimestampTest, RejectsMalformedOrOutOfRangeUtcTimestamps) {
-  constexpr std::string_view malformed[] = {
+  constexpr auto malformed = std::to_array<std::string_view>({
       "2026-01-01T00:00:00XZ",
       "2026-01-01T00:00:00.12XZ",
       "2026-01-01T00:00:00.123garbageZ",
@@ -70,7 +70,7 @@ TEST(KubernetesLeaseTimestampTest, RejectsMalformedOrOutOfRangeUtcTimestamps) {
       "2026-1-01T00:00:00Z",
       "2026-01-01 00:00:00Z",
       "9999-01-01T00:00:00Z",
-  };
+  });
   for (const auto value : malformed) {
     SCOPED_TRACE(value);
     EXPECT_FALSE(detail::parse_kubernetes_lease_timestamp(value).has_value());

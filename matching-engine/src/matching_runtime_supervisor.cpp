@@ -1,9 +1,11 @@
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
@@ -42,9 +44,10 @@ std::vector<int> parse_cpu_set(std::string_view encoded) {
         throw std::invalid_argument("Matching CPU set contains an empty CPU");
       }
       int value{};
-      const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-      if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
-          value < 0 || value > kMaximumParsedCpuId) {
+      const auto* end = std::to_address(text.end());
+      const auto parsed = std::from_chars(text.data(), end, value);
+      if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0 ||
+          value > kMaximumParsedCpuId) {
         throw std::invalid_argument("Matching CPU set contains an invalid CPU");
       }
       return value;
@@ -104,7 +107,7 @@ bool RequestedCpuAffinity::pin_current_thread() {
 
 bool CgroupCpuAffinity::pin_current_thread() {
 #ifdef __linux__
-  constexpr std::string_view kCpuSetPaths[] = {
+  constexpr std::array<std::string_view, 3> kCpuSetPaths = {
       "/sys/fs/cgroup/cpuset.cpus.effective",
       "/sys/fs/cgroup/cpuset/cpuset.cpus.effective",
       "/sys/fs/cgroup/cpuset/cpuset.cpus"};

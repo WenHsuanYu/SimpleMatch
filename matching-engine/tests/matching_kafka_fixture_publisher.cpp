@@ -1,12 +1,15 @@
 #include <librdkafka/rdkafka.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <memory>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -104,8 +107,8 @@ std::int32_t parse_partition(std::string_view value) {
   }
   std::int32_t partition{};
   const auto result =
-      std::from_chars(value.data(), value.data() + value.size(), partition);
-  if (result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
+      std::from_chars(value.data(), std::to_address(value.end()), partition);
+  if (result.ec != std::errc{} || result.ptr != std::to_address(value.end()) ||
       partition < 0 || partition >= 15) {
     validation_failure("partition is outside the matching.commands range");
   }
@@ -174,11 +177,11 @@ void delivery_report(rd_kafka_t* /*unused*/, const rd_kafka_message_t* message,
 
 void set_configuration(rd_kafka_conf_t *configuration, const char *name,
                        const char *value) {
-  char error[512]{};
-  if (rd_kafka_conf_set(configuration, name, value, error, sizeof(error)) !=
-      RD_KAFKA_CONF_OK) {
+  std::array<char, 512> error{};
+  if (rd_kafka_conf_set(configuration, name, value, error.data(),
+                        error.size()) != RD_KAFKA_CONF_OK) {
     throw std::invalid_argument(std::string("invalid Kafka configuration ") +
-                                name + ": " + error);
+                                name + ": " + error.data());
   }
 }
 
@@ -275,13 +278,12 @@ void publish(
     rd_kafka_t *producer, std::string_view topic,
     const simplematch::matching::runtime::v1::MatchingCommand &command) {
   const std::string key = command.header().command_id();
-  const std::string value = command.SerializeAsString();
+  std::string value = command.SerializeAsString();
   auto *headers = fixture_headers();
   const auto error = rd_kafka_producev(
       producer, RD_KAFKA_V_TOPIC(topic.data()), RD_KAFKA_V_PARTITION(0),
       RD_KAFKA_V_KEY(key.data(), key.size()),
-      RD_KAFKA_V_VALUE(const_cast<char *>(value.data()), value.size()),
-      RD_KAFKA_V_HEADERS(headers),
+      RD_KAFKA_V_VALUE(value.data(), value.size()), RD_KAFKA_V_HEADERS(headers),
       RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY), RD_KAFKA_V_END);
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
     rd_kafka_headers_destroy(headers);
@@ -295,13 +297,12 @@ void publish_to_partition(
     rd_kafka_t *producer, std::string_view topic, std::int32_t partition,
     const simplematch::matching::runtime::v1::MatchingCommand &command) {
   const std::string key = command.header().command_id();
-  const std::string value = command.SerializeAsString();
+  std::string value = command.SerializeAsString();
   auto *headers = fixture_headers();
   const auto error = rd_kafka_producev(
       producer, RD_KAFKA_V_TOPIC(topic.data()), RD_KAFKA_V_PARTITION(partition),
       RD_KAFKA_V_KEY(key.data(), key.size()),
-      RD_KAFKA_V_VALUE(const_cast<char *>(value.data()), value.size()),
-      RD_KAFKA_V_HEADERS(headers),
+      RD_KAFKA_V_VALUE(value.data(), value.size()), RD_KAFKA_V_HEADERS(headers),
       RD_KAFKA_V_MSGFLAGS(RD_KAFKA_MSG_F_COPY), RD_KAFKA_V_END);
   if (error != RD_KAFKA_RESP_ERR_NO_ERROR) {
     rd_kafka_headers_destroy(headers);
@@ -322,12 +323,12 @@ void publish_fixture(std::string_view brokers, std::string_view topic) {
   set_configuration(configuration, "acks", "all");
   set_configuration(configuration, "allow.auto.create.topics", "false");
 
-  char error[512]{};
-  rd_kafka_t *producer =
-      rd_kafka_new(RD_KAFKA_PRODUCER, configuration, error, sizeof(error));
+  std::array<char, 512> error{};
+  rd_kafka_t* producer = rd_kafka_new(RD_KAFKA_PRODUCER, configuration,
+                                      error.data(), error.size());
   if (producer == nullptr) {
     throw std::runtime_error(
-        std::string("unable to create fixture producer: ") + error);
+        std::string("unable to create fixture producer: ") + error.data());
   }
   try {
     publish(producer, topic, open_barrier());
@@ -369,12 +370,12 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
   set_configuration(producer_configuration, "allow.auto.create.topics",
                     "false");
 
-  char error[512]{};
-  rd_kafka_t *producer = rd_kafka_new(RD_KAFKA_PRODUCER, producer_configuration,
-                                      error, sizeof(error));
+  std::array<char, 512> error{};
+  rd_kafka_t* producer = rd_kafka_new(RD_KAFKA_PRODUCER, producer_configuration,
+                                      error.data(), error.size());
   if (producer == nullptr) {
     throw std::runtime_error(
-        std::string("unable to create barrier producer: ") + error);
+        std::string("unable to create barrier producer: ") + error.data());
   }
   try {
     for (std::int32_t partition = 0; partition < 15; ++partition) {
@@ -398,20 +399,22 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc > 1 && std::string_view(argv[1]) == "--validate-open-barrier") {
+  const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
+  if (argc > 1 && std::string_view(arguments[1]) == "--validate-open-barrier") {
     if (argc != 9) {
       std::cerr << "--validate-open-barrier requires 7 arguments\n";
       return 2;
     }
     try {
-      validate_open_barrier(std::cin, BarrierValidationConfiguration{
-                                          .trading_day = argv[2],
-                                          .trading_session = argv[3],
-                                          .artifact_sha256 = argv[4],
-                                          .routing_version = argv[5],
-                                          .image_digest = argv[6],
-                                          .partition = parse_partition(argv[7]),
-                                          .key = argv[8]});
+      validate_open_barrier(std::cin,
+                            BarrierValidationConfiguration{
+                                .trading_day = arguments[2],
+                                .trading_session = arguments[3],
+                                .artifact_sha256 = arguments[4],
+                                .routing_version = arguments[5],
+                                .image_digest = arguments[6],
+                                .partition = parse_partition(arguments[7]),
+                                .key = arguments[8]});
       return 0;
     } catch (const std::exception &failure) {
       std::cerr << failure.what() << '\n';
@@ -431,15 +434,15 @@ int main(int argc, char **argv) {
   }
   try {
     if (argc == 3) {
-      publish_fixture(argv[1], argv[2]);
+      publish_fixture(arguments[1], arguments[2]);
     } else {
       publish_open_barriers(
-          argv[1], argv[2],
-          BarrierBootstrapConfiguration{.trading_day = argv[3],
-                                        .trading_session = argv[4],
-                                        .artifact_sha256 = argv[5],
-                                        .routing_version = argv[6],
-                                        .image_digest = argv[7]});
+          arguments[1], arguments[2],
+          BarrierBootstrapConfiguration{.trading_day = arguments[3],
+                                        .trading_session = arguments[4],
+                                        .artifact_sha256 = arguments[5],
+                                        .routing_version = arguments[6],
+                                        .image_digest = arguments[7]});
     }
     return 0;
   } catch (const std::exception &failure) {

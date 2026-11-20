@@ -1,15 +1,16 @@
 #include "simplematch/matching/ingress/matching_command_decoder.hpp"
 
+#include <gtest/gtest.h>
+
 #include <string>
+#include <string_view>
 
 #include "matching_runtime_v1.pb.h"
-
-#include <gtest/gtest.h>
 
 namespace simplematch::matching {
 namespace {
 
-constexpr char kArtifactSha256[] =
+constexpr std::string_view kArtifactSha256 =
     "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 
 simplematch::matching::runtime::v1::MatchingCommand valid_new_order() {
@@ -20,7 +21,8 @@ simplematch::matching::runtime::v1::MatchingCommand valid_new_order() {
   header->set_trading_session_id("2026-08-11-regular");
   header->set_partition_id(3);
   header->mutable_artifact_identity()->set_trading_day("2026-08-11");
-  header->mutable_artifact_identity()->set_content_sha256(kArtifactSha256);
+  header->mutable_artifact_identity()->set_content_sha256(
+      std::string(kArtifactSha256));
   header->set_routing_algorithm_version("stable-least-loaded-v1");
 
   auto *order = command.mutable_new_order();
@@ -45,7 +47,7 @@ TEST(MatchingCommandDecoderTest, DecodesOnlyAnExplicitlyAssignedFinalCommand) {
   EXPECT_EQ(decoded.command.type, CoreCommandType::kNewOrder);
   EXPECT_EQ(decoded.command.context.partition_id, 3);
   EXPECT_EQ(std::string(decoded.command.context.artifact_identity.view()),
-            std::string("2026-08-11:") + kArtifactSha256);
+            std::string("2026-08-11:") + std::string(kArtifactSha256));
   EXPECT_EQ(decoded.command.new_order().quantity.value(), 100);
 }
 

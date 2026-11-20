@@ -305,8 +305,8 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
       completed = false;
       break;
     }
-    EXPECT_FALSE(seen[value]);
-    seen[value] = true;
+    EXPECT_FALSE(seen.at(static_cast<std::size_t>(value)));
+    seen.at(static_cast<std::size_t>(value)) = true;
     consumer.store(count);
   }
   for (auto& producer : producers) {
@@ -751,7 +751,7 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
                 "Single-ring output batch exceeds slot bound");
           }
           const auto index = frame.output_size++;
-          frame.outputs[index].emplace(
+          frame.outputs.at(index).emplace(
               RuntimeEventOutput{.input_sequence = frame.input_sequence,
                                  .output_index = index,
                                  .event = event});
@@ -759,9 +759,9 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
         if (frame.output_size == frame.outputs.size()) {
           throw std::logic_error("Single-ring output end marker exceeds bound");
         }
-        frame.outputs[frame.output_size++].emplace(
-            RuntimeEndOfInput{.input_sequence = frame.input_sequence,
-                              .output_count = core.events().size()});
+        frame.outputs.at(frame.output_size++)
+            .emplace(RuntimeEndOfInput{.input_sequence = frame.input_sequence,
+                                       .output_count = core.events().size()});
       },
       &failure);
   std::vector<RuntimeOutput> delivered;
@@ -769,7 +769,7 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
       ring, publishing_barrier, published,
       [&](const MatchingFrame& frame, SequenceNumber) {
         for (std::size_t index = 0; index < frame.output_size; ++index) {
-          delivered.push_back(frame.outputs[index].value());
+          delivered.push_back(frame.outputs.at(index).value());
         }
       },
       &failure);

@@ -1,16 +1,17 @@
 #include "simplematch/matching/config/market_reference_artifact.hpp"
 
+#include <gtest/gtest.h>
+#include <openssl/evp.h>
+
 #include <array>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <string>
-#include <utility>
-
-#include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace simplematch::matching {
 namespace {
@@ -34,12 +35,12 @@ std::string sha256(const std::string &content) {
       digest_size != 32) {
     return {};
   }
-  constexpr char kHex[] = "0123456789abcdef";
+  constexpr std::string_view kHex = "0123456789abcdef";
   std::string encoded;
   encoded.reserve(digest_size * 2);
   for (std::size_t index = 0; index < digest_size; ++index) {
-    encoded.push_back(kHex[digest[index] >> 4]);
-    encoded.push_back(kHex[digest[index] & 0x0f]);
+    encoded.push_back(kHex[digest.at(index) >> 4]);
+    encoded.push_back(kHex[digest.at(index) & 0x0f]);
   }
   return encoded;
 }

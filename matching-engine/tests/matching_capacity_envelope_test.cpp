@@ -58,7 +58,7 @@ struct Checksum {
     }
     integer(item.symbol_length);
     for (std::size_t index = 0; index < item.symbol_length; ++index) {
-      byte(static_cast<std::uint8_t>(item.symbol[index]));
+      byte(static_cast<std::uint8_t>(item.symbol.at(index)));
     }
   }
 
@@ -135,7 +135,8 @@ CoreUuid uuid(std::uint64_t serial, std::uint8_t role) {
   result.bytes[7] = role;
   result.bytes[8] = 0x80;
   for (std::size_t index = 0; index < 6; ++index) {
-    result.bytes[15 - index] = static_cast<std::uint8_t>(serial >> (8 * index));
+    result.bytes.at(15 - index) =
+        static_cast<std::uint8_t>(serial >> (8 * index));
   }
   return result;
 }
@@ -365,9 +366,9 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
   std::uint64_t serial = 0;
   for (std::size_t phase_index = 0; phase_index < kStagedPhaseCount;
        ++phase_index) {
-    const StagedPhase phase = kStagedPhases[phase_index];
+    const StagedPhase phase = kStagedPhases.at(phase_index);
     for (std::size_t book = 0; book < book_count; ++book) {
-      const CoreInstrument& instrument = keys[book];
+      const CoreInstrument& instrument = keys.at(book);
       for (std::size_t side_index = 0; side_index < 2; ++side_index) {
         const CoreSide side =
             side_index == 0 ? CoreSide::kBuy : CoreSide::kSell;
@@ -400,17 +401,17 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
           ASSERT_NO_FATAL_FAILURE(expect_staged_encoding(
               encoder, command_context, event, command_serial,
               &summary->serialized_records));
-          ++summary->phase_events[phase_index];
+          ++summary->phase_events.at(phase_index);
           ++summary->commands;
         }
       }
       ASSERT_EQ(core.resting_order_count(instrument),
                 phase == StagedPhase::kCancel ? 0U : 2 * kHighRestingPerSide);
     }
-    ASSERT_EQ(summary->phase_events[phase_index], orders_per_phase);
-    summary->phase_record_checksums[phase_index] =
+    ASSERT_EQ(summary->phase_events.at(phase_index), orders_per_phase);
+    summary->phase_record_checksums.at(phase_index) =
         summary->serialized_records.value;
-    summary->phase_state_checksums[phase_index] =
+    summary->phase_state_checksums.at(phase_index) =
         core.deterministic_state_checksum();
   }
 
@@ -517,9 +518,11 @@ TEST(MatchingCapacityEnvelopeTest,
     std::size_t books;
     std::size_t maximum_events;
   };
-  constexpr Case cases[]{{.books = 128, .maximum_events = 1'048'577},
-                         {.books = 129, .maximum_events = 1'056'769},
-                         {.books = 150, .maximum_events = 1'228'801}};
+  constexpr auto cases = std::to_array<Case>({
+      {.books = 128, .maximum_events = 1'048'577},
+      {.books = 129, .maximum_events = 1'056'769},
+      {.books = 150, .maximum_events = 1'228'801},
+  });
   for (const Case& sample : cases) {
     SCOPED_TRACE(sample.books);
     const DeterministicMatchingCore core(instruments(sample.books), 4096, 0);
@@ -541,11 +544,11 @@ TEST(MatchingCapacityEnvelopeTest,
   EXPECT_EQ(first.rejected, replay.rejected);
   EXPECT_EQ(first.trades, replay.trades);
 
-  long peak_rss_kib = 0;
+  std::uint64_t peak_rss_kib = 0;
 #ifdef __linux__
   struct rusage usage{};
   if (getrusage(RUSAGE_SELF, &usage) == 0) {
-    peak_rss_kib = usage.ru_maxrss;
+    peak_rss_kib = static_cast<std::uint64_t>(usage.ru_maxrss);
   }
 #endif
   std::cout << "core_only_capacity_envelope: instruments=" << kInstrumentCount

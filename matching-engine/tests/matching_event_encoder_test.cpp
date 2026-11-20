@@ -41,7 +41,7 @@ int hex_value(char character) {
 }
 
 std::string hex(std::string_view value) {
-  constexpr char digits[] = "0123456789abcdef";
+  constexpr std::string_view digits = "0123456789abcdef";
   std::string encoded;
   encoded.reserve(value.size() * 2);
   for (const unsigned char character : value) {
