@@ -41,7 +41,7 @@ constexpr std::size_t kFullOutputSlots = 2'097'152;
 constexpr std::size_t kFullMaximumPending = 1'500'000;
 constexpr std::size_t kFullMaximumDistinct = 4'000'000;
 constexpr std::size_t kFullCoreEvents =
-    kFullBooks * 2 * kFullRestingPerSide + 1;
+    (kFullBooks * 2 * kFullRestingPerSide) + 1;
 constexpr std::size_t kSmallRestingPerSide = 8;
 constexpr std::size_t kSmallInputSlots = 8;
 constexpr std::size_t kSmallOutputSlots = 32;
@@ -162,7 +162,7 @@ void exit_early_with_scoped_address_space_limit() {
   ASSERT_TRUE(baseline.has_value());
   ScopedAddressSpaceLimit limit(original);
   ASSERT_TRUE(limit.apply(
-      static_cast<rlim_t>(baseline->vm_size_kib * kKiB + 128 * kMiB),
+      static_cast<rlim_t>((baseline->vm_size_kib * kKiB) + (128 * kMiB)),
       baseline->vm_size_kib * kKiB));
   FAIL() << "intentional fatal assertion inside resource limit scope";
 }
@@ -193,18 +193,19 @@ class OfflinePermit final : public PartitionOwnershipPermit {
   [[nodiscard]] std::int32_t partition_id() const override { return 0; }
   [[nodiscard]] bool allows_processing() const override { return true; }
   [[nodiscard]] PartitionOwnershipStatus status() const override {
-    return {PartitionOwnershipState::kPermitted, "OFFLINE_MEMORY_PROFILE"};
+    return {.state = PartitionOwnershipState::kPermitted,
+            .reason = "OFFLINE_MEMORY_PROFILE"};
   }
 };
 
 PinnedMatchingIdentity identity() {
-  return {std::string(kArtifactIdentity),
-          "2026-08-11-regular",
-          "stable-least-loaded-v1",
-          std::string(kImageDigest),
-          1,
-          1,
-          1};
+  return {.artifact_identity = std::string(kArtifactIdentity),
+          .trading_session_id = "2026-08-11-regular",
+          .routing_algorithm_version = "stable-least-loaded-v1",
+          .matching_image_digest = std::string(kImageDigest),
+          .command_schema_version = 1,
+          .event_schema_version = 1,
+          .event_identity_version = 1};
 }
 
 CoreUuid uuid(std::string_view value) {
@@ -313,7 +314,7 @@ TEST(MatchingMemoryEnvelopeTest,
 
   {
     PartitionReplayCoordinator coordinator(
-        {"matching.commands", 0}, identity(), permit,
+        {.topic = "matching.commands", .partition = 0}, identity(), permit,
         make_core(1, kSmallRestingPerSide), kSmallInputSlots, kSmallOutputSlots,
         kSmallMaximumDistinct, kSmallMaximumPending);
     EXPECT_EQ(coordinator.runtime().maximum_output_events(), 17U);
@@ -357,7 +358,7 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterScope) {
   ASSERT_EQ(getrlimit(RLIMIT_AS, &original), 0);
   const auto baseline = memory_sample();
   ASSERT_TRUE(baseline.has_value());
-  const auto bounded_bytes = baseline->vm_size_kib * kKiB + 128 * kMiB;
+  const auto bounded_bytes = (baseline->vm_size_kib * kKiB) + (128 * kMiB);
   if (original.rlim_cur != RLIM_INFINITY &&
       original.rlim_cur <= bounded_bytes) {
     GTEST_SKIP() << "Process virtual-memory limit leaves no test headroom";
@@ -383,7 +384,7 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterFatalAssertion) {
   const auto baseline = memory_sample();
   ASSERT_TRUE(baseline.has_value());
   if (original.rlim_cur != RLIM_INFINITY &&
-      original.rlim_cur <= baseline->vm_size_kib * kKiB + 128 * kMiB) {
+      original.rlim_cur <= (baseline->vm_size_kib * kKiB) + (128 * kMiB)) {
     GTEST_SKIP() << "Process virtual-memory limit leaves no test headroom";
   }
   EXPECT_FATAL_FAILURE(exit_early_with_scoped_address_space_limit(),
@@ -461,12 +462,12 @@ TEST(MatchingMemoryEnvelopeTest,
   // This is a safety admission model, not a certified peak RSS bound.
   constexpr std::uint64_t kModeledOrderBytes = 256;
   const std::uint64_t modeled_bytes =
-      kFullBooks * 2 * kFullRestingPerSide * kModeledOrderBytes +
-      kFullCoreEvents * sizeof(CoreEvent) +
-      kFullOutputSlots * sizeof(std::optional<RuntimeOutput>) +
-      kFullInputSlots * sizeof(CoreCommand);
+      (kFullBooks * 2 * kFullRestingPerSide * kModeledOrderBytes) +
+      (kFullCoreEvents * sizeof(CoreEvent)) +
+      (kFullOutputSlots * sizeof(std::optional<RuntimeOutput>)) +
+      (kFullInputSlots * sizeof(CoreCommand));
   const std::uint64_t guarded_bytes =
-      modeled_bytes + (modeled_bytes / 4) + 256 * kMiB;
+      modeled_bytes + (modeled_bytes / 4) + (256 * kMiB);
   std::cout << "MEMORY_ADMISSION modeled_plus_guard_bytes=" << guarded_bytes
             << " max_process_virtual_bytes=" << kTwoGiB << '\n';
   if (guarded_bytes >= kTwoGiB ||
@@ -506,7 +507,7 @@ TEST(MatchingMemoryEnvelopeTest,
 
   {
     PartitionReplayCoordinator coordinator(
-        {"matching.commands", 0}, identity(), permit,
+        {.topic = "matching.commands", .partition = 0}, identity(), permit,
         make_core(kFullBooks, kFullRestingPerSide), kFullInputSlots,
         kFullOutputSlots, kFullMaximumDistinct, kFullMaximumPending);
     EXPECT_EQ(coordinator.runtime().maximum_output_events(), kFullCoreEvents);

@@ -29,14 +29,20 @@ TEST(KubernetesLeaseTimestampTest, ParsesCanonicalUtcWithUpToMicrosecondPrecisio
     int expected_microseconds;
   };
   constexpr Case cases[] = {
-      {"2026-01-01T00:00:00Z", 0},
-      {"2026-01-01T00:00:00.1Z", 100000},
-      {"2026-01-01T00:00:00.123Z", 123000},
-      {"2026-01-01T00:00:00.123456Z", 123456},
-      {"2026-01-01T00:00:00.123456000Z", 123456},
-      {"2026-01-01T00:00:00.123456789Z", 123457},
-      {"2026-01-01T00:00:00.123456789012Z", 123457},
-      {"2026-01-01T00:00:00.999999999Z", 1000000},
+      {.timestamp = "2026-01-01T00:00:00Z", .expected_microseconds = 0},
+      {.timestamp = "2026-01-01T00:00:00.1Z", .expected_microseconds = 100000},
+      {.timestamp = "2026-01-01T00:00:00.123Z",
+       .expected_microseconds = 123000},
+      {.timestamp = "2026-01-01T00:00:00.123456Z",
+       .expected_microseconds = 123456},
+      {.timestamp = "2026-01-01T00:00:00.123456000Z",
+       .expected_microseconds = 123456},
+      {.timestamp = "2026-01-01T00:00:00.123456789Z",
+       .expected_microseconds = 123457},
+      {.timestamp = "2026-01-01T00:00:00.123456789012Z",
+       .expected_microseconds = 123457},
+      {.timestamp = "2026-01-01T00:00:00.999999999Z",
+       .expected_microseconds = 1000000},
   };
   for (const auto &test_case : cases) {
     SCOPED_TRACE(test_case.timestamp);
@@ -96,8 +102,10 @@ TEST(KubernetesLeaseTimestampTest,
   ASSERT_TRUE(observation.has_value());
   ASSERT_FALSE(observation->expired);
 
-  const PartitionOwnershipIdentity identity{0, "original-pod",
-                                            "regular-session"};
+  const PartitionOwnershipIdentity identity{
+      .partition_id = 0,
+      .holder_identity = "original-pod",
+      .trading_session_id = "regular-session"};
   const std::chrono::steady_clock::time_point started_at{};
   LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
   ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
@@ -121,8 +129,10 @@ TEST(KubernetesLeaseTimestampTest, ExpiredForeignHolderCanAttemptLeasePatch) {
   ASSERT_TRUE(observation.has_value());
   ASSERT_TRUE(observation->expired);
 
-  const PartitionOwnershipIdentity identity{0, "original-pod",
-                                            "regular-session"};
+  const PartitionOwnershipIdentity identity{
+      .partition_id = 0,
+      .holder_identity = "original-pod",
+      .trading_session_id = "regular-session"};
   const std::chrono::steady_clock::time_point started_at{};
   LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
   ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
@@ -229,9 +239,14 @@ TEST(RdkafkaRuntimeAdapterTest, RetriesACoordinatorTransitionBeforeReturningTheO
   const auto result = detail::kafka_offset_query_with_retry([&] {
     ++attempts;
     if (attempts < 3) {
-      return detail::KafkaOffsetQueryAttempt{RD_KAFKA_RESP_ERR_NOT_COORDINATOR, std::nullopt, true};
+      return detail::KafkaOffsetQueryAttempt{
+          .error = RD_KAFKA_RESP_ERR_NOT_COORDINATOR,
+          .committed_offset = std::nullopt,
+          .error_from_query = true};
     }
-    return detail::KafkaOffsetQueryAttempt{RD_KAFKA_RESP_ERR_NO_ERROR, 42, false};
+    return detail::KafkaOffsetQueryAttempt{.error = RD_KAFKA_RESP_ERR_NO_ERROR,
+                                           .committed_offset = 42,
+                                           .error_from_query = false};
   });
 
   EXPECT_EQ(attempts, 3U);
@@ -244,7 +259,10 @@ TEST(RdkafkaRuntimeAdapterTest, StopsImmediatelyOnANonRetryableOffsetError) {
   std::size_t attempts = 0;
   const auto result = detail::kafka_offset_query_with_retry([&] {
     ++attempts;
-    return detail::KafkaOffsetQueryAttempt{RD_KAFKA_RESP_ERR__TIMED_OUT, std::nullopt, true};
+    return detail::KafkaOffsetQueryAttempt{
+        .error = RD_KAFKA_RESP_ERR__TIMED_OUT,
+        .committed_offset = std::nullopt,
+        .error_from_query = true};
   });
 
   EXPECT_EQ(attempts, 1U);
@@ -255,7 +273,10 @@ TEST(RdkafkaRuntimeAdapterTest, FailsClosedAfterTheCoordinatorRetryBudgetIsExhau
   std::size_t attempts = 0;
   const auto result = detail::kafka_offset_query_with_retry([&] {
     ++attempts;
-    return detail::KafkaOffsetQueryAttempt{RD_KAFKA_RESP_ERR_NOT_COORDINATOR, std::nullopt, true};
+    return detail::KafkaOffsetQueryAttempt{
+        .error = RD_KAFKA_RESP_ERR_NOT_COORDINATOR,
+        .committed_offset = std::nullopt,
+        .error_from_query = true};
   });
 
   EXPECT_EQ(attempts, detail::kafka_offset_query_max_attempts());

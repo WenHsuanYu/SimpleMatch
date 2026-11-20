@@ -187,7 +187,7 @@ void fill_envelope(ReplaySummary* summary) {
   const auto keys = instruments(kInstrumentCount);
   const auto command_context = context();
   DeterministicMatchingCore core(keys, kRestingPerSide, 0);
-  MatchingEventEncoder encoder;
+  MatchingEventEncoder const encoder;
   std::unordered_set<std::string> event_keys;
   event_keys.reserve(kRestingTotal);
   ASSERT_EQ(core.maximum_output_events(), kRestingTotal + 1);
@@ -261,7 +261,7 @@ void fill_envelope(ReplaySummary* summary) {
   ASSERT_EQ(summary->rested, kRestingTotal);
   ASSERT_EQ(event_keys.size(), kRestingTotal);
   ASSERT_EQ(summary->rejected, kInstrumentCount * 2);
-  ASSERT_EQ(serial, kRestingTotal + kInstrumentCount * 2);
+  ASSERT_EQ(serial, kRestingTotal + (kInstrumentCount * 2));
   ASSERT_EQ(summary->trades, 0U);
   ASSERT_EQ(summary->observed_events.value, summary->expected_commands.value);
   summary->state_checksum = core.deterministic_state_checksum();
@@ -375,8 +375,10 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
           // The first fill is serials [1, orders_per_phase]. Later new orders
           // and cancel commands use fresh serials, never recycled identities.
           const StagedOrderSlot slot{
-              instrument, side,
-              1 + (book * 2 + side_index) * kHighRestingPerSide + index};
+              .instrument = instrument,
+              .side = side,
+              .initial_order_serial =
+                  1 + ((book * 2 + side_index) * kHighRestingPerSide) + index};
           const std::uint64_t command_serial = ++serial;
           const CoreCommand command =
               staged_command(phase, command_context, slot, command_serial);
@@ -413,7 +415,7 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
   }
 
   ASSERT_EQ(serial, kStagedPhaseCount * orders_per_phase);
-  ASSERT_EQ(summary->commands, 1 + kStagedPhaseCount * orders_per_phase);
+  ASSERT_EQ(summary->commands, 1 + (kStagedPhaseCount * orders_per_phase));
   ASSERT_EQ(summary->trades, 0U);
   ASSERT_EQ(summary->expected_events.value, summary->observed_events.value);
   summary->elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -441,7 +443,7 @@ TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter4096PerSideCancellation) {
   EXPECT_EQ(first.phase_events[0], 2 * kHighRestingPerSide);
   EXPECT_EQ(first.phase_events[1], 2 * kHighRestingPerSide);
   EXPECT_EQ(first.phase_events[2], 2 * kHighRestingPerSide);
-  EXPECT_EQ(first.commands, 1 + 6 * kHighRestingPerSide);
+  EXPECT_EQ(first.commands, 1 + (6 * kHighRestingPerSide));
   EXPECT_EQ(first.trades, 0U);
   EXPECT_EQ(first.expected_events.value, first.observed_events.value);
   expect_staged_replay_equal(first, replay);
@@ -471,7 +473,7 @@ TEST(MatchingCapacityEnvelopeTest, DISABLED_StagedHigh150Books4096PerSide) {
   for (const std::size_t count : summary.phase_events) {
     EXPECT_EQ(count, kHighOrdersPerPhase);
   }
-  EXPECT_EQ(summary.commands, 1 + 3 * kHighOrdersPerPhase);
+  EXPECT_EQ(summary.commands, 1 + (3 * kHighOrdersPerPhase));
   EXPECT_EQ(summary.trades, 0U);
   EXPECT_EQ(summary.expected_events.value, summary.observed_events.value);
   std::cout << "core_only_HIGH_4096x3: elapsed_ms=" << summary.elapsed_ms
@@ -515,7 +517,9 @@ TEST(MatchingCapacityEnvelopeTest,
     std::size_t books;
     std::size_t maximum_events;
   };
-  constexpr Case cases[]{{128, 1'048'577}, {129, 1'056'769}, {150, 1'228'801}};
+  constexpr Case cases[]{{.books = 128, .maximum_events = 1'048'577},
+                         {.books = 129, .maximum_events = 1'056'769},
+                         {.books = 150, .maximum_events = 1'228'801}};
   for (const Case& sample : cases) {
     SCOPED_TRACE(sample.books);
     DeterministicMatchingCore core(instruments(sample.books), 4096, 0);

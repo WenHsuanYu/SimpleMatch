@@ -29,22 +29,24 @@ constexpr std::string_view kImageDigest =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 DirectKafkaPartitionAssignment assignment() {
-  return {"matching.commands", 0};
+  return {.topic = "matching.commands", .partition = 0};
 }
 
 PinnedMatchingIdentity identity() {
-  return {std::string(kArtifactIdentity),
-          "2026-08-11-regular",
-          "stable-least-loaded-v1",
-          std::string(kImageDigest),
-          1,
-          1,
-          1};
+  return {.artifact_identity = std::string(kArtifactIdentity),
+          .trading_session_id = "2026-08-11-regular",
+          .routing_algorithm_version = "stable-least-loaded-v1",
+          .matching_image_digest = std::string(kImageDigest),
+          .command_schema_version = 1,
+          .event_schema_version = 1,
+          .event_identity_version = 1};
 }
 
 std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
   auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
-      PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
+      PartitionOwnershipIdentity{.partition_id = 0,
+                                 .holder_identity = "matching-0:pod-uid-123",
+                                 .trading_session_id = "2026-08-11-regular"},
       std::chrono::seconds(5));
   EXPECT_TRUE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
@@ -85,7 +87,8 @@ class FailingDrainPermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] PartitionOwnershipStatus status() const override {
-    return {PartitionOwnershipState::kPermitted, "TEST_PERMITTED"};
+    return {.state = PartitionOwnershipState::kPermitted,
+            .reason = "TEST_PERMITTED"};
   }
 
   void arm(PartitionReplayCoordinator& value) {
@@ -126,7 +129,10 @@ AssignedCommandRecord open_record(std::int64_t offset) {
   command.mutable_open_barrier()->set_event_schema_version(1);
   command.mutable_open_barrier()->set_event_identity_version(1);
   command.mutable_open_barrier()->set_matching_image_digest(std::string(kImageDigest));
-  return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 AssignedCommandRecord order_record(std::int64_t offset) {
@@ -141,7 +147,10 @@ AssignedCommandRecord order_record(std::int64_t offset) {
   order->set_limit_price_units(1'000'000);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
-  return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 std::string indexed_uuid(std::uint64_t index) {
@@ -163,7 +172,10 @@ AssignedCommandRecord matched_order_record(
   order->set_limit_price_units(1'000'000);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
-  return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 AssignedCommandRecord unknown_instrument_order_record(std::int64_t offset) {
@@ -178,7 +190,10 @@ AssignedCommandRecord unknown_instrument_order_record(std::int64_t offset) {
   order->set_limit_price_units(1'000'000);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
-  return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 class RecordingConsumer final : public DirectPartitionKafkaConsumer {
@@ -233,10 +248,10 @@ public:
 };
 
 class AsyncRecordingPublisher final : public MatchingEventPublisher {
-public:
-  bool publish(const MatchingEventRecord &) override { return false; }
+ public:
+  bool publish(const MatchingEventRecord& /*record*/) override { return false; }
 
-  bool supports_async() const noexcept override { return true; }
+  [[nodiscard]] bool supports_async() const noexcept override { return true; }
 
   void service() override {
     ++service_calls;
@@ -305,7 +320,8 @@ public:
 
   void seek(std::int64_t next_offset) override { seek_offsets.push_back(next_offset); }
 
-  DirectKafkaPartitionOffsets offset_range{10, 12, 12};
+  DirectKafkaPartitionOffsets offset_range{
+      .earliest_retained_offset = 10, .end_offset = 12, .committed_offset = 12};
   std::vector<AssignedCommandRecord> retained;
   std::optional<DirectKafkaPartitionAssignment> assigned;
   std::vector<std::int64_t> committed_offsets;
@@ -803,8 +819,11 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysThePvcBaselineBeforeLivePolling)
   const auto path =
       std::filesystem::temp_directory_path() / "simplematch-driver-baseline.json";
   std::filesystem::remove(path);
-  PvcBaselineMetadataStore store(path.string());
-  store.save(PartitionBaselineMetadata{assignment(), identity(), 10, 11});
+  PvcBaselineMetadataStore const store(path.string());
+  store.save(PartitionBaselineMetadata{.assignment = assignment(),
+                                       .identity = identity(),
+                                       .open_barrier_offset = 10,
+                                       .committed_offset = 11});
 
   auto replay = coordinator();
   RetainedRecoveryConsumer consumer;
@@ -827,12 +846,16 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysBaselineUsingBoundedKafkaBatches
   const auto path =
       std::filesystem::temp_directory_path() / "simplematch-driver-batched-baseline.json";
   std::filesystem::remove(path);
-  PvcBaselineMetadataStore store(path.string());
-  store.save(PartitionBaselineMetadata{assignment(), identity(), 10, 14});
+  PvcBaselineMetadataStore const store(path.string());
+  store.save(PartitionBaselineMetadata{.assignment = assignment(),
+                                       .identity = identity(),
+                                       .open_barrier_offset = 10,
+                                       .committed_offset = 14});
 
   auto replay = coordinator();
   RetainedRecoveryConsumer consumer;
-  consumer.offset_range = {10, 15, 15};
+  consumer.offset_range = {
+      .earliest_retained_offset = 10, .end_offset = 15, .committed_offset = 15};
   consumer.retained = {
       open_record(10), order_record(11), order_record(12), order_record(13), order_record(14)};
   RecordingPublisher publisher;
@@ -853,17 +876,23 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysTheLocalFullDayEnvelopeInBounded
   const auto path =
       std::filesystem::temp_directory_path() / "simplematch-driver-local-full-day-baseline.json";
   std::filesystem::remove(path);
-  PvcBaselineMetadataStore store(path.string());
+  PvcBaselineMetadataStore const store(path.string());
   store.save(PartitionBaselineMetadata{
-      assignment(), identity(), kOpenOffset, kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay)});
+      .assignment = assignment(),
+      .identity = identity(),
+      .open_barrier_offset = kOpenOffset,
+      .committed_offset =
+          kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay)});
 
   auto replay = PartitionReplayCoordinator(
       assignment(), identity(), ready_permit(), core(), 4, 32, kCommandsPerLocalDay + 1, 64);
   RetainedRecoveryConsumer consumer;
   consumer.offset_range = {
-      kOpenOffset,
-      kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay) + 1,
-      kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay) + 1};
+      .earliest_retained_offset = kOpenOffset,
+      .end_offset =
+          kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay) + 1,
+      .committed_offset =
+          kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay) + 1};
   consumer.retained.reserve(kCommandsPerLocalDay + 1);
   consumer.retained.push_back(open_record(kOpenOffset));
   for (std::size_t index = 0; index < kCommandsPerLocalDay / 2; ++index) {
@@ -901,12 +930,13 @@ TEST(MatchingPartitionRuntimeDriverTest, ScansAndReplaysRetainedBatchesWithoutAB
 
   auto replay = coordinator();
   RetainedRecoveryConsumer consumer;
-  consumer.offset_range = {10, 12, 12};
+  consumer.offset_range = {
+      .earliest_retained_offset = 10, .end_offset = 12, .committed_offset = 12};
   consumer.retained = {open_record(10), order_record(11)};
   RecordingPublisher publisher;
   MatchingPartitionRuntimeDriver driver(
       consumer, replay, publisher, nullptr, sanitizer_tolerant_supervisor_options());
-  PvcBaselineMetadataStore store(path.string());
+  PvcBaselineMetadataStore const store(path.string());
 
   ASSERT_TRUE(driver.start(&store));
   EXPECT_EQ(consumer.read_batch_calls, 2U);
@@ -920,12 +950,16 @@ TEST(MatchingPartitionRuntimeDriverTest, RejectsBaselineAheadOfKafkaCommitWaterm
   const auto path =
       std::filesystem::temp_directory_path() / "simplematch-driver-ahead-baseline.json";
   std::filesystem::remove(path);
-  PvcBaselineMetadataStore store(path.string());
-  store.save(PartitionBaselineMetadata{assignment(), identity(), 10, 11});
+  PvcBaselineMetadataStore const store(path.string());
+  store.save(PartitionBaselineMetadata{.assignment = assignment(),
+                                       .identity = identity(),
+                                       .open_barrier_offset = 10,
+                                       .committed_offset = 11});
 
   auto replay = coordinator();
   RetainedRecoveryConsumer consumer;
-  consumer.offset_range = {10, 12, 11};
+  consumer.offset_range = {
+      .earliest_retained_offset = 10, .end_offset = 12, .committed_offset = 11};
   consumer.retained = {open_record(10), order_record(11)};
   RecordingPublisher publisher;
   MatchingPartitionRuntimeDriver driver(

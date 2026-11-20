@@ -1,3 +1,6 @@
+#include <librdkafka/rdkafka.h>
+
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -9,8 +12,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-
-#include <librdkafka/rdkafka.h>
 
 #include "matching_runtime_v1.pb.h"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
@@ -69,16 +70,11 @@ int hex_value(unsigned char value) {
 }
 
 bool canonical_sha256(std::string_view value) {
-  if (value.size() != 64) {
-    return false;
-  }
-  for (const unsigned char character : value) {
-    if (!((character >= '0' && character <= '9') ||
-          (character >= 'a' && character <= 'f'))) {
-      return false;
-    }
-  }
-  return true;
+  return value.size() == 64 &&
+         std::ranges::all_of(value, [](unsigned char character) {
+           return (character >= '0' && character <= '9') ||
+                  (character >= 'a' && character <= 'f');
+         });
 }
 
 bool canonical_image_digest(std::string_view value) {
@@ -167,8 +163,8 @@ void validate_open_barrier(std::istream &payload_stream,
   }
 }
 
-void delivery_report(rd_kafka_t *, const rd_kafka_message_t *message,
-                     void *opaque) {
+void delivery_report(rd_kafka_t* /*unused*/, const rd_kafka_message_t* message,
+                     void* opaque) {
   auto *state = static_cast<DeliveryState *>(opaque);
   if (message->err != RD_KAFKA_RESP_ERR_NO_ERROR) {
     state->failed = true;
@@ -408,11 +404,14 @@ int main(int argc, char **argv) {
       return 2;
     }
     try {
-      validate_open_barrier(
-          std::cin,
-          BarrierValidationConfiguration{
-              argv[2], argv[3], argv[4], argv[5], argv[6],
-              parse_partition(argv[7]), argv[8]});
+      validate_open_barrier(std::cin, BarrierValidationConfiguration{
+                                          .trading_day = argv[2],
+                                          .trading_session = argv[3],
+                                          .artifact_sha256 = argv[4],
+                                          .routing_version = argv[5],
+                                          .image_digest = argv[6],
+                                          .partition = parse_partition(argv[7]),
+                                          .key = argv[8]});
       return 0;
     } catch (const std::exception &failure) {
       std::cerr << failure.what() << '\n';
@@ -434,9 +433,13 @@ int main(int argc, char **argv) {
     if (argc == 3) {
       publish_fixture(argv[1], argv[2]);
     } else {
-      publish_open_barriers(argv[1], argv[2],
-                            BarrierBootstrapConfiguration{
-                                argv[3], argv[4], argv[5], argv[6], argv[7]});
+      publish_open_barriers(
+          argv[1], argv[2],
+          BarrierBootstrapConfiguration{.trading_day = argv[3],
+                                        .trading_session = argv[4],
+                                        .artifact_sha256 = argv[5],
+                                        .routing_version = argv[6],
+                                        .image_digest = argv[7]});
     }
     return 0;
   } catch (const std::exception &failure) {

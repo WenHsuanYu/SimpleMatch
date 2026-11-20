@@ -256,7 +256,7 @@ CpuAffinity effective_cpu_affinity() {
   cpu_set_t affinity;
   CPU_ZERO(&affinity);
   if (sched_getaffinity(0, sizeof(affinity), &affinity) != 0) {
-    return {"unavailable", 0};
+    return {.set = "unavailable", .count = 0};
   }
   std::ostringstream encoded;
   std::size_t count = 0;
@@ -270,7 +270,7 @@ CpuAffinity effective_cpu_affinity() {
     encoded << cpu;
     ++count;
   }
-  return {encoded.str(), count};
+  return {.set = encoded.str(), .count = count};
 #else
   return {"unsupported", 0};
 #endif
@@ -280,7 +280,7 @@ std::uint64_t percentile(std::vector<std::uint64_t> sorted, double fraction) {
   if (sorted.empty()) {
     return 0;
   }
-  std::sort(sorted.begin(), sorted.end());
+  std::ranges::sort(sorted);
   const auto rank = static_cast<std::size_t>(fraction * static_cast<double>(sorted.size()));
   const std::size_t index = rank == 0 ? 0 : std::min(rank - 1, sorted.size() - 1);
   return sorted[index];
@@ -323,7 +323,7 @@ std::optional<ReplayChecksums> replay_checksum(
     const std::vector<WorkItem> &work,
     const Options &options) {
   DeterministicMatchingCore replay(instruments, options.maximum_resting_orders, 0);
-  MatchingEventEncoder encoder;
+  MatchingEventEncoder const encoder;
   std::uint64_t event_checksum = 1469598103934665603ULL;
   std::uint64_t serialized_event_checksum = 1469598103934665603ULL;
   std::vector<std::string> serialized_event_bytes;
@@ -361,10 +361,10 @@ std::optional<ReplayChecksums> replay_checksum(
     serialized_event_bytes.push_back(encoded_cancel->value);
   }
   return ReplayChecksums{
-      event_checksum,
-      serialized_event_checksum,
-      replay.deterministic_state_checksum(),
-      std::move(serialized_event_bytes)};
+      .event_checksum = event_checksum,
+      .serialized_event_checksum = serialized_event_checksum,
+      .state_checksum = replay.deterministic_state_checksum(),
+      .serialized_event_bytes = std::move(serialized_event_bytes)};
 }
 
 bool process_one(
@@ -458,9 +458,7 @@ void print_result(
             << R"(,"latency_ns":{"p50":)" << percentile(latencies, 0.50)
             << ",\"p99\":" << percentile(latencies, 0.99)
             << ",\"p99_9\":" << percentile(latencies, 0.999) << ",\"max\":"
-            << (latencies.empty()
-                    ? 0
-                    : *std::max_element(latencies.begin(), latencies.end()))
+            << (latencies.empty() ? 0 : *std::ranges::max_element(latencies))
             << "},\"rss_peak_bytes\":" << peak_rss_bytes()
             << R"(,"effective_cpu_set":")" << cpu_affinity.set
             << R"(","effective_cpu_count":)" << cpu_affinity.count
@@ -499,7 +497,7 @@ int main(int argc, char **argv) {
     const std::vector<CoreInstrument> instruments = production_instruments();
     const std::vector<WorkItem> work = make_work(instruments, options);
     DeterministicMatchingCore core(instruments, options.maximum_resting_orders, 0);
-    MatchingEventEncoder encoder;
+    MatchingEventEncoder const encoder;
     Measurements measurements;
     measurements.process_latencies_ns.reserve(
         options.measured_iterations * instruments.size() * 2);

@@ -78,7 +78,9 @@ std::unique_ptr<DeterministicMatchingCore> core() {
 
 std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
   auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
-      PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
+      PartitionOwnershipIdentity{.partition_id = 0,
+                                 .holder_identity = "matching-0:pod-uid-123",
+                                 .trading_session_id = "2026-08-11-regular"},
       std::chrono::seconds(5));
   EXPECT_TRUE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
@@ -138,7 +140,7 @@ class BlockingStartupOwnershipPermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] PartitionOwnershipStatus status() const override {
-    return {PartitionOwnershipState::kPermitted, {}};
+    return {.state = PartitionOwnershipState::kPermitted, .reason = {}};
   }
 
   void block_next_check() noexcept {
@@ -185,10 +187,10 @@ class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] PartitionOwnershipStatus status() const override {
-    return {fenced_.load(std::memory_order_acquire)
-                ? PartitionOwnershipState::kSelfFenced
-                : PartitionOwnershipState::kPermitted,
-            {}};
+    return {.state = fenced_.load(std::memory_order_acquire)
+                         ? PartitionOwnershipState::kSelfFenced
+                         : PartitionOwnershipState::kPermitted,
+            .reason = {}};
   }
 
   [[nodiscard]] std::optional<ExternalAdmission> try_begin_external_admission()
@@ -268,10 +270,10 @@ class DriverObservedFencePermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] PartitionOwnershipStatus status() const override {
-    return {fenced_.load(std::memory_order_acquire)
-                ? PartitionOwnershipState::kSelfFenced
-                : PartitionOwnershipState::kPermitted,
-            {}};
+    return {.state = fenced_.load(std::memory_order_acquire)
+                         ? PartitionOwnershipState::kSelfFenced
+                         : PartitionOwnershipState::kPermitted,
+            .reason = {}};
   }
 
   void fence() noexcept { fenced_.store(true, std::memory_order_release); }
@@ -312,7 +314,7 @@ class InterleavedOwnershipPermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] PartitionOwnershipStatus status() const override {
-    return {PartitionOwnershipState::kPermitted, {}};
+    return {.state = PartitionOwnershipState::kPermitted, .reason = {}};
   }
 
   void mark_submitter() {

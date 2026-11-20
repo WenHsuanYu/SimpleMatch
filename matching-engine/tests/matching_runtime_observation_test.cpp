@@ -21,11 +21,13 @@ MatchingRuntimeObservation valid_observation() {
               .trading_session_id = "2026-10-05-regular",
               .routing_algorithm_version = "stable-least-loaded-v1",
               .matching_image_digest = matching_image_digest},
-      .metrics = MatchingRuntimeMetrics{.input_capacity = 8, .output_capacity = 16},
+      .metrics =
+          MatchingRuntimeMetrics{.input_capacity = 8, .output_capacity = 16},
       .replay =
           PartitionReplayStatus{
               .state = PartitionSessionState::kOpen,
-              .ownership = {PartitionOwnershipState::kPermitted, "LEASE_RENEWED"},
+              .ownership = {.state = PartitionOwnershipState::kPermitted,
+                            .reason = "LEASE_RENEWED"},
               .highest_contiguous_completed_offset = 6,
               .next_commit_offset = 7,
               .pending_input_count = 0,
@@ -67,7 +69,9 @@ TEST(MatchingRuntimeObservationTest, PreservesSelfFencingDespiteACachedReadyStat
 TEST(MatchingRuntimeObservationTest, ReportsUnconfirmedOwnershipDuringProcessingGrace) {
   auto observation = valid_observation();
   const PartitionOwnershipIdentity identity{
-      observation.partition_id, observation.owner_id, observation.identity.trading_session_id};
+      .partition_id = observation.partition_id,
+      .holder_identity = observation.owner_id,
+      .trading_session_id = observation.identity.trading_session_id};
   LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds{5});
   const auto renewed_at = std::chrono::steady_clock::time_point{};
   ASSERT_TRUE(permit.confirm_renewal(identity, renewed_at));
@@ -98,7 +102,9 @@ TEST(MatchingRuntimeObservationTest, RejectsMalformedPinnedIdentity) {
   auto observation = valid_observation();
   observation.identity.artifact_identity = "2026-10-05:not-a-checksum";
 
-  EXPECT_THROW(encode_matching_runtime_observation(observation), std::invalid_argument);
+  EXPECT_THROW(
+      static_cast<void>(encode_matching_runtime_observation(observation)),
+      std::invalid_argument);
 }
 
 } // namespace

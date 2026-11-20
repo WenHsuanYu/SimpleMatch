@@ -369,7 +369,8 @@ MatchingPublicationDelivery delivery_status(const rd_kafka_message_t *message) {
              : MatchingPublicationDelivery::kNotPersisted;
 }
 
-void delivery_report(rd_kafka_t *, const rd_kafka_message_t *message, void *) {
+void delivery_report(rd_kafka_t* /*unused*/, const rd_kafka_message_t* message,
+                     void* /*unused*/) {
   auto *context = static_cast<DeliveryContext *>(message->_private);
   if (context == nullptr || context->state == nullptr) {
     return;

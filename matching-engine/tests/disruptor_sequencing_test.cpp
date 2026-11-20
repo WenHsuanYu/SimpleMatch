@@ -130,12 +130,15 @@ TEST(DisruptorSequencingTest,
         return;
       }
       for (int index = 0; index < command->output_count; ++index) {
-        if (!output.try_push(Output{expected, index, false})) {
+        if (!output.try_push(
+                Output{.sequence = expected, .index = index, .end = false})) {
           failed.store(true);
           return;
         }
       }
-      if (!output.try_push(Output{expected, command->output_count, true})) {
+      if (!output.try_push(Output{.sequence = expected,
+                                  .index = command->output_count,
+                                  .end = true})) {
         failed.store(true);
         return;
       }
@@ -174,7 +177,8 @@ TEST(DisruptorSequencingTest,
   });
 
   for (int sequence = 0; sequence < kCommands; ++sequence) {
-    while (!input.try_push(Input{sequence, sequence % 3})) {
+    while (!input.try_push(
+        Input{.sequence = sequence, .output_count = sequence % 3})) {
       if (should_abort()) {
         failed.store(true);
         break;
@@ -381,7 +385,7 @@ TEST(DisruptorSequencingTest,
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   bool submitted = true;
   for (int value = 0; value < kEvents; ++value) {
-    while (!ring.try_publish(StageFrame{value, -1})) {
+    while (!ring.try_publish(StageFrame{.input = value, .result = -1})) {
       if (std::chrono::steady_clock::now() >= deadline || failure.failed()) {
         submitted = false;
         break;
@@ -673,11 +677,14 @@ TEST(DisruptorSequencingTest, TwoDirectionalRingsFrameOneMatchingCommand) {
         std::size_t index = 0;
         for (const CoreEvent& event : core.events()) {
           if (!output.try_publish(
-                  RuntimeEventOutput{next.sequence, index++, event})) {
+                  RuntimeEventOutput{.input_sequence = next.sequence,
+                                     .output_index = index++,
+                                     .event = event})) {
             throw std::runtime_error("Output ring backpressured");
           }
         }
-        if (!output.try_publish(RuntimeEndOfInput{next.sequence, index})) {
+        if (!output.try_publish(RuntimeEndOfInput{
+                .input_sequence = next.sequence, .output_count = index})) {
           throw std::runtime_error("Output end marker backpressured");
         }
       });
@@ -745,13 +752,16 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
           }
           const auto index = frame.output_size++;
           frame.outputs[index].emplace(
-              RuntimeEventOutput{frame.input_sequence, index, event});
+              RuntimeEventOutput{.input_sequence = frame.input_sequence,
+                                 .output_index = index,
+                                 .event = event});
         }
         if (frame.output_size == frame.outputs.size()) {
           throw std::logic_error("Single-ring output end marker exceeds bound");
         }
         frame.outputs[frame.output_size++].emplace(
-            RuntimeEndOfInput{frame.input_sequence, core.events().size()});
+            RuntimeEndOfInput{.input_sequence = frame.input_sequence,
+                              .output_count = core.events().size()});
       },
       &failure);
   std::vector<RuntimeOutput> delivered;

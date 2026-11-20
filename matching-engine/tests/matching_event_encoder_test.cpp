@@ -54,11 +54,9 @@ std::string hex(std::string_view value) {
 std::string fixture_hex(std::string_view name) {
   std::ifstream fixture(std::string(SIMPLEMATCH_TEST_FIXTURE_DIR) + "/" + std::string(name));
   std::string encoded{std::istreambuf_iterator<char>(fixture), {}};
-  encoded.erase(
-      std::remove_if(encoded.begin(), encoded.end(), [](unsigned char character) {
-        return std::isspace(character) != 0;
-      }),
-      encoded.end());
+  std::erase_if(encoded, [](unsigned char character) {
+    return std::isspace(character) != 0;
+  });
   return encoded;
 }
 
@@ -152,7 +150,7 @@ TEST(MatchingEventEncoderTest, RejectsOutOfBoundsContextTextLengths) {
             MatchingProcessResult::kApplied);
   ASSERT_EQ(core.events().size(), 1U);
   const CoreEvent event = core.events().front();
-  MatchingEventEncoder encoder;
+  MatchingEventEncoder const encoder;
 
   auto oversized_session = context();
   oversized_session.trading_session_id.length =

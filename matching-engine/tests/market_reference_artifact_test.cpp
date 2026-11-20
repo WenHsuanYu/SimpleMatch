@@ -45,7 +45,7 @@ std::string sha256(const std::string &content) {
 }
 
 TEST(MarketReferenceArtifactTest, ReadsSharedJavaFinalFixture) {
-  MarketReferenceArtifactLoader loader;
+  MarketReferenceArtifactLoader const loader;
   const auto artifact = load_fixture("market_reference.json");
   const auto checksum = load_fixture("market_reference.sha256");
 
@@ -58,7 +58,7 @@ TEST(MarketReferenceArtifactTest, ReadsSharedJavaFinalFixture) {
 }
 
 TEST(MarketReferenceArtifactTest, RejectsChecksumMismatchBeforeJsonParsing) {
-  MarketReferenceArtifactLoader loader;
+  MarketReferenceArtifactLoader const loader;
 
   EXPECT_EQ(loader.load("not json", std::string(64, 'a'), "2026-08-11"),
             (MarketReferenceArtifactDecision{
@@ -67,7 +67,7 @@ TEST(MarketReferenceArtifactTest, RejectsChecksumMismatchBeforeJsonParsing) {
 }
 
 TEST(MarketReferenceArtifactTest, StopsInsteadOfThrowingForOutOfRangePartition) {
-  MarketReferenceArtifactLoader loader;
+  MarketReferenceArtifactLoader const loader;
   auto artifact = nlohmann::json::parse(load_fixture("market_reference.json"));
   artifact["routingPolicy"]["assignments"][0]["partitionId"] =
       std::numeric_limits<std::int64_t>::max();
@@ -80,7 +80,7 @@ TEST(MarketReferenceArtifactTest, StopsInsteadOfThrowingForOutOfRangePartition) 
 }
 
 TEST(MarketReferenceArtifactTest, RejectsPartitionIdsThatNarrowToValidValues) {
-  MarketReferenceArtifactLoader loader;
+  MarketReferenceArtifactLoader const loader;
   const std::array partitions = {
       std::pair{1, 4'294'967'297LL}, std::pair{14, 4'294'967'310LL}};
 

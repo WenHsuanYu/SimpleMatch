@@ -179,9 +179,9 @@ MatchingRuntimeSupervisor::~MatchingRuntimeSupervisor() {
 
 bool MatchingRuntimeSupervisor::start() {
   {
-    std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+    std::scoped_lock const lifecycle_lock(lifecycle_mutex_);
     {
-      std::scoped_lock lock(control_mutex_);
+      std::scoped_lock const lock(control_mutex_);
       const auto current = state_.load(std::memory_order_acquire);
       if (started_ || current == MatchingRuntimeSupervisorState::kFailing ||
           current == MatchingRuntimeSupervisorState::kFailedClosed ||
@@ -235,7 +235,7 @@ bool MatchingRuntimeSupervisor::release_startup() {
   const bool ownership_permitted = ownership_permit_->allows_processing();
   bool accepted = false;
   {
-    std::scoped_lock lock(control_mutex_);
+    std::scoped_lock const lock(control_mutex_);
     accepted = writer_pinned_.load(std::memory_order_acquire) &&
                state_.load(std::memory_order_acquire) ==
                    MatchingRuntimeSupervisorState::kParked &&
@@ -294,7 +294,7 @@ MatchingRuntimeSupervisor::try_begin_external_effect() {
     fail_closed("MATCHING_OWNERSHIP_LOST");
     return std::nullopt;
   }
-  std::scoped_lock lock(control_mutex_);
+  std::scoped_lock const lock(control_mutex_);
   const auto current = state_.load(std::memory_order_acquire);
   if (stop_requested_.load(std::memory_order_acquire) ||
       (current != MatchingRuntimeSupervisorState::kRunning &&
@@ -313,7 +313,7 @@ void MatchingRuntimeSupervisor::fail_closed(std::string reason) {
 bool MatchingRuntimeSupervisor::transition_to_failure(std::string reason,
                                                       FailureMode mode) {
   {
-    std::scoped_lock lock(control_mutex_);
+    std::scoped_lock const lock(control_mutex_);
     const auto current = state_.load(std::memory_order_acquire);
     if (current == MatchingRuntimeSupervisorState::kStopped ||
         (mode == FailureMode::kUnlessShuttingDown &&
@@ -338,14 +338,14 @@ bool MatchingRuntimeSupervisor::transition_to_failure(std::string reason,
 
 void MatchingRuntimeSupervisor::shutdown(std::chrono::milliseconds deadline) {
   {
-    std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+    std::scoped_lock const lifecycle_lock(lifecycle_mutex_);
     if (!started_) {
       return;
     }
   }
   bool quiescing_requested = false;
   {
-    std::scoped_lock lock(control_mutex_);
+    std::scoped_lock const lock(control_mutex_);
     const auto current = state_.load(std::memory_order_acquire);
     if (current != MatchingRuntimeSupervisorState::kFailing &&
         current != MatchingRuntimeSupervisorState::kFailedClosed &&
@@ -367,7 +367,7 @@ void MatchingRuntimeSupervisor::shutdown(std::chrono::milliseconds deadline) {
 
 bool MatchingRuntimeSupervisor::wait_until_stopped(std::chrono::milliseconds timeout) {
   {
-    std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+    std::scoped_lock const lifecycle_lock(lifecycle_mutex_);
     if (!started_) {
       return true;
     }
@@ -389,7 +389,7 @@ MatchingRuntimeSupervisorState MatchingRuntimeSupervisor::state() const noexcept
 }
 
 std::string MatchingRuntimeSupervisor::failure_reason() const {
-  std::scoped_lock lock(control_mutex_);
+  std::scoped_lock const lock(control_mutex_);
   return failure_reason_;
 }
 
@@ -404,7 +404,7 @@ void MatchingRuntimeSupervisor::writer_loop() {
       return;
     }
     {
-      std::scoped_lock lock(control_mutex_);
+      std::scoped_lock const lock(control_mutex_);
       writer_pinned_.store(true, std::memory_order_release);
       if (state_.load(std::memory_order_acquire) == MatchingRuntimeSupervisorState::kStarting) {
         state_.store(MatchingRuntimeSupervisorState::kParked, std::memory_order_release);
@@ -424,7 +424,7 @@ void MatchingRuntimeSupervisor::writer_loop() {
       if (state() == MatchingRuntimeSupervisorState::kQuiescing) {
         bool deadline_expired = false;
         {
-          std::scoped_lock deadline_lock(control_mutex_);
+          std::scoped_lock const deadline_lock(control_mutex_);
           deadline_expired = shutdown_deadline_.has_value() &&
                              std::chrono::steady_clock::now() >= *shutdown_deadline_;
         }
@@ -532,7 +532,7 @@ void MatchingRuntimeSupervisor::wait_for_work(std::chrono::microseconds &backoff
 
 void MatchingRuntimeSupervisor::mark_writer_stopped() {
   {
-    std::scoped_lock lock(control_mutex_);
+    std::scoped_lock const lock(control_mutex_);
     writer_stopped_.store(true, std::memory_order_release);
     if (state_.load(std::memory_order_acquire) ==
         MatchingRuntimeSupervisorState::kQuiescing) {
@@ -551,7 +551,7 @@ void MatchingRuntimeSupervisor::notify_all() {
 void MatchingRuntimeSupervisor::join_threads() {
   // Serialize access to the two std::thread handles. This lock is separate
   // from control_mutex_, which callbacks must be free to acquire while joining.
-  std::scoped_lock lifecycle_lock(lifecycle_mutex_);
+  std::scoped_lock const lifecycle_lock(lifecycle_mutex_);
   stop_requested_.store(true, std::memory_order_release);
   notify_all();
   if (writer_thread_.joinable()) {
@@ -561,7 +561,7 @@ void MatchingRuntimeSupervisor::join_threads() {
     ownership_thread_.join();
   }
   {
-    std::scoped_lock lock(control_mutex_);
+    std::scoped_lock const lock(control_mutex_);
     if (writer_stopped_.load(std::memory_order_acquire) &&
         active_external_effects_ == 0 &&
         state_.load(std::memory_order_acquire) !=
@@ -576,7 +576,7 @@ void MatchingRuntimeSupervisor::join_threads() {
 void MatchingRuntimeSupervisor::release_external_effect() noexcept {
   bool state_changed = false;
   {
-    std::scoped_lock lock(control_mutex_);
+    std::scoped_lock const lock(control_mutex_);
     --active_external_effects_;
     if (active_external_effects_ == 0) {
       const auto state = state_.load(std::memory_order_acquire);

@@ -27,22 +27,24 @@ constexpr std::string_view kImageDigest =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 DirectKafkaPartitionAssignment assignment() {
-  return {"matching.commands", 0};
+  return {.topic = "matching.commands", .partition = 0};
 }
 
 PinnedMatchingIdentity identity() {
-  return {std::string(kArtifactIdentity),
-          "2026-08-11-regular",
-          "stable-least-loaded-v1",
-          std::string(kImageDigest),
-          1,
-          1,
-          1};
+  return {.artifact_identity = std::string(kArtifactIdentity),
+          .trading_session_id = "2026-08-11-regular",
+          .routing_algorithm_version = "stable-least-loaded-v1",
+          .matching_image_digest = std::string(kImageDigest),
+          .command_schema_version = 1,
+          .event_schema_version = 1,
+          .event_identity_version = 1};
 }
 
 std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
   auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
-      PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
+      PartitionOwnershipIdentity{.partition_id = 0,
+                                 .holder_identity = "matching-0:pod-uid-123",
+                                 .trading_session_id = "2026-08-11-regular"},
       std::chrono::seconds(5));
   EXPECT_TRUE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
@@ -84,14 +86,19 @@ AssignedCommandRecord open_record(std::int64_t offset) {
   command.mutable_open_barrier()->set_event_schema_version(1);
   command.mutable_open_barrier()->set_event_identity_version(1);
   command.mutable_open_barrier()->set_matching_image_digest(std::string(kImageDigest));
-  return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 AssignedCommandRecord close_record(std::int64_t offset) {
   auto command = base_command("0198a001-0000-7000-8000-000000000009");
   command.mutable_close_barrier();
-  return {assignment(), offset, command.header().command_id(),
-          command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 AssignedCommandRecord order_record(
@@ -110,7 +117,10 @@ AssignedCommandRecord order_record(
   order->set_limit_price_units(1'000'000);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
-  return {assignment(), offset, command.header().command_id(), command.SerializeAsString()};
+  return {.assignment = assignment(),
+          .offset = offset,
+          .key = command.header().command_id(),
+          .value = command.SerializeAsString()};
 }
 
 TEST(PartitionReplayCoordinatorTest, RequiresOnePinnedOpenBarrierBeforeOrders) {
@@ -472,8 +482,11 @@ private:
 
 TEST(PartitionReplayCoordinatorTest, PersistsOnlyBoundedBaselineCoordinatesOnThePvc) {
   const ScopedBaselineFixture fixture;
-  PvcBaselineMetadataStore store(fixture.file().string());
-  const PartitionBaselineMetadata expected{assignment(), identity(), 100, 150};
+  PvcBaselineMetadataStore const store(fixture.file().string());
+  const PartitionBaselineMetadata expected{.assignment = assignment(),
+                                           .identity = identity(),
+                                           .open_barrier_offset = 100,
+                                           .committed_offset = 150};
 
   store.save(expected);
 
@@ -483,8 +496,11 @@ TEST(PartitionReplayCoordinatorTest, PersistsOnlyBoundedBaselineCoordinatesOnThe
 TEST(PartitionReplayCoordinatorTest, RejectsBaselineNumbersThatNarrowOrTruncate) {
   const ScopedBaselineFixture fixture;
   const auto path = fixture.file();
-  PvcBaselineMetadataStore store(path.string());
-  const PartitionBaselineMetadata expected{assignment(), identity(), 100, 150};
+  PvcBaselineMetadataStore const store(path.string());
+  const PartitionBaselineMetadata expected{.assignment = assignment(),
+                                           .identity = identity(),
+                                           .open_barrier_offset = 100,
+                                           .committed_offset = 150};
   store.save(expected);
 
   nlohmann::json valid;

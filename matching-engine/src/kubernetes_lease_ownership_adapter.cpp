@@ -54,7 +54,7 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
       if (value[index] < '0' || value[index] > '9') {
         return std::nullopt;
       }
-      result = result * 10 + static_cast<unsigned>(value[index] - '0');
+      result = (result * 10) + static_cast<unsigned>(value[index] - '0');
     }
     return result;
   };
@@ -90,7 +90,7 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
         return std::nullopt;
       }
       if (digits < 6) {
-        microseconds = microseconds * 10 + static_cast<unsigned>(digit - '0');
+        microseconds = (microseconds * 10) + static_cast<unsigned>(digit - '0');
       } else if (digit != '0') {
         discarded_nonzero_digit = true;
       }

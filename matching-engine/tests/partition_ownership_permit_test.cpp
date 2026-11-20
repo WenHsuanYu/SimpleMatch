@@ -12,7 +12,9 @@ namespace {
 using namespace std::chrono_literals;
 
 PartitionOwnershipIdentity expected_identity() {
-  return {0, "matching-0:pod-uid-123", "2026-08-11-regular"};
+  return {.partition_id = 0,
+          .holder_identity = "matching-0:pod-uid-123",
+          .trading_session_id = "2026-08-11-regular"};
 }
 
 TEST(LeaseFencedPartitionOwnershipPermitTest, SelfFencesAfterFiveSecondsOfUnconfirmedRenewal) {
@@ -95,7 +97,9 @@ TEST(LeaseFencedPartitionOwnershipPermitTest, InitialLeaseUncertaintyDoesNotPerm
 TEST(LeaseFencedPartitionOwnershipPermitTest, RefusesALeaseHeldByAnotherRuntimeIdentity) {
   LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s);
   const PartitionOwnershipIdentity different_holder{
-      0, "matching-0:pod-uid-replacement", "2026-08-11-regular"};
+      .partition_id = 0,
+      .holder_identity = "matching-0:pod-uid-replacement",
+      .trading_session_id = "2026-08-11-regular"};
 
   EXPECT_FALSE(permit.confirm_renewal(different_holder, std::chrono::steady_clock::time_point{}));
   EXPECT_FALSE(permit.allows_processing());

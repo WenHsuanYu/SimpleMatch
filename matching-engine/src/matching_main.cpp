@@ -38,7 +38,7 @@ constexpr std::string_view kDefaultStatusPath = "/var/lib/simplematch/matching/r
 constexpr std::string_view kDefaultMetricsPath = "/var/lib/simplematch/matching/runtime-metrics.json";
 std::atomic<bool> shutdown_requested{};
 
-void request_shutdown(int) noexcept {
+void request_shutdown(int /*unused*/) noexcept {
   shutdown_requested.store(true, std::memory_order_relaxed);
 }
 

@@ -1,15 +1,16 @@
 #include "simplematch/matching/config/market_reference_artifact.hpp"
 
+#include <openssl/evp.h>
+
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <string_view>
-
-#include <nlohmann/json.hpp>
-#include <openssl/evp.h>
 
 namespace simplematch::matching {
 namespace {
@@ -38,16 +39,11 @@ std::string trim(std::string_view value) {
 }
 
 bool is_lower_sha256(std::string_view value) {
-  if (value.size() != 64) {
-    return false;
-  }
-  for (const char character : value) {
-    if (!((character >= '0' && character <= '9') ||
-          (character >= 'a' && character <= 'f'))) {
-      return false;
-    }
-  }
-  return true;
+  return value.size() == 64 &&
+         std::ranges::all_of(value, [](unsigned char character) {
+           return (character >= '0' && character <= '9') ||
+                  (character >= 'a' && character <= 'f');
+         });
 }
 
 std::string sha256(std::string_view content) {

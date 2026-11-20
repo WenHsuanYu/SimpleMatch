@@ -26,7 +26,7 @@ LeaseFencedPartitionOwnershipPermit::LeaseFencedPartitionOwnershipPermit(
 bool LeaseFencedPartitionOwnershipPermit::confirm_renewal(
     const PartitionOwnershipIdentity& observed_identity,
     std::chrono::steady_clock::time_point observed_at) {
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   if (state_.load(std::memory_order_acquire) == PartitionOwnershipState::kSelfFenced) {
     return false;
   }
@@ -54,7 +54,7 @@ bool LeaseFencedPartitionOwnershipPermit::confirm_renewal(
 
 void LeaseFencedPartitionOwnershipPermit::report_renewal_uncertainty(
     std::chrono::steady_clock::time_point observed_at) {
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   if (state_.load(std::memory_order_acquire) == PartitionOwnershipState::kSelfFenced) {
     return;
   }
@@ -67,7 +67,7 @@ void LeaseFencedPartitionOwnershipPermit::report_renewal_uncertainty(
 
 void LeaseFencedPartitionOwnershipPermit::evaluate_at(
     std::chrono::steady_clock::time_point observed_at) {
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   if (state_.load(std::memory_order_acquire) == PartitionOwnershipState::kSelfFenced ||
       !uncertainty_started_at_.has_value() || observed_at < *uncertainty_started_at_) {
     return;
@@ -98,12 +98,12 @@ LeaseFencedPartitionOwnershipPermit::try_begin_external_admission() const {
 }
 
 PartitionOwnershipStatus LeaseFencedPartitionOwnershipPermit::status() const {
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   return {state_.load(std::memory_order_acquire), reason_};
 }
 
 void LeaseFencedPartitionOwnershipPermit::self_fence(std::string reason) {
-  std::scoped_lock lock(mutex_);
+  std::scoped_lock const lock(mutex_);
   self_fence_locked(std::move(reason));
 }
 
