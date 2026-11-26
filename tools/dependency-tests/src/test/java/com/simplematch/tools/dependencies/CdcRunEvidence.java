@@ -3,6 +3,7 @@ package com.simplematch.tools.dependencies;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.dockerjava.api.exception.NotFoundException;
 import java.nio.charset.StandardCharsets;
@@ -32,7 +33,7 @@ final class CdcRunEvidence {
             .put("replication_factor", environment.replication)
             .put("source_revision", git("rev-parse", "HEAD"))
             .put("worktree_dirty", !git("status", "--porcelain").isEmpty())
-            .put("source_input_sha256", fingerprint())
+            .put("source_input_sha256", fingerprint(environment.workers.size() == 2))
             .put("observed_at", Instant.now().toString());
     network = environment.network.getId();
     report.put("network_id", network);
@@ -40,7 +41,7 @@ final class CdcRunEvidence {
     final var owned = new ArrayList<org.testcontainers.containers.GenericContainer<?>>();
     owned.add(environment.postgres);
     owned.addAll(environment.brokers);
-    owned.add(environment.worker);
+    owned.addAll(environment.workers);
     for (var container : owned) {
       final var observed =
           container.getDockerClient().inspectContainerCmd(container.getContainerId()).exec();
@@ -65,6 +66,19 @@ final class CdcRunEvidence {
   }
 
   void complete(CdcEnvironment environment, KafkaPublication kafka) throws Exception {
+    complete(environment, kafka.publications());
+  }
+
+  void capture(JsonNode capture) {
+    report.set("capture_boundary", capture);
+  }
+
+  void projectionAssignments(JsonNode assignments) {
+    report.set("projection_assignments", assignments);
+  }
+
+  void complete(CdcEnvironment environment, List<JsonNode> publications)
+      throws Exception {
     final var docker = environment.postgres.getDockerClient();
     for (String id : containers) {
       assertThrows(
@@ -78,7 +92,7 @@ final class CdcRunEvidence {
         "Owned network survived cleanup");
     report.put("cleanup", "COMPLETE").put("status", "PASS");
     final var events = report.putArray("publications");
-    kafka.publications().forEach(events::add);
+    publications.forEach(events::add);
     final Path destination =
         FlywayOwners.root()
             .resolve(
@@ -95,7 +109,7 @@ final class CdcRunEvidence {
             + " passed with verified cleanup");
   }
 
-  private String fingerprint() throws Exception {
+  private String fingerprint(boolean marketData) throws Exception {
     final Path root = FlywayOwners.root();
     final var paths = new TreeSet<Path>();
     for (String name :
@@ -117,6 +131,19 @@ final class CdcRunEvidence {
       for (String location :
           FlywayOwners.configurations().get(owner.service).get("flyway.locations").split(",", 0)) {
         try (var files = Files.walk(Path.of(location.replaceFirst("^filesystem:", "")))) {
+          files.filter(Files::isRegularFile).forEach(paths::add);
+        }
+      }
+    }
+    if (marketData) {
+      for (String name : List.of(
+          "services/market-data-projection/src/main",
+          "services/market-data-projection/build.gradle.kts",
+          "services/market-data-projection/gradle.lockfile",
+          "shared-java/simplematch-contracts/src/main",
+          "proto",
+          "deploy/compose/market-data-projection-outbox-connector.json")) {
+        try (var files = Files.walk(root.resolve(name))) {
           files.filter(Files::isRegularFile).forEach(paths::add);
         }
       }

@@ -16,26 +16,51 @@ final class MarketDataProjectionProgressStore {
   }
 
   void assertContiguous(MarketDataProjectionPosition position) {
-    final List<MarketDataProjectionProgress> progress =
-        jdbcTemplate.query(
-            """
-            SELECT last_processed_offset, recovery_state
-            FROM market_data_projection.partition_projection_progress
-            WHERE partition_id = ?
-            """,
-            (resultSet, ignored) ->
-                new MarketDataProjectionProgress(resultSet.getLong(1), resultSet.getString(2)),
-            position.partition());
+    final List<MarketDataProjectionProgress> progress = currentProgress(position.partition());
     if (progress.isEmpty()) {
       return;
     }
     final MarketDataProjectionProgress current = progress.getFirst();
     if (!READY.equals(current.recoveryState())
         || position.offset() != current.lastProcessedOffset() + 1L) {
-      throw new MarketDataProjectionGapException(
-          "market-data projection requires replay from a clean checkpoint for "
-              + new DeliveryPosition("matching.events", position.partition(), position.offset()));
+      throw gap(position);
     }
+  }
+
+  void acceptDuplicate(MarketDataProjectionPosition position) {
+    final List<MarketDataProjectionProgress> progress = currentProgress(position.partition());
+    if (progress.isEmpty()) {
+      throw gap(position);
+    }
+    final MarketDataProjectionProgress current = progress.getFirst();
+    if (!READY.equals(current.recoveryState())) {
+      throw gap(position);
+    }
+    if (position.offset() <= current.lastProcessedOffset()) {
+      return;
+    }
+    if (position.offset() != current.lastProcessedOffset() + 1L) {
+      throw gap(position);
+    }
+    advance(position);
+  }
+
+  private List<MarketDataProjectionProgress> currentProgress(int partition) {
+    return jdbcTemplate.query(
+        """
+        SELECT last_processed_offset, recovery_state
+        FROM market_data_projection.partition_projection_progress
+        WHERE partition_id = ?
+        """,
+        (resultSet, ignored) ->
+            new MarketDataProjectionProgress(resultSet.getLong(1), resultSet.getString(2)),
+        partition);
+  }
+
+  private MarketDataProjectionGapException gap(MarketDataProjectionPosition position) {
+    return new MarketDataProjectionGapException(
+        "market-data projection requires replay from a clean checkpoint for "
+            + new DeliveryPosition("matching.events", position.partition(), position.offset()));
   }
 
   void markResyncRequired(int partition, long failedOffset, long observedAtUnixMs) {

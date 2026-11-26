@@ -30,6 +30,16 @@ The application interfaces and their focused tests remain the fast behavioral ga
 certification must not call implementation classes, private methods, or repository adapters
 directly.
 
+The Local CDC replacement under ADR-0013 adds a PostgreSQL-to-Debezium-to-Kafka seam.
+Verify capture before the first projection intent, normal per-instrument sequence order,
+complete logical intent coverage and the original key, identity and payload bytes. The
+Market Data Connect worker group and internal topics must be independent of Risk and Account.
+Do not use connector REST readiness or outbox row counts alone as a publication oracle.
+The same-history rebuild retains intents; the public observer must use durable streamer
+bootstrap rather than expect already published intents to be recreated. The #247 normal
+publication slice does not establish #250/#251 recovery, #249/#253 public replay recovery
+or the #254 complete Local certification.
+
 ## Required scenarios
 
 ### Live projection and streaming

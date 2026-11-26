@@ -5,6 +5,30 @@ trading authority. A replay must reset the projection-owned state and the `match
 consumer group as one operator procedure. Do not delete Matching, Persistence, Account, or
 QuickFIX state to repair this read model.
 
+For the Local same-history rebuild (ADR-0013), preserve every committed Market Data outbox
+intent, including records not yet delivered by CDC. Reconstruct the inbox,
+book, latest view and source progress from the same retained Matching history. Reuse the
+original event identity, topic, key, payload and generation timestamp when an intent exists.
+The intent also retains the exact source payload SHA-256 so changes invisible in the top-five
+snapshot cannot silently alter the rebuilt order book. A conflicting source or business
+snapshot stops that projection write. The new source-hash migration assumes a fresh Local
+outbox; it does not invent a hash for older rows.
+The Redis repair payload also uses the original stored snapshot bytes. The rebuild must not
+create a second publication of already delivered records solely to trigger subscriber updates.
+The durable streamer bootstrap and end-to-end replay acceptance are tracked by #249 and #253.
+
+The Local CDC design removes application publication markers and polling. Connector offsets
+and the PostgreSQL replication slot belong to the separate publication path. Do not reset them
+as part of a projection rebuild. Start a fresh projection only after establishing the CDC
+capture boundary, and keep automatic outbox cleanup disabled until a durable delivery
+watermark and safe retention boundary are established. Normal checkpoint recovery and
+lost-slot recovery have separate acceptance requirements (#250 and #251).
+
+Before a controlled Local reset, quiesce all projection writers, including delayed retry work,
+and retain the original source history and partition routing. The reset endpoint stops only
+the addressed listener; its response alone is not evidence that the other writers are stopped.
+Use a fresh isolated Local test environment for a genuinely different history.
+
 The reset HTTP adapter is disabled by default. Staging and production enable it only with the
 `market-data-projection-secrets.rebuild_operator_token` Secret key. It is protected by the
 `X-SimpleMatch-Projection-Token` header and only clears the projection-owned tables; it does not

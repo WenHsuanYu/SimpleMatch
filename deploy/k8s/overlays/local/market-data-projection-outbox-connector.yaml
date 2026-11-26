@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: market-data-projection-outbox-connector
+data:
+  connector.json: |
+    {
+      "name": "market-data-projection-outbox",
+      "config": {
+        "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+        "tasks.max": "1",
+        "database.hostname": "${envvarprovider:SIMPLEMATCH_POSTGRES_HOSTNAME}",
+        "database.port": "${envvarprovider:SIMPLEMATCH_POSTGRES_PORT}",
+        "database.user": "${envvarprovider:MARKET_DATA_POSTGRES_USER}",
+        "database.password": "${envvarprovider:MARKET_DATA_POSTGRES_PASSWORD}",
+        "database.dbname": "${envvarprovider:SIMPLEMATCH_POSTGRES_DBNAME}",
+        "topic.prefix": "simplematch-market-data-projection",
+        "plugin.name": "pgoutput",
+        "slot.name": "market_data_projection_outbox",
+        "publication.name": "dbz_market_data_projection_outbox",
+        "publication.autocreate.mode": "filtered",
+        "table.include.list": "market_data_projection.market_data_events_outbox",
+        "snapshot.mode": "no_data",
+        "tombstones.on.delete": "false",
+        "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+        "key.converter.schemas.enable": "false",
+        "value.converter": "org.apache.kafka.connect.converters.ByteArrayConverter",
+        "transforms": "outbox",
+        "transforms.outbox.type": "io.debezium.transforms.outbox.EventRouter",
+        "transforms.outbox.route.by.field": "topic",
+        "transforms.outbox.route.topic.replacement": "${routedByValue}",
+        "transforms.outbox.table.field.event.id": "event_id",
+        "transforms.outbox.table.field.event.key": "message_key",
+        "transforms.outbox.table.field.event.payload": "payload",
+        "database.sslmode": "${envvarprovider:SIMPLEMATCH_POSTGRES_SSLMODE}",
+        "database.sslrootcert": "${envvarprovider:SIMPLEMATCH_POSTGRES_SSLROOTCERT}"
+      }
+    }

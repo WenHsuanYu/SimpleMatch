@@ -39,6 +39,7 @@ final class MarketDataProjectionWriter {
     final MarketDataProjectionPosition position =
         new MarketDataProjectionPosition(kafkaPartition, kafkaOffset, observedAtUnixMs);
     if (inboxStore.isDuplicate(envelope)) {
+      progressStore.acceptDuplicate(position);
       return MarketDataProjectionResult.duplicate();
     }
     progressStore.assertContiguous(position);
@@ -65,14 +66,15 @@ final class MarketDataProjectionWriter {
     final byte[] marketDataEventId = snapshotEncoder.eventId(view);
 
     inboxStore.insert(envelope, position);
-    viewStore.upsert(view, marketDataEventId, payload);
-    outboxStore.insert(marketDataEventId, envelope.eventIdBytes(), view, payload);
+    final MarketDataOutboxStore.Publication publication =
+        outboxStore.retainOrInsert(marketDataEventId, envelope, view, payload);
+    viewStore.upsert(view, marketDataEventId, publication.payload().toByteArray());
     progressStore.advance(position);
-    return MarketDataProjectionResult.applied(view);
+    return MarketDataProjectionResult.applied(
+        view.withGeneratedAtUnixMs(publication.generatedAtUnixMs()));
   }
 
   void resetForReplay() {
-    outboxStore.reset();
     inboxStore.reset();
     orderBookStore.reset();
     viewStore.reset();

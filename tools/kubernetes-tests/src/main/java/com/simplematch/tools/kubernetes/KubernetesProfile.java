@@ -25,12 +25,14 @@ record KubernetesProfile(List<JsonNode> documents) {
   private static final Set<String> TRADING_OWNERS = Set.of(
       "account-service", "risk-service", "persistence", "quickfix-gateway", "matching",
       "kafka-connect", "kafka", "postgres", "redis", "market-data-projection",
-      "marketdata-streamer", "query-service");
+      "marketdata-streamer", "query-service", "market-data-connect");
   private static final Set<String> TRADING_EXTRA = Set.of(
       "Role/matching-partition-lease-holder", "RoleBinding/matching-partition-lease-holder",
       "Service/matching-headless", "Service/quickfix-gateway-headless",
       "Service/quickfix-gateway-owner-0", "ConfigMap/quickfix-gateway-quickfix-config",
-      "ConfigMap/quickfix-gateway-fix-spec", "NetworkPolicy/simplematch-fix-ingress");
+      "ConfigMap/quickfix-gateway-fix-spec", "NetworkPolicy/simplematch-fix-ingress",
+      "ConfigMap/simplematch-market-data-connect-config",
+      "NetworkPolicy/simplematch-market-data-connect");
 
   KubernetesProfile {
     documents = List.copyOf(documents);

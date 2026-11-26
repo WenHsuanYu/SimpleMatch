@@ -81,19 +81,78 @@ final class RiskCommandDeployment {
       startWorkload("deployment", "redis");
     }
     for (String name : java.util.List.of(
-        "account-service", "risk-service", "persistence", "kafka-connect",
-        "market-data-projection", "marketdata-streamer", "query-service")) {
+        "account-service", "risk-service", "persistence", "kafka-connect")) {
       if ("kafka-connect".equals(name) || inputs.profile().javaServices().contains(name)) {
         startWorkload("deployment", name);
       }
     }
     final var connectors = new KubernetesConnectors(target);
     connectors.register("risk-service-outbox");
+    if (inputs.profile().javaServices().contains("query-service")) {
+      startWorkload("deployment", "query-service");
+    }
     if (inputs.profile().runsMatching()) {
       connectors.register("account-service-outbox");
       startWorkload("statefulset", "matching");
       startWorkload("statefulset", "quickfix-gateway");
     }
+    if (inputs.profile().javaServices().contains("market-data-projection")) {
+      startWorkload("deployment", "market-data-connect");
+      requireEmptyMarketDataCapture();
+      connectors.register("market-data-projection-outbox");
+      awaitFreshMarketDataCapture();
+      startWorkload("deployment", "market-data-projection");
+    }
+    if (inputs.profile().javaServices().contains("marketdata-streamer")) {
+      startWorkload("deployment", "marketdata-streamer");
+    }
+  }
+
+  /** Rejects use of the fresh initialization procedure on any preexisting capture history. */
+  private void requireEmptyMarketDataCapture() throws Exception {
+    final String fresh = new KubernetesPostgres(target).execute(
+        """
+        SELECT NOT EXISTS (SELECT 1 FROM market_data_projection.market_data_events_outbox)
+          AND NOT EXISTS (SELECT 1 FROM pg_replication_slots
+            WHERE slot_name = 'market_data_projection_outbox')
+          AND NOT EXISTS (SELECT 1 FROM pg_publication
+            WHERE pubname = 'dbz_market_data_projection_outbox')
+        """, Map.of()).trim();
+    if (!"t".equals(fresh)) {
+      throw new IllegalStateException("Market Data fresh capture requires an empty history");
+    }
+  }
+
+  /** Requires the fresh source's logical streaming boundary before any projection writes. */
+  private void awaitFreshMarketDataCapture() throws Exception {
+    final var postgres = new KubernetesPostgres(target);
+    final var capture = postgres.await(
+        """
+        SELECT json_build_object(
+          'slot', s.slot_name, 'restartLsn', s.restart_lsn::text,
+          'confirmedFlushLsn', s.confirmed_flush_lsn::text,
+          'streaming', r.state = 'streaming',
+          'emptyOutbox', NOT EXISTS (
+            SELECT 1 FROM market_data_projection.market_data_events_outbox),
+          'publicationTables', (SELECT count(*) FROM pg_publication_tables
+            WHERE pubname = 'dbz_market_data_projection_outbox'),
+          'correctTable', EXISTS (SELECT 1 FROM pg_publication_tables
+            WHERE pubname = 'dbz_market_data_projection_outbox'
+              AND schemaname = 'market_data_projection'
+              AND tablename = 'market_data_events_outbox')
+        )
+        FROM pg_replication_slots s
+        JOIN pg_stat_replication r ON r.pid = s.active_pid
+        WHERE s.slot_name = 'market_data_projection_outbox'
+          AND s.plugin = 'pgoutput' AND s.active
+          AND s.database = current_database()
+          AND s.restart_lsn IS NOT NULL AND s.confirmed_flush_lsn IS NOT NULL
+        """, Map.of(), value -> value.path("streaming").asBoolean()
+            && value.path("emptyOutbox").asBoolean()
+            && value.path("publicationTables").asInt() == 1
+            && value.path("correctTable").asBoolean(), Duration.ofMinutes(2));
+    Files.writeString(target.run().evidence().resolve("market-data-capture-boundary.json"),
+        capture.toPrettyString());
   }
 
   private void startWorkload(String kind, String name) throws Exception {

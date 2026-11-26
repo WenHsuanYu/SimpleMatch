@@ -26,9 +26,9 @@
         "sql": "SELECT price_units FROM market_data_projection.order_book_entries WHERE venue_mic = 'XTAI' AND symbol = '2330' AND side = 'B' ORDER BY price_units DESC LIMIT 5"
       },
       {
-        "description": "market-data pending outbox scan",
-        "index": "market_data_events_outbox_pending_idx",
-        "sql": "SELECT event_id FROM market_data_projection.market_data_events_outbox WHERE published_at_unix_ms IS NULL ORDER BY created_at_unix_ms LIMIT 1"
+        "description": "market-data retained intent lookup by source identity",
+        "index": "market_data_events_outbox_source_event_unique",
+        "sql": "SELECT event_id FROM market_data_projection.market_data_events_outbox WHERE source_matching_event_id = decode(repeat('ab', 32), 'hex')"
       }
     ]
   },

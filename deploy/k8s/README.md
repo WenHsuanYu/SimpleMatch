@@ -94,14 +94,36 @@ The current local overlay has these declared memory stages:
 
 | Profile | Steady requests | Platform plus bootstrap Jobs | Declared stage peak |
 | --- | ---: | ---: | ---: |
-| `full` | 26.7421875 GiB | 10.25 GiB | 26.7421875 GiB |
+| `full` | 28.7421875 GiB | 10.25 GiB | 28.7421875 GiB |
 | `matching-fleet-only` | 19.2421875 GiB | 4.25 GiB | 19.2421875 GiB |
 | `risk-command` | 8 GiB | 6.125 GiB | 8 GiB |
-| `resting-buy` | 24.3671875 GiB | 8.125 GiB | 24.3671875 GiB |
+| `resting-buy` | 26.3671875 GiB | 8.125 GiB | 26.3671875 GiB |
 
 Jobs complete before business workloads start. Adding all Jobs to the steady set produces a
 conservative review envelope, not the actual startup peak. The profiles remain partial scopes;
 only execution of every retained requirement can establish a complete-local result.
+
+The Market Data CDC slice adds two dedicated Connect workers with 1 GiB requests and 2 GiB
+limits each, leaving the critical-only profile unchanged. These declared totals are not
+measured peak consumption. The Market Data resource envelope and protection policy are
+separate acceptance work under #252.
+
+The supported fresh Local startup is phased. Complete PostgreSQL migrations and Kafka topic
+provisioning, start the two `market-data-connect` workers, and register
+`market-data-projection-outbox` on that cluster only. The connector uses `snapshot.mode=no_data`;
+the fresh procedure requires an empty outbox and no previous slot or publication. The run-owned
+deployment tool requires an active pgoutput slot with non-null restart and confirmed-flush LSNs,
+the expected single-table publication, and a streaming replication connection before creating
+the projection Deployment. Start critical trading workloads independently of this Market Data
+gate. Applying every Local resource simultaneously does not establish this startup contract.
+
+The dedicated worker group is `simplematch-market-data-connect-local`, with its own compacted
+`simplematch-market-data-connect-{configs,offsets,status}` topics (1, 25 and 3 partitions,
+respectively). The producer uses acks=all, idempotence and one in-flight request per connection;
+this conservative Local configuration is not a measured throughput limit or fault-recovery proof.
+The Local Compose profiles supply two corresponding workers; registration and capture validation
+must precede starting any external projection process. Do not use fresh initialization to recover
+an existing lost slot or WAL.
 
 Each Matching main container requests 1 GiB and retains its 2 GiB limit. Fifteen main containers
 therefore request 15 GiB; status sidecars add 120 MiB. Local inherits 1,024 orders per side per book
@@ -137,7 +159,7 @@ Update version pins together with the upstream compatibility review and the loca
 | Gradle wrapper | 9.7.0 | `gradle/wrapper/gradle-wrapper.properties` |
 | Spring Boot | 4.1.0 | `gradle/libs.versions.toml` |
 | vcpkg | 2026.07.29 | `ci-native.yml`, `Dockerfile.matching` |
-| Apache Kafka | 4.3.1 | `kafka-kraft.yaml` and local Compose profile |
+| Apache Kafka | 4.4.0 | `kafka-kraft.yaml` and local Compose profile |
 | PostgreSQL | 18.4 | `postgresql.yaml` and local Compose/Flyway CI |
 | Redis | 8.10.3-alpine | `redis.yaml` and local Compose profile |
 | Debezium Kafka Connect | 3.6.0.Final | `debezium-kafka-connect-local.yaml` and local Compose profile |

@@ -15,9 +15,6 @@ import com.simplematch.contracts.matching.runtime.v1.OrderRested;
 import com.simplematch.marketdataprojection.cache.MarketDataSnapshotCache;
 import com.simplematch.marketdataprojection.cache.MarketDataSnapshotCacheEntry;
 import com.simplematch.marketdataprojection.cache.MarketDataSnapshotCacheRefresher;
-import com.simplematch.marketdataprojection.kafka.MarketDataEventPublisher;
-import com.simplematch.marketdataprojection.kafka.MarketDataOutboxDispatcher;
-import com.simplematch.marketdataprojection.kafka.MarketDataOutboxRecord;
 import com.simplematch.marketdataprojection.store.JdbcMarketDataProjectionStore;
 import java.time.Clock;
 import java.time.Instant;
@@ -33,7 +30,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Verifies output and cache adapters recover independently from the durable projection state. */
+/** Verifies the cache adapter recovers independently from the durable projection state. */
 class RuntimeMarketDataPublicationTest {
   private static final Clock CLOCK =
       Clock.fixed(Instant.parse("2026-08-11T01:02:03Z"), ZoneOffset.UTC);
@@ -58,44 +55,6 @@ class RuntimeMarketDataPublicationTest {
     service =
         new MarketDataProjectionApplicationService(
             store, new TransactionTemplate(new DataSourceTransactionManager(dataSource)), CLOCK);
-  }
-
-  @Test
-  void publishesOneDurableSnapshotIntentAndMarksItOnlyAfterProducerSuccess() throws Exception {
-    service.project(rested(), 0, 10L);
-    final List<MarketDataOutboxRecord> published = new ArrayList<>();
-    final MarketDataOutboxDispatcher dispatcher =
-        new MarketDataOutboxDispatcher(store, published::add, CLOCK, 10);
-
-    dispatcher.dispatchPending();
-
-    assertThat(published)
-        .singleElement()
-        .satisfies(record -> assertThat(record.key()).isEqualTo("XTAI:2330"));
-    assertThat(
-            jdbcTemplate.queryForObject(
-                "SELECT published_at_unix_ms FROM market_data_projection.market_data_events_outbox",
-                Long.class))
-        .isEqualTo(CLOCK.millis());
-  }
-
-  @Test
-  void leavesTheDurableIntentPendingWhenTheKafkaPublisherFails() throws Exception {
-    service.project(rested(), 0, 10L);
-    final MarketDataEventPublisher failingPublisher =
-        record -> {
-          throw new IllegalStateException("Kafka is unavailable");
-        };
-    final MarketDataOutboxDispatcher dispatcher =
-        new MarketDataOutboxDispatcher(store, failingPublisher, CLOCK, 10);
-
-    dispatcher.dispatchPending();
-
-    assertThat(
-            jdbcTemplate.queryForObject(
-                "SELECT published_at_unix_ms FROM market_data_projection.market_data_events_outbox",
-                Long.class))
-        .isNull();
   }
 
   @Test

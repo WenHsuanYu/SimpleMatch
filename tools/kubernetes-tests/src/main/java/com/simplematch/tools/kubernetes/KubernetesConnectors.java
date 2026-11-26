@@ -24,7 +24,7 @@ final class KubernetesConnectors {
       throw new IllegalArgumentException("expected PAUSED or RUNNING connector state");
     }
     final var budget = OperationBudget.start(duration);
-    final String pod = connectPod(budget.remaining());
+    final String pod = connectPod(name, budget.remaining());
     connectRest(pod, "PUT", "/connectors/" + name
         + ("PAUSED".equals(state) ? "/pause" : "/resume"), "", budget.remaining());
     final var json = new ObjectMapper();
@@ -55,7 +55,7 @@ final class KubernetesConnectors {
     if (!name.equals(expected.path("name").asText())) {
       throw new IllegalStateException("connector name differs from the selected contract");
     }
-    final var pod = connectPod();
+    final var pod = connectPod(name, Duration.ofSeconds(45));
     final boolean existing = java.util.stream.StreamSupport.stream(json.readTree(
         connectRest(pod, "GET", "/connectors", "").checked()).spliterator(), false)
         .anyMatch(value -> name.equals(value.asText()));
@@ -75,6 +75,7 @@ final class KubernetesConnectors {
           DiagnosticText.redact(status).toPrettyString());
       running = "RUNNING".equals(status.path("connector").path("state").asText())
           && !status.path("tasks").isEmpty()
+          && (!"market-data-projection-outbox".equals(name) || status.path("tasks").size() == 1)
           && java.util.stream.StreamSupport.stream(status.path("tasks").spliterator(), false)
               .allMatch(task -> "RUNNING".equals(task.path("state").asText()));
       if (!running) {
@@ -86,13 +87,11 @@ final class KubernetesConnectors {
     }
   }
 
-  private String connectPod() throws Exception {
-    return connectPod(Duration.ofSeconds(45));
-  }
-
-  private String connectPod(Duration budget) throws Exception {
+  private String connectPod(String connectorName, Duration budget) throws Exception {
+    final String workerName = "market-data-projection-outbox".equals(connectorName)
+        ? "market-data-connect" : "kafka-connect";
     for (var pod : target.client().readWithin(budget, "get", "pods", "-l",
-        "app.kubernetes.io/name=kafka-connect," + OwnedNamespace.OWNER_LABEL + "="
+        "app.kubernetes.io/name=" + workerName + "," + OwnedNamespace.OWNER_LABEL + "="
             + target.run().runId(), "-o", "json").path("items")) {
       for (var condition : pod.path("status").path("conditions")) {
         if ("Ready".equals(condition.path("type").asText())

@@ -25,10 +25,14 @@ final class CdcConnect {
   }
 
   void register(CdcOwner owner, PostgreSQLContainer postgres) throws Exception {
+    register(owner.service, postgres);
+  }
+
+  void register(String service, PostgreSQLContainer postgres) throws Exception {
     final JsonNode document =
         mapper.readTree(
             FlywayOwners.root()
-                .resolve("deploy/compose/" + owner.service + "-outbox-connector.json")
+                .resolve("deploy/compose/" + service + "-outbox-connector.json")
                 .toFile());
     final ObjectNode configuration = (ObjectNode) document.get("config");
     configuration
@@ -37,8 +41,9 @@ final class CdcConnect {
         .put("database.user", postgres.getUsername())
         .put("database.password", postgres.getPassword())
         .put("database.dbname", postgres.getDatabaseName());
-    request("PUT", "/connectors/" + owner.connector() + "/config", configuration.toString());
-    awaitState(owner, "RUNNING");
+    final String connector = document.path("name").asText();
+    request("PUT", "/connectors/" + connector + "/config", configuration.toString());
+    awaitState(connector, "RUNNING");
   }
 
   void pause(CdcOwner owner) throws Exception {
@@ -58,10 +63,14 @@ final class CdcConnect {
   }
 
   void awaitState(CdcOwner owner, String expected) throws Exception {
+    awaitState(owner.connector(), expected);
+  }
+
+  void awaitState(String connector, String expected) throws Exception {
     final Instant deadline = Instant.now().plusSeconds(90);
     String last = "unavailable";
     while (Instant.now().isBefore(deadline)) {
-      final var response = getStatus(owner);
+      final var response = status(connector);
       last = response.path("connector").path("state").asText("unavailable");
       boolean tasksMatch = response.path("tasks").isArray() && !response.path("tasks").isEmpty();
       for (JsonNode task : response.path("tasks")) {
@@ -73,18 +82,22 @@ final class CdcConnect {
       Thread.sleep(250);
     }
     throw new IllegalStateException(
-        "Connector " + owner.connector() + " did not reach " + expected + "; last state=" + last);
+        "Connector " + connector + " did not reach " + expected + "; last state=" + last);
   }
 
   JsonNode offsets(CdcOwner owner) throws Exception {
+    return offsets(owner.connector());
+  }
+
+  JsonNode offsets(String connector) throws Exception {
     return mapper
-        .readTree(request("GET", "/connectors/" + owner.connector() + "/offsets", ""))
+        .readTree(request("GET", "/connectors/" + connector + "/offsets", ""))
         .path("offsets");
   }
 
-  private JsonNode getStatus(CdcOwner owner) throws Exception {
+  JsonNode status(String connector) throws Exception {
     try {
-      return mapper.readTree(request("GET", "/connectors/" + owner.connector() + "/status", ""));
+      return mapper.readTree(request("GET", "/connectors/" + connector + "/status", ""));
     } catch (java.io.IOException unavailable) {
       return mapper.createObjectNode();
     }

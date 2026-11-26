@@ -24,7 +24,8 @@ public final class MarketDataProjectionRebuildService {
 
   /**
    * Clears reconstructible durable state and its optional cache namespace in one local reset
-   * transaction; the operator separately resets this consumer group offsets.
+   * transaction, preserving committed publication intents. The operator separately resets this
+   * consumer group offsets after quiescing all projection writers.
    */
   public void resetForReplay() {
     transactionTemplate.executeWithoutResult(

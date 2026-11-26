@@ -28,6 +28,16 @@ application-to-Kafka E2E.
 Issue #202 retired the standalone Kubernetes Risk CDC observer and its Shell-only fixture
 contract. `verifyCdc` does not replace the observer's deployed lag, Actuator, or cleanup checks.
 
+Local Market Data under ADR-0013 is an additional outbox owner with a different binary
+snapshot contract. Its dedicated two-worker Connect group reads only
+`market_data_projection.market_data_events_outbox`. For normal publication (#247), establish a
+fresh logical streaming boundary before committing the first intent, invoke the real Projection
+Application Service, and compare all committed intents with an independent Kafka consumer.
+The key determines the output partition; the original Protobuf payload contains the source
+identity, sequence and generation time. Do not require the Risk/Account explicit partition or
+header schema for Market Data. Broker/worker failures, intact WAL resume and lost-slot recovery
+remain separate Market Data acceptance scenarios (#250/#251).
+
 ## Shared CDC verification Module
 
 `CdcPublicationVerifier`, `CdcOutboxProbe`, and `CdcPublicationEvidence` own publication,

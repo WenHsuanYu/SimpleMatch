@@ -119,17 +119,6 @@ class MarketDataProjectionRebuildControllerTest {
         int kafkaPartition, long failedKafkaOffset, long observedAtUnixMs) {}
 
     @Override
-    public List<com.simplematch.marketdataprojection.kafka.MarketDataOutboxRecord> pendingOutbox(
-        int limit) {
-      return List.of();
-    }
-
-    @Override
-    public void markOutboxPublished(
-        com.simplematch.marketdataprojection.kafka.MarketDataOutboxRecord record,
-        long publishedAtUnixMs) {}
-
-    @Override
     public List<com.simplematch.marketdataprojection.cache.MarketDataSnapshotCacheEntry>
         pendingRedisSnapshots(int limit) {
       return List.of();

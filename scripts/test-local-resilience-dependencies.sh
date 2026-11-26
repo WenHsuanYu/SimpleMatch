@@ -155,9 +155,9 @@ case "$*" in
       topic="$(argument_after --topic "$@" || argument_after --entity-name "$@")"
       partitions=15; policy=delete
       case "$topic" in
-        simplematch-connect-configs) partitions=1; policy=compact ;;
-        simplematch-connect-offsets) partitions=25; policy=compact ;;
-        simplematch-connect-status) partitions=3; policy=compact ;;
+        simplematch-connect-configs|simplematch-market-data-connect-configs) partitions=1; policy=compact ;;
+        simplematch-connect-offsets|simplematch-market-data-connect-offsets) partitions=25; policy=compact ;;
+        simplematch-connect-status|simplematch-market-data-connect-status) partitions=3; policy=compact ;;
       esac
       printf 'PartitionCount: %s ReplicationFactor: 3 unclean.leader.election.enable=false cleanup.policy=%s min.insync.replicas=2 retention.ms=2592000000\n' \
         "$partitions" "$policy"

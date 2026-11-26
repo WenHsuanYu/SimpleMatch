@@ -43,6 +43,25 @@ class MarketDataProjectionFlywayMigrationTest {
         .isEqualTo("XTAI:" + symbol);
   }
 
+  @Test
+  void cdcOutboxHasNoPollingPublicationMarkerOrIndex() {
+    assertThat(jdbc.queryForList(
+        """
+        SELECT column_name FROM information_schema.columns
+        WHERE table_schema = 'market_data_projection'
+          AND table_name = 'market_data_events_outbox'
+        """, String.class))
+        .contains("source_payload_sha256", "payload")
+        .doesNotContain("published_at_unix_ms");
+    assertThat(jdbc.queryForList(
+        """
+        SELECT indexname FROM pg_indexes
+        WHERE schemaname = 'market_data_projection'
+          AND tablename = 'market_data_events_outbox'
+        """, String.class))
+        .doesNotContain("market_data_events_outbox_pending_idx");
+  }
+
   @ParameterizedTest
   @MethodSource("nonCanonicalInstruments")
   void rejectsNonCanonicalInstruments(String table, String column, String value) {
@@ -73,9 +92,10 @@ class MarketDataProjectionFlywayMigrationTest {
     jdbc.update(
         """
         INSERT INTO market_data_projection.market_data_events_outbox
-          (event_id, source_matching_event_id, message_key, topic, payload, created_at_unix_ms)
-        VALUES (?, ?, ?, 'marketdata.events', ?, 100)
-        """, new byte[32], new byte[32], "XTAI:" + symbol, new byte[] {1});
+          (event_id, source_matching_event_id, message_key, topic, payload, created_at_unix_ms,
+           source_payload_sha256)
+        VALUES (?, ?, ?, 'marketdata.events', ?, 100, ?)
+        """, new byte[32], new byte[32], "XTAI:" + symbol, new byte[] {1}, new byte[32]);
 
   }
 
@@ -152,7 +172,8 @@ class MarketDataProjectionFlywayMigrationTest {
             new String[] {"order_book_entries", "last_event_id"},
             new String[] {"instrument_market_data", "snapshot_event_id"},
             new String[] {"market_data_events_outbox", "event_id"},
-            new String[] {"market_data_events_outbox", "source_matching_event_id"})
+            new String[] {"market_data_events_outbox", "source_matching_event_id"},
+            new String[] {"market_data_events_outbox", "source_payload_sha256"})
         .flatMap(field -> Stream.of(31, 33)
             .map(length -> Arguments.of(field[0], field[1], length)));
   }

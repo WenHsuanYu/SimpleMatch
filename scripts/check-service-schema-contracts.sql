@@ -101,9 +101,12 @@ INSERT INTO market_data_projection.order_book_entries VALUES (
 SELECT pg_temp.expect_rejected(
     $sql$UPDATE market_data_projection.order_book_entries
         SET last_event_id = decode(repeat('ab', 31), 'hex')$sql$, '23514');
-INSERT INTO market_data_projection.market_data_events_outbox VALUES (
+INSERT INTO market_data_projection.market_data_events_outbox
+    (event_id, source_matching_event_id, message_key, topic, payload, created_at_unix_ms,
+     source_payload_sha256) VALUES (
     decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'),
-    'XTAI:ABCDEFGHIJKL', 'marketdata.events', decode('01', 'hex'), 1, NULL
+    'XTAI:ABCDEFGHIJKL', 'marketdata.events', decode('01', 'hex'), 1,
+    decode(repeat('ef', 32), 'hex')
 );
 
 -- The legacy projection model is retired, while current facts remain queryable.

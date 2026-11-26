@@ -48,4 +48,28 @@ public record MarketDataSnapshotView(
   public boolean isCompleteSnapshot() {
     return true;
   }
+
+  /**
+   * Returns the same business snapshot with its original retained publication time.
+   *
+   * @param originalTime the original publication timestamp in epoch milliseconds
+   * @return the snapshot with the retained generation timestamp
+   */
+  public MarketDataSnapshotView withGeneratedAtUnixMs(long originalTime) {
+    if (generatedAtUnixMs == originalTime) {
+      return this;
+    }
+    return new MarketDataSnapshotView(
+        sourceMatchingEventId,
+        tradingSessionId,
+        venueMic,
+        symbol,
+        instrumentSequence,
+        sourcePartitionId,
+        sourceKafkaOffset,
+        originalTime,
+        lastTrade,
+        bids,
+        asks);
+  }
 }

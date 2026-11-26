@@ -9,11 +9,18 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** Retains exact outbox publication, dependency outages and actual crash-induced redelivery. */
 class OutboxCdcIntegrationTest {
+  @Test
+  @Timeout(value = 6, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void normalMarketDataPublicationPreservesEveryCommittedIntent() throws Exception {
+    new MarketDataCdcPublication().verify();
+  }
+
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
   @ValueSource(ints = {1, 3})
   @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)

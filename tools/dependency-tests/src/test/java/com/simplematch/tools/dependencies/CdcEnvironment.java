@@ -35,11 +35,22 @@ final class CdcEnvironment implements AutoCloseable {
   final PostgreSQLContainer postgres;
   final List<KafkaContainer> brokers = new ArrayList<>();
   final GenericContainer<?> worker;
+  final List<GenericContainer<?>> workers;
+  private final boolean marketData;
   CdcConnect connect;
   DriverManagerDataSource database;
 
   CdcEnvironment(int replication) throws IOException {
+    this(replication, false);
+  }
+
+  static CdcEnvironment marketData() throws IOException {
+    return new CdcEnvironment(1, true);
+  }
+
+  private CdcEnvironment(int replication, boolean marketData) throws IOException {
     this.replication = replication;
+    this.marketData = marketData;
     postgres =
         new PostgreSQLContainer("postgres:18.4")
             .withNetwork(network)
@@ -48,6 +59,10 @@ final class CdcEnvironment implements AutoCloseable {
             .withLabel("simplematch.run", runId)
             .withLabel("simplematch.test", "s2-cdc")
             .withStartupTimeout(Duration.ofSeconds(90));
+    if (marketData) {
+      postgres.withCreateContainerCmdModifier(
+          command -> command.getHostConfig().withMemory(768L * 1024 * 1024));
+    }
     final String voters =
         IntStream.range(0, replication)
             .mapToObj(i -> (i + 1) + "@kafka-" + i + ":9094")
@@ -56,7 +71,7 @@ final class CdcEnvironment implements AutoCloseable {
       final String hostname = "kafka-" + index;
       final int hostPort = availablePort();
       brokers.add(
-          new KafkaContainer("apache/kafka:4.3.1")
+          new KafkaContainer("apache/kafka:4.4.0")
               .withNetwork(network)
               .withCreateContainerCmdModifier(
                   command -> {
@@ -67,6 +82,9 @@ final class CdcEnvironment implements AutoCloseable {
                             new PortBinding(
                                 Ports.Binding.bindIpAndPort("127.0.0.1", hostPort),
                                 ExposedPort.tcp(9092)));
+                    if (marketData) {
+                      command.getHostConfig().withMemory(1024L * 1024 * 1024);
+                    }
                   })
               .withListener(hostname + ":19092")
               .withEnv("KAFKA_NODE_ID", Integer.toString(index + 1))
@@ -86,26 +104,32 @@ final class CdcEnvironment implements AutoCloseable {
         IntStream.range(0, replication)
             .mapToObj(i -> "kafka-" + i + ":19092")
             .collect(Collectors.joining(","));
+    worker = newWorker(internalBootstrap, "connect");
+    workers = marketData ? List.of(worker, newWorker(internalBootstrap, "connect-peer")) : List.of(worker);
+  }
+
+  private GenericContainer<?> newWorker(String internalBootstrap, String hostname) throws IOException {
     final int workerPort = availablePort();
-    worker =
+    final String prefix = marketData ? "simplematch-market-data-connect" : "s2";
+    final var container =
         new GenericContainer<>("quay.io/debezium/connect:3.6.0.Final")
             .withNetwork(network)
             .withEnv("BOOTSTRAP_SERVERS", internalBootstrap)
-            .withEnv("GROUP_ID", "s2-" + runId)
+            .withEnv("GROUP_ID", marketData ? prefix + "-local" : prefix + "-" + runId)
             // This single-worker fixture has no absent peer to await after a broker outage.
             .withEnv("CONNECT_SCHEDULED_REBALANCE_MAX_DELAY_MS", "0")
-            .withEnv("CONFIG_STORAGE_TOPIC", "s2-config")
-            .withEnv("OFFSET_STORAGE_TOPIC", "s2-offsets")
-            .withEnv("STATUS_STORAGE_TOPIC", "s2-status")
+            .withEnv("CONFIG_STORAGE_TOPIC", marketData ? prefix + "-configs" : prefix + "-config")
+            .withEnv("OFFSET_STORAGE_TOPIC", prefix + "-offsets")
+            .withEnv("STATUS_STORAGE_TOPIC", prefix + "-status")
             .withEnv("CONFIG_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
             .withEnv("OFFSET_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
             .withEnv("STATUS_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
-            .withEnv("OFFSET_FLUSH_INTERVAL_MS", "60000")
+            .withEnv("OFFSET_FLUSH_INTERVAL_MS", marketData ? "1000" : "60000")
             .withEnv("HEAP_OPTS", "-Xms256m -Xmx512m")
             .withEnv("KEY_CONVERTER", "org.apache.kafka.connect.storage.StringConverter")
             .withEnv("VALUE_CONVERTER", "org.apache.kafka.connect.converters.ByteArrayConverter")
-            .withEnv("REST_ADVERTISED_HOST_NAME", "connect")
-            .withNetworkAliases("connect")
+            .withEnv("REST_ADVERTISED_HOST_NAME", hostname)
+            .withNetworkAliases(hostname)
             .withExposedPorts(8083)
             .withCreateContainerCmdModifier(
                 command ->
@@ -120,6 +144,15 @@ final class CdcEnvironment implements AutoCloseable {
             .withStartupTimeout(Duration.ofMinutes(2))
             .withLabel("simplematch.test", "s2-cdc")
             .withLabel("simplematch.run", runId);
+    if (marketData) {
+      container
+          .withCreateContainerCmdModifier(
+              command -> command.getHostConfig().withMemory(1024L * 1024 * 1024))
+          .withEnv("CONNECT_PRODUCER_MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION", "1")
+          .withEnv("CONNECT_PRODUCER_ACKS", "all")
+          .withEnv("CONNECT_PRODUCER_ENABLE_IDEMPOTENCE", "true");
+    }
+    return container;
   }
 
   /** Selects a private ephemeral port; a competing bind makes container startup fail closed. */
@@ -134,12 +167,25 @@ final class CdcEnvironment implements AutoCloseable {
     database =
         new DriverManagerDataSource(
             postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-    for (CdcOwner owner : CdcOwner.values()) {
-      FlywayOwners.connect(owner.service, database).migrate();
+    if (marketData) {
+      FlywayOwners.connect("market-data-projection", database).migrate();
+    } else {
+      for (CdcOwner owner : CdcOwner.values()) {
+        FlywayOwners.connect(owner.service, database).migrate();
+      }
     }
     Startables.deepStart(brokers.stream()).join();
     try (Admin admin = Admin.create(Map.of("bootstrap.servers", bootstrap()))) {
-      admin
+      if (marketData) {
+        admin
+            .createTopics(
+                List.of(
+                    new NewTopic("marketdata.events", 15, (short) replication),
+                    new NewTopic("matching.events", 15, (short) replication)))
+            .all()
+            .get(30, java.util.concurrent.TimeUnit.SECONDS);
+      } else {
+        admin
           .createTopics(
               List.of(
                   new NewTopic("matching.commands", 15, (short) replication)
@@ -152,11 +198,16 @@ final class CdcEnvironment implements AutoCloseable {
                   new NewTopic("account.lifecycle", 3, (short) replication)))
           .all()
           .get(30, java.util.concurrent.TimeUnit.SECONDS);
+      }
     }
-    worker.start();
+    Startables.deepStart(workers.stream()).join();
     connect = new CdcConnect("http://" + worker.getHost() + ":" + worker.getMappedPort(8083));
-    for (CdcOwner owner : CdcOwner.values()) {
-      connect.register(owner, postgres);
+    if (marketData) {
+      connect.register("market-data-projection", postgres);
+    } else {
+      for (CdcOwner owner : CdcOwner.values()) {
+        connect.register(owner, postgres);
+      }
     }
   }
 
@@ -259,7 +310,7 @@ final class CdcEnvironment implements AutoCloseable {
   public void close() {
     RuntimeException failure = null;
     final List<AutoCloseable> owned = new ArrayList<>();
-    owned.add(worker);
+    owned.addAll(workers);
     owned.addAll(brokers);
     owned.add(postgres);
     owned.add(network);

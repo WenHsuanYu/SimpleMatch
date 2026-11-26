@@ -16,7 +16,7 @@ services:
       - "${SIMPLEMATCH_REDIS_PORT:-6379}:6379"
 
   kafka:
-    image: apache/kafka:4.3.1
+    image: apache/kafka:4.4.0
     environment:
       CLUSTER_ID: 5L6g3nShT-eMCtK--X86sw
       KAFKA_NODE_ID: 1
@@ -67,3 +67,34 @@ services:
       REST_PORT: 8083
     ports:
       - "8083:8083"
+
+  market-data-connect-1: &market-data-connect
+    image: quay.io/debezium/connect:3.6.0.Final
+    restart: on-failure
+    depends_on:
+      - postgres
+      - kafka
+    environment: &market-data-connect-environment
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: simplematch-market-data-connect-local
+      CONFIG_STORAGE_TOPIC: simplematch-market-data-connect-configs
+      OFFSET_STORAGE_TOPIC: simplematch-market-data-connect-offsets
+      STATUS_STORAGE_TOPIC: simplematch-market-data-connect-status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_PARTITIONS: 25
+      CONNECT_STATUS_STORAGE_PARTITIONS: 3
+      KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.converters.ByteArrayConverter
+      CONNECT_PRODUCER_ACKS: all
+      CONNECT_PRODUCER_ENABLE_IDEMPOTENCE: "true"
+      CONNECT_PRODUCER_MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION: "1"
+      REST_ADVERTISED_HOST_NAME: market-data-connect-1
+      REST_PORT: 8083
+
+  market-data-connect-2:
+    <<: *market-data-connect
+    environment:
+      <<: *market-data-connect-environment
+      REST_ADVERTISED_HOST_NAME: market-data-connect-2

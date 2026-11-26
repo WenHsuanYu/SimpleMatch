@@ -36,21 +36,17 @@ public record MarketDataProjectionProperties(
     }
   }
 
-  /** Defines the complete-snapshot output stream and bounded background dispatch cadence. */
-  public record MarketdataEvents(
-      boolean enabled, String topic, int dispatchBatchSize, Duration dispatchInterval) {
-    /** Validates output settings that remain separate from Matching Event consumption. */
+  /** Defines the topic persisted with each complete-snapshot CDC publication intent. */
+  public record MarketdataEvents(String topic) {
+    /** Validates the output topic independently of Matching Event consumption. */
     public MarketdataEvents {
-      if (topic == null || topic.isBlank() || dispatchBatchSize <= 0) {
+      if (topic == null || topic.isBlank()) {
         throw new IllegalArgumentException("market-data output configuration is invalid");
-      }
-      if (dispatchInterval == null || dispatchInterval.isNegative() || dispatchInterval.isZero()) {
-        throw new IllegalArgumentException("market-data dispatch interval must be positive");
       }
     }
 
     private static MarketdataEvents defaults() {
-      return new MarketdataEvents(false, "marketdata.events", 100, Duration.ofSeconds(1));
+      return new MarketdataEvents("marketdata.events");
     }
   }
 

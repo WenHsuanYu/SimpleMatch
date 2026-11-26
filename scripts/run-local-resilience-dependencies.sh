@@ -796,6 +796,9 @@ marketdata.events	15	delete	2592000000
 simplematch-connect-configs	1	compact	2592000000
 simplematch-connect-offsets	25	compact	2592000000
 simplematch-connect-status	3	compact	2592000000
+simplematch-market-data-connect-configs	1	compact	2592000000
+simplematch-market-data-connect-offsets	25	compact	2592000000
+simplematch-market-data-connect-status	3	compact	2592000000
 EOF_TOPIC_CONTRACTS
 }
 

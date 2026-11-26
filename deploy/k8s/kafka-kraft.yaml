@@ -288,6 +288,9 @@ data:
     ensure_topic simplematch-connect-configs 1 compact
     ensure_topic simplematch-connect-offsets 25 compact
     ensure_topic simplematch-connect-status 3 compact
+    ensure_topic simplematch-market-data-connect-configs 1 compact
+    ensure_topic simplematch-market-data-connect-offsets 25 compact
+    ensure_topic simplematch-market-data-connect-status 3 compact
 
     printf 'Kafka KRaft topic contract provisioned through %s.\n' "$bootstrap"
 ---
@@ -347,7 +350,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: kafka-kraft-init
-          image: apache/kafka:4.3.1
+          image: apache/kafka:4.4.0
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "/opt/kafka/scripts/broker-init.sh"]
           resources:
@@ -390,7 +393,7 @@ spec:
               readOnly: true
       containers:
         - name: kafka
-          image: apache/kafka:4.3.1
+          image: apache/kafka:4.4.0
           imagePullPolicy: IfNotPresent
           command: ["/opt/kafka/bin/kafka-server-start.sh"]
           args: ["/etc/kafka/generated/server.properties"]
@@ -521,7 +524,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: topic-provisioning
-          image: apache/kafka:4.3.1
+          image: apache/kafka:4.4.0
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "/opt/kafka/scripts/topic-provision.sh"]
           env:

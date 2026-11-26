@@ -2,7 +2,6 @@ package com.simplematch.marketdataprojection.store;
 
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.marketdataprojection.cache.MarketDataSnapshotCacheEntry;
-import com.simplematch.marketdataprojection.kafka.MarketDataOutboxRecord;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionResult;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -11,12 +10,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * JDBC facade for the market-data projection's transaction-owned durable operations.
  *
  * <p>The projection writer composes the inbox, order book, view, outbox, and progress adapters in
- * the caller-owned transaction. This facade separately exposes delivery, cache, and replay work.
+ * the caller-owned transaction. This facade separately exposes cache and replay work.
  */
 public class JdbcMarketDataProjectionStore implements MarketDataProjectionStore {
   private final MarketDataProjectionWriter projectionWriter;
   private final MarketDataProjectionProgressStore progressStore;
-  private final MarketDataOutboxStore outboxStore;
   private final MarketDataViewStore viewStore;
 
   /** Creates the service-local projection storage adapter. */
@@ -31,7 +29,8 @@ public class JdbcMarketDataProjectionStore implements MarketDataProjectionStore 
     final MarketDataInboxStore inboxStore = new MarketDataInboxStore(jdbcTemplate);
     final MarketDataOrderBookStore orderBookStore = new MarketDataOrderBookStore(jdbcTemplate);
     viewStore = new MarketDataViewStore(jdbcTemplate);
-    outboxStore = new MarketDataOutboxStore(jdbcTemplate, marketDataTopic);
+    final MarketDataOutboxStore outboxStore =
+        new MarketDataOutboxStore(jdbcTemplate, marketDataTopic);
     progressStore = localProgressStore;
     projectionWriter =
         new MarketDataProjectionWriter(
@@ -55,16 +54,6 @@ public class JdbcMarketDataProjectionStore implements MarketDataProjectionStore 
   @Override
   public void markResyncRequired(int partition, long failedOffset, long observedAtUnixMs) {
     progressStore.markResyncRequired(partition, failedOffset, observedAtUnixMs);
-  }
-
-  @Override
-  public List<MarketDataOutboxRecord> pendingOutbox(int limit) {
-    return outboxStore.pending(limit);
-  }
-
-  @Override
-  public void markOutboxPublished(MarketDataOutboxRecord record, long publishedAtUnixMs) {
-    outboxStore.markPublished(record, publishedAtUnixMs);
   }
 
   @Override

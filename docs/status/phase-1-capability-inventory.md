@@ -707,7 +707,7 @@ implementation blocker.
   builder.
 - **Current evidence:** `services/market-data-projection` owns a Flyway projection/inbox/outbox,
   ordered final-event consumer, complete top-five/last-trade snapshot encoder, delayed retry/DLQ,
-  rebuild service, `marketdata.events` publisher, and Redis cache repair path. The new
+  rebuild service, durable `marketdata.events` publication intents, and Redis cache repair path. The
   `marketdata-streamer` consumes complete snapshots from that topic and exposes a bounded public
   gRPC subscription with venue-qualified and symbol-only filters. A protected projection replay
   reset endpoint and Kubernetes base/overlay resources are now present. Focused projection and
@@ -717,7 +717,12 @@ implementation blocker.
   digest `sha256:f537b22e2ea35302230ecd4e5a84279cd0ff297e7df409880e409a029d7e624c`
   passed deterministic replay through the public gRPC subscription, PostgreSQL durability during
   Redis outage, Redis repair, restoration, 15-partition Matching isolation, and critical-consumer
-  state isolation.
+  state isolation. That retained run predates the publication redesign in #247. The new Local
+  path uses an append-only Outbox and a dedicated Debezium Connect group instead of application
+  polling. The current #247 normal RF1 fixture verifies all five committed intents against
+  independent Kafka observations, including exact payload bytes and first-delivery sequence.
+  This evidence does not re-certify deployed Kubernetes, Market Data recovery, streamer
+  convergence, or Staging/Production; those boundaries remain separate.
 - **Intentionally excluded:** The authorized private notification stream remains a separate
   compatibility boundary; only the public snapshot stream is in this entry. The local result does
   not claim external production promotion or exactly-once network delivery.

@@ -16,6 +16,9 @@ dependencies {
     testImplementation(libs.testcontainers.kafka)
     testImplementation("org.apache.kafka:kafka-clients")
     testImplementation(project(":tools:recovery-evidence-verifier"))
+    testImplementation(project(":services:market-data-projection")) { isTransitive = false }
+    testImplementation(project(":shared-java:simplematch-contracts")) { isTransitive = false }
+    testImplementation(libs.protobuf.java)
     testRuntimeOnly("org.postgresql:postgresql")
     testImplementation("org.springframework:spring-jdbc")
     testRuntimeOnly(libs.flyway.database.postgresql)
@@ -46,7 +49,7 @@ tasks.withType<Test>().configureEach {
             .map { fileTree(it.removePrefix("filesystem:")) }
     })
     inputs.file("src/test/resources/postgres-contracts.json")
-    inputs.files(listOf("risk-service", "account-service").map {
+    inputs.files(listOf("risk-service", "account-service", "market-data-projection").map {
         rootProject.file("deploy/compose/$it-outbox-connector.json")
     })
     inputs.files(listOf("scripts/lib/flyway-services.sh", "deploy/docker/run-flyway",
@@ -58,7 +61,7 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.test {
-    val owners = listOf(":services:risk-service", ":services:account-service")
+    val owners = listOf(":services:risk-service", ":services:account-service", ":services:market-data-projection")
     dependsOn(owners.map { "$it:classes" })
     val classes = owners.associateWith {
         project(it).extensions.getByType<JavaPluginExtension>().sourceSets.getByName("main").output.classesDirs

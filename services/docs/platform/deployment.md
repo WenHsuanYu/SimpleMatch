@@ -5,14 +5,19 @@ discovery.
 
 ## Local composition
 
-Local development composes the broker and the target services in dependency order: start Kafka
-first, then risk and matching, then persistence and market-data publication, then the FIX gateway
-and streaming service. Local composition is a topology check, not a substitute for service-level
-certification.
+Local development composes PostgreSQL, Kafka and the target services in dependency order.
+Start the critical trading dependencies, including Risk, Matching, Persistence and FIX, without
+waiting for Market Data capture. Start the Market Data projection and streaming service through
+their separate startup sequence. Local composition is a topology check, not a substitute for
+service-level certification.
 
-Kafka Connect and Debezium are optional local dependencies when validating the outbox publication
-path. Their configuration belongs with deployment assets; the reliability guarantee they support is
-specified in the architecture area.
+Kafka Connect and Debezium own the Local outbox publication path. Market Data uses its own
+distributed Connect worker group, internal topics, connector, publication and replication slot,
+with two workers and one PostgreSQL source task. The projection remains horizontally scalable.
+PostgreSQL and Kafka remain shared dependencies; this separation does not establish full resource
+isolation. For a fresh Market Data startup, complete Flyway migrations and provision Kafka
+topics, establish and verify the connector's capture boundary, then start the projection.
+A ready Connect REST endpoint alone is not capture readiness. See ADR-0013 and #247.
 
 The local CDC contract check is
 `./gradlew verifyCdc`. It starts isolated PostgreSQL, Kafka, and Kafka

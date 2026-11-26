@@ -232,6 +232,14 @@ from Kafka Connect environment variables. Those environment variables must be in
 Kubernetes Secret, and the local production-like certification registers both owner-scoped
 connectors before declaring the Java workloads ready.
 
+Local Market Data publication follows ADR-0013. The projection's
+`simplematch.market-data-projection.marketdata-events.topic` selects the durable intent's
+destination (default `marketdata.events`); the dedicated Debezium connector routes the original
+binary payload by that field. Application polling settings `marketdata-events.enabled`,
+`dispatch-batch-size` and `dispatch-interval` are retired from the projection runtime.
+The Local deployment must establish the capture boundary before enabling projection writes.
+No staging or production CDC configuration is certified by this change.
+
 ## Local CDC verification harness
 
 The following environment variables belong only to the local/CI CDC verification harness. They are

@@ -9,6 +9,8 @@ resources:
   - ../../debezium-kafka-connect-local.yaml
   - kubernetes-api-network-policy.yaml
   - kafka-connect-network-policy.yaml
+  - market-data-connect.yaml
+  - market-data-projection-outbox-connector.yaml
 configMapGenerator:
   - name: quickfix-gateway-fix-spec
     files:
@@ -16,6 +18,21 @@ configMapGenerator:
     options:
       disableNameSuffixHash: true
 patches:
+  - target:
+      kind: ConfigMap
+      name: market-data-projection-config
+    patch: |-
+      - op: replace
+        path: /data/application.yaml
+        value: |
+          simplematch:
+            market-data-projection:
+              matching-events:
+                enabled: true
+              redis:
+                enabled: true
+              rebuild:
+                http-enabled: false
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml
   - path: local-runtime-patch.yaml
