@@ -21,6 +21,12 @@
 
 資料夾表示文件的主要用途；規範效力與實作狀態仍以文件內的角色說明為準。例如 transaction policy 定義應滿足的規則，Account／Risk reference 說明實作責任，plan 保留未來工作。`services/docs/` 和各服務文件繼續擁有目標規格，本頁負責把它們連到讀者需要的入口。
 
+### 文件生命週期與驗證紀錄
+
+`docs/adr/` 保存架構決策，`docs/reference/` 保存現行政策與契約，`docs/plans/` 保存尚待完成或待核准的設計。`docs/verification/` 優先保存可重複執行的驗收程序、測試責任與證據摘要，而非每次執行的完整流水帳。每份摘要須明確寫出來源版本、環境、PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表現行來源碼已通過驗收。
+
+一次性測試的完整 log、來源 hash、編譯輸出與失敗重試紀錄，原則上放在 run-owned `out/verification/`。若結果涉及重大架構決策、無法由現有測試重現的缺陷或獨立驗收責任，才保留必要的有日期驗證文件。整理舊檔前須確認 Issue／ADR 引用、唯一證據與替代入口；不應僅因文件日期久遠就刪除。英文操作程序採用簡短、單一動作的句子，保留技術條件及不確定性，不宣稱通過 ASD-STE100 官方字典認證。
+
 ## 依用途找文件
 
 ### 開發流程與實作指引
@@ -59,7 +65,7 @@
 
 | 要驗證或查核的範圍 | 文件及角色 |
 | --- | --- |
-| Native build 與 CTest | [Native verification](verification/native-verification.md)：透過 `./gradlew nativeTest` 執行既有 CMake/CTest suite，並保留新的 JUnit 結果。 |
+| Native build 與 CTest | [Native verification](verification/native-verification.md)：透過 `./gradlew nativeTest` 執行既有 CMake/CTest suite，並說明須獨立 Kafka Broker 的測試與其驗收邊界。 |
 | Risk → Account reservation | [Account v2 live verification](verification/account-reservation-v2-live-verification.md)：跨 gRPC、Account、DB 與 outbox 的本機驗收程序。 |
 | Risk → Matching 與 replay | [Risk-to-Matching deployed E2E](verification/risk-matching-command-e2e.md)：保留公開命令與實際 Kafka delivery；Risk／Kafka Connect 聯合重啟後的 equivalent replay 舊 operator 已依 [S5 範圍決策](plans/shell-test-reduction-s5.md)退役，不視為目前部署測試的證明。 |
 | CDC publication | [Risk／Account CDC verification](verification/cdc-publication-verification.md)：應用交易與 Connect／Kafka 觀察的證據分層、retained evidence 與共用觀察介面。 |
