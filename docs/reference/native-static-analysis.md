@@ -85,6 +85,17 @@ codebase. Isolate deliberate formatting changes from business logic
 changes, and review runtime/hot-path allocation, ABI, FIX/Kafka and
 protobuf contract effects before adopting automated fixes.
 
+For a narrow `clang-tidy -fix` batch, first capture the current source
+hashes and export the proposed replacements without editing files.
+Check each replacement destination, including included headers. Select
+the smallest owned source and check set that preserves required behavior.
+Use a compilation database whose generated protobuf headers and other
+build prerequisites are available. A configured but unbuilt directory
+does not meet this condition. Do not use `-fix-errors` to bypass parsing
+failures. After each accepted batch, inspect the diff and run the focused
+checks, source-aligned build and relevant CTest suites. Keep unresolved
+advisory findings explicit rather than suppressing entire check families.
+
 ## Local pilot results
 
 On 2026-11-16, clang-tidy 21.1.8 completed both report targets

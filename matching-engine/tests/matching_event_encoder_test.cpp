@@ -376,8 +376,8 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
     const auto tif = workload() % 3;
     const ShareQuantity quantity(1 +
                                  static_cast<std::int64_t>(workload() % 200));
-    const FixedPrice price(990'000 +
-                           10'000 * static_cast<std::int64_t>(workload() % 3));
+    const FixedPrice price(
+        990'000 + (10'000 * static_cast<std::int64_t>(workload() % 3)));
     commands.push_back(CoreCommand::new_order(
         context(), identifier(index), identifier(index), account, book, side,
         quantity, price, CoreOrderType::kLimit,

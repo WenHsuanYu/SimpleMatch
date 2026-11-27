@@ -27,8 +27,9 @@ class LinuxBootTimeClock final : public LeaseMonotonicClock {
                 1000000000LL) {
       return std::nullopt;
     }
-    const auto nanos = static_cast<std::int64_t>(value.tv_sec) * 1000000000LL +
-                       static_cast<std::int64_t>(value.tv_nsec);
+    const auto nanos =
+        (static_cast<std::int64_t>(value.tv_sec) * 1000000000LL) +
+        static_cast<std::int64_t>(value.tv_nsec);
     return std::chrono::steady_clock::time_point(
         std::chrono::nanoseconds(nanos));
 #else

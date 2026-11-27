@@ -97,3 +97,105 @@ Keep source hashes and the complete exported replacements before calling
 diagnostics and tests. Previous LLVM 21 range fix-its had produced invalid
 C++ syntax, so checker availability alone is not approval. Do not promote
 the source-stale global warning counts to current conclusions.
+
+
+## Follow-up: complete 33-TU scan and scoped fix-its (2026-11-27)
+
+This follow-up uses a different source state: local `master` HEAD
+`db6356b62966c6f723cf23306dcbd1f5946cedf4` before this batch.
+LLVM clang-tidy 21.1.8 scanned **all 33 tracked handwritten C++
+translation units** using the full messaging compilation database.
+It found **3,929 owned warning emissions**, **1,151 unique
+(file, line, column, combined check-tag) sites**, and **36 combined check
+labels**. There were **zero Clang parsing errors**, and the source
+fingerprint was unchanged during the scan. Those numbers are not
+comparable to the historical 28/31-TU or earlier HEAD reports without
+accounting for changes to source and TU coverage.
+
+The complete current input, per-check summaries, exact source hashes,
+read-only YAML replacement previews, and applied-fix logs are under
+`out/verification/clang-tidy-210-next-20261127/`. The compilation
+database retains C++20 and the optional Kafka/messaging targets. All
+seven approved positive check families remain enabled. The Google
+leading-return exception and report-only policy are unchanged.
+
+**Per-check disposition:** `APPLIED` identifies reviewed mechanical
+changes at the named sites. `PARTIAL` leaves other sites unresolved.
+`REVIEW` and `DEFER` mean the remaining sites have **not** been
+adjudicated as true positives or false positives. `RETAIN` marks a
+source-specific intent or ABI reason not to automate, **not** a blanket
+false-positive ruling. Examples are exact pre-fix source locations.
+
+| Check | Sites before | Example | Disposition | Reason |
+| --- | ---: | --- | --- | --- |
+| `cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers` | 459 | `include/simplematch/matching/core/deterministic_matching_core.hpp:16` | REVIEW | Protocol/benchmark literals require named-domain-contract review, not blind replacement |
+| `misc-include-cleaner` | 326 | `src/rdkafka_runtime_adapter.cpp:187` | PARTIAL | Only reviewed direct standard providers applied; transitive/vendor and libc providers unresolved |
+| `misc-non-private-member-variables-in-classes` | 134 | `include/simplematch/matching/core/deterministic_matching_core.hpp:16` | DEFER | Public record fields are part of value/ABI model; encapsulation needs callers audit |
+| `readability-function-cognitive-complexity` | 59 | `tests/matching_memory_envelope_test.cpp:290` | DEFER | Macro-expanded GTest and driver control flow require a design seam, not auto-fix |
+| `performance-enum-size` | 27 | `include/simplematch/matching/runtime/input_offset_ledger.hpp:13` | DEFER | Changing enum representation can change ABI, layout and protocol size |
+| `readability-redundant-member-init` | 23 | `include/simplematch/matching/disruptor/disruptor.hpp:111` | DEFER | Atomic state and explicit sentinel initialization need construction proof |
+| `cppcoreguidelines-special-member-functions` | 19 | `include/simplematch/matching/core/deterministic_matching_core.hpp:223` | DEFER | Copy/move/destructor ownership and RAII invariants need manual review |
+| `performance-unnecessary-value-param` | 17 | `include/simplematch/matching/disruptor/disruptor.hpp:621` | DEFER | Parameter ownership/ABI and hot-path copy changes need call-site review |
+| `cppcoreguidelines-avoid-const-or-ref-data-members` | 12 | `include/simplematch/matching/disruptor/disruptor.hpp:522` | DEFER | Borrowed references and lifetime model cannot be auto-rewritten |
+| `cppcoreguidelines-owning-memory` | 10 | `tests/matching_messaging_adapter_test.cpp:673` | REVIEW | Raw pointers include test-side instrumentation and vendor/API handoff |
+| `cppcoreguidelines-no-malloc` | 8 | `tests/matching_core_allocation_test.cpp:36` | RETAIN | Allocation-interception tests intentionally exercise C allocation APIs |
+| `misc-const-correctness` | 6 | `src/rdkafka_runtime_adapter.cpp:194` | REVIEW | FFI callbacks and mutable aliases may change overload/ownership semantics |
+| `cppcoreguidelines-pro-type-member-init` | 5 | `include/simplematch/matching/runtime/partition_replay_coordinator.hpp:56` | DEFER | Sentinel and atomic default state require construction guarantees |
+| `readability-convert-member-functions-to-static` | 5 | `src/matching_partition_runtime_driver.cpp:238` | DEFER | Public callback/member interface change needs caller and ABI review |
+| `misc-use-internal-linkage` | 3 | `src/rdkafka_runtime_adapter.cpp:382` | REVIEW | Internal helper linkage needs symbol/export and caller inventory |
+| `readability-identifier-length` | 3 | `src/rdkafka_runtime_adapter.cpp:504` | REVIEW | Lexical rename needs meaning and review, no runtime fix benefit |
+| `cppcoreguidelines-pro-type-union-access` | 3 | `tests/matching_memory_envelope_test.cpp:118` | REVIEW | Platform C union access must preserve ABI and active-member usage |
+| `cppcoreguidelines-avoid-non-const-global-variables` | 3 | `tests/matching_core_allocation_test.cpp:26` | RETAIN | Test allocation-hook global counters intentionally mutable |
+| `cppcoreguidelines-pro-bounds-constant-array-index` | 3 | `tests/matching_partition_runtime_driver_test.cpp:1676` | REVIEW | Test array indexing requires actual bound and expectation proof |
+| `cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays` | 2 | `include/simplematch/matching/disruptor/disruptor.hpp:216` | DEFER | Fixed-capacity Ring representation and storage layout are contractual |
+| `clang-analyzer-optin.performance.Padding` | 2 | `include/simplematch/matching/runtime/matching_runtime.hpp:55` | DEFER | Padding changes can worsen SPSC false-sharing/cache behavior |
+| `readability-avoid-nested-conditional-operator` | 2 | `src/rdkafka_runtime_adapter.cpp:559` | REVIEW | Expression order in Kafka transport must be preserved manually |
+| `readability-math-missing-parentheses` | 2 | `src/partition_ownership_permit.cpp:30` | APPLIED | Two built-in arithmetic groups reviewed as value-preserving |
+| `modernize-use-designated-initializers` | 2 | `src/partition_ownership_permit.cpp:93` | DEFER | Aggregate order/defaults and C++ object compatibility require review |
+| `modernize-return-braced-init-list` | 2 | `tests/matching_partition_runtime_driver_test.cpp:87` | APPLIED | Two test-only helper returns preserve the same constructor arguments |
+| `google-runtime-int` | 2 | `src/kubernetes_lease_ownership_adapter.cpp:128` | DEFER | POSIX/C callback ABI types must not change solely for style |
+| `performance-move-const-arg` | 2 | `src/matching_runtime.cpp:47` | DEFER | CoreCommand move/copy future semantics and hot path require review |
+| `modernize-use-integer-sign-comparison` | 2 | `src/partition_replay_coordinator.cpp:436` | DEFER | Negative and overflow boundary comparisons need targeted tests |
+| `modernize-pass-by-value` | 1 | `include/simplematch/matching/runtime/partition_replay_coordinator.hpp:417` | DEFER | Ownership/lifetime changes at recovery interface require review |
+| `cppcoreguidelines-pro-type-const-cast` | 1 | `src/rdkafka_runtime_adapter.cpp:553` | RETAIN | Vendor librdkafka API expects mutable pointer under copy contract |
+| `readability-ambiguous-smartptr-reset-call` | 1 | `src/kubernetes_lease_ownership_adapter.cpp:560` | RETAIN | Pointee reset is distinct from releasing the owning unique_ptr |
+| `readability-inconsistent-declaration-parameter-name` | 1 | `include/simplematch/matching/core/deterministic_matching_core.hpp:115` | REVIEW | Header/definition names can be aligned only with API owner review |
+| `cppcoreguidelines-missing-std-forward` | 1 | `src/partition_recovery.cpp:53` | DEFER | Forwarding-reference value-category semantics need caller proof |
+| `cppcoreguidelines-pro-type-reinterpret-cast` | 1 | `src/partition_replay_coordinator.cpp:72` | DEFER | Binary/buffer layout and lifetime require explicit C++ object proof |
+| `readability-make-member-function-const` | 1 | `src/matching_runtime_supervisor.cpp:522` | REVIEW | Method cv-qualification can affect callback type and overloads |
+| `google-build-using-namespace` | 1 | `tests/matching_capacity_benchmark.cpp:498` | REVIEW | Benchmark-only namespace scope should be narrowed deliberately |
+
+The preview identified six applicable replacement-bearing diagnostics:
+two arithmetic-parentheses fixes, two test-helper braced-return fixes,
+and two missing direct include fixes. Adding `<optional>` also resolves
+its related `std::nullopt` provider warning. All replacements target
+five owned `.cpp` files; none targets a generated, vendor or shared
+header. No public declaration, allocation, lock, protocol bytes, or
+ownership API is changed.
+
+For this behavior-neutral batch, the selected analyzer warnings are the
+RED evidence, and zero remaining selected warnings plus pre-existing
+public CTest cases are the GREEN evidence. New tests solely for lint
+syntax would not provide an independent behavioral regression contract.
+The direct-include test file has **11 -> 8** `misc-include-cleaner`
+warnings; the other eight require separate provider review. Compiler
+and CTest results remain separate from the advisory lint result.
+
+The five files changed by this follow-up match the expected source hash
+delta exactly. Changed-line Google clang-format and `git diff --check`
+passed. A source-aligned Debug build and a focused **87/87 CTest** passed.
+The complete Debug suite had **213 PASS, 2 SKIP, 0 FAIL**. The complete
+ASan/UBSan suite also had **213 PASS, 2 SKIP, 0 FAIL**. The two skips are
+the unchanged isolated Kafka Broker fixture tests. These local results
+are not Kafka Broker certification, TSan, `verifyAll`, or Hosted CI.
+See `debug-full-ctest.log`, `san-full-ctest.log`, and `after-focused/`
+under this follow-up's ignored evidence directory.
+
+The first narrow `-fix` attempt used a newly configured, unbuilt CMake
+directory. Three test TUs could not find the generated protobuf header,
+so clang-tidy applied **no fixes** to those TUs. The successful retry
+used the previously checked complete compilation database. No
+`-fix-errors` option was used. This demonstrates why source flags and
+generated include availability must both pass the fix-it preflight.
+No temporary source test or script was added. The prior standalone
+`abi-probe` and `default-result-asan` executables remain absent.

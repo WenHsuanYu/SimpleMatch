@@ -84,8 +84,7 @@ std::unique_ptr<DeterministicMatchingCore> core() {
 }
 
 PartitionReplayCoordinator coordinator() {
-  return PartitionReplayCoordinator(
-      assignment(), identity(), ready_permit(), core(), 4, 32, 32, 64);
+  return {assignment(), identity(), ready_permit(), core(), 4, 32, 32, 64};
 }
 
 // Injects a Coordinator-owned failure on the Driver's output-drain call,
