@@ -31,6 +31,13 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kFixtureRestingPerSide = 8;
+constexpr auto kFixtureOutputCapacity = 32;
+constexpr auto kFixtureMaximumDistinctCommands = 32;
+constexpr auto kFixtureMaximumPendingPublications = 64;
+constexpr auto kFixtureQuantityShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 constexpr std::string_view kImageDigest =
@@ -68,12 +75,19 @@ CoreInstrument instrument() {
 
 std::unique_ptr<DeterministicMatchingCore> core() {
   return std::make_unique<DeterministicMatchingCore>(
-      std::vector<CoreInstrument>{instrument()}, 8, 0);
+      std::vector<CoreInstrument>{instrument()}, kFixtureRestingPerSide, 0);
 }
 
 PartitionReplayCoordinator coordinator(
     std::shared_ptr<const PartitionOwnershipPermit> permit = ready_permit()) {
-  return {assignment(), identity(), std::move(permit), core(), 4, 32, 32, 64};
+  return {assignment(),
+          identity(),
+          std::move(permit),
+          core(),
+          4,
+          kFixtureOutputCapacity,
+          kFixtureMaximumDistinctCommands,
+          kFixtureMaximumPendingPublications};
 }
 
 simplematch::matching::runtime::v1::MatchingCommand base_command(std::string_view command_id) {
@@ -123,8 +137,8 @@ AssignedCommandRecord order_record(
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("2330");
   order->set_side(side);
-  order->set_quantity_shares(100);
-  order->set_limit_price_units(1'000'000);
+  order->set_quantity_shares(kFixtureQuantityShares);
+  order->set_limit_price_units(kFixtureLimitPriceUnits);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
   return {.assignment = assignment(),
@@ -282,8 +296,9 @@ TEST(PartitionReplayCoordinatorTest, AssignsASequenceToDeduplicatedInputsBeforeC
 }
 
 TEST(PartitionReplayCoordinatorTest, DuplicateDoesNotConsumeDistinctCommandBudget) {
-  PartitionReplayCoordinator runtime(
-      assignment(), identity(), ready_permit(), core(), 4, 32, 1, 64);
+  PartitionReplayCoordinator runtime(assignment(), identity(), ready_permit(),
+                                     core(), 4, kFixtureOutputCapacity, 1,
+                                     kFixtureMaximumPendingPublications);
 
   ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
   ASSERT_TRUE(runtime.acknowledge_commit(11));
@@ -756,7 +771,8 @@ public:
     const auto root = std::filesystem::temp_directory_path();
     const auto unique_prefix = std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count());
-    for (int attempt = 0; attempt < 32; ++attempt) {
+    constexpr auto kDirectoryCreationAttempts = 32;
+    for (int attempt = 0; attempt < kDirectoryCreationAttempts; ++attempt) {
       auto candidate = root / ("simplematch-baseline-" + unique_prefix + "-" +
                                std::to_string(attempt));
       if (std::filesystem::create_directory(candidate)) {

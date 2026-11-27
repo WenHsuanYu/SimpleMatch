@@ -25,12 +25,19 @@
 namespace simplematch::matching::disruptor {
 namespace {
 
+constexpr auto kWraparoundCycles = 100;
+constexpr auto kSecondPublishedValue = 11;
+constexpr auto kFirstPublishedValue = 10;
+constexpr auto kConcurrentRingCapacity = 8;
+constexpr auto kPartialStageOutput = 42;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+
 TEST(DisruptorSequencingTest, SpscChannelPreservesWrapAndCapacity) {
   DisruptorSpscChannel<int> channel(4);
   EXPECT_EQ(channel.capacity(), 4U);
   EXPECT_EQ(channel.size(), 0U);
   EXPECT_EQ(channel.available_to_write(), 4U);
-  for (int cycle = 0; cycle < 100; ++cycle) {
+  for (int cycle = 0; cycle < kWraparoundCycles; ++cycle) {
     for (int index = 0; index < 4; ++index) {
       ASSERT_TRUE(channel.try_push((cycle * 4) + index));
     }
@@ -258,9 +265,9 @@ TEST(DisruptorSequencingTest, OutOfOrderMultiProducerPublishCannotExposeAHole) {
   ASSERT_EQ(first->sequence(), 0);
   ASSERT_EQ(second->sequence(), 1);
 
-  second->publish(11);
+  second->publish(kSecondPublishedValue);
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), -1);
-  first->publish(10);
+  first->publish(kFirstPublishedValue);
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), 1);
   EXPECT_EQ(ring.at(0), 10);
   EXPECT_EQ(ring.at(1), 11);
@@ -269,7 +276,7 @@ TEST(DisruptorSequencingTest, OutOfOrderMultiProducerPublishCannotExposeAHole) {
 TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
   Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
-  RingBuffer<int, MultiProducerSequencer> ring(8, gates);
+  RingBuffer<int, MultiProducerSequencer> ring(kConcurrentRingCapacity, gates);
   constexpr int kThreads = 4;
   constexpr int kEventsPerThread = 50;
   std::vector<std::jthread> producers;
@@ -516,11 +523,11 @@ TEST(DisruptorSequencingTest, SingleProducerCannotPublishClaimsOutOfOrder) {
   auto first = ring.try_claim();
   ASSERT_TRUE(first.has_value());
   EXPECT_FALSE(ring.try_claim().has_value());
-  first->publish(10);
+  first->publish(kFirstPublishedValue);
   auto second = ring.try_claim();
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(second->sequence(), 1);
-  second->publish(11);
+  second->publish(kSecondPublishedValue);
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), 1);
 }
 
@@ -573,7 +580,7 @@ TEST(DisruptorSequencingTest,
   BatchEventProcessor matching(
       ring, matching_barrier, matched,
       [&](const StageFrame&, SequenceNumber sequence) {
-        ring.at_for_stage(sequence).output = 42;
+        ring.at_for_stage(sequence).output = kPartialStageOutput;
         throw std::runtime_error(
             "Matching stage failed after partial mutation");
       },
@@ -785,7 +792,7 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
         test_support::uuid(order_id),
         test_support::uuid("0198a001-0000-7000-8000-0000000000aa"),
         test_support::instrument(), side, ShareQuantity(quantity),
-        FixedPrice(1'000'000), CoreOrderType::kLimit, tif);
+        FixedPrice(kFixtureLimitPriceUnits), CoreOrderType::kLimit, tif);
   };
   const auto resting_first =
       make_order("0198a001-0000-7000-8000-000000000091",

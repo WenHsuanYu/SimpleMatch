@@ -196,11 +196,17 @@ void operator delete[](void* pointer,
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kInstrumentIndexCardinality = 256;
+constexpr auto kRepresentativeOrderShares = 100;
+constexpr auto kRepresentativeCommandCount = 7;
+constexpr auto kNonCrossingBuyPriceUnits = 1'000'000;
+constexpr auto kCrossingPriceUnits = 2'000'000;
+
 using test_support::context;
 using test_support::uuid;
 
 constexpr std::size_t kInstrumentCount = 150;
-static_assert(kInstrumentCount <= 256);
+static_assert(kInstrumentCount <= kInstrumentIndexCardinality);
 
 CoreUuid uuid_for_instrument(std::string_view text,
                              std::size_t instrument_index) {
@@ -221,8 +227,8 @@ CoreCommand order_for_book(
       context(), uuid_for_instrument(command_id, instrument_index),
       uuid_for_instrument(order_id, instrument_index),
       uuid("0198a001-0000-7000-8000-0000000000aa"), book_instrument, side,
-      ShareQuantity(100), FixedPrice(price), CoreOrderType::kLimit,
-      time_in_force);
+      ShareQuantity(kRepresentativeOrderShares), FixedPrice(price),
+      CoreOrderType::kLimit, time_in_force);
 }
 
 std::vector<CoreInstrument> target_instruments() {
@@ -238,28 +244,30 @@ std::vector<CoreInstrument> target_instruments() {
   return instruments;
 }
 
-using RepresentativeCommands = std::array<CoreCommand, 7>;
+using RepresentativeCommands =
+    std::array<CoreCommand, kRepresentativeCommandCount>;
 
 RepresentativeCommands representative_commands(
     const CoreInstrument& book_instrument, std::size_t instrument_index) {
   return {
       order_for_book("0198a001-0000-7000-8000-000000000101",
                      "0198a001-0000-7000-8000-000000000111", CoreSide::kBuy,
-                     1'000'000, book_instrument, instrument_index),
+                     kNonCrossingBuyPriceUnits, book_instrument,
+                     instrument_index),
       order_for_book("0198a001-0000-7000-8000-000000000102",
                      "0198a001-0000-7000-8000-000000000112", CoreSide::kSell,
-                     2'000'000, book_instrument, instrument_index),
+                     kCrossingPriceUnits, book_instrument, instrument_index),
       order_for_book("0198a001-0000-7000-8000-000000000103",
                      "0198a001-0000-7000-8000-000000000113", CoreSide::kBuy,
-                     2'000'000, book_instrument, instrument_index),
+                     kCrossingPriceUnits, book_instrument, instrument_index),
       order_for_book("0198a001-0000-7000-8000-000000000104",
                      "0198a001-0000-7000-8000-000000000114", CoreSide::kBuy,
-                     1'000'000, book_instrument, instrument_index,
-                     CoreTimeInForce::kIoc),
+                     kNonCrossingBuyPriceUnits, book_instrument,
+                     instrument_index, CoreTimeInForce::kIoc),
       order_for_book("0198a001-0000-7000-8000-000000000105",
                      "0198a001-0000-7000-8000-000000000115", CoreSide::kBuy,
-                     1'000'000, book_instrument, instrument_index,
-                     CoreTimeInForce::kFok),
+                     kNonCrossingBuyPriceUnits, book_instrument,
+                     instrument_index, CoreTimeInForce::kFok),
       CoreCommand::cancel(
           context(),
           uuid_for_instrument("0198a001-0000-7000-8000-000000000106",
@@ -270,7 +278,8 @@ RepresentativeCommands representative_commands(
           CoreSide::kBuy),
       order_for_book("0198a001-0000-7000-8000-000000000107",
                      "0198a001-0000-7000-8000-000000000117", CoreSide::kBuy,
-                     1'000'000, book_instrument, instrument_index)};
+                     kNonCrossingBuyPriceUnits, book_instrument,
+                     instrument_index)};
 }
 
 std::vector<RepresentativeCommands> representative_command_sets(

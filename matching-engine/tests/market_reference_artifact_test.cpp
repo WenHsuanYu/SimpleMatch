@@ -18,6 +18,9 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kExpectedSha256DigestBytes = 32;
+constexpr auto kLowHexNibbleMask = 0x0f;
+
 std::string load_fixture(const std::string &name) {
   std::ifstream fixture(std::string(SIMPLEMATCH_MARKET_REFERENCE_FIXTURE_DIR) +
                         "/" + name);
@@ -34,7 +37,7 @@ std::string sha256(const std::string &content) {
   std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
   unsigned int digest_size = 0;
   if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_size) != 1 ||
-      digest_size != 32) {
+      digest_size != kExpectedSha256DigestBytes) {
     return {};
   }
   constexpr std::string_view kHex = "0123456789abcdef";
@@ -42,7 +45,7 @@ std::string sha256(const std::string &content) {
   encoded.reserve(digest_size * 2);
   for (std::size_t index = 0; index < digest_size; ++index) {
     encoded.push_back(kHex[digest.at(index) >> 4]);
-    encoded.push_back(kHex[digest.at(index) & 0x0f]);
+    encoded.push_back(kHex[digest.at(index) & kLowHexNibbleMask]);
   }
   return encoded;
 }

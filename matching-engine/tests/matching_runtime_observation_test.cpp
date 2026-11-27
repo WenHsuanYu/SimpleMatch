@@ -15,6 +15,13 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kFixtureInputCapacity = 8;
+constexpr auto kFixtureOutputCapacity = 16;
+constexpr auto kFixtureCompletedOffset = 6;
+constexpr auto kFixtureNextCommitOffset = 7;
+constexpr auto kFixtureUpdatedAtEpochMs = 1'759'626'000'000;
+constexpr auto kFixtureLeaseDeadlineSeconds = 5;
+
 class ObservationLeaseClock final : public LeaseMonotonicClock {
  public:
   void advance(std::chrono::steady_clock::duration elapsed) noexcept {
@@ -44,19 +51,20 @@ MatchingRuntimeObservation valid_observation() {
               .routing_algorithm_version = "stable-least-loaded-v1",
               .matching_image_digest = matching_image_digest},
       .metrics =
-          MatchingRuntimeMetrics{.input_capacity = 8, .output_capacity = 16},
+          MatchingRuntimeMetrics{.input_capacity = kFixtureInputCapacity,
+                                 .output_capacity = kFixtureOutputCapacity},
       .replay =
           PartitionReplayStatus{
               .state = PartitionSessionState::kOpen,
               .ownership = {.state = PartitionOwnershipState::kPermitted,
                             .reason = "LEASE_RENEWED"},
-              .highest_contiguous_completed_offset = 6,
-              .next_commit_offset = 7,
+              .highest_contiguous_completed_offset = kFixtureCompletedOffset,
+              .next_commit_offset = kFixtureNextCommitOffset,
               .pending_input_count = 0,
               .pending_publication_count = 0,
               .reason = "READY"},
       .runtime_state = "READY",
-      .updated_at_epoch_ms = 1'759'626'000'000};
+      .updated_at_epoch_ms = kFixtureUpdatedAtEpochMs};
 }
 
 TEST(MatchingRuntimeObservationTest, ExposesIdentityOwnershipRecoveryAndProgress) {
@@ -95,8 +103,8 @@ TEST(MatchingRuntimeObservationTest, ReportsUnconfirmedOwnershipDuringProcessing
       .holder_identity = observation.owner_id,
       .trading_session_id = observation.identity.trading_session_id};
   ObservationLeaseClock clock;
-  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds{5},
-                                             clock);
+  LeaseFencedPartitionOwnershipPermit permit(
+      identity, std::chrono::seconds{kFixtureLeaseDeadlineSeconds}, clock);
   const auto renewed_at = std::chrono::steady_clock::time_point{};
   ASSERT_TRUE(permit.confirm_renewal(identity, renewed_at));
   permit.report_renewal_uncertainty(renewed_at + std::chrono::seconds{1});

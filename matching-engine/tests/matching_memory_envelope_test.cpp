@@ -31,6 +31,13 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kProxyUuidBytes = 16;
+constexpr auto kProxyFingerprintTextBytes = 65;
+constexpr auto kBitsPerByte = 8;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr auto kMinimumAddressSpaceHeadroomMiB = 128;
+constexpr auto kIntermediateDistinctSampleCount = 500'000;
+
 constexpr std::uint64_t kKiB = 1024;
 constexpr std::uint64_t kMiB = kKiB * kKiB;
 constexpr std::uint64_t kTwoGiB = 2 * kMiB * kKiB;
@@ -57,7 +64,8 @@ constexpr std::string_view kImageDigest =
 // proxy has the same public key/value shapes, but does not expose its map node
 // size, allocator metadata, or the cost of any pending publications.
 using FingerprintMapProxy =
-    std::map<std::array<std::uint8_t, 16>, std::array<char, 65>>;
+    std::map<std::array<std::uint8_t, kProxyUuidBytes>,
+             std::array<char, kProxyFingerprintTextBytes>>;
 
 struct MemorySample {
   std::uint64_t vm_rss_kib{};
@@ -247,7 +255,7 @@ CoreCommand resting_buy() {
       *context, uuid("0198a001-0000-7000-8000-000000000011"),
       uuid("0198a001-0000-7000-8000-000000000022"),
       uuid("0198a001-0000-7000-8000-000000000033"), instruments(1).front(),
-      CoreSide::kBuy, ShareQuantity(1), FixedPrice(1'000'000),
+      CoreSide::kBuy, ShareQuantity(1), FixedPrice(kFixtureLimitPriceUnits),
       CoreOrderType::kLimit, CoreTimeInForce::kRod);
 }
 
@@ -358,11 +366,11 @@ TEST(MatchingMemoryEnvelopeTest,
   constexpr std::size_t kProxyNodes = 8192;
   FingerprintMapProxy fingerprints;
   for (std::uint64_t index = 0; index < kProxyNodes; ++index) {
-    std::array<std::uint8_t, 16> key{};
+    std::array<std::uint8_t, kProxyUuidBytes> key{};
     for (std::size_t byte = 0; byte < sizeof(index); ++byte) {
-      key.at(byte) = static_cast<std::uint8_t>(index >> (byte * 8));
+      key.at(byte) = static_cast<std::uint8_t>(index >> (byte * kBitsPerByte));
     }
-    fingerprints.emplace(key, std::array<char, 65>{});
+    fingerprints.emplace(key, std::array<char, kProxyFingerprintTextBytes>{});
   }
   ASSERT_EQ(fingerprints.size(), kProxyNodes);
   const auto populated = memory_sample();
@@ -405,7 +413,8 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterFatalAssertion) {
   const auto baseline = memory_sample();
   ASSERT_TRUE(baseline.has_value());
   if (original.rlim_cur != RLIM_INFINITY &&
-      original.rlim_cur <= (baseline->vm_size_kib * kKiB) + (128 * kMiB)) {
+      original.rlim_cur <= (baseline->vm_size_kib * kKiB) +
+                               (kMinimumAddressSpaceHeadroomMiB * kMiB)) {
     GTEST_SKIP() << "Process virtual-memory limit leaves no test headroom";
   }
   EXPECT_FATAL_FAILURE(exit_early_with_scoped_address_space_limit(),
@@ -444,19 +453,23 @@ TEST(MatchingMemoryEnvelopeTest,
 
   FingerprintMapProxy fingerprints;
   for (std::uint64_t index = 0; index < kFullMaximumDistinct; ++index) {
-    std::array<std::uint8_t, 16> key{};
+    std::array<std::uint8_t, kProxyUuidBytes> key{};
     for (std::size_t byte = 0; byte < sizeof(index); ++byte) {
-      key.at(byte) = static_cast<std::uint8_t>(index >> (byte * 8));
+      key.at(byte) = static_cast<std::uint8_t>(index >> (byte * kBitsPerByte));
     }
-    if (!fingerprints.emplace(key, std::array<char, 65>{}).second) {
+    if (!fingerprints
+             .emplace(key, std::array<char, kProxyFingerprintTextBytes>{})
+             .second) {
       FAIL() << "Duplicate proxy key at index " << index;
     }
-    if (index + 1 == 500'000 || index + 1 == kFullMaximumDistinct) {
+    if (index + 1 == kIntermediateDistinctSampleCount ||
+        index + 1 == kFullMaximumDistinct) {
       const auto current = memory_sample();
       ASSERT_TRUE(current.has_value());
-      print_sample(
-          index + 1 == 500'000 ? "proxy_map_500000" : "proxy_map_4000000",
-          *baseline, *current);
+      print_sample(index + 1 == kIntermediateDistinctSampleCount
+                       ? "proxy_map_500000"
+                       : "proxy_map_4000000",
+                   *baseline, *current);
     }
   }
   ASSERT_EQ(fingerprints.size(), kFullMaximumDistinct);

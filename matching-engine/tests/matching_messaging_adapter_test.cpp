@@ -23,6 +23,13 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kCandidateObservationSeconds = 16;
+constexpr auto kForwardWallClockJumpHours = 24;
+constexpr auto kTestPermitDeadlineSeconds = 5;
+constexpr auto kResolvedCommittedOffset = 42;
+constexpr auto kConsumerPollTimeoutMs = 100;
+constexpr auto kMaximumPollAttempts = 100;
+
 class CandidateClock final : public LeaseMonotonicClock {
  public:
   void set(std::chrono::steady_clock::duration elapsed) noexcept {
@@ -46,7 +53,8 @@ class CandidateClock final : public LeaseMonotonicClock {
 TEST(KubernetesLeaseTakeoverTest,
      ForeignHolderRequiresFullLocalObservationAndResetsOnAnyChange) {
   CandidateClock clock;
-  detail::ForeignLeaseCandidate candidate(clock, std::chrono::seconds(16));
+  detail::ForeignLeaseCandidate candidate(
+      clock, std::chrono::seconds(kCandidateObservationSeconds));
   EXPECT_FALSE(candidate.ready("uid-a:rv-5:holder-a"));
   clock.set(std::chrono::seconds(15));
   EXPECT_FALSE(candidate.ready("uid-a:rv-5:holder-a"));
@@ -63,7 +71,8 @@ TEST(KubernetesLeaseTakeoverTest,
 TEST(KubernetesLeaseTakeoverTest,
      BackwardClockAndObservationGapDiscardCandidateHistory) {
   CandidateClock clock;
-  detail::ForeignLeaseCandidate candidate(clock, std::chrono::seconds(16));
+  detail::ForeignLeaseCandidate candidate(
+      clock, std::chrono::seconds(kCandidateObservationSeconds));
   EXPECT_FALSE(candidate.ready("uid-a:rv-5"));
   clock.set(std::chrono::seconds(7));
   EXPECT_FALSE(candidate.ready("uid-a:rv-5"));
@@ -269,8 +278,8 @@ TEST(KubernetesLeaseTimestampTest,
   observation = detail::inspect_kubernetes_lease_spec(spec, now);
   ASSERT_TRUE(observation.has_value());
   EXPECT_FALSE(observation->expired);
-  observation =
-      detail::inspect_kubernetes_lease_spec(spec, now + std::chrono::hours(24));
+  observation = detail::inspect_kubernetes_lease_spec(
+      spec, now + std::chrono::hours(kForwardWallClockJumpHours));
   ASSERT_TRUE(observation.has_value());
   EXPECT_FALSE(observation->expired);
 }
@@ -291,7 +300,8 @@ TEST(KubernetesLeaseTimestampTest,
       .holder_identity = "original-pod",
       .trading_session_id = "regular-session"};
   const std::chrono::steady_clock::time_point started_at{};
-  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
+  LeaseFencedPartitionOwnershipPermit permit(
+      identity, std::chrono::seconds(kTestPermitDeadlineSeconds));
   ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
 
   EXPECT_FALSE(detail::apply_lease_observation_for_patch(
@@ -319,7 +329,8 @@ TEST(KubernetesLeaseTimestampTest,
       .holder_identity = "original-pod",
       .trading_session_id = "regular-session"};
   const std::chrono::steady_clock::time_point started_at{};
-  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
+  LeaseFencedPartitionOwnershipPermit permit(
+      identity, std::chrono::seconds(kTestPermitDeadlineSeconds));
   ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
 
   EXPECT_FALSE(detail::apply_lease_observation_for_patch(
@@ -437,9 +448,10 @@ TEST(RdkafkaRuntimeAdapterTest, RetriesACoordinatorTransitionBeforeReturningTheO
           .committed_offset = std::nullopt,
           .error_from_query = true};
     }
-    return detail::KafkaOffsetQueryAttempt{.error = RdKafka::ERR_NO_ERROR,
-                                           .committed_offset = 42,
-                                           .error_from_query = false};
+    return detail::KafkaOffsetQueryAttempt{
+        .error = RdKafka::ERR_NO_ERROR,
+        .committed_offset = kResolvedCommittedOffset,
+        .error_from_query = false};
   });
 
   EXPECT_EQ(attempts, 3U);
@@ -541,8 +553,8 @@ TEST(RdkafkaCppApiBrokerTest,
       "simplematch-cpp-api-smoke-" +
       std::to_string(
           std::chrono::steady_clock::now().time_since_epoch().count());
-  RdkafkaDirectPartitionKafkaConsumer consumer(bootstrap, group,
-                                               std::chrono::milliseconds(100));
+  RdkafkaDirectPartitionKafkaConsumer consumer(
+      bootstrap, group, std::chrono::milliseconds(kConsumerPollTimeoutMs));
   const DirectKafkaPartitionAssignment assignment{.topic = topic,
                                                   .partition = 0};
   consumer.assign(assignment);
@@ -553,7 +565,8 @@ TEST(RdkafkaCppApiBrokerTest,
   const std::int64_t published_offset = offsets.end_offset - 1;
   consumer.seek(published_offset);
   std::optional<AssignedCommandRecord> polled;
-  for (int attempt = 0; attempt < 100 && !polled.has_value(); ++attempt) {
+  for (int attempt = 0; attempt < kMaximumPollAttempts && !polled.has_value();
+       ++attempt) {
     polled = consumer.poll();
   }
   ASSERT_TRUE(polled.has_value());

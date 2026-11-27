@@ -9,6 +9,8 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kWraparoundInputCount = 8;
+
 TEST(InputOffsetLedgerTest, MapsInputSequencesAndCommitsOnlyContiguousCompletion) {
   InputOffsetLedger ledger(4);
 
@@ -80,7 +82,8 @@ TEST(InputOffsetLedgerTest, RequiresTheExactContiguousCommitWatermark) {
 TEST(InputOffsetLedgerTest, ReusesReleasedSlotsAcrossRepeatedWrapAround) {
   InputOffsetLedger ledger(2);
 
-  for (InputSequence sequence = 0; sequence < 8; ++sequence) {
+  for (InputSequence sequence = 0; sequence < kWraparoundInputCount;
+       ++sequence) {
     const auto offset = static_cast<std::int64_t>(100 + sequence);
     ASSERT_EQ(ledger.append(sequence, offset), InputLedgerResult::kAccepted);
     ASSERT_EQ(ledger.complete(sequence), InputLedgerResult::kAccepted);

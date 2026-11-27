@@ -22,6 +22,10 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kFixtureQuantityShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr auto kFixtureRestingPerSide = 16;
+
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 constexpr std::string_view kRestedEventId =
@@ -99,17 +103,12 @@ CoreCommand new_order(
     std::string_view command_id,
     std::string_view order_id,
     CoreSide side) {
-  return CoreCommand::new_order(
-      context(),
-      uuid(command_id),
-      uuid(order_id),
-      uuid("0198a001-0000-7000-8000-0000000000aa"),
-      instrument(),
-      side,
-      ShareQuantity(100),
-      FixedPrice(1'000'000),
-      CoreOrderType::kLimit,
-      CoreTimeInForce::kRod);
+  return CoreCommand::new_order(context(), uuid(command_id), uuid(order_id),
+                                uuid("0198a001-0000-7000-8000-0000000000aa"),
+                                instrument(), side,
+                                ShareQuantity(kFixtureQuantityShares),
+                                FixedPrice(kFixtureLimitPriceUnits),
+                                CoreOrderType::kLimit, CoreTimeInForce::kRod);
 }
 
 void expect_record(
@@ -128,7 +127,7 @@ void expect_record(
 }
 
 TEST(MatchingEventEncoderTest, PublishesPinnedOrderRestedRecord) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_EQ(
       core.process(new_order(
           "0198a001-0000-7000-8000-000000000001",
@@ -148,7 +147,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderRestedRecord) {
 }
 
 TEST(MatchingEventEncoderTest, RejectsOutOfBoundsContextTextLengths) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_EQ(core.process(new_order("0198a001-0000-7000-8000-000000000001",
                                    "0198a001-0000-7000-8000-000000000011",
                                    CoreSide::kSell)),
@@ -174,7 +173,7 @@ TEST(MatchingEventEncoderTest, RejectsOutOfBoundsContextTextLengths) {
 }
 
 TEST(MatchingEventEncoderTest, RejectsOutOfBoundsEventInstrumentSymbolLength) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_EQ(core.process(new_order("0198a001-0000-7000-8000-000000000001",
                                    "0198a001-0000-7000-8000-000000000011",
                                    CoreSide::kSell)),
@@ -192,7 +191,7 @@ TEST(MatchingEventEncoderTest, RejectsOutOfBoundsEventInstrumentSymbolLength) {
 }
 
 TEST(MatchingEventEncoderTest, AcceptsMaximumLengthContextText) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_EQ(core.process(new_order("0198a001-0000-7000-8000-000000000001",
                                    "0198a001-0000-7000-8000-000000000011",
                                    CoreSide::kSell)),
@@ -209,7 +208,7 @@ TEST(MatchingEventEncoderTest, AcceptsMaximumLengthContextText) {
 }
 
 TEST(MatchingEventEncoderTest, PublishesPinnedCompleteTradeRecord) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_EQ(
       core.process(new_order(
           "0198a001-0000-7000-8000-000000000001",
@@ -246,7 +245,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedCompleteTradeRecord) {
 }
 
 TEST(MatchingEventEncoderTest, PublishesPinnedOrderCancelledRecord) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   const auto resting = new_order(
       "0198a001-0000-7000-8000-000000000001",
       "0198a001-0000-7000-8000-000000000011",
@@ -274,7 +273,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderCancelledRecord) {
 }
 
 TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_EQ(
       core.process(new_order(
           "0198a001-0000-7000-8000-000000000004",
@@ -298,7 +297,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
 }
 
 std::vector<MatchingEventRecord> publish_command_sequence() {
-  DeterministicMatchingCore core({instrument()}, 16, 0);
+  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
   MatchingEventEncoder encoder;
   std::vector<MatchingEventRecord> records;
   const auto publish = [&](const CoreCommand &command, std::int64_t input_offset,
@@ -359,6 +358,9 @@ TEST(MatchingEventEncoderTest, ReplayProducesTheSameKafkaRecordsByteForByte) {
 }
 
 TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
+  constexpr auto kCloseCommandIdSuffix = 130;
+  constexpr auto kReplayRestingPerSide = 64;
+  constexpr auto kReplayPauseMicroseconds = 50;
   constexpr std::uint32_t seed = 0x20261124U;
   std::mt19937 workload(seed);
   std::mt19937 pauses(seed + 1U);
@@ -371,7 +373,7 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
   const auto account = uuid("0198a001-0000-7000-8000-0000000000aa");
   std::vector<CoreCommand> commands;
   commands.push_back(CoreCommand::open(context(), identifier(1), 15));
-  for (std::uint8_t index = 2; index < 130; index += 2) {
+  for (std::uint8_t index = 2; index < kCloseCommandIdSuffix; index += 2) {
     const auto book = workload() % 2 == 0 ? instrument() : other;
     const auto side = workload() % 2 == 0 ? CoreSide::kBuy : CoreSide::kSell;
     const auto tif = workload() % 3;
@@ -390,10 +392,13 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
           identifier(index), account, book, side));
     }
   }
-  commands.push_back(CoreCommand::close(context(), identifier(130)));
+  commands.push_back(
+      CoreCommand::close(context(), identifier(kCloseCommandIdSuffix)));
 
-  DeterministicMatchingCore first({instrument(), other}, 64, 0);
-  DeterministicMatchingCore replay({instrument(), other}, 64, 0);
+  DeterministicMatchingCore first({instrument(), other}, kReplayRestingPerSide,
+                                  0);
+  DeterministicMatchingCore replay({instrument(), other}, kReplayRestingPerSide,
+                                   0);
   const MatchingEventEncoder first_encoder;
   const MatchingEventEncoder replay_encoder;
   std::size_t pause_count = 0;
@@ -403,7 +408,8 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
     SCOPED_TRACE(offset);
     ASSERT_EQ(first.process(command), MatchingProcessResult::kApplied);
     if (pauses() % 3 == 0) {
-      std::this_thread::sleep_for(std::chrono::microseconds(50));
+      std::this_thread::sleep_for(
+          std::chrono::microseconds(kReplayPauseMicroseconds));
       ++pause_count;
     }
     ASSERT_EQ(replay.process(command), MatchingProcessResult::kApplied);

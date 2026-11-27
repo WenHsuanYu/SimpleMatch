@@ -15,6 +15,10 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kFixtureRestingCapacity = 16;
+constexpr auto kFixtureOrderShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+
 using test_support::context;
 using test_support::instrument;
 using test_support::uuid;
@@ -41,7 +45,7 @@ CoreCommand new_order(
 }
 
 DeterministicMatchingCore core() {
-  return DeterministicMatchingCore({instrument()}, 16, 0);
+  return DeterministicMatchingCore({instrument()}, kFixtureRestingCapacity, 0);
 }
 
 TEST(DeterministicMatchingCoreTest,
@@ -68,7 +72,7 @@ TEST(DeterministicMatchingCoreTest,
   DeterministicMatchingCore engine({*maximum_symbol}, 1, 0);
   auto order = new_order("0198a001-0000-7000-8000-000000000001",
                          "0198a001-0000-7000-8000-000000000011", CoreSide::kBuy,
-                         100, 1'000'000);
+                         kFixtureOrderShares, kFixtureLimitPriceUnits);
   order.new_order_payload.instrument = *maximum_symbol;
   ASSERT_EQ(engine.process(order), MatchingProcessResult::kApplied);
   ASSERT_EQ(engine.events().size(), 1U);
@@ -332,9 +336,10 @@ TEST(DeterministicMatchingCoreTest, TakerAverageHandlesLargeDecreasingPrice) {
 TEST(DeterministicMatchingCoreTest,
      RejectsUnknownPartitionAndRetainsNoDynamicBookExpansion) {
   auto engine = core();
-  auto wrong_partition = new_order("0198a001-0000-7000-8000-000000000007",
-                                   "0198a001-0000-7000-8000-000000000017",
-                                   CoreSide::kBuy, 100, 1'000'000);
+  auto wrong_partition =
+      new_order("0198a001-0000-7000-8000-000000000007",
+                "0198a001-0000-7000-8000-000000000017", CoreSide::kBuy,
+                kFixtureOrderShares, kFixtureLimitPriceUnits);
   wrong_partition.context.partition_id = 1;
 
   EXPECT_EQ(engine.process(wrong_partition), MatchingProcessResult::kPartitionMismatch);

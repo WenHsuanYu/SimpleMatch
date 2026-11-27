@@ -12,6 +12,9 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kFixtureOrderShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+
 constexpr std::string_view kArtifactSha256 =
     "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 
@@ -33,8 +36,8 @@ simplematch::matching::runtime::v1::MatchingCommand valid_new_order() {
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("2330");
   order->set_side(simplematch::common::v2::SIDE_BUY);
-  order->set_quantity_shares(100);
-  order->set_limit_price_units(1'000'000);
+  order->set_quantity_shares(kFixtureOrderShares);
+  order->set_limit_price_units(kFixtureLimitPriceUnits);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
   return command;

@@ -33,6 +33,10 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kRestingBuyQuantityShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr auto kIocSellQuantityShares = 150;
+
 CoreUuid uuid(std::string_view value) {
   return CoreUuid::parse(value).value();
 }
@@ -48,31 +52,21 @@ MatchingCommandContext context() {
 }
 
 CoreCommand order(std::string_view command_id, std::string_view order_id) {
-  return CoreCommand::new_order(
-      context(),
-      uuid(command_id),
-      uuid(order_id),
-      uuid("0198a001-0000-7000-8000-0000000000aa"),
-      instrument(),
-      CoreSide::kBuy,
-      ShareQuantity(100),
-      FixedPrice(1'000'000),
-      CoreOrderType::kLimit,
-      CoreTimeInForce::kRod);
+  return CoreCommand::new_order(context(), uuid(command_id), uuid(order_id),
+                                uuid("0198a001-0000-7000-8000-0000000000aa"),
+                                instrument(), CoreSide::kBuy,
+                                ShareQuantity(kRestingBuyQuantityShares),
+                                FixedPrice(kFixtureLimitPriceUnits),
+                                CoreOrderType::kLimit, CoreTimeInForce::kRod);
 }
 
 CoreCommand ioc_sell(std::string_view command_id, std::string_view order_id) {
-  return CoreCommand::new_order(
-      context(),
-      uuid(command_id),
-      uuid(order_id),
-      uuid("0198a001-0000-7000-8000-0000000000aa"),
-      instrument(),
-      CoreSide::kSell,
-      ShareQuantity(150),
-      FixedPrice(1'000'000),
-      CoreOrderType::kLimit,
-      CoreTimeInForce::kIoc);
+  return CoreCommand::new_order(context(), uuid(command_id), uuid(order_id),
+                                uuid("0198a001-0000-7000-8000-0000000000aa"),
+                                instrument(), CoreSide::kSell,
+                                ShareQuantity(kIocSellQuantityShares),
+                                FixedPrice(kFixtureLimitPriceUnits),
+                                CoreOrderType::kLimit, CoreTimeInForce::kIoc);
 }
 
 std::unique_ptr<DeterministicMatchingCore> core() {
@@ -577,7 +571,8 @@ TEST(MatchingRuntimeSupervisorTest,
 
 TEST(MatchingRuntimeSupervisorTest,
      ConcurrentLifecycleCallersCannotRaceStartupAndShutdown) {
-  for (int attempt = 0; attempt < 8; ++attempt) {
+  constexpr auto kConcurrentLifecycleAttempts = 8;
+  for (int attempt = 0; attempt < kConcurrentLifecycleAttempts; ++attempt) {
     const auto ownership = ready_permit();
     MatchingRuntime runtime(core(), 2, 4, ownership);
     MatchingRuntimeSupervisor supervisor(

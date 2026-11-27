@@ -42,6 +42,16 @@ constexpr std::string_view kArtifactIdentity =
     "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 constexpr std::string_view kImageDigest =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+constexpr auto kFixtureMaximumRestingOrdersPerInstrument = 8;
+constexpr auto kFixtureOutputCapacity = 32;
+constexpr auto kFixtureMaximumDistinctCommands = 32;
+constexpr auto kFixtureMaximumPendingPublications = 64;
+constexpr auto kFixtureExpectedPartitionCount = 15;
+constexpr auto kFixtureQuantityShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr auto kUuidSerialHexWidth = 12;
+constexpr auto kOrderIdSerialBase = 0x100000;
+constexpr auto kAccountIdSerialBase = 0x200000;
 
 DirectKafkaPartitionAssignment assignment() {
   return {.topic = "matching.commands", .partition = 0};
@@ -91,11 +101,20 @@ class DriverTestLeaseClock final : public LeaseMonotonicClock {
 
 std::unique_ptr<DeterministicMatchingCore> core() {
   return std::make_unique<DeterministicMatchingCore>(
-      std::vector<CoreInstrument>{CoreInstrument::create("XTAI", "2330").value()}, 8, 0);
+      std::vector<CoreInstrument>{
+          CoreInstrument::create("XTAI", "2330").value()},
+      kFixtureMaximumRestingOrdersPerInstrument, 0);
 }
 
 PartitionReplayCoordinator coordinator() {
-  return {assignment(), identity(), ready_permit(), core(), 4, 32, 32, 64};
+  return {assignment(),
+          identity(),
+          ready_permit(),
+          core(),
+          4,
+          kFixtureOutputCapacity,
+          kFixtureMaximumDistinctCommands,
+          kFixtureMaximumPendingPublications};
 }
 
 // Injects a Coordinator-owned failure on the Driver's output-drain call,
@@ -159,7 +178,8 @@ simplematch::matching::runtime::v1::MatchingCommand base_command(std::string_vie
 
 AssignedCommandRecord open_record(std::int64_t offset) {
   auto command = base_command("0198a001-0000-7000-8000-000000000001");
-  command.mutable_open_barrier()->set_expected_partition_count(15);
+  command.mutable_open_barrier()->set_expected_partition_count(
+      kFixtureExpectedPartitionCount);
   command.mutable_open_barrier()->set_event_schema_version(1);
   command.mutable_open_barrier()->set_event_identity_version(1);
   command.mutable_open_barrier()->set_matching_image_digest(std::string(kImageDigest));
@@ -177,8 +197,8 @@ AssignedCommandRecord order_record(std::int64_t offset) {
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("2330");
   order->set_side(simplematch::common::v2::SIDE_SELL);
-  order->set_quantity_shares(100);
-  order->set_limit_price_units(1'000'000);
+  order->set_quantity_shares(kFixtureQuantityShares);
+  order->set_limit_price_units(kFixtureLimitPriceUnits);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
   return {.assignment = assignment(),
@@ -189,7 +209,8 @@ AssignedCommandRecord order_record(std::int64_t offset) {
 
 std::string indexed_uuid(std::uint64_t index) {
   std::ostringstream value;
-  value << "0198a001-0000-7000-8000-" << std::hex << std::setw(12) << std::setfill('0') << index;
+  value << "0198a001-0000-7000-8000-" << std::hex
+        << std::setw(kUuidSerialHexWidth) << std::setfill('0') << index;
   return value.str();
 }
 
@@ -200,13 +221,14 @@ AssignedCommandRecord matched_order_record(
         simplematch::common::v2::TIME_IN_FORCE_ROD) {
   auto command = base_command(indexed_uuid(command_index));
   auto *order = command.mutable_new_order();
-  order->set_order_id(indexed_uuid(0x100000 + command_index));
-  order->set_account_id(indexed_uuid(0x200000 + (command_index / 2)));
+  order->set_order_id(indexed_uuid(kOrderIdSerialBase + command_index));
+  order->set_account_id(
+      indexed_uuid(kAccountIdSerialBase + (command_index / 2)));
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("2330");
   order->set_side(side);
   order->set_quantity_shares(quantity);
-  order->set_limit_price_units(1'000'000);
+  order->set_limit_price_units(kFixtureLimitPriceUnits);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(time_in_force);
   return {.assignment = assignment(),
@@ -223,8 +245,8 @@ AssignedCommandRecord unknown_instrument_order_record(std::int64_t offset) {
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("9999");
   order->set_side(simplematch::common::v2::SIDE_SELL);
-  order->set_quantity_shares(100);
-  order->set_limit_price_units(1'000'000);
+  order->set_quantity_shares(kFixtureQuantityShares);
+  order->set_limit_price_units(kFixtureLimitPriceUnits);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
   return {.assignment = assignment(),
@@ -413,9 +435,11 @@ public:
 class ScopedRecoveryBaseline final {
  public:
   ScopedRecoveryBaseline() {
+    constexpr auto kRecoveryDirectoryCreationAttempts = 32;
     const auto prefix = std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count());
-    for (int attempt = 0; attempt < 32; ++attempt) {
+    for (int attempt = 0; attempt < kRecoveryDirectoryCreationAttempts;
+         ++attempt) {
       auto candidate = std::filesystem::temp_directory_path() /
                        ("simplematch-driver-recovery-" + prefix + "-" +
                         std::to_string(attempt));
@@ -507,8 +531,9 @@ TEST(MatchingPartitionRuntimeDriverTest, LeavesPublicationAndCommitPendingWhenPu
 TEST(MatchingPartitionRuntimeDriverTest,
      CoordinatorDrainFailureIsTerminalInTheSameDriverStep) {
   auto permit = std::make_shared<FailingDrainPermit>();
-  PartitionReplayCoordinator replay(assignment(), identity(), permit, core(), 4,
-                                    32, 32, 64);
+  PartitionReplayCoordinator replay(
+      assignment(), identity(), permit, core(), 4, kFixtureOutputCapacity,
+      kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -542,8 +567,10 @@ TEST(MatchingPartitionRuntimeDriverTest,
 
   auto original_core = core();
   const auto* original_core_view = original_core.get();
-  PartitionReplayCoordinator original(assignment(), identity(), ready_permit(),
-                                      std::move(original_core), 4, 32, 32, 64);
+  PartitionReplayCoordinator original(
+      assignment(), identity(), ready_permit(), std::move(original_core), 4,
+      kFixtureOutputCapacity, kFixtureMaximumDistinctCommands,
+      kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -571,8 +598,10 @@ TEST(MatchingPartitionRuntimeDriverTest,
 
   auto replay_core = core();
   const auto* replay_core_view = replay_core.get();
-  PartitionReplayCoordinator restarted(assignment(), identity(), ready_permit(),
-                                       std::move(replay_core), 4, 32, 32, 64);
+  PartitionReplayCoordinator restarted(
+      assignment(), identity(), ready_permit(), std::move(replay_core), 4,
+      kFixtureOutputCapacity, kFixtureMaximumDistinctCommands,
+      kFixtureMaximumPendingPublications);
   const std::vector<AssignedCommandRecord> retained{open_record(10)};
   ASSERT_EQ(restarted.recover(
                 PartitionBaselineMetadata{assignment(), identity(), 10, 10}, 10,
@@ -736,9 +765,10 @@ TEST(MatchingPartitionRuntimeDriverTest,
      ResumesContiguousIngressAfterPublicationBackpressure) {
   auto matching_core = core();
   const auto publication_capacity = matching_core->maximum_output_events();
-  PartitionReplayCoordinator replay(assignment(), identity(), ready_permit(),
-                                    std::move(matching_core), 4, 32, 32,
-                                    publication_capacity);
+  PartitionReplayCoordinator replay(
+      assignment(), identity(), ready_permit(), std::move(matching_core), 4,
+      kFixtureOutputCapacity, kFixtureMaximumDistinctCommands,
+      publication_capacity);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -785,8 +815,9 @@ TEST(MatchingPartitionRuntimeDriverTest,
 TEST(MatchingPartitionRuntimeDriverTest,
      FencedOwnerCannotAdmitBackpressuredRecord) {
   auto permit = ready_permit();
-  PartitionReplayCoordinator replay(assignment(), identity(), permit, core(), 2,
-                                    32, 32, 64);
+  PartitionReplayCoordinator replay(
+      assignment(), identity(), permit, core(), 2, kFixtureOutputCapacity,
+      kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -826,7 +857,9 @@ TEST(MatchingPartitionRuntimeDriverTest,
 TEST(MatchingPartitionRuntimeDriverTest,
      FatalAsyncDeliveryStopsBackpressuredIngress) {
   PartitionReplayCoordinator replay(assignment(), identity(), ready_permit(),
-                                    core(), 2, 32, 32, 64);
+                                    core(), 2, kFixtureOutputCapacity,
+                                    kFixtureMaximumDistinctCommands,
+                                    kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -945,7 +978,9 @@ TEST(MatchingPartitionRuntimeDriverTest, DoesNotAssignWhenOwnershipIsNotConfirme
   auto permit = ready_permit();
   EXPECT_FALSE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
-  auto replay = PartitionReplayCoordinator(assignment(), identity(), permit, core(), 4, 32, 32, 64);
+  auto replay = PartitionReplayCoordinator(
+      assignment(), identity(), permit, core(), 4, kFixtureOutputCapacity,
+      kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   RecordingPublisher publisher;
   MatchingPartitionRuntimeDriver driver(
@@ -1119,8 +1154,9 @@ TEST(MatchingPartitionRuntimeDriverTest,
 TEST(MatchingPartitionRuntimeDriverTest,
      ShutdownFailsClosedWhenOwnershipIsRevokedDuringAsyncDrain) {
   auto permit = ready_permit();
-  PartitionReplayCoordinator replay(assignment(), identity(), permit, core(), 4,
-                                    32, 32, 64);
+  PartitionReplayCoordinator replay(
+      assignment(), identity(), permit, core(), 4, kFixtureOutputCapacity,
+      kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -1162,8 +1198,9 @@ TEST(MatchingPartitionRuntimeDriverTest,
   auto permit =
       std::make_shared<LeaseFencedPartitionOwnershipPermit>(owner, 5s, clock);
   ASSERT_TRUE(permit->confirm_renewal(owner, {}));
-  PartitionReplayCoordinator replay(assignment(), identity(), permit, core(), 4,
-                                    32, 32, 64);
+  PartitionReplayCoordinator replay(
+      assignment(), identity(), permit, core(), 4, kFixtureOutputCapacity,
+      kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.records.push_back(open_record(10));
   consumer.records.push_back(order_record(11));
@@ -1315,7 +1352,9 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysTheLocalFullDayEnvelopeInBounded
           kOpenOffset + static_cast<std::int64_t>(kCommandsPerLocalDay)});
 
   auto replay = PartitionReplayCoordinator(
-      assignment(), identity(), ready_permit(), core(), 4, 32, kCommandsPerLocalDay + 1, 64);
+      assignment(), identity(), ready_permit(), core(), 4,
+      kFixtureOutputCapacity, kCommandsPerLocalDay + 1,
+      kFixtureMaximumPendingPublications);
   RetainedRecoveryConsumer consumer;
   consumer.offset_range = {
       .earliest_retained_offset = kOpenOffset,
@@ -1633,11 +1672,13 @@ TEST(MatchingPartitionRuntimeDriverTest,
   };
   const auto run = [&](std::uint32_t seed,
                        std::size_t minimum_ack_delay) -> std::optional<Result> {
+    constexpr auto kAsyncScheduleInputCapacity = 8;
     auto engine = core();
     const auto* engine_view = engine.get();
-    PartitionReplayCoordinator coordinator(assignment(), identity(),
-                                           ready_permit(), std::move(engine), 8,
-                                           32, 32, 64);
+    PartitionReplayCoordinator coordinator(
+        assignment(), identity(), ready_permit(), std::move(engine),
+        kAsyncScheduleInputCapacity, kFixtureOutputCapacity,
+        kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
     RecordingConsumer consumer;
     consumer.records.insert(consumer.records.end(), log.begin(), log.end());
     AsyncRecordingPublisher publisher;
@@ -1655,10 +1696,11 @@ TEST(MatchingPartitionRuntimeDriverTest,
     std::size_t delayed_ack_steps = 0;
     std::size_t ack_wait = 0;
     bool completed = false;
+    constexpr auto kAsyncScheduleMaximumSteps = 300;
     // The buy at offset 13 completes only after both trade events are ACKed.
     constexpr std::array<std::int64_t, 5> maximum_safe_next_offsets{
         11, 12, 13, 13, 16};
-    for (std::size_t step = 0; step < 300; ++step) {
+    for (std::size_t step = 0; step < kAsyncScheduleMaximumSteps; ++step) {
       if (next_ack < publisher.submissions.size()) {
         if (ack_wait >= minimum_ack_delay &&
             (scheduling() % 2 == 0 || ack_wait >= minimum_ack_delay + 4)) {

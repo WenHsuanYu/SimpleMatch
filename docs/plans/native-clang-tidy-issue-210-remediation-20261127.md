@@ -90,14 +90,34 @@ The full 365-site ledger, deterministic benchmark/CLI comparisons, zero
 fix-it evidence, two-axis review and retrospective are in
 [`native-clang-tidy-issue-210-magic-b3-20261128.md`](../verification/native-clang-tidy-issue-210-magic-b3-20261128.md).
 
+The **B3 deferred test Magic Numbers** follow-up starts at local HEAD
+`4e62d89004b08169f0a4c55766ace1bdbd18c49d`. All **299/299**
+previously unresolved test-source sites were confirmed against a fresh
+33/33-TU baseline and individually adjudicated: **129** safe fixture and
+workload values were replaced by private/local typed `constexpr` names
+across 13 tests; **170** remain as explicit Kafka-offset/ACK/replay,
+Lease timing, adversarial or independent protocol/test oracles. The
+source-aligned final analyzer reduced **719 → 590 unique sites**,
+**3,497 → 3,368 emitted warnings** and **323 → 194 Magic Numbers**.
+All other check counts stayed unchanged; zero real new normalized
+diagnostics. Magic now comprises **181 reviewed test literals** (11
+from the first B3 wave plus 170 retained here) and **13 public-header**
+positions. Both complete Debug/ASan-UBSan CTest suites had 213 PASS and
+two Broker-only SKIP; excluded memory-envelope test binaries separately
+ran five PASS and one opt-in SKIP each. The new 299-row ledger,
+verification and retro are recorded in
+[`native-clang-tidy-issue-210-magic-b3-deferred-20261128.md`](../verification/native-clang-tidy-issue-210-magic-b3-deferred-20261128.md).
+The previous 55-site B3 wave and this 129-site follow-up are distinct
+source-aligned batches and their reductions must not be double-counted.
+
 | Current remaining diagnostic group | Unique sites | Main action |
 | --- | ---: | --- |
-| Combined magic-number checks | 323 | B3 tests (310) and B4 public ABI headers (13) |
+| Combined magic-number checks | 194 | B3 intentional test examples (181) and B4 public ABI headers (13) |
 | `misc-non-private-member-variables-in-classes` | 134 | Verify record/aggregate contract and ownership |
 | `misc-include-cleaner` | 34 | Review six provider/portability cases; do not force a fix |
 | `readability-function-cognitive-complexity` | 59 | Refactor only with a public behavioral seam |
 | All other 30 combined check labels | 169 | Separate ABI, memory, concurrency and tooling exceptions |
-| **Total** | **719** | **No blanket suppression or automatic gate** |
+| **Total** | **590** | **No blanket suppression or automatic gate** |
 
 ## Risk-ranked execution program
 
@@ -116,8 +136,11 @@ test or benchmark expectations, and boundaries can intentionally be literal;
 do not hide independent test oracles behind shared implementation values.
 The first batch removed 31 private identity and checksum sites. The B2 batch
 replaced another 50 production-source magic literals while preserving their
-HTTP, Lease, clock, Kafka and wire semantics. Remaining test/benchmark and
-public-header sites require separate review, not a global `-fix`.
+HTTP, Lease, clock, Kafka and wire semantics. The two B3 test batches
+cleared 55 and then 129 test-fixture sites. Their 181 reviewed retained
+test sites are intentional examples or independent oracles, not an
+unresolved mass-fix queue. The 13 public-header sites require separate
+ABI-sensitive B4 review, not a global `-fix`.
 
 **Phase C — Representation and ownership.** Review public fields, enum
 size, special members, reference members, initializer defaults, and copies
@@ -147,29 +170,18 @@ its contract test instead of pursuing warning-count reduction.
 
 ## Next high-yield implementation waves
 
-1. **B3 — Remaining test/benchmark Magic Numbers (310 sites).** The first
-   B3 fixture wave cleared 55 sites with no new diagnostics. The next
-   **299 deferred** sites require individual classification; 11 reviewed
-   validator/checksum locations are explicitly retained as independent
-   oracles, not automatically fixable. Divide the unresolved entries into
-   bounded **20–40-site candidate waves** by contract owner:
-   command/FIX and decoder fixtures;
-   replay/offset/publication sequences; Lease and fail-closed boundary
-   cases; capacity/latency benchmarks and generated fixture inputs. Preserve
-   independent expected values (including explicit offsets, protocol IDs,
-   durations and negative tests) whenever the literal makes the oracle
-   stronger. Only introduce named local fixture *setup* constants shared by
-   semantically identical scenarios. For each wave, prove that changed
-   fixtures still exercise independent expected outcomes; do not convert
-   expected results into references to implementation constants. Treat
-   intentional literals as per-site dispositions instead of promising
-   automatic warning elimination. Prioritize the 152 remaining sites in
-   `matching_partition_runtime_driver_test.cpp`, then event encoder (30),
-   runtime supervisor tests (26) and replay coordinator (25); split each
-   into fixture inputs versus independent expected values before applying
-   changes. Explicitly build and run opt-in test targets when CMake excludes
-   them from ALL/CTest, retaining the separate approval gate for high-load
-   profiles. Run related CTests and full 33-TU counts.
+1. **B3 — Reviewed intentional test/benchmark Magic Numbers (181 sites).**
+   Both B3 fixture waves completed (55 and 129 removals). The previously
+   deferred 299 sites have a per-site disposition, with 170 intentionally
+   retaining concrete test offsets, ACK/commit progress, Lease clock
+   examples, invalid inputs and independent protocol checks; the earlier
+   eleven checksum/validator sites are also retained. Do not run
+   `clang-tidy -fix` or extract these residuals into shared implementation
+   constants. A later change requires a separately grounded, stronger
+   public behavioral test oracle, then a narrow new RED/GREEN wave.
+   Preserve explicit scenario numbers when their independently readable
+   values document the tested failure boundary. Check opt-in target
+   inclusion and keep approval gates for high-load memory profiles.
 2. **B4 — Public-header Magic Numbers (13 sites).** Inventory aggregate
    layouts, array capacities, enum representations, constexpr ODR use and
    dependent callsites, then review **at most 3–5 sites per ABI wave**.
