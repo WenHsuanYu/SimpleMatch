@@ -92,7 +92,7 @@ if(SIMPLEMATCH_ENABLE_MESSAGING)
       PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   target_link_libraries(simplematch_matching_messaging
       PUBLIC simplematch_matching_ingress
-             RdKafka::rdkafka
+             RdKafka::rdkafka++
              CURL::libcurl)
   simplematch_enable_warnings(simplematch_matching_messaging)
   simplematch_enable_sanitizers(simplematch_matching_messaging)
@@ -111,7 +111,7 @@ if(SIMPLEMATCH_ENABLE_MESSAGING)
         simplematch-matching-kafka-fixture-publisher PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
     target_link_libraries(
         simplematch-matching-kafka-fixture-publisher
-        PRIVATE simplematch_matching_ingress RdKafka::rdkafka)
+        PRIVATE simplematch_matching_ingress RdKafka::rdkafka++)
     simplematch_enable_warnings(simplematch-matching-kafka-fixture-publisher)
     simplematch_enable_sanitizers(simplematch-matching-kafka-fixture-publisher)
   endif()

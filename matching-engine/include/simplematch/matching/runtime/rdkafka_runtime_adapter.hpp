@@ -1,16 +1,16 @@
 #pragma once
 
-#include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
-
-#include <librdkafka/rdkafka.h>
+#include <librdkafka/rdkafkacpp.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <cstddef>
 #include <optional>
 #include <string>
+
+#include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 
 namespace simplematch::matching {
 
@@ -22,20 +22,21 @@ std::chrono::milliseconds kafka_offset_query_timeout(std::chrono::milliseconds p
 /** Returns the bounded number of committed-offset attempts allowed during startup. */
 std::size_t kafka_offset_query_max_attempts() noexcept;
 
-/** Retries only a broker coordinator transition; all other errors remain fail-closed. */
-bool kafka_offset_query_should_retry(rd_kafka_resp_err_t error) noexcept;
+/** Retries coordinator transitions or unstable transaction offsets; other
+ * errors fail closed. */
+bool kafka_offset_query_should_retry(RdKafka::ErrorCode error) noexcept;
 
 /** Returns the bounded exponential delay before a retry, indexed from zero. */
 std::chrono::milliseconds kafka_offset_query_backoff(std::size_t retry_index) noexcept;
 
 /** One committed-offset attempt, retaining whether its error came from the request or entry. */
 struct KafkaOffsetQueryAttempt {
-  rd_kafka_resp_err_t error{RD_KAFKA_RESP_ERR_NO_ERROR};
+  RdKafka::ErrorCode error{RdKafka::ERR_NO_ERROR};
   std::optional<std::int64_t> committed_offset;
   bool error_from_query{};
 };
 
-/** Runs a committed-offset operation with the bounded coordinator-transition retry policy. */
+/** Retries coordinator and unstable-offset errors within a bounded budget. */
 KafkaOffsetQueryAttempt kafka_offset_query_with_retry(
     const std::function<KafkaOffsetQueryAttempt()> &attempt);
 

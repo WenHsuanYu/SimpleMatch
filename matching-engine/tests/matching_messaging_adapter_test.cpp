@@ -3,9 +3,12 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
@@ -13,6 +16,176 @@
 
 namespace simplematch::matching {
 namespace {
+
+class CandidateClock final : public LeaseMonotonicClock {
+ public:
+  void set(std::chrono::steady_clock::duration elapsed) noexcept {
+    elapsed_ = elapsed;
+  }
+  void set_unavailable(bool value) noexcept { unavailable_ = value; }
+
+  [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> now()
+      const noexcept override {
+    if (unavailable_) {
+      return std::nullopt;
+    }
+    return std::chrono::steady_clock::time_point(elapsed_);
+  }
+
+ private:
+  std::chrono::steady_clock::duration elapsed_{};
+  bool unavailable_{};
+};
+
+TEST(KubernetesLeaseTakeoverTest,
+     ForeignHolderRequiresFullLocalObservationAndResetsOnAnyChange) {
+  CandidateClock clock;
+  detail::ForeignLeaseCandidate candidate(clock, std::chrono::seconds(16));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-5:holder-a"));
+  clock.set(std::chrono::seconds(15));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-5:holder-a"));
+  clock.set(std::chrono::seconds(16));
+  EXPECT_TRUE(candidate.ready("uid-a:rv-5:holder-a"));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-6:holder-a"));
+  clock.set(std::chrono::seconds(31));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-6:holder-a"));
+  clock.set(std::chrono::seconds(32));
+  EXPECT_TRUE(candidate.ready("uid-a:rv-6:holder-a"));
+  EXPECT_FALSE(candidate.ready("uid-b:rv-1:holder-b"));
+}
+
+TEST(KubernetesLeaseTakeoverTest,
+     BackwardClockAndObservationGapDiscardCandidateHistory) {
+  CandidateClock clock;
+  detail::ForeignLeaseCandidate candidate(clock, std::chrono::seconds(16));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-5"));
+  clock.set(std::chrono::seconds(7));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-5"));
+  clock.set(std::chrono::seconds(6));
+  EXPECT_FALSE(candidate.ready("uid-a:rv-5"));
+  clock.set(std::chrono::seconds(22));
+  EXPECT_TRUE(candidate.ready("uid-a:rv-5"));
+  candidate.reset();
+  EXPECT_FALSE(candidate.ready("uid-a:rv-5"));
+}
+
+TEST(KubernetesLeaseTakeoverTest,
+     CompleteObservationChangesAndMissingSamplesRestartWait) {
+  using namespace std::chrono_literals;
+  CandidateClock clock;
+  detail::ForeignLeaseCandidate candidate(clock, 16s);
+  const nlohmann::json original = {
+      {"metadata", {{"uid", "uid-a"}, {"resourceVersion", "5"}}},
+      {"spec",
+       {{"holderIdentity", "holder-a"},
+        {"leaseDurationSeconds", 15},
+        {"renewTime", "2026-01-01T00:00:00Z"}}}};
+  auto changed = original;
+  changed["spec"]["renewTime"] = "2026-01-01T00:00:01Z";
+  const auto first = original.dump();
+  const auto second = changed.dump();
+
+  EXPECT_FALSE(candidate.ready(first));
+  clock.set(16s);
+  EXPECT_FALSE(candidate.ready(second));
+  clock.set(32s);
+  EXPECT_TRUE(candidate.ready(second));
+  EXPECT_FALSE(candidate.ready(""));
+  EXPECT_FALSE(candidate.ready(second));
+  clock.set(48s);
+  clock.set_unavailable(true);
+  EXPECT_FALSE(candidate.ready(second));
+  clock.set_unavailable(false);
+  EXPECT_FALSE(candidate.ready(second));
+  clock.set(64s - 1ns);
+  EXPECT_FALSE(candidate.ready(second));
+  clock.set(64s);
+  EXPECT_TRUE(candidate.ready(second));
+}
+
+TEST(KubernetesLeaseTakeoverTest,
+     LeaseUpdateResponseMustConfirmUidVersionHolderAndPinnedDuration) {
+  const nlohmann::json accepted = {
+      {"metadata", {{"uid", "lease-uid"}, {"resourceVersion", "1051"}}},
+      {"spec",
+       {{"holderIdentity", "pod-b"},
+        {"leaseDurationSeconds", 15},
+        {"renewTime", "2026-01-01T00:00:00.000000Z"}}}};
+  EXPECT_TRUE(detail::valid_lease_update_response(
+      accepted, "lease-uid", "1050", "pod-b", "2026-01-01T00:00:00.000000Z"));
+  auto changed = accepted;
+  changed["metadata"]["uid"] = "recreated-lease";
+  EXPECT_FALSE(detail::valid_lease_update_response(
+      changed, "lease-uid", "1050", "pod-b", "2026-01-01T00:00:00.000000Z"));
+  changed = accepted;
+  changed["metadata"]["resourceVersion"] = "1050";
+  EXPECT_FALSE(detail::valid_lease_update_response(
+      changed, "lease-uid", "1050", "pod-b", "2026-01-01T00:00:00.000000Z"));
+  changed = accepted;
+  changed["spec"]["holderIdentity"] = "pod-a";
+  EXPECT_FALSE(detail::valid_lease_update_response(
+      changed, "lease-uid", "1050", "pod-b", "2026-01-01T00:00:00.000000Z"));
+  changed = accepted;
+  changed["spec"]["leaseDurationSeconds"] = 1;
+  EXPECT_FALSE(detail::valid_lease_update_response(
+      changed, "lease-uid", "1050", "pod-b", "2026-01-01T00:00:00.000000Z"));
+  changed = accepted;
+  changed["spec"]["renewTime"] = "2026-01-01T00:00:01.000000Z";
+  EXPECT_FALSE(detail::valid_lease_update_response(
+      changed, "lease-uid", "1050", "pod-b", "2026-01-01T00:00:00.000000Z"));
+}
+
+TEST(KubernetesLeaseTakeoverTest,
+     ConditionalJsonPatchRejectsCompetingVersionAndRecreatedUid) {
+  const nlohmann::json initial = {
+      {"metadata", {{"uid", "lease-uid"}, {"resourceVersion", "1050"}}},
+      {"spec",
+       {{"holderIdentity", "pod-a"},
+        {"leaseDurationSeconds", 15},
+        {"renewTime", "2026-01-01T00:00:00.000000Z"},
+        {"leaseTransitions", 3}}}};
+  const auto contender_a = detail::make_conditional_lease_patch(
+      "lease-uid", "1050", "pod-a", "pod-b", "2026-01-01T00:00:01.000000Z",
+      initial.at("spec"));
+  const auto contender_b = detail::make_conditional_lease_patch(
+      "lease-uid", "1050", "pod-a", "pod-c", "2026-01-01T00:00:02.000000Z",
+      initial.at("spec"));
+  ASSERT_EQ(contender_a.at(0).at("op"), "test");
+  ASSERT_EQ(contender_a.at(0).at("path"), "/metadata/uid");
+  ASSERT_EQ(contender_a.at(1).at("path"), "/metadata/resourceVersion");
+
+  auto winner = initial.patch(contender_a);
+  EXPECT_EQ(winner.at("spec").at("holderIdentity"), "pod-b");
+  EXPECT_EQ(winner.at("spec").at("leaseDurationSeconds"), 15);
+  EXPECT_EQ(winner.at("spec").at("leaseTransitions"), 4);
+  winner["metadata"]["resourceVersion"] = "1051";
+  EXPECT_THROW(static_cast<void>(winner.patch(contender_b)),
+               nlohmann::json::exception);
+
+  auto recreated = initial;
+  recreated["metadata"]["uid"] = "new-object-uid";
+  EXPECT_THROW(static_cast<void>(recreated.patch(contender_b)),
+               nlohmann::json::exception);
+}
+
+TEST(KubernetesLeaseTakeoverTest,
+     ConditionalJsonPatchPinsDurationAndKeepsTransitionsOnOwnRenewal) {
+  const nlohmann::json existing = {{"holderIdentity", "pod-a"},
+                                   {"leaseDurationSeconds", 15},
+                                   {"renewTime", "2026-01-01T00:00:00.000000Z"},
+                                   {"leaseTransitions", 3}};
+  const auto patch = detail::make_conditional_lease_patch(
+      "lease-uid", "1050", "pod-a", "pod-a", "2026-01-01T00:00:01.000000Z",
+      existing);
+  EXPECT_EQ(patch.size(), 5U);
+  EXPECT_EQ(patch.at(3).at("value"), 15);
+  EXPECT_EQ(patch.at(4).at("path"), "/spec/renewTime");
+  EXPECT_THROW(
+      static_cast<void>(detail::make_conditional_lease_patch(
+          "lease-uid", "1050", "pod-a", "pod-b", "2026-01-01T00:00:01.000000Z",
+          nlohmann::json{{"leaseTransitions", -1}})),
+      std::invalid_argument);
+}
 
 TEST(KubernetesLeaseTimestampTest, UsesSixFractionalDigitsAcceptedByTheApiServer) {
   const auto value = std::chrono::system_clock::time_point(std::chrono::seconds(123) +
@@ -77,7 +250,8 @@ TEST(KubernetesLeaseTimestampTest, RejectsMalformedOrOutOfRangeUtcTimestamps) {
   }
 }
 
-TEST(KubernetesLeaseTimestampTest, DoesNotTreatUnknownHeldLeaseAsExpired) {
+TEST(KubernetesLeaseTimestampTest,
+     NeverExpiresForeignHolderUsingLocalWallClock) {
   const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   nlohmann::json spec = {{"holderIdentity", "another-pod"}, {"leaseDurationSeconds", 15}};
   EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
@@ -88,7 +262,11 @@ TEST(KubernetesLeaseTimestampTest, DoesNotTreatUnknownHeldLeaseAsExpired) {
   spec["renewTime"] = "2025-12-31T23:59:45Z";
   observation = detail::inspect_kubernetes_lease_spec(spec, now);
   ASSERT_TRUE(observation.has_value());
-  EXPECT_TRUE(observation->expired);
+  EXPECT_FALSE(observation->expired);
+  observation =
+      detail::inspect_kubernetes_lease_spec(spec, now + std::chrono::hours(24));
+  ASSERT_TRUE(observation.has_value());
+  EXPECT_FALSE(observation->expired);
 }
 
 TEST(KubernetesLeaseTimestampTest,
@@ -119,7 +297,8 @@ TEST(KubernetesLeaseTimestampTest,
       permit.confirm_renewal(identity, started_at + std::chrono::seconds(2)));
 }
 
-TEST(KubernetesLeaseTimestampTest, ExpiredForeignHolderCanAttemptLeasePatch) {
+TEST(KubernetesLeaseTimestampTest,
+     ApparentlyExpiredForeignHolderFencesOldOwner) {
   const auto now =
       std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   const nlohmann::json spec = {{"holderIdentity", "replacement-pod"},
@@ -127,7 +306,7 @@ TEST(KubernetesLeaseTimestampTest, ExpiredForeignHolderCanAttemptLeasePatch) {
                                {"renewTime", "2025-12-31T23:59:44Z"}};
   const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
   ASSERT_TRUE(observation.has_value());
-  ASSERT_TRUE(observation->expired);
+  ASSERT_FALSE(observation->expired);
 
   const PartitionOwnershipIdentity identity{
       .partition_id = 0,
@@ -137,9 +316,9 @@ TEST(KubernetesLeaseTimestampTest, ExpiredForeignHolderCanAttemptLeasePatch) {
   LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
   ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
 
-  EXPECT_TRUE(detail::apply_lease_observation_for_patch(
+  EXPECT_FALSE(detail::apply_lease_observation_for_patch(
       permit, identity, *observation, started_at + std::chrono::seconds(1)));
-  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kPermitted);
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
 }
 
 TEST(KubernetesLeaseTimestampTest, RejectsMalformedPresentRenewTimeForUnheldLease) {
@@ -157,7 +336,8 @@ TEST(KubernetesLeaseTimestampTest, RejectsMalformedPresentRenewTimeForUnheldLeas
 
 TEST(KubernetesLeaseTimestampTest, AcquiresUnheldLeaseWhenRenewTimeIsAbsent) {
   const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
-  const nlohmann::json spec = {{"holderIdentity", ""}};
+  const nlohmann::json spec = {{"holderIdentity", ""},
+                               {"leaseDurationSeconds", 15}};
   const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
   ASSERT_TRUE(observation.has_value());
   EXPECT_TRUE(observation->expired);
@@ -182,6 +362,8 @@ TEST(KubernetesLeaseTimestampTest, RejectsExplicitInvalidLeaseDurationWithoutThr
   ASSERT_TRUE(valid.has_value());
   EXPECT_EQ(valid->duration_seconds, 15);
   EXPECT_TRUE(valid->expired);
+  spec["leaseDurationSeconds"] = 1;
+  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
 }
 
 TEST(KubernetesLeaseTimestampTest, RejectsMalformedExplicitHolderIdentity) {
@@ -219,10 +401,15 @@ TEST(RdkafkaRuntimeAdapterTest,
       std::invalid_argument);
 }
 
-TEST(RdkafkaRuntimeAdapterTest, RetriesOnlyCoordinatorTransitions) {
-  EXPECT_TRUE(detail::kafka_offset_query_should_retry(RD_KAFKA_RESP_ERR_NOT_COORDINATOR));
-  EXPECT_FALSE(detail::kafka_offset_query_should_retry(RD_KAFKA_RESP_ERR__TIMED_OUT));
-  EXPECT_FALSE(detail::kafka_offset_query_should_retry(RD_KAFKA_RESP_ERR__TRANSPORT));
+TEST(RdkafkaRuntimeAdapterTest, RetriesOnlyCoordinatorTransitionsAndUnstableOffsets) {
+  EXPECT_TRUE(
+      detail::kafka_offset_query_should_retry(RdKafka::ERR_NOT_COORDINATOR));
+  EXPECT_TRUE(detail::kafka_offset_query_should_retry(
+      RdKafka::ERR_UNSTABLE_OFFSET_COMMIT));
+  EXPECT_FALSE(
+      detail::kafka_offset_query_should_retry(RdKafka::ERR__TIMED_OUT));
+  EXPECT_FALSE(
+      detail::kafka_offset_query_should_retry(RdKafka::ERR__TRANSPORT));
 }
 
 TEST(RdkafkaRuntimeAdapterTest, UsesBoundedExponentialCoordinatorBackoff) {
@@ -240,33 +427,54 @@ TEST(RdkafkaRuntimeAdapterTest, RetriesACoordinatorTransitionBeforeReturningTheO
     ++attempts;
     if (attempts < 3) {
       return detail::KafkaOffsetQueryAttempt{
-          .error = RD_KAFKA_RESP_ERR_NOT_COORDINATOR,
+          .error = RdKafka::ERR_NOT_COORDINATOR,
           .committed_offset = std::nullopt,
           .error_from_query = true};
     }
-    return detail::KafkaOffsetQueryAttempt{.error = RD_KAFKA_RESP_ERR_NO_ERROR,
+    return detail::KafkaOffsetQueryAttempt{.error = RdKafka::ERR_NO_ERROR,
                                            .committed_offset = 42,
                                            .error_from_query = false};
   });
 
   EXPECT_EQ(attempts, 3U);
-  EXPECT_EQ(result.error, RD_KAFKA_RESP_ERR_NO_ERROR);
+  EXPECT_EQ(result.error, RdKafka::ERR_NO_ERROR);
   ASSERT_TRUE(result.committed_offset.has_value());
   EXPECT_EQ(*result.committed_offset, 42);
+}
+
+TEST(RdkafkaRuntimeAdapterTest,
+     RetriesAnUnstableTransactionalOffsetUntilItIsResolved) {
+  std::size_t attempts = 0;
+  const auto result = detail::kafka_offset_query_with_retry([&] {
+    ++attempts;
+    if (attempts == 1) {
+      return detail::KafkaOffsetQueryAttempt{
+          .error = RdKafka::ERR_UNSTABLE_OFFSET_COMMIT,
+          .committed_offset = std::nullopt,
+          .error_from_query = false};
+    }
+    return detail::KafkaOffsetQueryAttempt{.error = RdKafka::ERR_NO_ERROR,
+                                           .committed_offset = 2,
+                                           .error_from_query = false};
+  });
+
+  EXPECT_EQ(attempts, 2U);
+  EXPECT_EQ(result.error, RdKafka::ERR_NO_ERROR);
+  ASSERT_TRUE(result.committed_offset.has_value());
+  EXPECT_EQ(*result.committed_offset, 2);
 }
 
 TEST(RdkafkaRuntimeAdapterTest, StopsImmediatelyOnANonRetryableOffsetError) {
   std::size_t attempts = 0;
   const auto result = detail::kafka_offset_query_with_retry([&] {
     ++attempts;
-    return detail::KafkaOffsetQueryAttempt{
-        .error = RD_KAFKA_RESP_ERR__TIMED_OUT,
-        .committed_offset = std::nullopt,
-        .error_from_query = true};
+    return detail::KafkaOffsetQueryAttempt{.error = RdKafka::ERR__TIMED_OUT,
+                                           .committed_offset = std::nullopt,
+                                           .error_from_query = true};
   });
 
   EXPECT_EQ(attempts, 1U);
-  EXPECT_EQ(result.error, RD_KAFKA_RESP_ERR__TIMED_OUT);
+  EXPECT_EQ(result.error, RdKafka::ERR__TIMED_OUT);
 }
 
 TEST(RdkafkaRuntimeAdapterTest, FailsClosedAfterTheCoordinatorRetryBudgetIsExhausted) {
@@ -274,14 +482,109 @@ TEST(RdkafkaRuntimeAdapterTest, FailsClosedAfterTheCoordinatorRetryBudgetIsExhau
   const auto result = detail::kafka_offset_query_with_retry([&] {
     ++attempts;
     return detail::KafkaOffsetQueryAttempt{
-        .error = RD_KAFKA_RESP_ERR_NOT_COORDINATOR,
+        .error = RdKafka::ERR_NOT_COORDINATOR,
         .committed_offset = std::nullopt,
         .error_from_query = true};
   });
 
   EXPECT_EQ(attempts, detail::kafka_offset_query_max_attempts());
-  EXPECT_EQ(result.error, RD_KAFKA_RESP_ERR_NOT_COORDINATOR);
+  EXPECT_EQ(result.error, RdKafka::ERR_NOT_COORDINATOR);
   EXPECT_TRUE(result.error_from_query);
+}
+
+TEST(RdkafkaRuntimeAdapterTest,
+     FailsClosedAfterAnUnstableOffsetRetryBudgetIsExhausted) {
+  std::size_t attempts = 0;
+  const auto result = detail::kafka_offset_query_with_retry([&] {
+    ++attempts;
+    return detail::KafkaOffsetQueryAttempt{
+        .error = RdKafka::ERR_UNSTABLE_OFFSET_COMMIT,
+        .committed_offset = std::nullopt,
+        .error_from_query = false};
+  });
+
+  EXPECT_EQ(attempts, detail::kafka_offset_query_max_attempts());
+  EXPECT_EQ(result.error, RdKafka::ERR_UNSTABLE_OFFSET_COMMIT);
+  EXPECT_FALSE(result.committed_offset.has_value());
+}
+
+TEST(RdkafkaCppApiBrokerTest,
+     PreservesBinaryRecordAndCommittedOffsetAcrossAdapters) {
+  // Run against an explicitly disposable, one-partition Kafka topic. No
+  // regular unit-test invocation may contact a shared broker.
+  const char* bootstrap =
+      std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS");
+  const char* topic = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
+  if (bootstrap == nullptr || topic == nullptr || *bootstrap == '\0' ||
+      *topic == '\0') {
+    GTEST_SKIP() << "No isolated Kafka C++ API broker fixture is configured";
+  }
+
+  constexpr auto kTimeout = std::chrono::milliseconds(5000);
+  const std::string expected_key("binary-key\0part", 15);
+  const std::string expected_value("binary-value\0payload", 20);
+  const MatchingEventRecord event{.key = expected_key,
+                                  .partition_id = 0,
+                                  .source_input_offset = 0,
+                                  .output_index = 0,
+                                  .value = expected_value};
+  RdkafkaMatchingEventPublisher publisher(bootstrap, topic, kTimeout);
+  ASSERT_TRUE(publisher.publish(event));
+
+  const std::string group =
+      "simplematch-cpp-api-smoke-" +
+      std::to_string(
+          std::chrono::steady_clock::now().time_since_epoch().count());
+  RdkafkaDirectPartitionKafkaConsumer consumer(bootstrap, group,
+                                               std::chrono::milliseconds(100));
+  const DirectKafkaPartitionAssignment assignment{.topic = topic,
+                                                  .partition = 0};
+  consumer.assign(assignment);
+  const auto offsets = consumer.offsets();
+  ASSERT_GE(offsets.end_offset, 1);
+  ASSERT_FALSE(offsets.committed_offset.has_value());
+
+  const std::int64_t published_offset = offsets.end_offset - 1;
+  consumer.seek(published_offset);
+  std::optional<AssignedCommandRecord> polled;
+  for (int attempt = 0; attempt < 100 && !polled.has_value(); ++attempt) {
+    polled = consumer.poll();
+  }
+  ASSERT_TRUE(polled.has_value());
+  EXPECT_EQ(polled->assignment, assignment);
+  EXPECT_EQ(polled->offset, published_offset);
+  EXPECT_EQ(polled->key, expected_key);
+  EXPECT_EQ(polled->value, expected_value);
+
+  consumer.commit_synchronously(offsets.end_offset);
+  const auto committed = consumer.offsets();
+  ASSERT_TRUE(committed.committed_offset.has_value());
+  EXPECT_EQ(*committed.committed_offset, offsets.end_offset);
+  const auto replay =
+      consumer.read_retained_batch(published_offset, offsets.end_offset, 1);
+  ASSERT_EQ(replay.size(), 1U);
+  EXPECT_EQ(replay.front().key, expected_key);
+  EXPECT_EQ(replay.front().value, expected_value);
+}
+
+TEST(RdkafkaCppApiBrokerTest,
+     WaitsForTransactionalCommittedOffsetBeforeRecovery) {
+  const char* bootstrap =
+      std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS");
+  const char* topic = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
+  const char* group = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_STABLE_GROUP");
+  if (bootstrap == nullptr || topic == nullptr || group == nullptr ||
+      *bootstrap == '\0' || *topic == '\0' || *group == '\0') {
+    GTEST_SKIP()
+        << "No isolated Native transactional offset fixture is configured";
+  }
+
+  RdkafkaDirectPartitionKafkaConsumer consumer(bootstrap, group,
+                                               std::chrono::milliseconds(5000));
+  consumer.assign({.topic = topic, .partition = 0});
+  const auto offsets = consumer.offsets();
+  ASSERT_TRUE(offsets.committed_offset.has_value());
+  EXPECT_EQ(*offsets.committed_offset, 2);
 }
 
 } // namespace
