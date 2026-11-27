@@ -26,7 +26,7 @@ struct MatchingCommandMetadata {
 
 /** Result of translating one protobuf command into the fixed-value matching-core boundary. */
 struct MatchingCommandDecodeResult {
-  MatchingCommandDecodeError error;
+  MatchingCommandDecodeError error{MatchingCommandDecodeError::kInvalidPayload};
   CoreCommand command;
   MatchingCommandMetadata metadata;
 

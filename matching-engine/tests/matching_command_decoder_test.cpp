@@ -51,6 +51,13 @@ TEST(MatchingCommandDecoderTest, DecodesOnlyAnExplicitlyAssignedFinalCommand) {
   EXPECT_EQ(decoded.command.new_order().quantity.value(), 100);
 }
 
+TEST(MatchingCommandDecoderTest, DefaultResultRejectsAnAbsentCommand) {
+  const MatchingCommandDecodeResult decoded{};
+
+  EXPECT_EQ(decoded.error, MatchingCommandDecodeError::kInvalidPayload);
+  EXPECT_FALSE(decoded.accepted());
+}
+
 TEST(MatchingCommandDecoderTest, RejectsNonCanonicalArtifactHashBeforeTheCore) {
   auto wire = valid_new_order();
   wire.mutable_header()->mutable_artifact_identity()->set_content_sha256(
