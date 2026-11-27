@@ -31,6 +31,19 @@ constexpr std::string_view kImageDigest =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 constexpr std::string_view kFixtureHeaderName = "simplematch.fixture";
 constexpr std::string_view kFixtureHeaderValue = "matching-kafka-fixture-v1";
+constexpr auto kFixturePartitionCount = 15;
+constexpr auto kBarrierCommandIdSerialWidth = 12;
+constexpr auto kFixtureQuantityShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr auto kValidateBarrierArgumentCount = 9;
+constexpr auto kValidateRoutingVersionArgIndex = 5;
+constexpr auto kValidateImageDigestArgIndex = 6;
+constexpr auto kValidatePartitionArgIndex = 7;
+constexpr auto kValidateKeyArgIndex = 8;
+constexpr auto kConfiguredPublishArgumentCount = 8;
+constexpr auto kPublishArtifactShaArgIndex = 5;
+constexpr auto kPublishRoutingVersionArgIndex = 6;
+constexpr auto kPublishImageDigestArgIndex = 7;
 
 struct DeliveryState final : RdKafka::DeliveryReportCb {
   bool failed{};
@@ -247,7 +260,8 @@ base_command(std::string_view command_id) {
 
 simplematch::matching::runtime::v1::MatchingCommand open_barrier() {
   auto command = base_command("0198a001-0000-7000-8000-000000000001");
-  command.mutable_open_barrier()->set_expected_partition_count(15);
+  command.mutable_open_barrier()->set_expected_partition_count(
+      kFixturePartitionCount);
   command.mutable_open_barrier()->set_event_schema_version(1);
   command.mutable_open_barrier()->set_event_identity_version(1);
   command.mutable_open_barrier()->set_matching_image_digest(
@@ -257,7 +271,8 @@ simplematch::matching::runtime::v1::MatchingCommand open_barrier() {
 
 std::string barrier_command_id(std::int32_t partition) {
   std::ostringstream command_id;
-  command_id << "0198a001-0000-7000-8000-" << std::setw(12) << std::setfill('0')
+  command_id << "0198a001-0000-7000-8000-"
+             << std::setw(kBarrierCommandIdSerialWidth) << std::setfill('0')
              << partition + 1;
   return command_id.str();
 }
@@ -278,7 +293,7 @@ configured_open_barrier(std::int32_t partition,
   header->set_routing_algorithm_version(
       std::string(configuration.routing_version));
   auto *barrier = command.mutable_open_barrier();
-  barrier->set_expected_partition_count(15);
+  barrier->set_expected_partition_count(kFixturePartitionCount);
   barrier->set_event_schema_version(1);
   barrier->set_event_identity_version(1);
   barrier->set_matching_image_digest(std::string(configuration.image_digest));
@@ -295,8 +310,8 @@ limit_order(std::string_view command_id, std::string_view order_id,
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("2330");
   order->set_side(side);
-  order->set_quantity_shares(100);
-  order->set_limit_price_units(1'000'000);
+  order->set_quantity_shares(kFixtureQuantityShares);
+  order->set_limit_price_units(kFixtureLimitPriceUnits);
   order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
   order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
   return command;
@@ -368,7 +383,8 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
   DeliveryState delivery_state;
   auto producer = fixture_producer(brokers, delivery_state,
                                    "unable to create barrier producer: ");
-  for (std::int32_t partition = 0; partition < 15; ++partition) {
+  for (std::int32_t partition = 0; partition < kFixturePartitionCount;
+       ++partition) {
     publish_to_partition(*producer, topic, partition,
                          configured_open_barrier(partition, configuration));
   }
@@ -386,27 +402,29 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
 int main(int argc, char **argv) {
   const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
   if (argc > 1 && std::string_view(arguments[1]) == "--validate-open-barrier") {
-    if (argc != 9) {
+    if (argc != kValidateBarrierArgumentCount) {
       std::cerr << "--validate-open-barrier requires 7 arguments\n";
       return 2;
     }
     try {
-      validate_open_barrier(std::cin,
-                            BarrierValidationConfiguration{
-                                .trading_day = arguments[2],
-                                .trading_session = arguments[3],
-                                .artifact_sha256 = arguments[4],
-                                .routing_version = arguments[5],
-                                .image_digest = arguments[6],
-                                .partition = parse_partition(arguments[7]),
-                                .key = arguments[8]});
+      validate_open_barrier(
+          std::cin,
+          BarrierValidationConfiguration{
+              .trading_day = arguments[2],
+              .trading_session = arguments[3],
+              .artifact_sha256 = arguments[4],
+              .routing_version = arguments[kValidateRoutingVersionArgIndex],
+              .image_digest = arguments[kValidateImageDigestArgIndex],
+              .partition =
+                  parse_partition(arguments[kValidatePartitionArgIndex]),
+              .key = arguments[kValidateKeyArgIndex]});
       return 0;
     } catch (const std::exception &failure) {
       std::cerr << failure.what() << '\n';
       return 1;
     }
   }
-  if (argc != 3 && argc != 8) {
+  if (argc != 3 && argc != kConfiguredPublishArgumentCount) {
     std::cerr << "usage: simplematch-matching-kafka-fixture-publisher BROKERS "
                  "TOPIC [TRADING_DAY "
                  "TRADING_SESSION ARTIFACT_SHA256 ROUTING_VERSION "
@@ -423,11 +441,12 @@ int main(int argc, char **argv) {
     } else {
       publish_open_barriers(
           arguments[1], arguments[2],
-          BarrierBootstrapConfiguration{.trading_day = arguments[3],
-                                        .trading_session = arguments[4],
-                                        .artifact_sha256 = arguments[5],
-                                        .routing_version = arguments[6],
-                                        .image_digest = arguments[7]});
+          BarrierBootstrapConfiguration{
+              .trading_day = arguments[3],
+              .trading_session = arguments[4],
+              .artifact_sha256 = arguments[kPublishArtifactShaArgIndex],
+              .routing_version = arguments[kPublishRoutingVersionArgIndex],
+              .image_digest = arguments[kPublishImageDigestArgIndex]});
     }
     return 0;
   } catch (const std::exception &failure) {

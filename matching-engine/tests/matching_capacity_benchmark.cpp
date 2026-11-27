@@ -39,6 +39,21 @@ constexpr std::string_view kArtifactIdentity =
 constexpr std::string_view kTradingSession = "2026-08-11-regular";
 constexpr std::string_view kRoutingAlgorithm = "stable-least-loaded-v1";
 constexpr std::int64_t kFirstInputOffset = 100;
+constexpr auto kChecksumPrime = 1099511628211ULL;
+constexpr auto kBitsPerOctet = 8;
+constexpr auto kUuidVersionByteIndex = 6;
+constexpr auto kUuidVariantByteIndex = 8;
+constexpr auto kUuidVersionMask = 0x0F;
+constexpr auto kUuidVersionPattern = 0x70;
+constexpr auto kUuidVariantMask = 0x3F;
+constexpr auto kUuidVariantPattern = 0x80;
+constexpr auto kFixtureQuantityShares = 100;
+constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr auto kBytesPerKiB = 1024;
+constexpr double kMedianQuantile = 0.50;
+constexpr double kP99Quantile = 0.99;
+constexpr double kP999Quantile = 0.999;
+constexpr auto kChecksumHexWidth = 16;
 
 struct Options {
   std::size_t warmup_iterations = kDefaultWarmupIterations;
@@ -79,11 +94,11 @@ struct CpuAffinity {
 std::uint64_t checksum_event(std::uint64_t checksum, const CoreEvent &event) {
   const auto mix_byte = [&checksum](std::uint8_t byte) {
     checksum ^= byte;
-    checksum *= 1099511628211ULL;
+    checksum *= kChecksumPrime;
   };
   const auto mix_integer = [&mix_byte](std::uint64_t value) {
     for (std::size_t index = 0; index < sizeof(value); ++index) {
-      mix_byte(static_cast<std::uint8_t>(value >> (index * 8)));
+      mix_byte(static_cast<std::uint8_t>(value >> (index * kBitsPerOctet)));
     }
   };
   const auto mix_text = [&mix_byte](std::string_view value) {
@@ -135,7 +150,7 @@ std::uint64_t checksum_event(std::uint64_t checksum, const CoreEvent &event) {
 std::uint64_t checksum_bytes(std::uint64_t checksum, std::string_view value) {
   for (const unsigned char byte : value) {
     checksum ^= byte;
-    checksum *= 1099511628211ULL;
+    checksum *= kChecksumPrime;
   }
   return checksum;
 }
@@ -145,10 +160,14 @@ CoreUuid uuid(std::uint64_t sequence, std::uint8_t marker) {
   value.bytes[0] = marker;
   for (std::size_t index = 0; index < sizeof(sequence); ++index) {
     value.bytes.at(value.bytes.size() - 1 - index) =
-        static_cast<std::uint8_t>(sequence >> (index * 8));
+        static_cast<std::uint8_t>(sequence >> (index * kBitsPerOctet));
   }
-  value.bytes[6] = static_cast<std::uint8_t>((value.bytes[6] & 0x0F) | 0x70);
-  value.bytes[8] = static_cast<std::uint8_t>((value.bytes[8] & 0x3F) | 0x80);
+  value.bytes[kUuidVersionByteIndex] = static_cast<std::uint8_t>(
+      (value.bytes[kUuidVersionByteIndex] & kUuidVersionMask) |
+      kUuidVersionPattern);
+  value.bytes[kUuidVariantByteIndex] = static_cast<std::uint8_t>(
+      (value.bytes[kUuidVariantByteIndex] & kUuidVariantMask) |
+      kUuidVariantPattern);
   return value;
 }
 
@@ -227,20 +246,14 @@ std::vector<WorkItem> make_work(
       const CoreUuid command_id = uuid(sequence++, 0x01);
       const CoreUuid order_id = uuid(sequence++, 0x02);
       const CoreUuid account_id = uuid(1, 0x03);
-      work.push_back({
-          CoreCommand::new_order(
-              context,
-              command_id,
-              order_id,
-              account_id,
-              instrument,
-              CoreSide::kSell,
-              ShareQuantity(100),
-              FixedPrice(1'000'000),
-              CoreOrderType::kLimit,
-              CoreTimeInForce::kRod),
-          CoreCommand::cancel(
-              context, uuid(sequence++, 0x04), order_id, account_id, instrument, CoreSide::kSell)});
+      work.push_back(
+          {CoreCommand::new_order(context, command_id, order_id, account_id,
+                                  instrument, CoreSide::kSell,
+                                  ShareQuantity(kFixtureQuantityShares),
+                                  FixedPrice(kFixtureLimitPriceUnits),
+                                  CoreOrderType::kLimit, CoreTimeInForce::kRod),
+           CoreCommand::cancel(context, uuid(sequence++, 0x04), order_id,
+                               account_id, instrument, CoreSide::kSell)});
     }
   }
   return work;
@@ -250,7 +263,7 @@ std::uint64_t peak_rss_bytes() {
 #ifdef __linux__
   struct rusage usage {};
   if (getrusage(RUSAGE_SELF, &usage) == 0) {
-    return static_cast<std::uint64_t>(usage.ru_maxrss) * 1024;
+    return static_cast<std::uint64_t>(usage.ru_maxrss) * kBytesPerKiB;
   }
 #endif
   return 0;
@@ -444,52 +457,50 @@ void print_result(
   const bool determinism_matches =
       event_checksum_matches && serialized_event_checksum_matches &&
       serialized_event_bytes_match && state_checksum_matches;
-  std::cout << std::fixed << std::setprecision(3)
-            << R"({"schema_version":1,"status":")"
-            << (lost_commands == 0 && lost_events == 0 &&
-                        measurements.duplicate_event_ids == 0 &&
-                        determinism_matches
-                    ? "PASS"
-                    : "FAIL")
-            << R"(","book_count":)" << book_count
-            << ",\"warmup_iterations\":" << options.warmup_iterations
-            << ",\"measured_iterations\":" << options.measured_iterations
-            << ",\"maximum_resting_orders_per_book\":"
-            << options.maximum_resting_orders
-            << ",\"measured_commands\":" << measurements.measured_commands
-            << ",\"measured_events\":" << measurements.measured_events
-            << ",\"commands_per_second\":" << commands_per_second
-            << ",\"events_per_second\":" << events_per_second
-            << R"(,"latency_ns":{"p50":)" << percentile(latencies, 0.50)
-            << ",\"p99\":" << percentile(latencies, 0.99)
-            << ",\"p99_9\":" << percentile(latencies, 0.999) << ",\"max\":"
-            << (latencies.empty() ? 0 : *std::ranges::max_element(latencies))
-            << "},\"rss_peak_bytes\":" << peak_rss_bytes()
-            << R"(,"effective_cpu_set":")" << cpu_affinity.set
-            << R"(","effective_cpu_count":)" << cpu_affinity.count
-            << R"(,"determinism":{"measured_event_checksum":")" << std::hex
-            << std::setw(16) << std::setfill('0') << measurements.event_checksum
-            << R"(","replay_event_checksum":")" << std::setw(16)
-            << replay_checksums.event_checksum
-            << R"(","event_checksum_matches":)" << std::boolalpha
-            << event_checksum_matches
-            << R"(,"measured_serialized_event_checksum":")" << std::setw(16)
-            << measurements.serialized_event_checksum
-            << R"(","replay_serialized_event_checksum":")" << std::setw(16)
-            << replay_checksums.serialized_event_checksum
-            << R"(","serialized_event_bytes_match":)"
-            << serialized_event_bytes_match << R"(,"measured_state_checksum":")"
-            << std::setw(16) << measurements.state_checksum
-            << R"(","replay_state_checksum":")" << std::setw(16)
-            << replay_checksums.state_checksum
-            << R"(","state_checksum_matches":)" << state_checksum_matches
-            << ",\"checksum_matches\":" << determinism_matches
-            << std::noboolalpha << std::dec << "}"
-            << R"(,"integrity":{"lost_commands":)" << lost_commands
-            << ",\"lost_events\":" << lost_events
-            << ",\"duplicate_event_ids\":" << measurements.duplicate_event_ids
-            << ",\"rejected_commands\":" << measurements.rejected_commands
-            << "}}\n";
+  std::cout
+      << std::fixed << std::setprecision(3)
+      << R"({"schema_version":1,"status":")"
+      << (lost_commands == 0 && lost_events == 0 &&
+                  measurements.duplicate_event_ids == 0 && determinism_matches
+              ? "PASS"
+              : "FAIL")
+      << R"(","book_count":)" << book_count
+      << ",\"warmup_iterations\":" << options.warmup_iterations
+      << ",\"measured_iterations\":" << options.measured_iterations
+      << ",\"maximum_resting_orders_per_book\":"
+      << options.maximum_resting_orders
+      << ",\"measured_commands\":" << measurements.measured_commands
+      << ",\"measured_events\":" << measurements.measured_events
+      << ",\"commands_per_second\":" << commands_per_second
+      << ",\"events_per_second\":" << events_per_second
+      << R"(,"latency_ns":{"p50":)" << percentile(latencies, kMedianQuantile)
+      << ",\"p99\":" << percentile(latencies, kP99Quantile)
+      << ",\"p99_9\":" << percentile(latencies, kP999Quantile) << ",\"max\":"
+      << (latencies.empty() ? 0 : *std::ranges::max_element(latencies))
+      << "},\"rss_peak_bytes\":" << peak_rss_bytes()
+      << R"(,"effective_cpu_set":")" << cpu_affinity.set
+      << R"(","effective_cpu_count":)" << cpu_affinity.count
+      << R"(,"determinism":{"measured_event_checksum":")" << std::hex
+      << std::setw(kChecksumHexWidth) << std::setfill('0')
+      << measurements.event_checksum << R"(","replay_event_checksum":")"
+      << std::setw(kChecksumHexWidth) << replay_checksums.event_checksum
+      << R"(","event_checksum_matches":)" << std::boolalpha
+      << event_checksum_matches << R"(,"measured_serialized_event_checksum":")"
+      << std::setw(kChecksumHexWidth) << measurements.serialized_event_checksum
+      << R"(","replay_serialized_event_checksum":")"
+      << std::setw(kChecksumHexWidth)
+      << replay_checksums.serialized_event_checksum
+      << R"(","serialized_event_bytes_match":)" << serialized_event_bytes_match
+      << R"(,"measured_state_checksum":")" << std::setw(kChecksumHexWidth)
+      << measurements.state_checksum << R"(","replay_state_checksum":")"
+      << std::setw(kChecksumHexWidth) << replay_checksums.state_checksum
+      << R"(","state_checksum_matches":)" << state_checksum_matches
+      << ",\"checksum_matches\":" << determinism_matches << std::noboolalpha
+      << std::dec << "}"
+      << R"(,"integrity":{"lost_commands":)" << lost_commands
+      << ",\"lost_events\":" << lost_events
+      << ",\"duplicate_event_ids\":" << measurements.duplicate_event_ids
+      << ",\"rejected_commands\":" << measurements.rejected_commands << "}}\n";
 }
 
 } // namespace

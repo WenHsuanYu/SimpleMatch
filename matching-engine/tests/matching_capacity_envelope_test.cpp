@@ -28,6 +28,19 @@ constexpr std::size_t kRestingTotal = kInstrumentCount * 2 * kRestingPerSide;
 constexpr std::int64_t kQuantity = 1;
 constexpr std::int64_t kBuyPrice = 1'000'000;
 constexpr std::int64_t kSellPrice = 2'000'000;
+constexpr auto kUuidTimestampByte1 = 0x98;
+constexpr auto kUuidTimestampByte2 = 0xa0;
+constexpr auto kUuidVersionByteIndex = 6;
+constexpr auto kUuidVersionPattern = 0x70;
+constexpr auto kUuidRoleByteIndex = 7;
+constexpr auto kUuidVariantByteIndex = 8;
+constexpr auto kUuidVariantPattern = 0x80;
+constexpr auto kUuidSerialOctetCount = 6;
+constexpr auto kUuidLastOctetIndex = 15;
+constexpr auto kBitsPerOctet = 8;
+constexpr auto kCommandIdRole = 0x11;
+constexpr auto kOrderIdRole = 0x22;
+constexpr auto kAccountIdRole = 0x33;
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:"
     "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
@@ -128,15 +141,15 @@ struct Checksum {
 CoreUuid uuid(std::uint64_t serial, std::uint8_t role) {
   CoreUuid result{};
   result.bytes[0] = 0x01;
-  result.bytes[1] = 0x98;
-  result.bytes[2] = 0xa0;
+  result.bytes[1] = kUuidTimestampByte1;
+  result.bytes[2] = kUuidTimestampByte2;
   result.bytes[3] = 0x01;
-  result.bytes[6] = 0x70;
-  result.bytes[7] = role;
-  result.bytes[8] = 0x80;
-  for (std::size_t index = 0; index < 6; ++index) {
-    result.bytes.at(15 - index) =
-        static_cast<std::uint8_t>(serial >> (8 * index));
+  result.bytes[kUuidVersionByteIndex] = kUuidVersionPattern;
+  result.bytes[kUuidRoleByteIndex] = role;
+  result.bytes[kUuidVariantByteIndex] = kUuidVariantPattern;
+  for (std::size_t index = 0; index < kUuidSerialOctetCount; ++index) {
+    result.bytes.at(kUuidLastOctetIndex - index) =
+        static_cast<std::uint8_t>(serial >> (kBitsPerOctet * index));
   }
   return result;
 }
@@ -165,8 +178,8 @@ CoreCommand order(const MatchingCommandContext& command_context,
                   const CoreInstrument& instrument, CoreSide side,
                   std::uint64_t serial) {
   return CoreCommand::new_order(
-      command_context, uuid(serial, 0x11), uuid(serial, 0x22),
-      uuid(serial, 0x33), instrument, side, ShareQuantity(kQuantity),
+      command_context, uuid(serial, kCommandIdRole), uuid(serial, kOrderIdRole),
+      uuid(serial, kAccountIdRole), instrument, side, ShareQuantity(kQuantity),
       FixedPrice(side == CoreSide::kBuy ? kBuyPrice : kSellPrice),
       CoreOrderType::kLimit, CoreTimeInForce::kRod);
 }
@@ -300,9 +313,10 @@ CoreCommand staged_command(StagedPhase phase,
                            const StagedOrderSlot& slot,
                            std::uint64_t command_serial) {
   if (phase == StagedPhase::kCancel) {
-    return CoreCommand::cancel(command_context, uuid(command_serial, 0x11),
-                               uuid(slot.initial_order_serial, 0x22),
-                               uuid(slot.initial_order_serial, 0x33),
+    return CoreCommand::cancel(command_context,
+                               uuid(command_serial, kCommandIdRole),
+                               uuid(slot.initial_order_serial, kOrderIdRole),
+                               uuid(slot.initial_order_serial, kAccountIdRole),
                                slot.instrument, slot.side);
   }
   return order(command_context, slot.instrument, slot.side, command_serial);
