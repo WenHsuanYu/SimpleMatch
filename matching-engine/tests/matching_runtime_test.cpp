@@ -89,11 +89,12 @@ std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
 class AlwaysPinnedAffinity final : public RuntimeCpuAffinity {
 public:
   bool pin_current_thread() override {
-    ++pin_calls;
+    ++pin_calls_;
     return true;
   }
 
-  int pin_calls{};
+ private:
+  int pin_calls_{};
 };
 
 class RefusingAffinity final : public RuntimeCpuAffinity {
@@ -243,6 +244,8 @@ class ExitNotifyingAffinity final : public RuntimeCpuAffinity {
     struct ExitSignal final {
       explicit ExitSignal(std::binary_semaphore& signal) : signal_(signal) {}
       ~ExitSignal() { signal_.release(); }
+
+     private:
       std::binary_semaphore& signal_;
     };
     thread_local std::optional<ExitSignal> exit_signal;

@@ -46,11 +46,11 @@ constexpr std::string_view kArtifactIdentity =
     "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 
 struct Checksum {
-  std::uint64_t value{1469598103934665603ULL};
+  [[nodiscard]] std::uint64_t value() const noexcept { return value_; }
 
   void byte(std::uint8_t item) {
-    value ^= item;
-    value *= 1099511628211ULL;
+    value_ ^= item;
+    value_ *= 1099511628211ULL;
   }
 
   void integer(std::uint64_t item) {
@@ -134,6 +134,9 @@ struct Checksum {
     integer(static_cast<std::uint64_t>(event.type));
     observed(event);
   }
+
+ private:
+  std::uint64_t value_{1469598103934665603ULL};
 };
 
 // Fixed UUIDv7 timestamp/version and RFC 4122 variant; role + monotonically
@@ -277,7 +280,8 @@ void fill_envelope(ReplaySummary* summary) {
   ASSERT_EQ(summary->rejected, kInstrumentCount * 2);
   ASSERT_EQ(serial, kRestingTotal + (kInstrumentCount * 2));
   ASSERT_EQ(summary->trades, 0U);
-  ASSERT_EQ(summary->observed_events.value, summary->expected_commands.value);
+  ASSERT_EQ(summary->observed_events.value(),
+            summary->expected_commands.value());
   summary->state_checksum = core.deterministic_state_checksum();
   summary->elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
@@ -424,7 +428,7 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
     }
     ASSERT_EQ(summary->phase_events.at(phase_index), orders_per_phase);
     summary->phase_record_checksums.at(phase_index) =
-        summary->serialized_records.value;
+        summary->serialized_records.value();
     summary->phase_state_checksums.at(phase_index) =
         core.deterministic_state_checksum();
   }
@@ -432,7 +436,7 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
   ASSERT_EQ(serial, kStagedPhaseCount * orders_per_phase);
   ASSERT_EQ(summary->commands, 1 + (kStagedPhaseCount * orders_per_phase));
   ASSERT_EQ(summary->trades, 0U);
-  ASSERT_EQ(summary->expected_events.value, summary->observed_events.value);
+  ASSERT_EQ(summary->expected_events.value(), summary->observed_events.value());
   summary->elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
                             .count();
@@ -440,9 +444,10 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
 
 void expect_staged_replay_equal(const StagedSummary& first,
                                 const StagedSummary& replay) {
-  EXPECT_EQ(first.expected_events.value, replay.expected_events.value);
-  EXPECT_EQ(first.observed_events.value, replay.observed_events.value);
-  EXPECT_EQ(first.serialized_records.value, replay.serialized_records.value);
+  EXPECT_EQ(first.expected_events.value(), replay.expected_events.value());
+  EXPECT_EQ(first.observed_events.value(), replay.observed_events.value());
+  EXPECT_EQ(first.serialized_records.value(),
+            replay.serialized_records.value());
   EXPECT_EQ(first.phase_events, replay.phase_events);
   EXPECT_EQ(first.phase_record_checksums, replay.phase_record_checksums);
   EXPECT_EQ(first.phase_state_checksums, replay.phase_state_checksums);
@@ -460,12 +465,12 @@ TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter4096PerSideCancellation) {
   EXPECT_EQ(first.phase_events[2], 2 * kHighRestingPerSide);
   EXPECT_EQ(first.commands, 1 + (6 * kHighRestingPerSide));
   EXPECT_EQ(first.trades, 0U);
-  EXPECT_EQ(first.expected_events.value, first.observed_events.value);
+  EXPECT_EQ(first.expected_events.value(), first.observed_events.value());
   expect_staged_replay_equal(first, replay);
   std::cout << "core_only_scaled_4096x3: first_ms=" << first.elapsed_ms
             << " replay_ms=" << replay.elapsed_ms
             << " commands=" << first.commands
-            << " events_checksum=" << first.serialized_records.value
+            << " events_checksum=" << first.serialized_records.value()
             << " final_state_checksum=" << first.phase_state_checksums[2]
             << '\n';
 }
@@ -490,10 +495,10 @@ TEST(MatchingCapacityEnvelopeTest, DISABLED_StagedHigh150Books4096PerSide) {
   }
   EXPECT_EQ(summary.commands, 1 + (3 * kHighOrdersPerPhase));
   EXPECT_EQ(summary.trades, 0U);
-  EXPECT_EQ(summary.expected_events.value, summary.observed_events.value);
+  EXPECT_EQ(summary.expected_events.value(), summary.observed_events.value());
   std::cout << "core_only_HIGH_4096x3: elapsed_ms=" << summary.elapsed_ms
             << " commands=" << summary.commands
-            << " events_checksum=" << summary.serialized_records.value
+            << " events_checksum=" << summary.serialized_records.value()
             << " fill_state_checksum=" << summary.phase_state_checksums[0]
             << " cleared_state_checksum=" << summary.phase_state_checksums[1]
             << " refill_state_checksum=" << summary.phase_state_checksums[2]
@@ -550,9 +555,10 @@ TEST(MatchingCapacityEnvelopeTest,
   ASSERT_NO_FATAL_FAILURE(fill_envelope(&first));
   ReplaySummary replay;
   ASSERT_NO_FATAL_FAILURE(fill_envelope(&replay));
-  EXPECT_EQ(first.expected_commands.value, replay.expected_commands.value);
-  EXPECT_EQ(first.observed_events.value, replay.observed_events.value);
-  EXPECT_EQ(first.serialized_records.value, replay.serialized_records.value);
+  EXPECT_EQ(first.expected_commands.value(), replay.expected_commands.value());
+  EXPECT_EQ(first.observed_events.value(), replay.observed_events.value());
+  EXPECT_EQ(first.serialized_records.value(),
+            replay.serialized_records.value());
   EXPECT_EQ(first.state_checksum, replay.state_checksum);
   EXPECT_EQ(first.rested, replay.rested);
   EXPECT_EQ(first.rejected, replay.rejected);
@@ -572,8 +578,8 @@ TEST(MatchingCapacityEnvelopeTest,
             << " trades=" << first.trades << " first_ms=" << first.elapsed_ms
             << " replay_ms=" << replay.elapsed_ms
             << " peak_process_rss_kib=" << peak_rss_kib
-            << " commands_checksum=" << first.expected_commands.value
-            << " records_checksum=" << first.serialized_records.value
+            << " commands_checksum=" << first.expected_commands.value()
+            << " records_checksum=" << first.serialized_records.value()
             << " state_checksum=" << first.state_checksum << '\n';
 }
 

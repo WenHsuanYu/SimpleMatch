@@ -177,11 +177,15 @@ struct DeterministicMatchingCore::RestingOrder {
 };
 
 struct DeterministicMatchingCore::Book {
+ public:
   explicit Book(CoreInstrument assigned_instrument, std::size_t maximum_orders)
       : instrument(assigned_instrument) {
     buys.reserve(maximum_orders);
     sells.reserve(maximum_orders);
   }
+
+ private:
+  friend class DeterministicMatchingCore;
 
   CoreInstrument instrument;
   std::vector<RestingOrder> buys;

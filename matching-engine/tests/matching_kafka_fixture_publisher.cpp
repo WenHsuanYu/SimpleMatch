@@ -46,15 +46,19 @@ constexpr auto kPublishRoutingVersionArgIndex = 6;
 constexpr auto kPublishImageDigestArgIndex = 7;
 
 struct DeliveryState final : RdKafka::DeliveryReportCb {
-  bool failed{};
-  RdKafka::ErrorCode error{RdKafka::ERR_NO_ERROR};
-
   void dr_cb(RdKafka::Message& message) override {
     if (message.err() != RdKafka::ERR_NO_ERROR) {
-      failed = true;
-      error = message.err();
+      failed_ = true;
+      error_ = message.err();
     }
   }
+
+  [[nodiscard]] bool failed() const noexcept { return failed_; }
+  [[nodiscard]] RdKafka::ErrorCode error() const noexcept { return error_; }
+
+ private:
+  bool failed_{};
+  RdKafka::ErrorCode error_{RdKafka::ERR_NO_ERROR};
 };
 
 using KafkaConfiguration = std::unique_ptr<RdKafka::Conf>;
@@ -370,9 +374,9 @@ void publish_fixture(std::string_view brokers, std::string_view topic) {
                       "0198a001-0000-7000-8000-0000000000bb",
                       simplematch::common::v2::SIDE_BUY));
   const auto flush_error = producer->flush(10'000);
-  if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed) {
+  if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed()) {
     const auto report_error =
-        delivery_state.failed ? delivery_state.error : flush_error;
+        delivery_state.failed() ? delivery_state.error() : flush_error;
     throw std::runtime_error(std::string("fixture command delivery failed: ") +
                              RdKafka::err2str(report_error));
   }
@@ -389,9 +393,9 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
                          configured_open_barrier(partition, configuration));
   }
   const auto flush_error = producer->flush(10'000);
-  if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed) {
+  if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed()) {
     const auto report_error =
-        delivery_state.failed ? delivery_state.error : flush_error;
+        delivery_state.failed() ? delivery_state.error() : flush_error;
     throw std::runtime_error(std::string("barrier delivery failed: ") +
                              RdKafka::err2str(report_error));
   }

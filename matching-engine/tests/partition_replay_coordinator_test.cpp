@@ -862,25 +862,30 @@ TEST(PartitionReplayCoordinatorTest, RejectsBaselineNumbersThatNarrowOrTruncate)
 class RecordingDirectConsumer final : public DirectPartitionKafkaConsumer {
 public:
   void assign(const DirectKafkaPartitionAssignment &assignment) override {
-    ++assign_calls;
-    assigned = assignment;
+    ++assign_calls_;
+    assigned_ = assignment;
   }
 
   std::optional<AssignedCommandRecord> poll() override {
-    ++poll_calls;
+    ++poll_calls_;
     return std::nullopt;
   }
 
   void commit_synchronously(std::int64_t next_offset) override {
-    ++commit_calls;
-    committed_offset = next_offset;
+    ++commit_calls_;
+    committed_offset_ = next_offset;
   }
 
-  int assign_calls{};
-  int poll_calls{};
-  int commit_calls{};
-  std::optional<DirectKafkaPartitionAssignment> assigned;
-  std::optional<std::int64_t> committed_offset;
+  [[nodiscard]] int assign_calls() const noexcept { return assign_calls_; }
+  [[nodiscard]] int poll_calls() const noexcept { return poll_calls_; }
+  [[nodiscard]] int commit_calls() const noexcept { return commit_calls_; }
+
+ private:
+  int assign_calls_{};
+  int poll_calls_{};
+  int commit_calls_{};
+  std::optional<DirectKafkaPartitionAssignment> assigned_;
+  std::optional<std::int64_t> committed_offset_;
 };
 
 TEST(PartitionReplayCoordinatorTest, DoesNotAssignOrPollWhenThePermitIsSelfFenced) {
@@ -895,9 +900,9 @@ TEST(PartitionReplayCoordinatorTest, DoesNotAssignOrPollWhenThePermitIsSelfFence
   EXPECT_FALSE(driver.start());
   EXPECT_EQ(driver.poll_once(), PartitionReplayResult::kOwnershipDenied);
   EXPECT_FALSE(driver.commit_completed_synchronously());
-  EXPECT_EQ(consumer.assign_calls, 0);
-  EXPECT_EQ(consumer.poll_calls, 0);
-  EXPECT_EQ(consumer.commit_calls, 0);
+  EXPECT_EQ(consumer.assign_calls(), 0);
+  EXPECT_EQ(consumer.poll_calls(), 0);
+  EXPECT_EQ(consumer.commit_calls(), 0);
 }
 
 TEST(PartitionReplayCoordinatorTest, DoesNotReleasePendingPublicationWhenThePermitIsSelfFenced) {

@@ -110,14 +110,36 @@ verification and retro are recorded in
 The previous 55-site B3 wave and this 129-site follow-up are distinct
 source-aligned batches and their reductions must not be double-counted.
 
+The subsequent **C1 public members** batch starts at local HEAD
+`caca15c1f13e05af4091d04f66c16ee4dc27232b`. All **134/134**
+`misc-non-private-member-variables-in-classes` sites were identified
+against current source and assigned owning-type-specific dispositions:
+**13** internal Native owner-state fields, **37** test fake state fields,
+and **one** test-local checksum accumulator were safely encapsulated.
+The remaining **79** externally consumed aggregate fields and **four**
+private nested aggregate value wrappers are deliberately retained to
+preserve designated/brace initialization, direct DTO access, wire and
+ABI-sensitive semantics. No public header was changed and no suppression
+was added. The source-aligned final analyzer reduced **590 → 538 unique**
+diagnostics and **3,368 → 3,316 warning emissions**: **51 C1 sites** cleared
+(134 → 83) and one preexisting `misc-use-internal-linkage` hint ceased to
+apply to the now-friended Kafka callback (3 → 2). The original **194 Magic**
+sites and the other check families remained unchanged, with **zero new
+normalized warnings**, **zero parser errors**, and **34 combined check
+tags** across 33/33 handwritten Native TUs. The caller/ABI comparison,
+two-axis review, RED/GREEN checks, complete Debug/Sanitizer tests and
+retrospective are in
+[`native-clang-tidy-issue-210-public-members-c1-20261128.md`](../verification/native-clang-tidy-issue-210-public-members-c1-20261128.md)
+and its 134-row site decision CSV.
+
 | Current remaining diagnostic group | Unique sites | Main action |
 | --- | ---: | --- |
 | Combined magic-number checks | 194 | B3 intentional test examples (181) and B4 public ABI headers (13) |
-| `misc-non-private-member-variables-in-classes` | 134 | Verify record/aggregate contract and ownership |
+| `misc-non-private-member-variables-in-classes` | 83 | Reviewed records (79) and nested aggregates (4); API redesign only |
 | `misc-include-cleaner` | 34 | Review six provider/portability cases; do not force a fix |
 | `readability-function-cognitive-complexity` | 59 | Refactor only with a public behavioral seam |
-| All other 30 combined check labels | 169 | Separate ABI, memory, concurrency and tooling exceptions |
-| **Total** | **590** | **No blanket suppression or automatic gate** |
+| All other 30 combined check labels | 168 | Separate ABI, memory, concurrency and tooling exceptions |
+| **Total** | **538** | **No blanket suppression or automatic gate** |
 
 ## Risk-ranked execution program
 
@@ -189,13 +211,15 @@ its contract test instead of pursuing warning-count reduction.
    fixtures before touching a header. Require focused RED/GREEN and compile
    all dependent native targets. It is valid to retain an exposed protocol
    literal if a named public constant would create new ABI or API coupling.
-3. **C1 — Public aggregates (134 sites).** Inventory all downstream
-   construction, serialization, ABI/layout, C++ aggregate initialization,
-   and FFI use before encapsulation. Separate deliberate POD/value records
-   from mutable owner objects. Use **10–20 sites per owning-type wave**,
-   preserving initialization and copy/move semantics under independent
-   caller tests. Do not globally make fields private: every source-level
-   change requires independently verified caller migration.
+3. **C1 — Reviewed public member dispositions (83 retained sites).**
+   The 134-site C1 batch has completed its owning-type review and the 51
+   value-preserving internal/test-field encapsulations. The remaining 79
+   externally consumed aggregate fields and four internal nested value
+   wrappers are intentional representation/source-interface contracts,
+   not an unexamined future mass-privatization queue. Require separately
+   approved interface redesign and end-to-end caller, aggregate
+   initialization and ABI tests before revisiting a retained location;
+   use only narrow 10–20-site owning-type waves for such redesign.
 4. **E1 — Complexity (59 sites).** Rank production Matching order,
    publication, replay, and Lease state machine functions separately from
    GTest macro-expanded complexity. Use **one public seam per wave** with

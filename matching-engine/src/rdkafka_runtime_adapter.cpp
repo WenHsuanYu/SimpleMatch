@@ -368,8 +368,13 @@ struct DeliveryCompletion {
   DeliveryContext *context{};
 };
 
-struct DeliveryState {
+class DeliveryState {
+ public:
   explicit DeliveryState(std::size_t capacity) : completions(capacity) {}
+
+ private:
+  friend class RdkafkaMatchingEventPublisher;
+  friend void delivery_report(RdKafka::Message& message);
 
   // Delivery callbacks run on the thread polling/flushing this producer.
   // The publisher's driver owns that polling thread and completion consumer.
@@ -420,12 +425,16 @@ class KafkaDeliveryReport final : public RdKafka::DeliveryReportCb {
 };
 
 struct RdkafkaMatchingEventPublisher::Implementation {
+ public:
   explicit Implementation(std::size_t maximum_in_flight)
       : delivery_state(maximum_in_flight), contexts(maximum_in_flight) {
     for (auto &context : contexts) {
       context.state = &delivery_state;
     }
   }
+
+ private:
+  friend class RdkafkaMatchingEventPublisher;
 
   DeliveryState delivery_state;
   std::vector<DeliveryContext> contexts;
