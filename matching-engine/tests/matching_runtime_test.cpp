@@ -1129,8 +1129,8 @@ TEST(MatchingRuntimeTest, SelfFencedPermitLeavesQueuedCommandsUnread) {
       "0198a001-0000-7000-8000-000000000004",
       "0198a001-0000-7000-8000-000000000014")));
 
-  permit->report_renewal_uncertainty(std::chrono::steady_clock::time_point{});
-  permit->evaluate_at(std::chrono::steady_clock::time_point{} + std::chrono::seconds(5));
+  EXPECT_FALSE(permit->confirm_renewal(
+      PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
 
   EXPECT_EQ(runtime.process_one(), MatchingRuntimeStep::kOwnershipDenied);
   EXPECT_EQ(runtime.input_size(), 1U);

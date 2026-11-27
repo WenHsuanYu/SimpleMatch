@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <compare>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -29,6 +30,19 @@ struct PartitionOwnershipStatus {
 
   bool operator==(const PartitionOwnershipStatus &) const = default;
 };
+
+/** Monotonic elapsed-time source. The borrowed instance must outlive its
+ * permit. */
+class LeaseMonotonicClock {
+ public:
+  virtual ~LeaseMonotonicClock() = default;
+  [[nodiscard]] virtual std::optional<std::chrono::steady_clock::time_point>
+  now() const noexcept = 0;
+};
+
+/** Linux boot-time clock, including suspend; failure is never silently
+ * downgraded. */
+[[nodiscard]] const LeaseMonotonicClock& system_lease_clock() noexcept;
 
 /**
  * Infrastructure-derived permission required before one runtime may process its fixed partition.
@@ -74,28 +88,58 @@ public:
   }
 };
 
+/** Explicitly configured static ownership; no Kubernetes renewal or timed
+ * Lease. */
+class StaticPartitionOwnershipPermit final : public PartitionOwnershipPermit {
+ public:
+  explicit StaticPartitionOwnershipPermit(PartitionOwnershipIdentity identity);
+  [[nodiscard]] std::int32_t partition_id() const override;
+  [[nodiscard]] bool allows_processing() const override;
+  [[nodiscard]] PartitionOwnershipStatus status() const override;
+
+ private:
+  PartitionOwnershipIdentity identity_;
+};
+
 /**
- * Lease-observation adapter that self-fences one runtime after a bounded renewal uncertainty.
+ * Lease-observation adapter that self-fences one runtime after a bounded
+ * renewal uncertainty.
  *
- * <p>The Kubernetes watch supplies the observed holder facts and drives {@link evaluate_at} at a
- * bounded interval. Once fenced, this runtime must be restarted and reacquire a fresh permit; it
- * cannot resume processing from a late observation.</p>
+ * Every processing or external admission checks last-confirmed + deadline under
+ * the revocation mutex, even if the observer never runs. Once fenced, renewal
+ * cannot restore permission.
  */
 class LeaseFencedPartitionOwnershipPermit final : public PartitionOwnershipPermit {
 public:
   LeaseFencedPartitionOwnershipPermit(
       PartitionOwnershipIdentity expected_identity,
       std::chrono::steady_clock::duration self_fence_after);
+  LeaseFencedPartitionOwnershipPermit(
+      PartitionOwnershipIdentity expected_identity,
+      std::chrono::steady_clock::duration self_fence_after,
+      const LeaseMonotonicClock& clock);
 
   /** Records a confirmed renewal only when it still belongs to this runtime identity. */
   [[nodiscard]] bool confirm_renewal(
       const PartitionOwnershipIdentity &observed_identity,
       std::chrono::steady_clock::time_point observed_at);
 
-  /** Starts the bounded grace period after the adapter cannot confirm a renewal. */
+  /** Validates PATCH freshness under the same mutex as ownership admission.
+   * The timestamp must use this permit's clock source; a pre-lock freshness
+   * check is insufficient for first acquisition after arbitrary descheduling.
+   */
+  [[nodiscard]] bool confirm_renewal_with_freshness(
+      const PartitionOwnershipIdentity& observed_identity,
+      std::chrono::steady_clock::time_point observed_at,
+      std::chrono::steady_clock::time_point patch_prepared_at,
+      std::chrono::steady_clock::duration maximum_confirmation_age);
+
+  /** Reports unavailable renewal without extending the last-confirmed deadline.
+   */
   void report_renewal_uncertainty(std::chrono::steady_clock::time_point observed_at);
 
-  /** Applies the self-fencing deadline from the adapter's periodic ownership check. */
+  /** Optional eager deadline check; admissions always enforce it independently.
+   */
   void evaluate_at(std::chrono::steady_clock::time_point observed_at);
 
   [[nodiscard]] std::int32_t partition_id() const override;
@@ -105,16 +149,72 @@ public:
       const override;
 
  private:
-  void self_fence(std::string reason);
-  void self_fence_locked(std::string reason);
+  // The public clock seam uses steady_clock::time_point for both domains.
+  // Keep elapsed BOOTTIME and observer ordering distinct inside the policy.
+  struct BootTimePoint {
+    std::chrono::steady_clock::time_point value;
 
-  PartitionOwnershipIdentity expected_identity_;
-  std::chrono::steady_clock::duration self_fence_after_;
+    auto operator<=>(const BootTimePoint&) const = default;
+    [[nodiscard]] std::chrono::steady_clock::duration elapsed_since(
+        BootTimePoint earlier) const noexcept {
+      return value - earlier.value;
+    }
+  };
+
+  struct ObservationTimePoint {
+    std::chrono::steady_clock::time_point value;
+
+    auto operator<=>(const ObservationTimePoint&) const = default;
+  };
+
+  struct PatchFreshness {
+    BootTimePoint prepared_at;
+    std::chrono::steady_clock::duration maximum_age;
+  };
+
+  // Embedded policy state; callers hold the existing revocation mutex for
+  // every operation except the immutable partition identity lookup.
+  class OwnershipPolicy {
+   public:
+    OwnershipPolicy(PartitionOwnershipIdentity expected_identity,
+                    std::chrono::steady_clock::duration self_fence_after);
+    [[nodiscard]] bool confirm(
+        const PartitionOwnershipIdentity& observed_identity,
+        ObservationTimePoint observed_at,
+        std::optional<PatchFreshness> freshness,
+        const LeaseMonotonicClock& clock);
+    void uncertain(ObservationTimePoint observed_at,
+                   const LeaseMonotonicClock& clock);
+    [[nodiscard]] bool evaluate(const LeaseMonotonicClock& clock) const;
+    [[nodiscard]] bool allows_admission() const;
+    [[nodiscard]] PartitionOwnershipStatus status() const;
+    [[nodiscard]] std::int32_t partition_id() const;
+
+   private:
+    [[nodiscard]] static std::optional<BootTimePoint> sample_boot_time(
+        const LeaseMonotonicClock& clock) noexcept;
+    [[nodiscard]] bool deadline_valid_at(
+        std::optional<BootTimePoint> now) const;
+    void self_fence(std::string reason) const;
+
+    PartitionOwnershipIdentity expected_identity_;
+    std::chrono::steady_clock::duration self_fence_after_;
+    std::optional<BootTimePoint> last_confirmed_at_;
+    std::optional<ObservationTimePoint> latest_uncertainty_observed_at_;
+    std::atomic<bool> has_confirmed_renewal_{};
+    mutable std::atomic<PartitionOwnershipState> state_{
+        PartitionOwnershipState::kAwaitingLease};
+    mutable std::string reason_{"LEASE_NOT_CONFIRMED"};
+  };
+
+  [[nodiscard]] bool confirm_renewal_impl(
+      const PartitionOwnershipIdentity& observed_identity,
+      ObservationTimePoint observed_at,
+      std::optional<PatchFreshness> freshness);
+
+  const LeaseMonotonicClock& clock_;
   mutable std::mutex mutex_;
-  std::optional<std::chrono::steady_clock::time_point> uncertainty_started_at_;
-  std::atomic<bool> has_confirmed_renewal_{};
-  std::atomic<PartitionOwnershipState> state_{PartitionOwnershipState::kAwaitingLease};
-  std::string reason_{"LEASE_NOT_CONFIRMED"};
+  OwnershipPolicy policy_;
 };
 
 } // namespace simplematch::matching

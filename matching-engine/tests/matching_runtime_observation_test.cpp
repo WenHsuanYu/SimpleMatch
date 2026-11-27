@@ -8,6 +8,21 @@
 namespace simplematch::matching {
 namespace {
 
+class ObservationLeaseClock final : public LeaseMonotonicClock {
+ public:
+  void advance(std::chrono::steady_clock::duration elapsed) noexcept {
+    elapsed_ += elapsed;
+  }
+
+  [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> now()
+      const noexcept override {
+    return std::chrono::steady_clock::time_point(elapsed_);
+  }
+
+ private:
+  std::chrono::steady_clock::duration elapsed_{};
+};
+
 MatchingRuntimeObservation valid_observation() {
   const std::string artifact_checksum(64, 'a');
   const std::string matching_image_digest = "sha256:" + std::string(64, 'b');
@@ -72,7 +87,9 @@ TEST(MatchingRuntimeObservationTest, ReportsUnconfirmedOwnershipDuringProcessing
       .partition_id = observation.partition_id,
       .holder_identity = observation.owner_id,
       .trading_session_id = observation.identity.trading_session_id};
-  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds{5});
+  ObservationLeaseClock clock;
+  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds{5},
+                                             clock);
   const auto renewed_at = std::chrono::steady_clock::time_point{};
   ASSERT_TRUE(permit.confirm_renewal(identity, renewed_at));
   permit.report_renewal_uncertainty(renewed_at + std::chrono::seconds{1});
@@ -84,6 +101,7 @@ TEST(MatchingRuntimeObservationTest, ReportsUnconfirmedOwnershipDuringProcessing
   EXPECT_EQ(encoded.at("runtime_state"), "READY");
   EXPECT_FALSE(encoded.at("admission").at("ownership_permitted"));
   EXPECT_TRUE(encoded.at("admission").at("recovery_complete"));
+  clock.advance(std::chrono::seconds{5});
   permit.evaluate_at(renewed_at + std::chrono::seconds{6});
   EXPECT_FALSE(permit.allows_processing());
 }

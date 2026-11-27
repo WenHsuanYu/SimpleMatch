@@ -66,6 +66,8 @@ struct RuntimeConfiguration {
   std::chrono::milliseconds flush_timeout{};
   std::chrono::milliseconds lease_request_timeout{};
   std::chrono::seconds lease_uncertainty_deadline{};
+  std::chrono::seconds lease_renew_interval{};
+  std::optional<std::chrono::milliseconds> certified_takeover_margin;
   std::string lease_mode;
   bool static_ownership_confirmed{};
 };
@@ -207,11 +209,33 @@ RuntimeConfiguration load_configuration() {
       .lease_uncertainty_deadline =
           std::chrono::seconds(positive_environment<std::int64_t>(
               "MATCHING_LEASE_UNCERTAINTY_FENCE_SECONDS", 5)),
+      .lease_renew_interval =
+          std::chrono::seconds(positive_environment<std::int64_t>(
+              "MATCHING_LEASE_RENEW_INTERVAL_SECONDS", 2)),
+      .certified_takeover_margin =
+          environment_value("MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS")
+                  .empty()
+              ? std::nullopt
+              : std::optional(std::chrono::milliseconds(
+                    positive_environment<std::int64_t>(
+                        "MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS", 0))),
       .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
       .static_ownership_confirmed =
           boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false)};
   if (configuration.partition_id < 0 || configuration.partition_id >= kPartitionCount) {
     throw std::invalid_argument("MATCHING_PARTITION_ID must be between 0 and 14");
+  }
+  if (configuration.trading_session_id !=
+      configuration.trading_day + "-regular") {
+    throw std::invalid_argument(
+        "trading_session_id must equal trading_day + '-regular'");
+  }
+  if (configuration.lease_mode == "kubernetes" &&
+      (configuration.lease_uncertainty_deadline != std::chrono::seconds(5) ||
+       configuration.lease_renew_interval >=
+           configuration.lease_uncertainty_deadline)) {
+    throw std::invalid_argument(
+        "Matching Lease requires a five-second deadline and faster renewal");
   }
   return configuration;
 }
@@ -337,21 +361,12 @@ std::string artifact_routing_version(const std::string &artifact_json) {
 }
 
 std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
-    const RuntimeConfiguration &configuration,
-    LeaseFencedPartitionOwnershipPermit &permit,
-    const PartitionOwnershipIdentity &identity) {
-  if (configuration.lease_mode == "static") {
-    if (!configuration.static_ownership_confirmed) {
-      throw std::invalid_argument(
-          "static Matching Lease mode requires MATCHING_STATIC_OWNERSHIP_CONFIRMED=true");
-    }
-    if (!permit.confirm_renewal(identity, std::chrono::steady_clock::now())) {
-      throw std::runtime_error("static Matching ownership confirmation failed");
-    }
-    return nullptr;
-  }
+    const RuntimeConfiguration& configuration,
+    LeaseFencedPartitionOwnershipPermit& permit,
+    const PartitionOwnershipIdentity& identity) {
   if (configuration.lease_mode != "kubernetes") {
-    throw std::invalid_argument("MATCHING_LEASE_MODE must be kubernetes or static");
+    throw std::invalid_argument(
+        "Kubernetes Lease adapter requires MATCHING_LEASE_MODE=kubernetes");
   }
   const auto host = required_environment("KUBERNETES_SERVICE_HOST");
   const auto port = environment_value("KUBERNETES_SERVICE_PORT_HTTPS", "443");
@@ -367,14 +382,10 @@ std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
   std::ostringstream lease_name;
   lease_name << lease_prefix << std::setfill('0') << std::setw(2) << configuration.partition_id;
   return std::make_unique<KubernetesLeaseOwnershipAdapter>(
-      permit,
-      identity,
-      lease_name.str(),
-      namespace_name,
-      "https://" + host + ":" + port,
-      token,
-      ca_path,
-      configuration.lease_request_timeout);
+      permit, identity, lease_name.str(), namespace_name,
+      "https://" + host + ":" + port, token, ca_path,
+      configuration.lease_request_timeout,
+      configuration.certified_takeover_margin);
 }
 
 int run_runtime() {
@@ -402,13 +413,40 @@ int run_runtime() {
         .holder_identity = required_environment("MATCHING_POD_NAME") + ":" +
                            required_environment("MATCHING_POD_UID"),
         .trading_session_id = configuration.trading_session_id};
-    auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
-        ownership_identity, configuration.lease_uncertainty_deadline);
-    auto lease_adapter = create_lease_adapter(configuration, *permit, ownership_identity);
-    if (lease_adapter != nullptr && !lease_adapter->refresh()) {
-      write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
-      write_status(configuration.status_path, "NOT_READY");
-      return 3;
+    std::shared_ptr<PartitionOwnershipPermit> permit;
+    std::unique_ptr<KubernetesLeaseOwnershipAdapter> lease_adapter;
+    if (configuration.lease_mode == "static") {
+      // A boolean is not fencing evidence. Never silently bypass Lease in a
+      // Kubernetes Pod or in an explicitly production-labelled process.
+      if (!configuration.static_ownership_confirmed ||
+          std::getenv("KUBERNETES_SERVICE_HOST") != nullptr ||
+          environment_value("MATCHING_ENVIRONMENT") == "production") {
+        throw std::invalid_argument(
+            "static ownership requires non-production externally certified "
+            "exclusivity");
+      }
+      permit =
+          std::make_shared<StaticPartitionOwnershipPermit>(ownership_identity);
+    } else {
+      auto lease_permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
+          ownership_identity, configuration.lease_uncertainty_deadline);
+      lease_adapter = create_lease_adapter(configuration, *lease_permit,
+                                           ownership_identity);
+      permit = std::move(lease_permit);
+      // The same candidate must observe every attempt. Restarting the Pod on
+      // each foreign Lease would reset the conservative takeover interval.
+      while (!lease_adapter->refresh()) {
+        write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
+        write_status(configuration.status_path, "NOT_READY");
+        if (permit->status().state == PartitionOwnershipState::kSelfFenced) {
+          return 3;
+        }
+        if (shutdown_requested.load(std::memory_order_relaxed)) {
+          write_status(configuration.status_path, "STOPPED");
+          return 0;
+        }
+        std::this_thread::sleep_for(configuration.lease_renew_interval);
+      }
     }
 
     const PinnedMatchingIdentity pinned_identity{
@@ -450,7 +488,8 @@ int run_runtime() {
       cpu_affinity = std::make_unique<CgroupCpuAffinity>();
     }
     RuntimeSupervisorOptions supervisor_options;
-    supervisor_options.ownership_poll_interval = 2s;
+    supervisor_options.ownership_poll_interval =
+        configuration.lease_renew_interval;
     if (lease_adapter != nullptr) {
       supervisor_options.ownership_observer = [&lease_adapter] {
         return lease_adapter->refresh();

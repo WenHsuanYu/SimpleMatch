@@ -1,9 +1,72 @@
 # Matching Lease deadline and clock-safety design
 
-Status: **proposed; not implemented or certified**. Date: 2026-11-20.
+Status: **implementation in progress; isolated verification incomplete**.
+Original proposal: 2026-11-20. Decisions/initial code: 2026-11-24.
 Scope: the Kubernetes mode of the native Matching ownership adapter and
 permit. ADR 0010 remains the accepted policy; this document makes the
 remaining guarantees and required decisions explicit.
+
+**Validation scope update (2026-11-24):** Local hardware cannot support the
+full production-scale topology. Full-scale acceptance is excluded here;
+functionally equivalent small isolated correctness tests remain required.
+Future evidence must come from unit/fake-clock tests and disposable isolated
+Kubernetes/Kafka environments, never from live deployments, the canonical
+cluster or registry. This removes a validation *environment*, not the
+ownership, replay, zero-loss, or no-duplicate-business-effect requirements.
+
+## Confirmed decisions and current implementation (2026-11-24)
+
+- **A — selected:** Strict `last_confirmed_renewal + 5s`. Each validated
+  confirmation resets that local deadline. `allows_processing()` and external
+  admission now sample the clock under the Permit revocation mutex; timeout,
+  unusable clock or backwards time permanently self-fences. Observer callbacks
+  are not the enforcement authority. New fake-clock tests pass.
+- **B — selected for Linux, subject to isolated validation:** Monotonic
+  `CLOCK_BOOTTIME` includes suspend; no silent `steady_clock` fallback. Clock
+  API is test-injectable. Linux suspend/rate bounds and hot-path costs are not
+  yet validated in isolated conditions.
+- **C — selected protocol; partially implemented:** A held foreign Lease never
+  expires by comparing local wall clock to its `renewTime`. A contender tracks
+  a fresh observed record for at least a pinned 15s plus a **certified** margin,
+  resetting on any change/error. The adapter now checks exact UID/RV with
+  atomic JSON Patch `test` operations, validates the returned holder, UID,
+  changed RV, duration and renewTime, and rejects overly late responses.
+  A second monotonic freshness check runs **inside Permit confirmation under
+  the revocation mutex**, covering a pause after HTTP validation but before
+  admission. The freshness budget begins before formatting `renewTime`, not
+  merely at PATCH dispatch.
+  **No cross-node rate/margin certification or real API-server competing-
+  writer tests yet.** Absent an explicit certified margin, a replacement
+  encountering a held Lease remains NOT_READY; automatic takeover is *not*
+  verified safe. That availability limitation is deliberate until D.
+- **D — existing lightweight mechanism rejected; L2 design selected:** Preserve
+  at-least-once deterministic replay and existing business identities. The Permit
+  rejects *new* admission after its deadline, but already queued librdkafka
+  records and already admitted offset commits may arrive later. This leaves
+  an inter-owner Kafka ordering/offset-regression race reproduced on a real
+  Kafka 4.3.1 broker. See [the verification report](../verification/matching-lease-clock-and-fencing-20261124.md).
+  Added Coordinator late-ACK guard and fixed Market Data's duplicate-ID-at-new-
+  offset checkpoint handling with RED→GREEN tests, but that is **not** a
+  complete broker/sink fencing proof. Do not certify overlapping owners.
+  The owner selected Kafka Transactions **for detailed design and isolated
+  evaluation before production implementation**. A second real broker lab
+  demonstrated that a stale A can initialize the same `transactional.id`
+  *after* B and reverse-fence B, and ID-only transactional group commits can
+  still regress offsets 4 -> 2. Actual group generation rejects stale commits,
+  but the current manual assignment has no joined generation. See
+  [L2 design](matching-kafka-transactions-l2-20261124.md) and
+  [L2 broker verification](../verification/matching-kafka-transactions-l2-20261124.md).
+  No production L2 implementation is authorized until the safety gap is closed.
+- **E — selected:** Keep conditional PATCH (now JSON Patch, rather than the
+  old merge PATCH) pending real API-server tests; derive and validate
+  `trading_session_id = YYYY-MM-DD-regular` from `trading_day`, preserving V1
+  event and trade ID preimages. Static mode uses its own non-expiring permit,
+  but matching_main rejects it in Kubernetes or with an explicit production
+  environment marker; a boolean flag is not independent ownership evidence.
+
+The following sections preserve the **original design analysis** for audit;
+statements about the "current" old implementation describe the original
+2026-11-20 baseline unless a 2026-11-24 update above supersedes them.
 
 ## Existing contract and demonstrated gaps
 
@@ -46,15 +109,14 @@ only in a periodically scheduled observer. With a deterministic clock,
 admission validation at `now < deadline` may proceed; validation at
 `now >= deadline` must fail and irreversibly self-fence.
 
-The recommended conservative policy is `deadline = last_confirmed_renewal +
+The selected conservative policy is `deadline = last_confirmed_renewal +
 5 seconds`, where confirmation is the completed, validated successful Lease
 update. This is **stronger** than starting five seconds only after a failed
 request: it also bounds an observer that never starts or never finishes.
 An alternate interpretation that retains the existing uncertainty grace is
 `deadline = scheduled_next_refresh_due + 5 seconds`; the scheduled time must
 be fixed at the last successful confirmation, never inferred from when a
-possibly blocked observer finally returns. Choosing between these policies
-requires an explicit ADR contract update before implementation.
+possibly blocked observer finally returns. That alternative was **not** selected.
 It may cause extra fail-closed restarts if the existing two-second poll plus
 two one-second HTTP budgets, scheduling, or GC/CPU contention approach five
 seconds. Before activation, measure and tune the polling/HTTP budgets to
@@ -201,9 +263,13 @@ previous permit deadline) and renewals. An accepted PATCH whose response
 arrives too late remains ambiguous locally; do not grant or resurrect a
 permit even if the API server stored the update. A late remote mutation
 must be handled by conservative future observation, not optimistic reuse.
-Prefer a documented full-object version-conditional `UPDATE`/PUT when
-verifying optimistic concurrency semantics; test any retained merge-PATCH
-implementation against a real apiserver with competing writers.
+Decision E retains version-conditional PATCH: implementation now sends atomic
+JSON Patch `test` operations on the object UID and resourceVersion, not the
+old merge-PATCH body. This **still requires** real API-server competing-writer
+tests in a disposable isolated API server, including lost responses, 409
+conflicts and UID recreation, before isolated safety signoff. Full-object
+UPDATE/PUT is the fallback if PATCH
+atomic conditions cannot be demonstrated.
 
 The conservative observation interval favors **safety over availability**:
 after a crash, a new pod may wait at least one full Lease duration after
