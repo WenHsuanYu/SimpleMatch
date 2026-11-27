@@ -32,6 +32,10 @@ using KafkaProducer = std::unique_ptr<RdKafka::Producer>;
 using KafkaTopic = std::unique_ptr<RdKafka::Topic>;
 using KafkaPartition = std::unique_ptr<RdKafka::TopicPartition>;
 using KafkaMessage = std::unique_ptr<RdKafka::Message>;
+constexpr std::int32_t kPartitionCount = 15;
+constexpr auto kMinimumOffsetQueryTimeout = std::chrono::milliseconds(1000);
+constexpr std::size_t kMaximumOffsetQueryAttempts = 5;
+constexpr std::size_t kMaximumRetainedBatchIdlePolls = 1000;
 
 KafkaConfiguration new_configuration() {
   KafkaConfiguration configuration(
@@ -87,7 +91,7 @@ std::string kafka_error(RdKafka::ErrorCode error) {
 }
 
 std::int32_t checked_partition(std::int32_t partition) {
-  if (partition < 0 || partition >= 15) {
+  if (partition < 0 || partition >= kPartitionCount) {
     throw std::invalid_argument("Matching Kafka partition must be between 0 and 14");
   }
   return partition;
@@ -110,11 +114,11 @@ bool valid_librdkafka_timeout(std::chrono::milliseconds timeout) {
 namespace detail {
 
 std::chrono::milliseconds kafka_offset_query_timeout(std::chrono::milliseconds poll_timeout) {
-  return std::max(poll_timeout, std::chrono::milliseconds(1000));
+  return std::max(poll_timeout, kMinimumOffsetQueryTimeout);
 }
 
 std::size_t kafka_offset_query_max_attempts() noexcept {
-  return 5;
+  return kMaximumOffsetQueryAttempts;
 }
 
 bool kafka_offset_query_should_retry(RdKafka::ErrorCode error) noexcept {
@@ -323,7 +327,7 @@ std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_ret
   while (next_offset < batch_end) {
     const auto record = poll();
     if (!record.has_value()) {
-      if (++idle_polls >= 1000) {
+      if (++idle_polls >= kMaximumRetainedBatchIdlePolls) {
         throw std::runtime_error("timed out reading Matching Kafka retained range");
       }
       continue;

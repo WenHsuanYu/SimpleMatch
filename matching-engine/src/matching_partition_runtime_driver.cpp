@@ -12,6 +12,9 @@
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
+namespace {
+constexpr auto kDestructorShutdownDeadline = std::chrono::seconds(5);
+}  // namespace
 
 MatchingPartitionRuntimeDriver::MatchingPartitionRuntimeDriver(
     DirectPartitionKafkaConsumer &consumer,
@@ -30,7 +33,7 @@ MatchingPartitionRuntimeDriver::MatchingPartitionRuntimeDriver(
 
 MatchingPartitionRuntimeDriver::~MatchingPartitionRuntimeDriver() {
   if (supervisor_ != nullptr) {
-    supervisor_->shutdown(std::chrono::seconds(5));
+    supervisor_->shutdown(kDestructorShutdownDeadline);
   }
 }
 

@@ -35,6 +35,8 @@
 namespace simplematch::matching {
 namespace {
 
+constexpr auto kDestructorShutdownDeadline = std::chrono::milliseconds(5000);
+
 #ifdef __linux__
 constexpr int kMaximumParsedCpuId = CPU_SETSIZE - 1;
 #else
@@ -191,7 +193,7 @@ MatchingRuntimeSupervisor::MatchingRuntimeSupervisor(
 }
 
 MatchingRuntimeSupervisor::~MatchingRuntimeSupervisor() {
-  shutdown(std::chrono::milliseconds(5000));
+  shutdown(kDestructorShutdownDeadline);
 }
 
 bool MatchingRuntimeSupervisor::start() {

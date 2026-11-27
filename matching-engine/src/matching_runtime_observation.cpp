@@ -1,6 +1,7 @@
 #include "simplematch/matching/runtime/matching_runtime_observation.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -18,9 +19,11 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr std::int32_t kPartitionCount = 15;
+constexpr std::size_t kSha256HexDigits = 64;
+constexpr std::string_view kImageDigestPrefix = "sha256:";
 
 bool canonical_sha256(std::string_view value) {
-  return value.size() == 64 &&
+  return value.size() == kSha256HexDigits &&
          std::ranges::all_of(value, [](unsigned char character) {
            return (character >= '0' && character <= '9') ||
                   (character >= 'a' && character <= 'f');
@@ -76,13 +79,18 @@ void validate_observation(
     const MatchingRuntimeObservation &observation,
     std::string_view trading_day) {
   const auto &identity = observation.identity;
-  if (observation.partition_id < 0 || observation.partition_id >= kPartitionCount ||
+  if (observation.partition_id < 0 ||
+      observation.partition_id >= kPartitionCount ||
       observation.owner_id.empty() || observation.updated_at_epoch_ms <= 0 ||
-      observation.artifact_id != "market-reference-" + std::string(trading_day) ||
-      identity.trading_session_id.empty() || identity.routing_algorithm_version.empty() ||
-      !identity.matching_image_digest.starts_with("sha256:") ||
-      !canonical_sha256(std::string_view(identity.matching_image_digest).substr(7)) ||
-      identity.command_schema_version != 1 || identity.event_schema_version != 1 ||
+      observation.artifact_id !=
+          "market-reference-" + std::string(trading_day) ||
+      identity.trading_session_id.empty() ||
+      identity.routing_algorithm_version.empty() ||
+      !identity.matching_image_digest.starts_with(kImageDigestPrefix) ||
+      !canonical_sha256(std::string_view(identity.matching_image_digest)
+                            .substr(kImageDigestPrefix.size())) ||
+      identity.command_schema_version != 1 ||
+      identity.event_schema_version != 1 ||
       identity.event_identity_version != 1 ||
       !supported_runtime_state(observation.runtime_state)) {
     throw std::invalid_argument("Matching runtime observation is invalid");

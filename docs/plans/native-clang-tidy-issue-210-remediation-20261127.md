@@ -62,14 +62,28 @@ and the provisional classification of all 459 initial sites are in
 Each reduction is calculated only from that batch's own current-source
 baseline.
 
+The subsequent **B2 production Magic Numbers** batch starts at local HEAD
+`6f6f7b982dc8bfa4e478e05d3971d0d472d2e6f3`. A fresh before-and-after
+33/33-TU LLVM 21.1.8 scan reduced **824 → 774** unique sites and
+**3,602 → 3,552** emissions (34 combined check labels remain), with Magic
+Numbers **428 → 378**. All **50/50 production** Magic sites in eight `.cpp`
+files were replaced by private value/type-preserving `constexpr` constants;
+the residual Magic cohort is **365 test/benchmark sites + 13 public-header
+sites**. Every non-Magic check count is unchanged; zero actual new normalized
+findings were introduced. The Magic-only 33-TU export produced **608 warning
+emissions, zero fix-it replacements**, and the scoped real `-fix` was a no-op.
+The site ledger, source hashes, both complete Debug/Sanitizer test reports,
+dual independent reviews and retrospective are recorded in
+[`native-clang-tidy-issue-210-magic-b2-20261127.md`](../verification/native-clang-tidy-issue-210-magic-b2-20261127.md).
+
 | Current remaining diagnostic group | Unique sites | Main action |
 | --- | ---: | --- |
-| Combined magic-number checks | 428 | Review domain meaning and independent test oracles |
+| Combined magic-number checks | 378 | B3 test oracles (365) and B4 public ABI headers (13) |
 | `misc-non-private-member-variables-in-classes` | 134 | Verify record/aggregate contract and ownership |
 | `misc-include-cleaner` | 34 | Review six provider/portability cases; do not force a fix |
 | `readability-function-cognitive-complexity` | 59 | Refactor only with a public behavioral seam |
 | All other 30 combined check labels | 169 | Separate ABI, memory, concurrency and tooling exceptions |
-| **Total** | **824** | **No blanket suppression or automatic gate** |
+| **Total** | **774** | **No blanket suppression or automatic gate** |
 
 ## Risk-ranked execution program
 
@@ -86,8 +100,10 @@ source and business contract. Extract repeated invariants as typed
 `constexpr` constants only if the name clarifies semantics. Protocol IDs,
 test or benchmark expectations, and boundaries can intentionally be literal;
 do not hide independent test oracles behind shared implementation values.
-The first batch removed 31 private identity and checksum sites; the
-remaining 428 require another deliberate slice, not a global `-fix`.
+The first batch removed 31 private identity and checksum sites. The B2 batch
+replaced another 50 production-source magic literals while preserving their
+HTTP, Lease, clock, Kafka and wire semantics. Remaining test/benchmark and
+public-header sites require separate review, not a global `-fix`.
 
 **Phase C — Representation and ownership.** Review public fields, enum
 size, special members, reference members, initializer defaults, and copies
@@ -117,42 +133,52 @@ its contract test instead of pursuing warning-count reduction.
 
 ## Next high-yield implementation waves
 
-1. **B2 — Remaining Magic Numbers (428 sites).** The triage inventory
-   divides these into **365 test sites**, **13 public header sites** and
-   **50 other production sites**. Review the 10 runtime configuration
-   defaults with deployed overlay and CLI validation; do not silently
-   change their types, units, or values. The 27 Kubernetes Lease/HTTP
-   cases and remaining Kafka, ownership-clock and shutdown deadlines
-   need public-seam contract tests and explicit backoff/fencing rationale.
-   Review the five command-decoder/runtime-observation digest cases as a
-   separate wire validation slice. For tests, distinguish fixture setup
-   from independent expected values; preserve protocol literals that
-   demonstrate external behavior. Only extract a helper after its meaning
-   is shared across independent cases. The 13 public-header sites require
-   ABI, aggregate/layout and dependent-caller review. Work in 10–20
-   individually approved production locations per low-risk slice;
-   avoid an automated batch because these checkers offered **0 fix-its**.
-   Every behavior-sensitive change needs public-seam RED/GREEN evidence.
-2. **C1 — Public aggregates (134 sites).** Inventory all downstream
+1. **B3 — Test/benchmark Magic Numbers (365 sites).** Inventory the exact
+   current test-only locations and divide them into bounded **20–40-site
+   candidate waves** by contract owner: command/FIX and decoder fixtures;
+   replay/offset/publication sequences; Lease and fail-closed boundary
+   cases; capacity/latency benchmarks and generated fixture inputs. Preserve
+   independent expected values (including explicit offsets, protocol IDs,
+   durations and negative tests) whenever the literal makes the oracle
+   stronger. Only introduce named local fixture *setup* constants shared by
+   semantically identical scenarios. For each wave, prove that changed
+   fixtures still exercise independent expected outcomes; do not convert
+   expected results into references to implementation constants. Treat
+   intentional literals as per-site dispositions instead of promising
+   automatic warning elimination. Run related CTests and full 33-TU counts.
+2. **B4 — Public-header Magic Numbers (13 sites).** Inventory aggregate
+   layouts, array capacities, enum representations, constexpr ODR use and
+   dependent callsites, then review **at most 3–5 sites per ABI wave**.
+   Freeze sizeof/alignof/offset assertions, public strong symbols and binary
+   fixtures before touching a header. Require focused RED/GREEN and compile
+   all dependent native targets. It is valid to retain an exposed protocol
+   literal if a named public constant would create new ABI or API coupling.
+3. **C1 — Public aggregates (134 sites).** Inventory all downstream
    construction, serialization, ABI/layout, C++ aggregate initialization,
    and FFI use before encapsulation. Separate deliberate POD/value records
-   from mutable owner objects. Do not globally make fields private: a
-   source-level change must have independently verified caller migration.
-3. **E1 — Complexity (59 sites).** Rank production Matching order,
+   from mutable owner objects. Use **10–20 sites per owning-type wave**,
+   preserving initialization and copy/move semantics under independent
+   caller tests. Do not globally make fields private: every source-level
+   change requires independently verified caller migration.
+4. **E1 — Complexity (59 sites).** Rank production Matching order,
    publication, replay, and Lease state machine functions separately from
-   GTest macro-expanded complexity. Identify a narrow lifecycle or public
-   driver seam before extracting functions. Preserve effect admission,
-   deterministic replay and fail-closed order; rerun performance and
-   sanitizer checks after each change.
-4. **A3 — Provider attribution (34 sites).** Maintain the 34-site
+   GTest macro-expanded complexity. Use **one public seam per wave** with
+   semantic test oracles and perf baselines, not a 59-site cosmetic batch.
+   Preserve effect admission, deterministic replay and fail-closed order;
+   rerun sanitizer and representative allocation/latency checks.
+5. **A3 — Provider attribution (34 sites).** Maintain the 34-site
    classification ledger. Check LLVM/standard-library/vendor provider
    behavior with small read-only reproductions, not new repo fixtures.
    Seek explicit per-site approval for an intentional residual or genuine
    analyzer false positive. Do not add blanket NOLINT or vendor subheaders.
-5. **D1/F1 — Remaining 169 sites.** Prioritize ownership, lifetime,
+   Triage the remaining 34 in **up to six provider families** before any
+   additional include edit; keep canonical system, libcurl and JSON headers.
+6. **D1/F1 — Remaining 169 sites.** Prioritize ownership, lifetime,
    enum representation, raw-memory and Kafka/Lease FFI issues by severity,
-   then smaller modernize/readability cases. Evaluate each automatic fix
-   with ABI, SPSC allocation/locking, and wire-compatibility contracts.
+   then smaller modernize/readability cases. First classify every check and
+   source owner, then run **10–20 candidate-site batches** only where fix-its
+   have individually verified destination paths and contracts. Evaluate
+   each auto fix with ABI, SPSC allocation/locking and wire compatibility.
    Do not batch a type/layout change with cosmetic analyzer cleanup.
 
 The initial broad triage table is not a per-site ruling. Track each new

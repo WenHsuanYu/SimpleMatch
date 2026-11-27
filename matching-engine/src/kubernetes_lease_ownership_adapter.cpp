@@ -26,6 +26,23 @@ namespace {
 using Json = nlohmann::json;
 using SystemTime = std::chrono::system_clock::time_point;
 
+constexpr int kHttpOkStatus = 200;
+constexpr int kHttpSuccessStatusUpperExclusive = 300;
+constexpr std::size_t kMinimumUtcTimestampLength = 20;
+constexpr std::size_t kDaySeparatorOffset = 7;
+constexpr std::size_t kDateTimeSeparatorOffset = 10;
+constexpr std::size_t kHourSeparatorOffset = 13;
+constexpr std::size_t kMinuteSeparatorOffset = 16;
+constexpr std::size_t kUtcSuffixOffset = 19;
+constexpr std::size_t kFractionalDigitStartOffset = 20;
+constexpr std::size_t kMinimumFractionalLengthExclusive = 21;
+constexpr int kDecimalRadix = 10;
+constexpr int kMaximumUtcHour = 23;
+constexpr int kMaximumUtcMinute = 59;
+constexpr int kMaximumUtcSecond = 59;
+constexpr int kMicrosecondDigits = 6;
+constexpr int kPinnedLeaseDurationSeconds = 15;
+
 struct CurlGlobalLifecycle {
   CurlGlobalLifecycle() {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
@@ -173,8 +190,10 @@ class CurlRequest final {
     if (status_result != CURLE_OK) {
       return CurlRequestResult::kStatusFailure;
     }
-    if (method == CurlRequestMethod::kGet ? status != 200
-                                          : status < 200 || status >= 300) {
+    if (method == CurlRequestMethod::kGet
+            ? status != kHttpOkStatus
+            : status < kHttpOkStatus ||
+                  status >= kHttpSuccessStatusUpperExclusive) {
       return CurlRequestResult::kHttpFailure;
     }
     return CurlRequestResult::kSuccess;
@@ -191,8 +210,11 @@ class CurlRequest final {
 };
 
 std::optional<SystemTime> parse_timestamp(std::string_view value) {
-  if (value.size() < 20 || value[4] != '-' || value[7] != '-' || value[10] != 'T' ||
-      value[13] != ':' || value[16] != ':') {
+  if (value.size() < kMinimumUtcTimestampLength || value[4] != '-' ||
+      value[kDaySeparatorOffset] != '-' ||
+      value[kDateTimeSeparatorOffset] != 'T' ||
+      value[kHourSeparatorOffset] != ':' ||
+      value[kMinuteSeparatorOffset] != ':') {
     return std::nullopt;
   }
 
@@ -202,7 +224,8 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
       if (value[index] < '0' || value[index] > '9') {
         return std::nullopt;
       }
-      result = (result * 10) + static_cast<unsigned>(value[index] - '0');
+      result =
+          (result * kDecimalRadix) + static_cast<unsigned>(value[index] - '0');
     }
     return result;
   };
@@ -214,7 +237,8 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
   const auto minute = number_at(14, 2);
   const auto second = number_at(17, 2);
   if (!year || !month || !day || !hour || !minute || !second ||
-      *hour > 23 || *minute > 59 || *second > 59) {
+      *hour > kMaximumUtcHour || *minute > kMaximumUtcMinute ||
+      *second > kMaximumUtcSecond) {
     return std::nullopt;
   }
   const std::chrono::year_month_day date{
@@ -225,27 +249,31 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
   }
 
   unsigned microseconds = 0;
-  if (value[19] == 'Z') {
-    if (value.size() != 20) {
+  if (value[kUtcSuffixOffset] == 'Z') {
+    if (value.size() != kMinimumUtcTimestampLength) {
       return std::nullopt;
     }
-  } else if (value[19] == '.' && value.size() > 21 && value.back() == 'Z') {
+  } else if (value[kUtcSuffixOffset] == '.' &&
+             value.size() > kMinimumFractionalLengthExclusive &&
+             value.back() == 'Z') {
     std::size_t digits = 0;
     bool discarded_nonzero_digit = false;
-    for (std::size_t index = 20; index < value.size() - 1; ++index) {
+    for (std::size_t index = kFractionalDigitStartOffset;
+         index < value.size() - 1; ++index) {
       const char digit = value[index];
       if (digit < '0' || digit > '9') {
         return std::nullopt;
       }
-      if (digits < 6) {
-        microseconds = (microseconds * 10) + static_cast<unsigned>(digit - '0');
+      if (digits < kMicrosecondDigits) {
+        microseconds =
+            (microseconds * kDecimalRadix) + static_cast<unsigned>(digit - '0');
       } else if (digit != '0') {
         discarded_nonzero_digit = true;
       }
       ++digits;
     }
-    while (digits < 6) {
-      microseconds *= 10;
+    while (digits < kMicrosecondDigits) {
+      microseconds *= kDecimalRadix;
       ++digits;
     }
     if (discarded_nonzero_digit) {
@@ -280,8 +308,9 @@ std::string format_timestamp(SystemTime value) {
     throw std::runtime_error("unable to format Kubernetes Lease timestamp");
   }
   std::ostringstream output;
-  output << std::put_time(&calendar, "%Y-%m-%dT%H:%M:%S") << '.' << std::setfill('0')
-         << std::setw(6) << microseconds << 'Z';
+  output << std::put_time(&calendar, "%Y-%m-%dT%H:%M:%S") << '.'
+         << std::setfill('0') << std::setw(kMicrosecondDigits) << microseconds
+         << 'Z';
   return output.str();
 }
 
@@ -340,7 +369,7 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
     holder = entry->get<std::string>();
   }
 
-  int duration_seconds = 15;
+  int duration_seconds = kPinnedLeaseDurationSeconds;
   if (const auto entry = spec.find("leaseDurationSeconds"); entry != spec.end()) {
     if (entry->is_number_unsigned()) {
       const auto duration = entry->get<std::uint64_t>();
@@ -358,7 +387,8 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
       return std::nullopt;
     }
   }
-  if (!spec.contains("leaseDurationSeconds") || duration_seconds != 15) {
+  if (!spec.contains("leaseDurationSeconds") ||
+      duration_seconds != kPinnedLeaseDurationSeconds) {
     return std::nullopt;
   }
 
@@ -410,7 +440,8 @@ bool valid_lease_update_response(const Json& response,
       holder == spec.end() || !holder->is_string() ||
       holder->get_ref<const std::string&>() != expected_holder ||
       duration == spec.end() || !duration->is_number_integer() ||
-      *duration != 15 || renewal == spec.end() || !renewal->is_string()) {
+      *duration != kPinnedLeaseDurationSeconds || renewal == spec.end() ||
+      !renewal->is_string()) {
     return false;
   }
   const auto returned_at =
@@ -440,7 +471,9 @@ Json make_conditional_lease_patch(std::string_view uid,
        {{"op", "add"},
         {"path", "/spec/holderIdentity"},
         {"value", desired_holder}},
-       {{"op", "add"}, {"path", "/spec/leaseDurationSeconds"}, {"value", 15}},
+       {{"op", "add"},
+        {"path", "/spec/leaseDurationSeconds"},
+        {"value", kPinnedLeaseDurationSeconds}},
        {{"op", "add"}, {"path", "/spec/renewTime"}, {"value", renewed_at}}});
   if (previous_holder != desired_holder) {
     std::int64_t transitions = 0;
@@ -534,7 +567,8 @@ class AcquisitionPolicy final {
  public:
   void enable_takeover(std::chrono::milliseconds certified_margin) {
     candidate_ = std::make_unique<detail::ForeignLeaseCandidate>(
-        system_lease_clock(), std::chrono::seconds(15) + certified_margin);
+        system_lease_clock(),
+        std::chrono::seconds(kPinnedLeaseDurationSeconds) + certified_margin);
   }
 
   [[nodiscard]] AcquisitionDecision observe(

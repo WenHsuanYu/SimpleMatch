@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -12,6 +13,10 @@
 
 namespace simplematch::matching {
 namespace {
+
+constexpr std::size_t kSha256HexDigits = 64;
+constexpr std::string_view kImageDigestPrefix = "sha256:";
+constexpr std::int32_t kPartitionCount = 15;
 
 MatchingCommandDecodeResult failure(MatchingCommandDecodeError error) {
   return {.error = error,
@@ -55,7 +60,7 @@ std::optional<CoreTimeInForce> time_in_force(simplematch::common::v2::TimeInForc
 }
 
 bool canonical_sha256(std::string_view value) {
-  return value.size() == 64 &&
+  return value.size() == kSha256HexDigits &&
          std::ranges::all_of(value, [](unsigned char character) {
            return (character >= '0' && character <= '9') ||
                   (character >= 'a' && character <= 'f');
@@ -63,7 +68,8 @@ bool canonical_sha256(std::string_view value) {
 }
 
 bool canonical_image_digest(std::string_view value) {
-  return value.starts_with("sha256:") && canonical_sha256(value.substr(7));
+  return value.starts_with(kImageDigestPrefix) &&
+         canonical_sha256(value.substr(kImageDigestPrefix.size()));
 }
 
 } // namespace
@@ -147,7 +153,7 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
     }
     case simplematch::matching::runtime::v1::MatchingCommand::kOpenBarrier: {
       const auto &barrier = wire.open_barrier();
-      if (barrier.expected_partition_count() != 15 ||
+      if (barrier.expected_partition_count() != kPartitionCount ||
           barrier.event_schema_version() <= 0 ||
           barrier.event_identity_version() <= 0 ||
           !canonical_image_digest(barrier.matching_image_digest())) {

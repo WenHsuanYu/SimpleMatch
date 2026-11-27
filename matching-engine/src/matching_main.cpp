@@ -5,6 +5,7 @@
 #include <charconv>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -44,6 +45,15 @@ using namespace std::chrono_literals;
 constexpr std::int32_t kPartitionCount = 15;
 constexpr std::string_view kDefaultStatusPath = "/var/lib/simplematch/matching/runtime-status";
 constexpr std::string_view kDefaultMetricsPath = "/var/lib/simplematch/matching/runtime-metrics.json";
+constexpr std::size_t kDefaultInputCapacity = 1024;
+constexpr std::size_t kDefaultOutputCapacity = 524288;
+constexpr std::size_t kDefaultRestingOrdersPerInstrument = 1024;
+constexpr std::size_t kDefaultDistinctCommands = 500000;
+constexpr std::size_t kDefaultPendingPublications = 524288;
+constexpr std::int64_t kDefaultPollTimeoutMillis = 100;
+constexpr std::int64_t kDefaultFlushTimeoutMillis = 5000;
+constexpr std::int64_t kDefaultLeaseRequestTimeoutMillis = 1000;
+constexpr std::int64_t kRequiredLeaseFenceSeconds = 5;
 std::atomic<bool> shutdown_requested{};
 
 void request_shutdown(int /*unused*/) noexcept {
@@ -194,28 +204,31 @@ RuntimeConfiguration load_configuration() {
                                         std::string(kDefaultMetricsPath)),
       .partition_id =
           non_negative_environment<std::int32_t>("MATCHING_PARTITION_ID", -1),
-      .input_capacity =
-          positive_environment<std::size_t>("MATCHING_INPUT_CAPACITY", 1024),
-      .output_capacity =
-          positive_environment<std::size_t>("MATCHING_OUTPUT_CAPACITY", 524288),
+      .input_capacity = positive_environment<std::size_t>(
+          "MATCHING_INPUT_CAPACITY", kDefaultInputCapacity),
+      .output_capacity = positive_environment<std::size_t>(
+          "MATCHING_OUTPUT_CAPACITY", kDefaultOutputCapacity),
       .maximum_resting_orders = positive_environment<std::size_t>(
-          "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT", 1024),
+          "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT",
+          kDefaultRestingOrdersPerInstrument),
       .maximum_distinct_commands = positive_environment<std::size_t>(
-          "MATCHING_MAX_DISTINCT_COMMANDS", 500000),
+          "MATCHING_MAX_DISTINCT_COMMANDS", kDefaultDistinctCommands),
       .maximum_pending_publications = positive_environment<std::size_t>(
-          "MATCHING_MAX_PENDING_PUBLICATIONS", 524288),
+          "MATCHING_MAX_PENDING_PUBLICATIONS", kDefaultPendingPublications),
       .poll_timeout =
           std::chrono::milliseconds(positive_environment<std::int64_t>(
-              "MATCHING_POLL_TIMEOUT_MILLIS", 100)),
+              "MATCHING_POLL_TIMEOUT_MILLIS", kDefaultPollTimeoutMillis)),
       .flush_timeout =
           std::chrono::milliseconds(positive_environment<std::int64_t>(
-              "MATCHING_FLUSH_TIMEOUT_MILLIS", 5000)),
+              "MATCHING_FLUSH_TIMEOUT_MILLIS", kDefaultFlushTimeoutMillis)),
       .lease_request_timeout =
           std::chrono::milliseconds(positive_environment<std::int64_t>(
-              "MATCHING_LEASE_REQUEST_TIMEOUT_MILLIS", 1000)),
+              "MATCHING_LEASE_REQUEST_TIMEOUT_MILLIS",
+              kDefaultLeaseRequestTimeoutMillis)),
       .lease_uncertainty_deadline =
           std::chrono::seconds(positive_environment<std::int64_t>(
-              "MATCHING_LEASE_UNCERTAINTY_FENCE_SECONDS", 5)),
+              "MATCHING_LEASE_UNCERTAINTY_FENCE_SECONDS",
+              kRequiredLeaseFenceSeconds)),
       .lease_renew_interval =
           std::chrono::seconds(positive_environment<std::int64_t>(
               "MATCHING_LEASE_RENEW_INTERVAL_SECONDS", 2)),
@@ -238,7 +251,8 @@ RuntimeConfiguration load_configuration() {
         "trading_session_id must equal trading_day + '-regular'");
   }
   if (configuration.lease_mode == "kubernetes" &&
-      (configuration.lease_uncertainty_deadline != std::chrono::seconds(5) ||
+      (configuration.lease_uncertainty_deadline !=
+           std::chrono::seconds(kRequiredLeaseFenceSeconds) ||
        configuration.lease_renew_interval >=
            configuration.lease_uncertainty_deadline)) {
     throw std::invalid_argument(

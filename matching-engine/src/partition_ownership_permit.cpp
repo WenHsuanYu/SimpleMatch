@@ -13,6 +13,11 @@
 namespace simplematch::matching {
 namespace {
 
+// Preserve the distinct long and long long types used by timespec validation
+// and the checked 64-bit multiplication; no clock-domain conversion occurs.
+constexpr auto kTimespecNanosecondsPerSecond = 1000000000L;
+constexpr auto kCheckedNanosecondsPerSecond = 1000000000LL;
+
 bool valid_identity(const PartitionOwnershipIdentity &identity) {
   return identity.partition_id >= 0 && !identity.holder_identity.empty() &&
          !identity.trading_session_id.empty();
@@ -25,15 +30,15 @@ class LinuxBootTimeClock final : public LeaseMonotonicClock {
 #if defined(__linux__) && defined(CLOCK_BOOTTIME)
     timespec value{};
     if (clock_gettime(CLOCK_BOOTTIME, &value) != 0 || value.tv_sec < 0 ||
-        value.tv_nsec < 0 || value.tv_nsec >= 1000000000L ||
+        value.tv_nsec < 0 || value.tv_nsec >= kTimespecNanosecondsPerSecond ||
         value.tv_sec >
             (std::numeric_limits<std::int64_t>::max() - value.tv_nsec) /
-                1000000000LL) {
+                kCheckedNanosecondsPerSecond) {
       return std::nullopt;
     }
-    const auto nanos =
-        (static_cast<std::int64_t>(value.tv_sec) * 1000000000LL) +
-        static_cast<std::int64_t>(value.tv_nsec);
+    const auto nanos = (static_cast<std::int64_t>(value.tv_sec) *
+                        kCheckedNanosecondsPerSecond) +
+                       static_cast<std::int64_t>(value.tv_nsec);
     return std::chrono::steady_clock::time_point(
         std::chrono::nanoseconds(nanos));
 #else
