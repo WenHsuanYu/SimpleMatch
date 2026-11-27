@@ -1,7 +1,12 @@
 #include "simplematch/matching/runtime/input_offset_ledger.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+
+#include "simplematch/matching/runtime/input_sequence.hpp"
 
 namespace simplematch::matching {
 

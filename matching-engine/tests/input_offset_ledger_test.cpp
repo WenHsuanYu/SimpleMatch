@@ -1,8 +1,10 @@
 #include "simplematch/matching/runtime/input_offset_ledger.hpp"
 
+#include <gtest/gtest.h>
+
 #include <cstdint>
 
-#include <gtest/gtest.h>
+#include "simplematch/matching/runtime/input_sequence.hpp"
 
 namespace simplematch::matching {
 namespace {
