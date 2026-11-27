@@ -57,6 +57,8 @@ add_library(simplematch_matching_ingress STATIC
     matching-engine/src/matching_event_encoder.cpp
     matching-engine/src/matching_partition_runtime_driver.cpp
     matching-engine/src/partition_ownership_permit.cpp
+    matching-engine/src/partition_publication_lifecycle.cpp
+    matching-engine/src/partition_recovery.cpp
     matching-engine/src/partition_replay_coordinator.cpp
     matching-engine/src/input_offset_ledger.cpp
     matching-engine/src/matching_runtime.cpp

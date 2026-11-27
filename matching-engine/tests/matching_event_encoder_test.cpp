@@ -1,18 +1,22 @@
-#include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
+
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <random>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "matching_runtime_v1.pb.h"
-
-#include <gtest/gtest.h>
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace simplematch::matching {
 namespace {
@@ -292,12 +296,14 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
       simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_EXPIRED);
 }
 
-std::vector<MatchingEventRecord> publish_two_command_sequence() {
+std::vector<MatchingEventRecord> publish_command_sequence() {
   DeterministicMatchingCore core({instrument()}, 16, 0);
   MatchingEventEncoder encoder;
   std::vector<MatchingEventRecord> records;
-  const auto publish = [&](const CoreCommand &command, std::int64_t input_offset) {
+  const auto publish = [&](const CoreCommand &command, std::int64_t input_offset,
+                           std::size_t expected_output_count) {
     EXPECT_EQ(core.process(command), MatchingProcessResult::kApplied);
+    EXPECT_EQ(core.events().size(), expected_output_count);
     for (const CoreEvent &event : core.events()) {
       const auto encoded = encoder.encode(command.context, input_offset, event);
       EXPECT_TRUE(encoded.has_value());
@@ -306,26 +312,42 @@ std::vector<MatchingEventRecord> publish_two_command_sequence() {
       }
     }
   };
+  publish(CoreCommand::open(context(), uuid("0198a001-0000-7000-8000-000000000010"), 15),
+          40, 0);
   publish(
       new_order(
           "0198a001-0000-7000-8000-000000000001",
           "0198a001-0000-7000-8000-000000000011",
           CoreSide::kSell),
-      41);
+      41, 1);
   publish(
       new_order(
           "0198a001-0000-7000-8000-000000000002",
           "0198a001-0000-7000-8000-000000000012",
           CoreSide::kBuy),
-      42);
+      42, 1);
+  publish(new_order("0198a001-0000-7000-8000-000000000003",
+                    "0198a001-0000-7000-8000-000000000013", CoreSide::kSell),
+          43, 1);
+  publish(new_order("0198a001-0000-7000-8000-000000000004",
+                    "0198a001-0000-7000-8000-000000000014", CoreSide::kSell),
+          44, 1);
+  publish(CoreCommand::close(context(), uuid("0198a001-0000-7000-8000-000000000005")),
+          45, 2);
   return records;
 }
 
 TEST(MatchingEventEncoderTest, ReplayProducesTheSameKafkaRecordsByteForByte) {
-  const auto first = publish_two_command_sequence();
-  const auto replay = publish_two_command_sequence();
+  const auto first = publish_command_sequence();
+  const auto replay = publish_command_sequence();
 
+  ASSERT_EQ(first.size(), 6U);
   ASSERT_EQ(first.size(), replay.size());
+  EXPECT_EQ(first[4].source_input_offset, 45);
+  EXPECT_EQ(first[5].source_input_offset, 45);
+  EXPECT_EQ(first[4].output_index, 0);
+  EXPECT_EQ(first[5].output_index, 1);
+  EXPECT_NE(first[4].key, first[5].key);
   for (std::size_t index = 0; index < first.size(); ++index) {
     EXPECT_EQ(first[index].key, replay[index].key);
     EXPECT_EQ(first[index].partition_id, replay[index].partition_id);
@@ -335,5 +357,131 @@ TEST(MatchingEventEncoderTest, ReplayProducesTheSameKafkaRecordsByteForByte) {
   }
 }
 
-} // namespace
-} // namespace simplematch::matching
+TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
+  constexpr std::uint32_t seed = 0x20261124U;
+  std::mt19937 workload(seed);
+  std::mt19937 pauses(seed + 1U);
+  const auto identifier = [](std::uint8_t index) {
+    auto id = uuid("0198a001-0000-7000-8000-000000000000");
+    id.bytes.back() = index;
+    return id;
+  };
+  const auto other = CoreInstrument::create("XTAI", "2317").value();
+  const auto account = uuid("0198a001-0000-7000-8000-0000000000aa");
+  std::vector<CoreCommand> commands;
+  commands.push_back(CoreCommand::open(context(), identifier(1), 15));
+  for (std::uint8_t index = 2; index < 130; index += 2) {
+    const auto book = workload() % 2 == 0 ? instrument() : other;
+    const auto side = workload() % 2 == 0 ? CoreSide::kBuy : CoreSide::kSell;
+    const auto tif = workload() % 3;
+    const ShareQuantity quantity(1 +
+                                 static_cast<std::int64_t>(workload() % 200));
+    const FixedPrice price(990'000 +
+                           10'000 * static_cast<std::int64_t>(workload() % 3));
+    commands.push_back(CoreCommand::new_order(
+        context(), identifier(index), identifier(index), account, book, side,
+        quantity, price, CoreOrderType::kLimit,
+        tif == 0 ? CoreTimeInForce::kRod
+                 : (tif == 1 ? CoreTimeInForce::kIoc : CoreTimeInForce::kFok)));
+    if (workload() % 3 == 0) {
+      commands.push_back(CoreCommand::cancel(
+          context(), identifier(static_cast<std::uint8_t>(index + 1)),
+          identifier(index), account, book, side));
+    }
+  }
+  commands.push_back(CoreCommand::close(context(), identifier(130)));
+
+  DeterministicMatchingCore first({instrument(), other}, 64, 0);
+  DeterministicMatchingCore replay({instrument(), other}, 64, 0);
+  const MatchingEventEncoder first_encoder;
+  const MatchingEventEncoder replay_encoder;
+  std::size_t pause_count = 0;
+  std::size_t event_count = 0;
+  std::int64_t offset = 40;
+  for (const auto& command : commands) {
+    SCOPED_TRACE(offset);
+    ASSERT_EQ(first.process(command), MatchingProcessResult::kApplied);
+    if (pauses() % 3 == 0) {
+      std::this_thread::sleep_for(std::chrono::microseconds(50));
+      ++pause_count;
+    }
+    ASSERT_EQ(replay.process(command), MatchingProcessResult::kApplied);
+    ASSERT_EQ(first.events().size(), replay.events().size());
+    for (std::size_t index = 0; index < first.events().size(); ++index) {
+      const auto expected =
+          first_encoder.encode(command.context, offset, first.events()[index]);
+      const auto actual = replay_encoder.encode(command.context, offset,
+                                                replay.events()[index]);
+      ASSERT_TRUE(expected.has_value());
+      ASSERT_TRUE(actual.has_value());
+      EXPECT_EQ(expected->key, actual->key);
+      EXPECT_EQ(expected->value, actual->value);
+      EXPECT_EQ(expected->partition_id, actual->partition_id);
+      EXPECT_EQ(expected->source_input_offset, actual->source_input_offset);
+      EXPECT_EQ(expected->output_index, actual->output_index);
+      ++event_count;
+    }
+    EXPECT_EQ(first.deterministic_state_checksum(),
+              replay.deterministic_state_checksum());
+    ++offset;
+  }
+  EXPECT_GT(pause_count, 0U);
+  EXPECT_GT(event_count, 0U);
+  EXPECT_EQ(first.resting_order_count(instrument()), 0U);
+  EXPECT_EQ(first.resting_order_count(other), 0U);
+}
+
+TEST(MatchingEventEncoderTest, RestingCapacityIsAnExternalReplayInput) {
+  DeterministicMatchingCore smaller({instrument()}, 1, 0);
+  DeterministicMatchingCore larger({instrument()}, 2, 0);
+  const auto first =
+      new_order("0198a001-0000-7000-8000-000000000001",
+                "0198a001-0000-7000-8000-000000000011", CoreSide::kBuy);
+  const auto second =
+      new_order("0198a001-0000-7000-8000-000000000002",
+                "0198a001-0000-7000-8000-000000000012", CoreSide::kBuy);
+  ASSERT_EQ(smaller.process(first), MatchingProcessResult::kApplied);
+  ASSERT_EQ(larger.process(first), MatchingProcessResult::kApplied);
+  ASSERT_EQ(smaller.process(second), MatchingProcessResult::kOrderBookFull);
+  ASSERT_EQ(larger.process(second), MatchingProcessResult::kApplied);
+  EXPECT_TRUE(smaller.events().empty());
+  ASSERT_EQ(larger.events().size(), 1U);
+  EXPECT_TRUE(MatchingEventEncoder()
+                  .encode(context(), 42, larger.events().front())
+                  .has_value());
+  EXPECT_EQ(smaller.resting_order_count(instrument()), 1U);
+  EXPECT_EQ(larger.resting_order_count(instrument()), 2U);
+}
+
+TEST(MatchingEventEncoderTest,
+     AssignedInstrumentOrderDeterminesCloseOutputOrder) {
+  const auto other = CoreInstrument::create("XTAI", "2317").value();
+  DeterministicMatchingCore first({instrument(), other}, 2, 0);
+  DeterministicMatchingCore reversed({other, instrument()}, 2, 0);
+  const auto one =
+      new_order("0198a001-0000-7000-8000-000000000001",
+                "0198a001-0000-7000-8000-000000000011", CoreSide::kBuy);
+  auto two = new_order("0198a001-0000-7000-8000-000000000002",
+                       "0198a001-0000-7000-8000-000000000012", CoreSide::kBuy);
+  two.new_order_payload.instrument = other;
+  const auto close = CoreCommand::close(
+      context(), uuid("0198a001-0000-7000-8000-000000000003"));
+  for (const auto& command : {one, two, close}) {
+    ASSERT_EQ(first.process(command), MatchingProcessResult::kApplied);
+    ASSERT_EQ(reversed.process(command), MatchingProcessResult::kApplied);
+  }
+  ASSERT_EQ(first.events().size(), 2U);
+  ASSERT_EQ(reversed.events().size(), 2U);
+  EXPECT_EQ(first.events()[0].instrument, instrument());
+  EXPECT_EQ(reversed.events()[0].instrument, other);
+  const MatchingEventEncoder encoder;
+  const auto original = encoder.encode(context(), 43, first.events()[0]);
+  const auto changed = encoder.encode(context(), 43, reversed.events()[0]);
+  ASSERT_TRUE(original.has_value());
+  ASSERT_TRUE(changed.has_value());
+  EXPECT_EQ(original->key, changed->key);
+  EXPECT_NE(original->value, changed->value);
+}
+
+}  // namespace
+}  // namespace simplematch::matching

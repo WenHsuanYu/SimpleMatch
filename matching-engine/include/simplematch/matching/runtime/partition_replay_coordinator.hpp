@@ -1,11 +1,5 @@
 #pragma once
 
-#include "simplematch/matching/ingress/matching_command_decoder.hpp"
-#include "simplematch/matching/runtime/matching_event_encoder.hpp"
-#include "simplematch/matching/runtime/matching_runtime.hpp"
-#include "simplematch/matching/runtime/input_offset_ledger.hpp"
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,16 +12,19 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
+
+#include "simplematch/matching/ingress/matching_command_decoder.hpp"
+#include "simplematch/matching/runtime/input_offset_ledger.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
+#include "simplematch/matching/runtime/matching_runtime.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 namespace simplematch::matching {
 
-enum class MatchingPublicationDelivery {
-  kPersisted,
-  kNotPersisted,
-  kPossiblyPersisted,
-  kFatal
-};
+class MatchingRuntimeSupervisor;
 
 /** The one Kafka partition configured for a matching-N process; no consumer group is involved. */
 struct DirectKafkaPartitionAssignment {
@@ -142,8 +139,9 @@ enum class PartitionReplayResult {
   kFailedClosed
 };
 
-/** Executes one already-submitted command through the external single-writer supervisor. */
-using ThreadedRecoveryStep = std::function<PartitionReplayResult()>;
+/** Outcome of one already-submitted command, never of the full recovery. */
+enum class ThreadedRecoveryStepResult : std::uint8_t { kCompleted, kStopped };
+using ThreadedRecoveryStep = std::function<ThreadedRecoveryStepResult()>;
 
 /** Readiness-relevant progress exported without Kafka client implementation types. */
 struct PartitionReplayStatus {
@@ -157,11 +155,13 @@ struct PartitionReplayStatus {
 };
 
 /**
- * Rebuilds one partition from its retained Open Barrier and tracks publication-before-commit.
+ * Rebuilds one partition from its retained Open Barrier and tracks
+ * publication-before-commit.
  *
- * <p>This adapter-owned coordinator performs no Kafka I/O itself. Its caller direct-assigns the
- * one configured partition, calls {@link ingest}, publishes {@link next_unacknowledged_publication},
- * acknowledges producer results, and commits only {@link next_commit_offset}.</p>
+ * <p>The Driver owns the Kafka adapters and supervisor. The coordinator's
+ * private publication lifecycle sequences publication, delivery, and commit
+ * through those adapters. Direct state operations remain available for
+ * tests.</p>
  */
 class PartitionReplayCoordinator {
 public:
@@ -232,19 +232,6 @@ public:
       std::int64_t earliest_retained_offset,
       std::int64_t committed_offset,
       const RetainedRecordBatchReader &reader);
-  /** Scans for an Open Barrier and replays through the caller-owned pinned writer. */
-  [[nodiscard]] PartitionReplayResult recover_from_retained_batches_threaded(
-      std::int64_t earliest_retained_offset,
-      std::int64_t committed_offset,
-      const RetainedRecordBatchReader &reader,
-      const ThreadedRecoveryStep &execution_step);
-
-  /** Validates a stored baseline against the current assignment and Kafka commit boundary. */
-  [[nodiscard]] bool validate_recovery_baseline(
-      const PartitionBaselineMetadata &baseline,
-      std::int64_t earliest_retained_offset,
-      std::int64_t committed_next_offset) const;
-
   /** Finds a valid retained Open Barrier without mutating runtime state. */
   [[nodiscard]] std::optional<PartitionBaselineMetadata>
   discover_retained_recovery_baseline(
@@ -259,19 +246,124 @@ private:
     auto operator<=>(const CommandIdentity &) const = default;
   };
 
-  struct PendingInput {
-    InputSequence input_sequence;
-    MatchingCommandContext context;
-    std::size_t expected_output_count{};
-    std::set<std::int32_t> acknowledged_output_indices;
-    bool processed{};
-  };
+  enum class PublicationProgress { kReady, kRetryPending, kUnavailable };
 
-  struct PendingPublication {
-    MatchingEventRecord record;
-    bool acknowledged{};
-    bool submitted{};
-    std::uint64_t publication_id{};
+  // The Driver owns the supervisor and calls these effects on its single
+  // caller thread. Legacy direct coordinator APIs delegate to the same state.
+  friend class MatchingPartitionRuntimeDriver;
+  friend class DirectPartitionRuntimeDriver;
+  [[nodiscard]] PublicationProgress progress_publications(
+      MatchingEventPublisher& publisher, MatchingRuntimeSupervisor& supervisor);
+  // Reports whether the live step may continue, not whether a commit existed.
+  // An unacknowledged broker commit propagates its adapter exception.
+  [[nodiscard]] bool commit_completed(DirectPartitionKafkaConsumer& consumer,
+                                      MatchingRuntimeSupervisor& supervisor);
+  [[nodiscard]] bool commit_completed(DirectPartitionKafkaConsumer& consumer);
+  [[nodiscard]] bool synchronize_supervisor_failure(
+      MatchingRuntimeSupervisor& supervisor);
+
+  class PartitionPublicationLifecycle {
+   public:
+    PartitionPublicationLifecycle(std::size_t input_capacity,
+                                  std::size_t maximum_pending_publications);
+    [[nodiscard]] std::size_t input_capacity() const noexcept;
+    [[nodiscard]] bool has_input_capacity() const noexcept;
+    [[nodiscard]] bool can_reserve_outputs(std::size_t count) const noexcept;
+    [[nodiscard]] bool publication_full() const noexcept;
+    [[nodiscard]] bool contains_input(std::int64_t offset) const;
+    [[nodiscard]] InputLedgerResult append_sequence(InputSequence sequence,
+                                                    std::int64_t offset);
+    void track_input(std::int64_t offset, InputSequence sequence,
+                     const MatchingCommandContext& context, bool processed);
+    void seal_input(std::int64_t offset, std::size_t output_count);
+    [[nodiscard]] PartitionReplayResult enqueue(
+        PartitionReplayCoordinator& owner, const MatchingEventRecord& record);
+    void mark_completed(PartitionReplayCoordinator& owner,
+                        std::int64_t input_offset);
+    [[nodiscard]] bool publication_retry_pending() const noexcept;
+    struct PublicationId {
+      std::uint64_t value;
+      bool operator==(const PublicationId&) const = default;
+    };
+    struct KafkaNextOffset {
+      std::int64_t value;
+    };
+    // Keep the encoded bytes alive across adapter calls without exposing a
+    // reference into the pending queue. Selection also captures its ID.
+    struct PublicationOffer {
+      MatchingEventRecord record;
+      PublicationId id;
+    };
+    [[nodiscard]] std::optional<PublicationOffer> next_publication(
+        const PartitionReplayCoordinator& owner) const;
+    [[nodiscard]] std::optional<PublicationId> publication_id_for(
+        std::int64_t input_offset, std::int32_t output_index) const;
+    [[nodiscard]] PartitionReplayResult mark_publication_submitted(
+        PartitionReplayCoordinator& owner, std::int64_t input_offset,
+        std::int32_t output_index, PublicationId publication_id);
+    [[nodiscard]] PartitionReplayResult acknowledge_published(
+        PartitionReplayCoordinator& owner, std::int64_t input_offset,
+        std::int32_t output_index);
+    [[nodiscard]] PartitionReplayResult acknowledge_published(
+        PartitionReplayCoordinator& owner, PublicationId publication_id,
+        MatchingPublicationDelivery delivery);
+    [[nodiscard]] std::optional<KafkaNextOffset> next_commit_offset(
+        const PartitionReplayCoordinator& owner) const;
+    [[nodiscard]] bool acknowledge_commit(PartitionReplayCoordinator& owner,
+                                          KafkaNextOffset next_offset);
+    [[nodiscard]] std::optional<std::int64_t> committed_offset() const noexcept;
+    [[nodiscard]] std::optional<std::int64_t>
+    highest_contiguous_completed_offset() const;
+    [[nodiscard]] std::size_t pending_input_count() const noexcept;
+    [[nodiscard]] std::size_t pending_publication_count() const noexcept;
+    void reset_committed() noexcept;
+    [[nodiscard]] bool restore_committed(std::int64_t last_offset);
+    [[nodiscard]] PublicationProgress progress(
+        PartitionReplayCoordinator& owner, MatchingEventPublisher& publisher,
+        MatchingRuntimeSupervisor& supervisor);
+    [[nodiscard]] bool commit(PartitionReplayCoordinator& owner,
+                              DirectPartitionKafkaConsumer& consumer);
+    [[nodiscard]] bool commit(PartitionReplayCoordinator& owner,
+                              DirectPartitionKafkaConsumer& consumer,
+                              MatchingRuntimeSupervisor& supervisor);
+
+   private:
+    struct PendingInput {
+      InputSequence input_sequence;
+      MatchingCommandContext context;
+      std::size_t expected_output_count{};
+      std::set<std::int32_t> acknowledged_output_indices;
+      bool processed{};
+    };
+
+    enum class PublicationState { kPending, kSubmitted, kAcknowledged };
+
+    struct PendingPublication {
+      MatchingEventRecord record;
+      PublicationState state;
+      PublicationId publication_id;
+    };
+
+    [[nodiscard]] bool publish_pending_events(
+        PartitionReplayCoordinator& owner, MatchingEventPublisher& publisher,
+        MatchingRuntimeSupervisor& supervisor);
+    [[nodiscard]] bool service_async_publications(
+        PartitionReplayCoordinator& owner, MatchingEventPublisher& publisher,
+        MatchingRuntimeSupervisor& supervisor);
+    [[nodiscard]] bool submit_async_publications(
+        PartitionReplayCoordinator& owner, MatchingEventPublisher& publisher,
+        MatchingRuntimeSupervisor& supervisor);
+    [[nodiscard]] PartitionReplayResult acknowledge_publication(
+        PartitionReplayCoordinator& owner, PendingPublication& publication);
+    void release_completed_inputs();
+
+    InputOffsetLedger input_ledger_;
+    std::size_t maximum_pending_publications_;
+    std::optional<std::int64_t> committed_offset_;
+    std::map<std::int64_t, std::unique_ptr<PendingInput>> pending_inputs_;
+    std::deque<PendingPublication> pending_publications_;
+    std::optional<PublicationId> retry_publication_id_;
+    PublicationId next_publication_id_{1};
   };
 
   struct ActiveCommand {
@@ -290,15 +382,100 @@ private:
   [[nodiscard]] bool accepts_context(const MatchingCommandContext &context) const;
   [[nodiscard]] bool accepts_open_barrier(const MatchingCommandDecodeResult &decoded) const;
   [[nodiscard]] bool accepts_next_offset(std::int64_t offset);
-  void mark_completed(std::int64_t input_offset);
-  void release_completed_inputs();
-  [[nodiscard]] PartitionReplayResult recover_from_batches(
-      const PartitionBaselineMetadata &baseline,
-      const RetainedRecordBatchReader &reader,
-      bool process_immediately,
-      const ThreadedRecoveryStep *execution_step);
+  // Recovery coordinates are separate from the persisted inclusive metadata.
+  struct RecordOffset {
+    std::int64_t value;
+  };
+  struct RecoveryNextOffset {
+    std::int64_t value;
+  };
+  class RecoveryRange {
+   public:
+    [[nodiscard]] static constexpr std::optional<RecoveryRange> from_inclusive(
+        RecordOffset first, RecordOffset last) noexcept;
+    [[nodiscard]] constexpr RecordOffset first() const noexcept {
+      return first_;
+    }
+    [[nodiscard]] constexpr RecoveryNextOffset end() const noexcept {
+      return end_;
+    }
+    [[nodiscard]] constexpr RecordOffset last() const noexcept {
+      return RecordOffset{end_.value - 1};
+    }
+
+   private:
+    constexpr RecoveryRange(RecordOffset first, RecoveryNextOffset end) noexcept
+        : first_(first), end_(end) {}
+    RecordOffset first_;
+    RecoveryNextOffset end_;
+  };
+  // Only the coordinator can construct a plan. The Driver carries the value
+  // across the startup gate without accessing or editing its coordinates.
+  class ReplayPlan {
+   private:
+    friend class PartitionReplayCoordinator;
+    ReplayPlan(const PartitionBaselineMetadata& baseline, RecordOffset earliest,
+               RecoveryRange range)
+        : baseline_(baseline), earliest_(earliest), range_(range) {
+      // The persisted watermark is a hint, not the broker commit boundary.
+      baseline_.committed_offset = range_.last().value;
+    }
+
+    PartitionBaselineMetadata baseline_;
+    RecordOffset earliest_;
+    RecoveryRange range_;
+  };
+  struct NoReplay {};
+  struct PreparationFailure {};
+  using RecoveryPreparation =
+      std::variant<NoReplay, PreparationFailure, ReplayPlan>;
+  // Only a verified complete range can produce Recovered.
+  struct RecoveryStopped {
+    PartitionReplayResult result;
+  };
+  struct Recovered {
+    RecoveryNextOffset next;
+  };
+  using RecoveryExecution = std::variant<RecoveryStopped, Recovered>;
+
+  [[nodiscard]] RecoveryPreparation prepare_recovery(
+      DirectPartitionKafkaConsumer& consumer,
+      const PvcBaselineMetadataStore* baseline_store) const;
+  [[nodiscard]] RecoveryExecution execute_recovery(
+      DirectPartitionKafkaConsumer& consumer, const ReplayPlan& plan,
+      const ThreadedRecoveryStep& execution_step);
+  /** Validates a persisted hint against the assignment and broker boundary. */
+  [[nodiscard]] bool validate_recovery_baseline(
+      const PartitionBaselineMetadata& baseline,
+      std::int64_t earliest_retained_offset,
+      std::int64_t committed_next_offset) const;
+  [[nodiscard]] std::optional<PartitionReplayResult> recovery_guard(
+      const RetainedRecordBatchReader& reader,
+      const ThreadedRecoveryStep* execution_step);
+  [[nodiscard]] std::optional<PartitionReplayResult> validate_replay(
+      const PartitionBaselineMetadata& baseline, RecordOffset earliest,
+      const RetainedRecordBatchReader& reader,
+      const ThreadedRecoveryStep* execution_step);
+  [[nodiscard]] RecoveryExecution replay_range(
+      const RecoveryRange& range, const RetainedRecordBatchReader& reader,
+      const ThreadedRecoveryStep* execution_step);
+  [[nodiscard]] PartitionReplayResult recover_baseline(
+      const PartitionBaselineMetadata& baseline, RecordOffset earliest,
+      const RetainedRecordBatchReader& reader,
+      const ThreadedRecoveryStep* execution_step);
+  [[nodiscard]] PartitionReplayResult recover_retained(
+      RecordOffset earliest, RecordOffset last,
+      const RetainedRecordBatchReader& reader);
+  enum class ScanFailure { kGap, kOversize, kMissingBarrier };
+  using ScanResult = std::variant<ScanFailure, PartitionBaselineMetadata>;
+  [[nodiscard]] ScanResult scan_recovery_baseline(
+      const RecoveryRange& range,
+      const RetainedRecordBatchReader& reader) const;
+  [[nodiscard]] bool is_recovery_open_barrier(
+      const AssignedCommandRecord& record) const;
+  [[nodiscard]] static PartitionReplayResult recovery_result(
+      const RecoveryExecution& execution) noexcept;
   [[nodiscard]] PartitionReplayResult fail_retention(std::string reason);
-  [[nodiscard]] PartitionReplayResult acknowledge_publication(PendingPublication &publication);
   [[nodiscard]] PartitionReplayResult fail_closed(std::string reason);
 
   DirectKafkaPartitionAssignment assignment_;
@@ -307,20 +484,14 @@ private:
   MatchingCommandDecoder decoder_;
   MatchingEventEncoder event_encoder_;
   MatchingRuntime runtime_;
-  InputOffsetLedger input_ledger_;
+  PartitionPublicationLifecycle publication_;
   std::size_t maximum_distinct_commands_;
-  std::size_t maximum_pending_publications_;
   PartitionSessionState state_{PartitionSessionState::kAwaitingOpen};
   std::string failure_reason_;
   std::optional<std::int64_t> expected_next_input_offset_;
-  std::optional<std::int64_t> committed_offset_;
   std::optional<std::int64_t> open_barrier_offset_;
   std::map<CommandIdentity, std::array<char, 65>> command_fingerprints_;
-  std::map<std::int64_t, std::unique_ptr<PendingInput>> pending_inputs_;
-  std::deque<PendingPublication> pending_publications_;
   std::optional<ActiveCommand> active_command_;
-  std::optional<std::uint64_t> retry_publication_id_;
-  std::uint64_t next_publication_id_{1};
 };
 
 /** Minimal adapter loop that proves direct assignment and synchronous contiguous commits. */
@@ -331,13 +502,17 @@ public:
 
   [[nodiscard]] bool start();
   [[nodiscard]] PartitionReplayResult poll_once();
-  /** Polls ingress without executing the core; the writer supervisor owns execution. */
+  /** Retains a backpressured record until admission; the writer supervisor owns
+   * execution. */
   [[nodiscard]] PartitionReplayResult poll_once_threaded();
   [[nodiscard]] bool commit_completed_synchronously();
 
 private:
   DirectPartitionKafkaConsumer &consumer_;
   PartitionReplayCoordinator &coordinator_;
+  // Threaded ingress backpressure precedes admission. Retry this record before
+  // polling another.
+  std::optional<AssignedCommandRecord> pending_threaded_record_;
 };
 
 } // namespace simplematch::matching

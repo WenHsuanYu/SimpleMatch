@@ -38,6 +38,11 @@ or allocation after warmup. Rings never drop records, overwrite records, or expa
 when the input ring is full. The core waits when the output ring is full. Sustained high occupancy
 triggers Gateway backpressure.
 
+The threaded ingress driver retains at most one already-polled record that cannot yet be admitted.
+It retries that record before polling another one, while the publication side continues to drain
+and acknowledge accepted commands. A retained, unadmitted record does not advance the commit
+watermark and remains recoverable from Kafka after shutdown or ownership loss.
+
 Output delivery is at least once. The publisher enables Kafka idempotence and `acks=all`. It tracks
 every output for each input command. It marks an input complete only after acknowledgments (ACKs)
 for all outputs. The offset coordinator commits only the highest contiguous completed input offset.
@@ -50,6 +55,15 @@ completed effects again. It then processes uncommitted input normally. If the PV
 unavailable, Matching locates the retained Open Barrier in Kafka. Missing retained input fails
 closed. Periodic order-book snapshots remain deferred unless full-day replay misses the accepted
 recovery service-level objective (SLO).
+
+Kafka's committed next offset is the exclusive end of the recovery range. A valid but stale PVC
+baseline supplies the Open Barrier locator, not the replay end. A baseline ahead of Kafka or with
+invalid identity or retention coordinates fails closed; no reset or fallback from an invalid
+persisted identity is permitted. The PVC schema remains unchanged. Recovery verifies the replayed
+Open Barrier, end-of-input processing and contiguous completion, restores the local committed
+watermark, then seeks to Kafka's committed next offset. A per-command writer callback reports
+completion or stop only; it cannot declare the entire recovery successful. The validated range
+does not change in response to callback or reader mutation of the caller's baseline.
 
 Each command has a stable `commandId`. The core assigns `outputIndex` across all outputs and
 `matchIndex` across trade outputs. Event and trade identities derive deterministically from the

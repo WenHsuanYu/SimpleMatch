@@ -2,6 +2,7 @@
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,8 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -429,6 +432,98 @@ TEST(PartitionReplayCoordinatorTest, ReplaysRetainedRecordsInBoundedBatches) {
   EXPECT_EQ(requested_capacities, (std::vector<std::size_t>{4, 4}));
 }
 
+TEST(PartitionReplayCoordinatorTest,
+     DiscoversLatestValidBarrierAcrossShortBatchesWithoutMutatingRuntime) {
+  auto restarted = coordinator();
+  auto malformed = open_record(21);
+  malformed.value = "not-a-command";
+  auto wrong_key = open_record(23);
+  wrong_key.key = "wrong-key";
+  auto wrong_assignment = open_record(24);
+  wrong_assignment.assignment.partition = 1;
+  auto wrong_image = open_record(25);
+  simplematch::matching::runtime::v1::MatchingCommand command;
+  ASSERT_TRUE(command.ParseFromString(wrong_image.value));
+  command.mutable_open_barrier()->set_matching_image_digest(
+      "sha256:"
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+  wrong_image.value = command.SerializeAsString();
+  const std::vector<AssignedCommandRecord> retained{
+      open_record(20),  malformed,   open_record(22), wrong_key,
+      wrong_assignment, wrong_image, close_record(26)};
+  using Request = std::tuple<std::int64_t, std::int64_t, std::size_t>;
+  std::vector<Request> requests;
+  const RetainedRecordBatchReader reader =
+      [&](std::int64_t first, std::int64_t end, std::size_t capacity) {
+        requests.emplace_back(first, end, capacity);
+        std::vector<AssignedCommandRecord> batch;
+        for (const auto& record : retained) {
+          if (record.offset >= first && record.offset < end) {
+            batch.push_back(record);
+            if (batch.size() == 2) {
+              break;
+            }
+          }
+        }
+        return batch;
+      };
+
+  const auto baseline =
+      restarted.discover_retained_recovery_baseline(20, 26, reader);
+  ASSERT_TRUE(baseline.has_value());
+  EXPECT_EQ(*baseline,
+            (PartitionBaselineMetadata{assignment(), identity(), 22, 26}));
+  EXPECT_EQ(requests, (std::vector<Request>{
+                          {20, 24, 4}, {22, 26, 4}, {24, 27, 4}, {26, 27, 4}}));
+  EXPECT_EQ(restarted.status().state, PartitionSessionState::kAwaitingOpen);
+  EXPECT_FALSE(
+      restarted.status().highest_contiguous_completed_offset.has_value());
+  EXPECT_FALSE(restarted.baseline_metadata().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     ReplaysOnlyFromLatestValidRetainedBarrier) {
+  auto restarted = coordinator();
+  auto malformed = open_record(21);
+  malformed.value = "not-a-command";
+  const std::vector<AssignedCommandRecord> retained{
+      open_record(20), malformed, open_record(22), close_record(23)};
+
+  ASSERT_EQ(restarted.recover_from_retained_records(20, 23, retained),
+            PartitionReplayResult::kRecovered);
+  EXPECT_EQ(restarted.baseline_metadata(),
+            (PartitionBaselineMetadata{assignment(), identity(), 22, 23}));
+  EXPECT_EQ(restarted.status().state, PartitionSessionState::kClosed);
+  EXPECT_FALSE(restarted.next_unacknowledged_publication().has_value());
+  EXPECT_FALSE(restarted.next_commit_offset().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     ContinuesReplayAfterShortBatchesWithFullRequestedCapacity) {
+  auto restarted = coordinator();
+  using Request = std::tuple<std::int64_t, std::int64_t, std::size_t>;
+  std::vector<Request> requests;
+  const RetainedRecordBatchReader reader =
+      [&](std::int64_t first, std::int64_t end, std::size_t capacity) {
+        requests.emplace_back(first, end, capacity);
+        // Identical Open Barrier bytes are duplicate commands at distinct
+        // offsets.
+        return std::vector<AssignedCommandRecord>{open_record(first)};
+      };
+
+  ASSERT_EQ(restarted.recover(
+                PartitionBaselineMetadata{assignment(), identity(), 20, 24}, 20,
+                reader),
+            PartitionReplayResult::kRecovered);
+  EXPECT_EQ(
+      requests,
+      (std::vector<Request>{
+          {20, 24, 4}, {21, 25, 4}, {22, 25, 4}, {23, 25, 4}, {24, 25, 4}}));
+  EXPECT_EQ(restarted.baseline_metadata(),
+            (PartitionBaselineMetadata{assignment(), identity(), 20, 24}));
+  EXPECT_FALSE(restarted.next_commit_offset().has_value());
+}
+
 TEST(PartitionReplayCoordinatorTest, RejectsARetainedBatchWithAnOffsetGap) {
   auto restarted = coordinator();
   const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t, std::size_t) {
@@ -446,6 +541,206 @@ TEST(PartitionReplayCoordinatorTest, RejectsARetainedBatchWithAnOffsetGap) {
           PartitionBaselineMetadata{assignment(), identity(), 20, 21}, 20, reader),
       PartitionReplayResult::kRetentionInsufficient);
   EXPECT_EQ(restarted.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(restarted.status().reason, "MATCHING_REPLAY_RETENTION_GAP");
+  EXPECT_EQ(restarted.status().highest_contiguous_completed_offset, 20);
+  EXPECT_FALSE(restarted.baseline_metadata().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     RejectsOversizedBatchBeforeProcessingAnyRecordInIt) {
+  auto restarted = coordinator();
+  const RetainedRecordBatchReader reader = [](std::int64_t first, std::int64_t,
+                                              std::size_t) {
+    if (first == 20) {
+      return std::vector<AssignedCommandRecord>{open_record(20)};
+    }
+    // The second requested range is [21, 22); both records would otherwise
+    // be valid duplicate commands, but the response exceeds that range.
+    return std::vector<AssignedCommandRecord>{open_record(21), open_record(22)};
+  };
+
+  EXPECT_EQ(restarted.recover(
+                PartitionBaselineMetadata{assignment(), identity(), 20, 21}, 20,
+                reader),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(restarted.status().reason,
+            "MATCHING_REPLAY_BATCH_CAPACITY_EXCEEDED");
+  EXPECT_EQ(restarted.status().highest_contiguous_completed_offset, 20);
+  EXPECT_FALSE(restarted.baseline_metadata().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     MissingThreadedExecutionStepPrecedesOwnershipAndReaderChecks) {
+  const auto permit = ready_permit();
+  auto restarted = coordinator(permit);
+  ASSERT_FALSE(permit->confirm_renewal(
+      PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
+
+  EXPECT_EQ(restarted.recover_threaded(
+                PartitionBaselineMetadata{assignment(), identity(), 20, 20}, 20,
+                {}, {}),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(restarted.status().reason,
+            "MATCHING_REPLAY_EXECUTION_STEP_MISSING");
+}
+
+ThreadedRecoveryStepResult complete_recovery_command(
+    PartitionReplayCoordinator& coordinator) {
+  const auto processed = coordinator.runtime().process_one();
+  EXPECT_EQ(processed, MatchingRuntimeStep::kProcessed);
+  return processed == MatchingRuntimeStep::kProcessed &&
+                 coordinator.drain_threaded_outputs() ==
+                     PartitionReplayResult::kAccepted
+             ? ThreadedRecoveryStepResult::kCompleted
+             : ThreadedRecoveryStepResult::kStopped;
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     ThreadedRecoverySkipsExecutionStepForDuplicateCommands) {
+  auto restarted = coordinator();
+  const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t,
+                                              std::size_t) {
+    return std::vector<AssignedCommandRecord>{open_record(20), open_record(21)};
+  };
+  std::size_t execution_calls = 0;
+  const ThreadedRecoveryStep execution = [&] {
+    ++execution_calls;
+    return complete_recovery_command(restarted);
+  };
+
+  ASSERT_EQ(restarted.recover_threaded(
+                PartitionBaselineMetadata{assignment(), identity(), 20, 21}, 20,
+                reader, execution),
+            PartitionReplayResult::kRecovered);
+  EXPECT_EQ(execution_calls, 1U);
+  EXPECT_EQ(restarted.baseline_metadata(),
+            (PartitionBaselineMetadata{assignment(), identity(), 20, 21}));
+  EXPECT_FALSE(restarted.next_commit_offset().has_value());
+  EXPECT_FALSE(restarted.next_unacknowledged_publication().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     RejectsPrematureRecoverySuccessWithoutRestoringWatermark) {
+  static_assert(
+      !std::is_constructible_v<ThreadedRecoveryStep, decltype([] {
+                                 return PartitionReplayResult::kRecovered;
+                               })>);
+  constexpr std::int64_t kOpenOffset = 20;
+  auto restarted = coordinator();
+  const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t,
+                                              std::size_t) {
+    return std::vector<AssignedCommandRecord>{open_record(kOpenOffset)};
+  };
+
+  EXPECT_EQ(restarted.recover_threaded(
+                PartitionBaselineMetadata{.assignment = assignment(),
+                                          .identity = identity(),
+                                          .open_barrier_offset = kOpenOffset,
+                                          .committed_offset = kOpenOffset},
+                kOpenOffset, reader,
+                [] { return ThreadedRecoveryStepResult::kCompleted; }),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(restarted.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(restarted.status().reason, "MATCHING_REPLAY_INCOMPLETE");
+  EXPECT_FALSE(
+      restarted.status().highest_contiguous_completed_offset.has_value());
+  EXPECT_FALSE(restarted.baseline_metadata().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     StoppedRecoveryStepPreservesCompletedPrefixWithoutRestoringWatermark) {
+  constexpr std::int64_t kOpenOffset = 20;
+  constexpr std::int64_t kLastOffset = 21;
+  auto restarted = coordinator();
+  const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t,
+                                              std::size_t) {
+    return std::vector<AssignedCommandRecord>{
+        open_record(kOpenOffset),
+        order_record(kLastOffset, "0198a001-0000-7000-8000-000000000004",
+                     "0198a001-0000-7000-8000-000000000014",
+                     simplematch::common::v2::SIDE_SELL)};
+  };
+  std::size_t execution_calls = 0;
+  const ThreadedRecoveryStep execution = [&] {
+    if (++execution_calls != 1U) {
+      return ThreadedRecoveryStepResult::kStopped;
+    }
+    return complete_recovery_command(restarted);
+  };
+  EXPECT_EQ(restarted.recover_threaded(
+                PartitionBaselineMetadata{.assignment = assignment(),
+                                          .identity = identity(),
+                                          .open_barrier_offset = kOpenOffset,
+                                          .committed_offset = kLastOffset},
+                kOpenOffset, reader, execution),
+            PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(restarted.status().reason, "MATCHING_REPLAY_EXECUTION_STEP_FAILED");
+  EXPECT_EQ(restarted.status().highest_contiguous_completed_offset,
+            kOpenOffset);
+  EXPECT_FALSE(restarted.baseline_metadata().has_value());
+  EXPECT_FALSE(restarted.next_unacknowledged_publication().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     RecoveryCompletionUsesFixedValidatedCoordinates) {
+  static constexpr std::int64_t kOpenOffset = 20;
+  auto restarted = coordinator();
+  PartitionBaselineMetadata baseline{.assignment = assignment(),
+                                     .identity = identity(),
+                                     .open_barrier_offset = kOpenOffset,
+                                     .committed_offset = kOpenOffset};
+  const auto expected = baseline;
+  const RetainedRecordBatchReader reader =
+      [&baseline](std::int64_t, std::int64_t, std::size_t) {
+        baseline.committed_offset = kOpenOffset + 1;
+        return std::vector<AssignedCommandRecord>{open_record(kOpenOffset)};
+      };
+
+  EXPECT_EQ(restarted.recover(baseline, kOpenOffset, reader),
+            PartitionReplayResult::kRecovered);
+  EXPECT_EQ(restarted.baseline_metadata(), expected);
+  EXPECT_FALSE(restarted.next_commit_offset().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     ReplaysThroughLastRepresentableExclusiveEnd) {
+  auto restarted = coordinator();
+  static constexpr auto kEnd = std::numeric_limits<std::int64_t>::max();
+  const RetainedRecordBatchReader reader =
+      [](std::int64_t first, std::int64_t end, std::size_t capacity) {
+        EXPECT_EQ(first, kEnd - 1);
+        EXPECT_EQ(end, kEnd);
+        EXPECT_EQ(capacity, 4U);
+        return std::vector<AssignedCommandRecord>{open_record(kEnd - 1)};
+      };
+
+  ASSERT_EQ(
+      restarted.recover(PartitionBaselineMetadata{assignment(), identity(),
+                                                  kEnd - 1, kEnd - 1},
+                        kEnd - 1, reader),
+      PartitionReplayResult::kRecovered);
+  EXPECT_EQ(restarted.baseline_metadata(),
+            (PartitionBaselineMetadata{assignment(), identity(), kEnd - 1,
+                                       kEnd - 1}));
+  EXPECT_FALSE(restarted.next_commit_offset().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     RejectsUnrepresentableReplayEndWithoutReading) {
+  auto restarted = coordinator();
+  constexpr auto kEnd = std::numeric_limits<std::int64_t>::max();
+  const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t,
+                                              std::size_t) {
+    ADD_FAILURE() << "Invalid range must not read retained records";
+    return std::vector<AssignedCommandRecord>{};
+  };
+
+  EXPECT_EQ(
+      restarted.recover(
+          PartitionBaselineMetadata{assignment(), identity(), kEnd - 1, kEnd},
+          kEnd - 1, reader),
+      PartitionReplayResult::kRetentionInsufficient);
+  EXPECT_EQ(restarted.status().reason, "MATCHING_REPLAY_RANGE_INVALID");
 }
 
 class ScopedBaselineFixture final {
@@ -571,8 +866,8 @@ TEST(PartitionReplayCoordinatorTest, DoesNotAssignOrPollWhenThePermitIsSelfFence
   RecordingDirectConsumer consumer;
   DirectPartitionRuntimeDriver driver(consumer, runtime);
 
-  permit->report_renewal_uncertainty(std::chrono::steady_clock::time_point{});
-  permit->evaluate_at(std::chrono::steady_clock::time_point{} + std::chrono::seconds(5));
+  EXPECT_FALSE(permit->confirm_renewal(
+      PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
 
   EXPECT_FALSE(driver.start());
   EXPECT_EQ(driver.poll_once(), PartitionReplayResult::kOwnershipDenied);
@@ -596,12 +891,41 @@ TEST(PartitionReplayCoordinatorTest, DoesNotReleasePendingPublicationWhenThePerm
       PartitionReplayResult::kAccepted);
   ASSERT_TRUE(runtime.next_unacknowledged_publication().has_value());
 
-  permit->report_renewal_uncertainty(std::chrono::steady_clock::time_point{});
-  permit->evaluate_at(std::chrono::steady_clock::time_point{} + std::chrono::seconds(5));
+  EXPECT_FALSE(permit->confirm_renewal(
+      PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
 
   EXPECT_FALSE(runtime.next_unacknowledged_publication().has_value());
   EXPECT_EQ(runtime.continue_processing(), PartitionReplayResult::kOwnershipDenied);
   EXPECT_EQ(runtime.status().ownership.state, PartitionOwnershipState::kSelfFenced);
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     LateAsyncDeliveryAndSubmitCannotAdvanceOffsetAfterOwnershipLoss) {
+  const auto permit = ready_permit();
+  auto runtime = coordinator(permit);
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_TRUE(runtime.acknowledge_commit(11));
+  ASSERT_EQ(
+      runtime.ingest(order_record(11, "0198a001-0000-7000-8000-000000000006",
+                                  "0198a001-0000-7000-8000-000000000016",
+                                  simplematch::common::v2::SIDE_SELL)),
+      PartitionReplayResult::kAccepted);
+
+  const auto publication_id = runtime.publication_id_for(11, 0);
+  ASSERT_TRUE(publication_id.has_value());
+  ASSERT_EQ(runtime.mark_publication_submitted(11, 0, *publication_id),
+            PartitionReplayResult::kAccepted);
+  ASSERT_FALSE(runtime.next_commit_offset().has_value());
+
+  EXPECT_FALSE(permit->confirm_renewal(
+      PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
+  EXPECT_EQ(runtime.acknowledge_published(
+                *publication_id, MatchingPublicationDelivery::kPersisted),
+            PartitionReplayResult::kOwnershipDenied);
+  EXPECT_EQ(runtime.mark_publication_submitted(11, 0, *publication_id),
+            PartitionReplayResult::kOwnershipDenied);
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_EQ(runtime.status().pending_publication_count, 1U);
 }
 
 TEST(PartitionReplayCoordinatorTest, DoesNotScanRetainedRecordsWhenThePermitIsSelfFenced) {
@@ -609,12 +933,33 @@ TEST(PartitionReplayCoordinatorTest, DoesNotScanRetainedRecordsWhenThePermitIsSe
   auto runtime = coordinator(permit);
   const std::vector<AssignedCommandRecord> retained{{assignment(), 10, "", "not-a-command"}};
 
-  permit->report_renewal_uncertainty(std::chrono::steady_clock::time_point{});
-  permit->evaluate_at(std::chrono::steady_clock::time_point{} + std::chrono::seconds(5));
+  EXPECT_FALSE(permit->confirm_renewal(
+      PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
 
   EXPECT_EQ(
       runtime.recover_from_retained_records(10, 10, retained),
       PartitionReplayResult::kOwnershipDenied);
+}
+
+TEST(PartitionReplayCoordinatorTest, RechecksOwnershipAfterRetainedDiscovery) {
+  constexpr std::int64_t kOpenOffset = 20;
+  const auto permit = ready_permit();
+  auto restarted = coordinator(permit);
+  std::size_t reads = 0;
+  const RetainedRecordBatchReader reader = [&](std::int64_t, std::int64_t,
+                                               std::size_t) {
+    ++reads;
+    EXPECT_FALSE(permit->confirm_renewal(
+        PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"},
+        {}));
+    return std::vector<AssignedCommandRecord>{open_record(kOpenOffset)};
+  };
+  EXPECT_EQ(
+      restarted.recover_from_retained_batches(kOpenOffset, kOpenOffset, reader),
+      PartitionReplayResult::kOwnershipDenied);
+  EXPECT_EQ(reads, 1U);
+  EXPECT_FALSE(
+      restarted.status().highest_contiguous_completed_offset.has_value());
 }
 
 } // namespace

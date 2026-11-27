@@ -1,18 +1,18 @@
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
+#include <openssl/sha.h>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <stdexcept>
+#include <nlohmann/json.hpp>
 #include <set>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
-
-#include <nlohmann/json.hpp>
-#include <openssl/sha.h>
 
 namespace simplematch::matching {
 namespace {
@@ -145,36 +145,6 @@ PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
   return metadata;
 }
 
-RetainedRecordBatchReader span_batch_reader(
-    std::span<const AssignedCommandRecord> retained_records) {
-  return [retained_records](
-             std::int64_t first_offset,
-             std::int64_t end_offset,
-             std::size_t maximum_records) {
-    std::vector<AssignedCommandRecord> batch;
-    if (maximum_records == 0) {
-      return batch;
-    }
-    batch.reserve(maximum_records);
-    for (const auto &record : retained_records) {
-      if (record.offset >= first_offset && record.offset < end_offset) {
-        batch.push_back(record);
-        if (batch.size() == maximum_records) {
-          break;
-        }
-      }
-    }
-    return batch;
-  };
-}
-
-std::int64_t bounded_batch_end(
-    std::int64_t first_offset, std::int64_t end_offset, std::size_t maximum_records) {
-  const auto available = static_cast<std::uintmax_t>(end_offset - first_offset);
-  const auto width = std::min(available, static_cast<std::uintmax_t>(maximum_records));
-  return first_offset + static_cast<std::int64_t>(width);
-}
-
 } // namespace
 
 PvcBaselineMetadataStore::PvcBaselineMetadataStore(std::string file_path)
@@ -229,25 +199,23 @@ void PvcBaselineMetadataStore::save(const PartitionBaselineMetadata &metadata) c
 }
 
 PartitionReplayCoordinator::PartitionReplayCoordinator(
-    DirectKafkaPartitionAssignment assignment,
-    PinnedMatchingIdentity identity,
+    DirectKafkaPartitionAssignment assignment, PinnedMatchingIdentity identity,
     std::shared_ptr<const PartitionOwnershipPermit> ownership_permit,
-    std::unique_ptr<DeterministicMatchingCore> core,
-    std::size_t input_capacity,
-    std::size_t output_capacity,
-    std::size_t maximum_distinct_commands,
+    std::unique_ptr<DeterministicMatchingCore> core, std::size_t input_capacity,
+    std::size_t output_capacity, std::size_t maximum_distinct_commands,
     std::size_t maximum_pending_publications)
     : assignment_(std::move(assignment)),
       identity_(std::move(identity)),
       ownership_permit_(std::move(ownership_permit)),
-      runtime_(std::move(core), input_capacity, output_capacity, ownership_permit_),
-      input_ledger_(input_capacity),
-      maximum_distinct_commands_(maximum_distinct_commands),
-      maximum_pending_publications_(maximum_pending_publications) {
-  if (!valid_assignment(assignment_) || !valid_identity(identity_) || ownership_permit_ == nullptr ||
+      runtime_(std::move(core), input_capacity, output_capacity,
+               ownership_permit_),
+      publication_(input_capacity, maximum_pending_publications),
+      maximum_distinct_commands_(maximum_distinct_commands) {
+  if (!valid_assignment(assignment_) || !valid_identity(identity_) ||
+      ownership_permit_ == nullptr ||
       ownership_permit_->partition_id() != assignment_.partition ||
       maximum_distinct_commands_ == 0 ||
-      maximum_pending_publications_ < runtime_.maximum_output_events()) {
+      !publication_.can_reserve_outputs(runtime_.maximum_output_events())) {
     throw std::invalid_argument("invalid partition replay coordinator capacity or identity");
   }
 }
@@ -346,7 +314,7 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     if (observed->second != fingerprint) {
       return fail_closed("MATCHING_COMMAND_IDENTITY_CONFLICT");
     }
-    if (input_ledger_.pending_count() == input_ledger_.capacity()) {
+    if (!publication_.has_input_capacity()) {
       return PartitionReplayResult::kInputBackpressured;
     }
     const auto input_sequence = runtime_.reserve_input_sequence();
@@ -354,20 +322,16 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
       return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
                                    : PartitionReplayResult::kOwnershipDenied;
     }
-    if (input_ledger_.append(*input_sequence, record.offset) != InputLedgerResult::kAccepted) {
+    if (publication_.append_sequence(*input_sequence, record.offset) !=
+        InputLedgerResult::kAccepted) {
       return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
     }
     if (!accepts_next_offset(record.offset)) {
       return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
     }
-    pending_inputs_.emplace(record.offset,
-                            std::make_unique<PendingInput>(
-                                PendingInput{.input_sequence = *input_sequence,
-                                             .context = decoded.command.context,
-                                             .expected_output_count = 0,
-                                             .acknowledged_output_indices = {},
-                                             .processed = true}));
-    mark_completed(record.offset);
+    publication_.track_input(record.offset, *input_sequence,
+                             decoded.command.context, true);
+    publication_.mark_completed(*this, record.offset);
     return PartitionReplayResult::kDuplicate;
   }
   if (command_fingerprints_.size() == maximum_distinct_commands_) {
@@ -390,11 +354,10 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     failure_reason_ = "MATCHING_OPEN_BARRIER_IDENTITY_MISMATCH";
     return PartitionReplayResult::kIdentityMismatch;
   }
-  if (pending_publications_.size() + runtime_.maximum_output_events() >
-      maximum_pending_publications_) {
+  if (!publication_.can_reserve_outputs(runtime_.maximum_output_events())) {
     return PartitionReplayResult::kOutputBackpressured;
   }
-  if (input_ledger_.pending_count() == input_ledger_.capacity()) {
+  if (!publication_.has_input_capacity()) {
     return PartitionReplayResult::kInputBackpressured;
   }
   const auto input_sequence = runtime_.submit(decoded.command);
@@ -402,7 +365,8 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
                                  : PartitionReplayResult::kOwnershipDenied;
   }
-  if (input_ledger_.append(*input_sequence, record.offset) != InputLedgerResult::kAccepted) {
+  if (publication_.append_sequence(*input_sequence, record.offset) !=
+      InputLedgerResult::kAccepted) {
     return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
   }
 
@@ -410,13 +374,8 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
   if (!accepts_next_offset(record.offset)) {
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
-  pending_inputs_.emplace(record.offset,
-                          std::make_unique<PendingInput>(
-                              PendingInput{.input_sequence = *input_sequence,
-                                           .context = decoded.command.context,
-                                           .expected_output_count = 0,
-                                           .acknowledged_output_indices = {},
-                                           .processed = false}));
+  publication_.track_input(record.offset, *input_sequence,
+                           decoded.command.context, false);
   active_command_ = ActiveCommand{.input_sequence = *input_sequence,
                                   .input_offset = record.offset,
                                   .context = decoded.command.context,
@@ -459,8 +418,7 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
   }
 
   ActiveCommand &active = *active_command_;
-  const auto pending = pending_inputs_.find(active.input_offset);
-  if (pending == pending_inputs_.end()) {
+  if (!publication_.contains_input(active.input_offset)) {
     return fail_closed("MATCHING_PENDING_INPUT_MISSING");
   }
   bool saw_end_of_input = false;
@@ -482,28 +440,25 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
     if (active.suppress_publication) {
       continue;
     }
-    if (pending_publications_.size() == maximum_pending_publications_) {
+    if (publication_.publication_full()) {
       return fail_closed("MATCHING_PUBLICATION_CAPACITY_EXHAUSTED");
     }
     const auto encoded = event_encoder_.encode(active.context, active.input_offset, event.event);
     if (!encoded.has_value()) {
       return fail_closed("MATCHING_EVENT_ENCODING_FAILED");
     }
-    if (next_publication_id_ == std::numeric_limits<std::uint64_t>::max()) {
-      return fail_closed("MATCHING_PUBLICATION_ID_EXHAUSTED");
+    const auto queued = publication_.enqueue(*this, *encoded);
+    if (queued != PartitionReplayResult::kAccepted) {
+      return queued;
     }
-    pending_publications_.push_back(
-        PendingPublication{.record = *encoded,
-                           .acknowledged = false,
-                           .submitted = false,
-                           .publication_id = next_publication_id_++});
   }
   if (!saw_end_of_input) {
     return PartitionReplayResult::kInputBackpressured;
   }
 
-  pending->second->expected_output_count = active.suppress_publication ? 0 : active.output_count;
-  pending->second->processed = true;
+  const auto expected_output_count =
+      active.suppress_publication ? 0 : active.output_count;
+  publication_.seal_input(active.input_offset, expected_output_count);
   if (active.type == CoreCommandType::kOpenBarrier) {
     state_ = PartitionSessionState::kOpen;
     open_barrier_offset_ = active.input_offset;
@@ -512,201 +467,82 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
   }
   const auto completed_input_offset = active.input_offset;
   active_command_.reset();
-  if (pending->second->expected_output_count == 0) {
-    mark_completed(completed_input_offset);
+  if (expected_output_count == 0) {
+    publication_.mark_completed(*this, completed_input_offset);
   }
   return PartitionReplayResult::kAccepted;
 }
 
 std::optional<MatchingEventRecord>
 PartitionReplayCoordinator::next_unacknowledged_publication() const {
-  if (state_ == PartitionSessionState::kFailedClosed ||
-      !ownership_permitted()) {
+  auto offer = publication_.next_publication(*this);
+  if (!offer.has_value()) {
     return std::nullopt;
   }
-  if (retry_publication_id_.has_value()) {
-    const auto retry = std::ranges::find_if(
-        pending_publications_, [this](const PendingPublication& publication) {
-          const auto pending = pending_inputs_.find(publication.record.source_input_offset);
-          return publication.publication_id == *retry_publication_id_ &&
-                 pending != pending_inputs_.end() && pending->second->processed;
-        });
-    if (retry == pending_publications_.end() || retry->acknowledged || retry->submitted) {
-      return std::nullopt;
-    }
-    return retry->record;
-  }
-  const auto next = std::ranges::find_if(
-      pending_publications_, [this](const PendingPublication& publication) {
-        const auto pending = pending_inputs_.find(publication.record.source_input_offset);
-        return !publication.acknowledged && !publication.submitted &&
-               pending != pending_inputs_.end() && pending->second->processed;
-      });
-  if (next == pending_publications_.end()) {
-    return std::nullopt;
-  }
-  return next->record;
+  return std::move(offer->record);
 }
 
 bool PartitionReplayCoordinator::publication_retry_pending() const noexcept {
-  return retry_publication_id_.has_value();
+  return publication_.publication_retry_pending();
 }
 
 std::optional<std::uint64_t> PartitionReplayCoordinator::publication_id_for(
     std::int64_t input_offset, std::int32_t output_index) const {
-  const auto publication = std::ranges::find_if(
-      pending_publications_,
-      [input_offset, output_index](const PendingPublication& candidate) {
-        return candidate.record.source_input_offset == input_offset &&
-               candidate.record.output_index == output_index;
-      });
-  if (publication == pending_publications_.end() || publication->acknowledged) {
-    return std::nullopt;
-  }
-  return publication->publication_id;
+  const auto id = publication_.publication_id_for(input_offset, output_index);
+  return id.has_value() ? std::optional{id->value} : std::nullopt;
 }
 
 PartitionReplayResult PartitionReplayCoordinator::mark_publication_submitted(
-    std::int64_t input_offset, std::int32_t output_index, std::uint64_t publication_id) {
-  if (state_ == PartitionSessionState::kFailedClosed) {
-    return PartitionReplayResult::kFailedClosed;
-  }
-  const auto publication = std::ranges::find_if(
-      pending_publications_,
-      [input_offset, output_index](const PendingPublication& candidate) {
-        return candidate.record.source_input_offset == input_offset &&
-               candidate.record.output_index == output_index;
-      });
-  if (publication == pending_publications_.end() || publication->acknowledged ||
-      publication->publication_id != publication_id) {
-    return fail_closed("MATCHING_PUBLICATION_SUBMISSION_UNKNOWN");
-  }
-  if (publication->submitted) {
-    return PartitionReplayResult::kDuplicate;
-  }
-  publication->submitted = true;
-  return PartitionReplayResult::kAccepted;
+    std::int64_t input_offset, std::int32_t output_index,
+    std::uint64_t publication_id) {
+  return publication_.mark_publication_submitted(
+      *this, input_offset, output_index,
+      PartitionPublicationLifecycle::PublicationId{publication_id});
 }
 
 PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
     std::int64_t input_offset, std::int32_t output_index) {
-  if (state_ == PartitionSessionState::kFailedClosed) {
-    return PartitionReplayResult::kFailedClosed;
-  }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  const auto publication = std::ranges::find_if(
-      pending_publications_,
-      [input_offset, output_index](const PendingPublication& candidate) {
-        return candidate.record.source_input_offset == input_offset &&
-               candidate.record.output_index == output_index;
-      });
-  if (publication == pending_publications_.end()) {
-    return PartitionReplayResult::kDuplicate;
-  }
-  if (publication->acknowledged) {
-    return PartitionReplayResult::kDuplicate;
-  }
-  publication->submitted = true;
-  return acknowledge_publication(*publication);
+  return publication_.acknowledge_published(*this, input_offset, output_index);
 }
 
 PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
     std::uint64_t publication_id, MatchingPublicationDelivery delivery) {
-  if (state_ == PartitionSessionState::kFailedClosed) {
-    return PartitionReplayResult::kFailedClosed;
-  }
-  const auto publication = std::ranges::find_if(
-      pending_publications_,
-      [publication_id](const PendingPublication& candidate) {
-        return candidate.publication_id == publication_id;
-      });
-  if (publication == pending_publications_.end() || publication->acknowledged) {
-    return PartitionReplayResult::kDuplicate;
-  }
-  if (!publication->submitted) {
-    return fail_closed("MATCHING_PUBLICATION_ACK_BEFORE_SUBMISSION");
-  }
-  if (delivery == MatchingPublicationDelivery::kNotPersisted ||
-      delivery == MatchingPublicationDelivery::kPossiblyPersisted) {
-    if (retry_publication_id_.has_value() && *retry_publication_id_ != publication_id) {
-      return fail_closed("MATCHING_MULTIPLE_PUBLICATION_RETRIES_REQUIRED");
-    }
-    retry_publication_id_ = publication_id;
-    publication->submitted = false;
-    return PartitionReplayResult::kOutputBackpressured;
-  }
-  if (delivery == MatchingPublicationDelivery::kFatal) {
-    return fail_closed("MATCHING_PUBLICATION_FATAL_FAILURE");
-  }
-  return acknowledge_publication(*publication);
+  return publication_.acknowledge_published(
+      *this, PartitionPublicationLifecycle::PublicationId{publication_id},
+      delivery);
 }
 
-PartitionReplayResult PartitionReplayCoordinator::acknowledge_publication(
-    PendingPublication &publication) {
-  const auto input_offset = publication.record.source_input_offset;
-  const auto publication_id = publication.publication_id;
-  const auto pending = pending_inputs_.find(input_offset);
-  if (pending == pending_inputs_.end() || !pending->second->processed) {
-    return fail_closed("MATCHING_PUBLICATION_INPUT_MISSING");
-  }
-  publication.acknowledged = true;
-  publication.submitted = false;
-  if (!pending->second->acknowledged_output_indices.insert(
-          publication.record.output_index).second) {
-    return PartitionReplayResult::kDuplicate;
-  }
-  const bool all_outputs_acknowledged =
-      pending->second->acknowledged_output_indices.size() == pending->second->expected_output_count;
-  const auto completed_input_offset = publication.record.source_input_offset;
-  while (!pending_publications_.empty() && pending_publications_.front().acknowledged) {
-    pending_publications_.pop_front();
-  }
-  if (all_outputs_acknowledged) {
-    mark_completed(completed_input_offset);
-  }
-  if (retry_publication_id_ == publication_id) {
-    retry_publication_id_.reset();
-  }
-  return PartitionReplayResult::kAccepted;
-}
-
-std::optional<std::int64_t> PartitionReplayCoordinator::next_commit_offset() const {
-  if (state_ == PartitionSessionState::kFailedClosed ||
-      !ownership_permitted()) {
-    return std::nullopt;
-  }
-  return input_ledger_.next_commit_offset();
+std::optional<std::int64_t> PartitionReplayCoordinator::next_commit_offset()
+    const {
+  const auto offset = publication_.next_commit_offset(*this);
+  return offset.has_value() ? std::optional{offset->value} : std::nullopt;
 }
 
 bool PartitionReplayCoordinator::acknowledge_commit(std::int64_t next_offset) {
-  if (state_ == PartitionSessionState::kFailedClosed ||
-      !input_ledger_.acknowledge_commit(next_offset)) {
-    return false;
-  }
-  committed_offset_ = next_offset - 1;
-  return true;
+  return publication_.acknowledge_commit(
+      *this, PartitionPublicationLifecycle::KafkaNextOffset{next_offset});
 }
 
 std::optional<PartitionBaselineMetadata> PartitionReplayCoordinator::baseline_metadata() const {
-  if (!open_barrier_offset_.has_value() || !committed_offset_.has_value()) {
+  if (!open_barrier_offset_.has_value() ||
+      !publication_.committed_offset().has_value()) {
     return std::nullopt;
   }
-  return PartitionBaselineMetadata{.assignment = assignment_,
-                                   .identity = identity_,
-                                   .open_barrier_offset = *open_barrier_offset_,
-                                   .committed_offset = *committed_offset_};
+  return PartitionBaselineMetadata{
+      .assignment = assignment_,
+      .identity = identity_,
+      .open_barrier_offset = *open_barrier_offset_,
+      .committed_offset = *publication_.committed_offset()};
 }
 
 PartitionReplayStatus PartitionReplayCoordinator::status() const {
   return {.state = state_,
           .ownership = ownership_permit_->status(),
           .highest_contiguous_completed_offset =
-              input_ledger_.highest_contiguous_completed_offset(),
+              publication_.highest_contiguous_completed_offset(),
           .next_commit_offset = next_commit_offset(),
-          .pending_input_count = pending_inputs_.size(),
-          .pending_publication_count = pending_publications_.size(),
+          .pending_input_count = publication_.pending_input_count(),
+          .pending_publication_count = publication_.pending_publication_count(),
           .reason = failure_reason_};
 }
 
@@ -718,300 +554,17 @@ void PartitionReplayCoordinator::record_runtime_failure(std::string reason) {
   failure_reason_ = std::move(reason);
 }
 
-PartitionReplayResult PartitionReplayCoordinator::recover(
-    const PartitionBaselineMetadata &baseline,
-    std::int64_t earliest_retained_offset,
-    std::span<const AssignedCommandRecord> retained_records) {
-  return recover(baseline, earliest_retained_offset, span_batch_reader(retained_records));
-}
-
-PartitionReplayResult PartitionReplayCoordinator::recover(
-    const PartitionBaselineMetadata &baseline,
-    std::int64_t earliest_retained_offset,
-    const RetainedRecordBatchReader &reader) {
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
+bool PartitionReplayCoordinator::is_recovery_open_barrier(
+    const AssignedCommandRecord& record) const {
+  if (record.assignment != assignment_) {
+    return false;
   }
-  if (!reader) {
-    return fail_closed("MATCHING_REPLAY_READER_MISSING");
-  }
-  if (state_ != PartitionSessionState::kAwaitingOpen || active_command_.has_value() ||
-      baseline.assignment != assignment_ || baseline.identity != identity_) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_BASELINE_IDENTITY_MISMATCH";
-    return PartitionReplayResult::kIdentityMismatch;
-  }
-  if (earliest_retained_offset < 0 || baseline.open_barrier_offset < earliest_retained_offset) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_OPEN_BARRIER_NOT_RETAINED";
-    return PartitionReplayResult::kMissingRetainedOpenBarrier;
-  }
-  if (baseline.committed_offset < baseline.open_barrier_offset ||
-      baseline.committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    return fail_retention("MATCHING_REPLAY_RANGE_INVALID");
-  }
-  return recover_from_batches(baseline, reader, true, nullptr);
-}
-
-PartitionReplayResult PartitionReplayCoordinator::recover_threaded(
-    const PartitionBaselineMetadata &baseline,
-    std::int64_t earliest_retained_offset,
-    const RetainedRecordBatchReader &reader,
-    const ThreadedRecoveryStep &execution_step) {
-  if (!execution_step) {
-    return fail_closed("MATCHING_REPLAY_EXECUTION_STEP_MISSING");
-  }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  if (!reader) {
-    return fail_closed("MATCHING_REPLAY_READER_MISSING");
-  }
-  if (state_ != PartitionSessionState::kAwaitingOpen || active_command_.has_value() ||
-      baseline.assignment != assignment_ || baseline.identity != identity_) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_BASELINE_IDENTITY_MISMATCH";
-    return PartitionReplayResult::kIdentityMismatch;
-  }
-  if (earliest_retained_offset < 0 || baseline.open_barrier_offset < earliest_retained_offset) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_OPEN_BARRIER_NOT_RETAINED";
-    return PartitionReplayResult::kMissingRetainedOpenBarrier;
-  }
-  if (baseline.committed_offset < baseline.open_barrier_offset ||
-      baseline.committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    return fail_retention("MATCHING_REPLAY_RANGE_INVALID");
-  }
-  return recover_from_batches(baseline, reader, false, &execution_step);
-}
-
-PartitionReplayResult PartitionReplayCoordinator::recover_from_batches(
-    const PartitionBaselineMetadata &baseline,
-    const RetainedRecordBatchReader &reader,
-    bool process_immediately,
-    const ThreadedRecoveryStep *execution_step) {
-  expected_next_input_offset_ = baseline.open_barrier_offset;
-  committed_offset_.reset();
-
-  std::int64_t next_offset = baseline.open_barrier_offset;
-  const auto end_offset = baseline.committed_offset + 1;
-  while (next_offset < end_offset) {
-    const auto batch_end = bounded_batch_end(next_offset, end_offset, input_ledger_.capacity());
-    const auto batch = reader(next_offset, batch_end, input_ledger_.capacity());
-    if (batch.empty()) {
-      return fail_retention("MATCHING_REPLAY_RETENTION_GAP");
-    }
-    if (batch.size() > input_ledger_.capacity() ||
-        batch.size() > static_cast<std::size_t>(batch_end - next_offset)) {
-      return fail_closed("MATCHING_REPLAY_BATCH_CAPACITY_EXCEEDED");
-    }
-    for (const auto &record : batch) {
-      if (record.offset != next_offset) {
-        return fail_retention("MATCHING_REPLAY_RETENTION_GAP");
-      }
-      const auto result = ingest_internal(record, true, process_immediately);
-      if (result != PartitionReplayResult::kAccepted &&
-          result != PartitionReplayResult::kDuplicate) {
-        return result;
-      }
-      if (result == PartitionReplayResult::kAccepted && !process_immediately) {
-        if (execution_step == nullptr) {
-          return fail_closed("MATCHING_REPLAY_EXECUTION_STEP_MISSING");
-        }
-        const auto execution_result = (*execution_step)();
-        if (execution_result != PartitionReplayResult::kAccepted &&
-            execution_result != PartitionReplayResult::kDuplicate) {
-          return execution_result;
-        }
-      }
-      ++next_offset;
-    }
-  }
-  if (!input_ledger_.highest_contiguous_completed_offset().has_value() ||
-      *input_ledger_.highest_contiguous_completed_offset() != baseline.committed_offset ||
-      !open_barrier_offset_.has_value()) {
-    return fail_closed("MATCHING_REPLAY_INCOMPLETE");
-  }
-  committed_offset_ = baseline.committed_offset;
-  if (!input_ledger_.acknowledge_commit(baseline.committed_offset + 1)) {
-    return fail_closed("MATCHING_REPLAY_COMMIT_WATERMARK_INVALID");
-  }
-  return PartitionReplayResult::kRecovered;
-}
-
-PartitionReplayResult PartitionReplayCoordinator::recover_from_retained_records(
-    std::int64_t earliest_retained_offset,
-    std::int64_t committed_offset,
-    std::span<const AssignedCommandRecord> retained_records) {
-  return recover_from_retained_batches(
-      earliest_retained_offset, committed_offset, span_batch_reader(retained_records));
-}
-
-PartitionReplayResult PartitionReplayCoordinator::recover_from_retained_batches(
-    std::int64_t earliest_retained_offset,
-    std::int64_t committed_offset,
-    const RetainedRecordBatchReader &reader) {
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  if (!reader) {
-    return fail_closed("MATCHING_REPLAY_READER_MISSING");
-  }
-  if (earliest_retained_offset < 0 || committed_offset < earliest_retained_offset ||
-      committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    return fail_retention("MATCHING_RETENTION_RANGE_INVALID");
-  }
-  std::optional<std::int64_t> open_offset;
-  std::int64_t next_offset = earliest_retained_offset;
-  const auto end_offset = committed_offset + 1;
-  while (next_offset < end_offset) {
-    const auto batch_end = bounded_batch_end(next_offset, end_offset, input_ledger_.capacity());
-    const auto batch = reader(next_offset, batch_end, input_ledger_.capacity());
-    if (batch.empty()) {
-      return fail_retention("MATCHING_REPLAY_RETENTION_GAP");
-    }
-    if (batch.size() > input_ledger_.capacity() ||
-        batch.size() > static_cast<std::size_t>(batch_end - next_offset)) {
-      return fail_closed("MATCHING_REPLAY_BATCH_CAPACITY_EXCEEDED");
-    }
-    for (const auto &record : batch) {
-      if (record.offset != next_offset) {
-        return fail_retention("MATCHING_REPLAY_RETENTION_GAP");
-      }
-      if (record.assignment == assignment_) {
-        const MatchingCommandDecodeResult decoded = decoder_.decode(record.value);
-        if (decoded.accepted() && decoded.command.type == CoreCommandType::kOpenBarrier &&
-            record.key == uuid_text(decoded.command.command_id) &&
-            accepts_context(decoded.command.context) && accepts_open_barrier(decoded)) {
-          open_offset = record.offset;
-        }
-      }
-      ++next_offset;
-    }
-  }
-  if (!open_offset.has_value()) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_OPEN_BARRIER_NOT_RETAINED";
-    return PartitionReplayResult::kMissingRetainedOpenBarrier;
-  }
-  return recover(
-      PartitionBaselineMetadata{.assignment = assignment_,
-                                .identity = identity_,
-                                .open_barrier_offset = *open_offset,
-                                .committed_offset = committed_offset},
-      earliest_retained_offset, reader);
-}
-
-PartitionReplayResult PartitionReplayCoordinator::recover_from_retained_batches_threaded(
-    std::int64_t earliest_retained_offset,
-    std::int64_t committed_offset,
-    const RetainedRecordBatchReader &reader,
-    const ThreadedRecoveryStep &execution_step) {
-  if (!execution_step) {
-    return fail_closed("MATCHING_REPLAY_EXECUTION_STEP_MISSING");
-  }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  if (!reader) {
-    return fail_closed("MATCHING_REPLAY_READER_MISSING");
-  }
-  if (earliest_retained_offset < 0 || committed_offset < earliest_retained_offset ||
-      committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    return fail_retention("MATCHING_RETENTION_RANGE_INVALID");
-  }
-  std::optional<std::int64_t> open_offset;
-  std::int64_t next_offset = earliest_retained_offset;
-  const auto end_offset = committed_offset + 1;
-  while (next_offset < end_offset) {
-    const auto batch_end = bounded_batch_end(next_offset, end_offset, input_ledger_.capacity());
-    const auto batch = reader(next_offset, batch_end, input_ledger_.capacity());
-    if (batch.empty()) {
-      return fail_retention("MATCHING_REPLAY_RETENTION_GAP");
-    }
-    if (batch.size() > input_ledger_.capacity() ||
-        batch.size() > static_cast<std::size_t>(batch_end - next_offset)) {
-      return fail_closed("MATCHING_REPLAY_BATCH_CAPACITY_EXCEEDED");
-    }
-    for (const auto &record : batch) {
-      if (record.offset != next_offset) {
-        return fail_retention("MATCHING_REPLAY_RETENTION_GAP");
-      }
-      if (record.assignment == assignment_) {
-        const MatchingCommandDecodeResult decoded = decoder_.decode(record.value);
-        if (decoded.accepted() && decoded.command.type == CoreCommandType::kOpenBarrier &&
-            record.key == uuid_text(decoded.command.command_id) &&
-            accepts_context(decoded.command.context) && accepts_open_barrier(decoded)) {
-          open_offset = record.offset;
-        }
-      }
-      ++next_offset;
-    }
-  }
-  if (!open_offset.has_value()) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_OPEN_BARRIER_NOT_RETAINED";
-    return PartitionReplayResult::kMissingRetainedOpenBarrier;
-  }
-  return recover_threaded(
-      PartitionBaselineMetadata{.assignment = assignment_,
-                                .identity = identity_,
-                                .open_barrier_offset = *open_offset,
-                                .committed_offset = committed_offset},
-      earliest_retained_offset, reader, execution_step);
-}
-
-bool PartitionReplayCoordinator::validate_recovery_baseline(
-    const PartitionBaselineMetadata &baseline,
-    std::int64_t earliest_retained_offset,
-    std::int64_t committed_next_offset) const {
-  return baseline.assignment == assignment_ && baseline.identity == identity_ &&
-         earliest_retained_offset >= 0 && baseline.open_barrier_offset >= earliest_retained_offset &&
-         baseline.committed_offset >= baseline.open_barrier_offset &&
-         baseline.committed_offset < committed_next_offset;
-}
-
-std::optional<PartitionBaselineMetadata>
-PartitionReplayCoordinator::discover_retained_recovery_baseline(
-    std::int64_t earliest_retained_offset,
-    std::int64_t committed_offset,
-    const RetainedRecordBatchReader &reader) const {
-  if (!reader || earliest_retained_offset < 0 || committed_offset < earliest_retained_offset ||
-      committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    return std::nullopt;
-  }
-  std::optional<std::int64_t> open_offset;
-  std::int64_t next_offset = earliest_retained_offset;
-  const auto end_offset = committed_offset + 1;
-  while (next_offset < end_offset) {
-    const auto batch_end = bounded_batch_end(next_offset, end_offset, input_ledger_.capacity());
-    const auto batch = reader(next_offset, batch_end, input_ledger_.capacity());
-    if (batch.empty() || batch.size() > input_ledger_.capacity() ||
-        batch.size() > static_cast<std::size_t>(batch_end - next_offset)) {
-      return std::nullopt;
-    }
-    for (const auto &record : batch) {
-      if (record.offset != next_offset) {
-        return std::nullopt;
-      }
-      if (record.assignment == assignment_) {
-        const MatchingCommandDecodeResult decoded = decoder_.decode(record.value);
-        if (decoded.accepted() && decoded.command.type == CoreCommandType::kOpenBarrier &&
-            record.key == uuid_text(decoded.command.command_id) &&
-            accepts_context(decoded.command.context) && accepts_open_barrier(decoded)) {
-          open_offset = record.offset;
-        }
-      }
-      ++next_offset;
-    }
-  }
-  if (!open_offset.has_value()) {
-    return std::nullopt;
-  }
-  return PartitionBaselineMetadata{.assignment = assignment_,
-                                   .identity = identity_,
-                                   .open_barrier_offset = *open_offset,
-                                   .committed_offset = committed_offset};
+  const MatchingCommandDecodeResult decoded = decoder_.decode(record.value);
+  return decoded.accepted() &&
+         decoded.command.type == CoreCommandType::kOpenBarrier &&
+         record.key == uuid_text(decoded.command.command_id) &&
+         accepts_context(decoded.command.context) &&
+         accepts_open_barrier(decoded);
 }
 
 bool PartitionReplayCoordinator::accepts_context(const MatchingCommandContext &context) const {
@@ -1041,37 +594,6 @@ bool PartitionReplayCoordinator::accepts_next_offset(std::int64_t offset) {
   return true;
 }
 
-void PartitionReplayCoordinator::mark_completed(std::int64_t input_offset) {
-  const auto pending = pending_inputs_.find(input_offset);
-  if (pending == pending_inputs_.end()) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_COMPLETION_INPUT_MISSING";
-    return;
-  }
-  pending->second->processed = true;
-  const auto result = input_ledger_.complete(pending->second->input_sequence);
-  if (result != InputLedgerResult::kAccepted && result != InputLedgerResult::kDuplicate) {
-    state_ = PartitionSessionState::kFailedClosed;
-    failure_reason_ = "MATCHING_INPUT_LEDGER_COMPLETION_FAILED";
-    return;
-  }
-  release_completed_inputs();
-}
-
-void PartitionReplayCoordinator::release_completed_inputs() {
-  const auto highest = input_ledger_.highest_contiguous_completed_sequence();
-  if (!highest.has_value()) {
-    return;
-  }
-  for (auto pending = pending_inputs_.begin(); pending != pending_inputs_.end();) {
-    if (pending->second->input_sequence <= *highest) {
-      pending = pending_inputs_.erase(pending);
-    } else {
-      ++pending;
-    }
-  }
-}
-
 PartitionReplayResult PartitionReplayCoordinator::fail_closed(std::string reason) {
   state_ = PartitionSessionState::kFailedClosed;
   failure_reason_ = std::move(reason);
@@ -1093,6 +615,7 @@ bool DirectPartitionRuntimeDriver::start() {
     return false;
   }
   consumer_.assign(coordinator_.assignment());
+  pending_threaded_record_.reset();
   return true;
 }
 
@@ -1108,21 +631,24 @@ PartitionReplayResult DirectPartitionRuntimeDriver::poll_once_threaded() {
   if (!coordinator_.ownership_permitted()) {
     return PartitionReplayResult::kOwnershipDenied;
   }
-  const auto record = consumer_.poll();
-  return record.has_value() ? coordinator_.ingest_for_threaded_writer(*record)
-                            : PartitionReplayResult::kAccepted;
+  if (!pending_threaded_record_.has_value()) {
+    pending_threaded_record_ = consumer_.poll();
+  }
+  if (!pending_threaded_record_.has_value()) {
+    return PartitionReplayResult::kAccepted;
+  }
+  const auto result =
+      coordinator_.ingest_for_threaded_writer(*pending_threaded_record_);
+  if (result != PartitionReplayResult::kInputBackpressured &&
+      result != PartitionReplayResult::kOutputBackpressured &&
+      result != PartitionReplayResult::kOwnershipDenied) {
+    pending_threaded_record_.reset();
+  }
+  return result;
 }
 
 bool DirectPartitionRuntimeDriver::commit_completed_synchronously() {
-  if (!coordinator_.ownership_permitted()) {
-    return false;
-  }
-  const auto next_offset = coordinator_.next_commit_offset();
-  if (!next_offset.has_value()) {
-    return false;
-  }
-  consumer_.commit_synchronously(*next_offset);
-  return coordinator_.acknowledge_commit(*next_offset);
+  return coordinator_.commit_completed(consumer_);
 }
 
 } // namespace simplematch::matching

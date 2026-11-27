@@ -4,6 +4,9 @@
 #include <chrono>
 #include <thread>
 #include <utility>
+#include <variant>
+
+#include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
 
@@ -40,16 +43,32 @@ bool MatchingPartitionRuntimeDriver::start(const PvcBaselineMetadataStore *basel
   if (!supervisor_->start()) {
     return false;
   }
-  if (!prepare_recovery(baseline_store)) {
+  const auto prepared =
+      coordinator_.prepare_recovery(consumer_, baseline_store);
+  if (std::holds_alternative<PartitionReplayCoordinator::PreparationFailure>(
+          prepared)) {
     supervisor_->fail_closed("MATCHING_STARTUP_RECOVERY_PREFLIGHT_FAILED");
     return false;
   }
   if (!supervisor_->release_startup()) {
     return false;
   }
-  if (!recover_before_live_processing()) {
-    supervisor_->fail_closed("MATCHING_STARTUP_REPLAY_FAILED");
-    return false;
+  if (const auto* plan =
+          std::get_if<PartitionReplayCoordinator::ReplayPlan>(&prepared)) {
+    const ThreadedRecoveryStep execution_step = [this] {
+      return drain_threaded_output_until_complete()
+                 ? ThreadedRecoveryStepResult::kCompleted
+                 : ThreadedRecoveryStepResult::kStopped;
+    };
+    const auto execution =
+        coordinator_.execute_recovery(consumer_, *plan, execution_step);
+    const auto* recovered =
+        std::get_if<PartitionReplayCoordinator::Recovered>(&execution);
+    if (recovered == nullptr) {
+      supervisor_->fail_closed("MATCHING_STARTUP_REPLAY_FAILED");
+      return false;
+    }
+    consumer_.seek(recovered->next.value);
   }
   return true;
 }
@@ -86,7 +105,8 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
       drain_failed = true;
       break;
     }
-    if (!publish_pending_events() &&
+    if (coordinator_.progress_publications(publisher_, *supervisor_) ==
+            PartitionReplayCoordinator::PublicationProgress::kUnavailable &&
         (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
          !coordinator_.ownership_permitted() || supervisor_failed())) {
       drain_failed = true;
@@ -126,47 +146,55 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
   if (coordinator_.status().state == PartitionSessionState::kFailedClosed) {
     return MatchingPartitionDriverStep::kFailedClosed;
   }
-  if (!publish_pending_events()) {
-    return coordinator_.status().state ==
-                       PartitionSessionState::kFailedClosed ||
-                   supervisor_failed()
-               ? MatchingPartitionDriverStep::kFailedClosed
-               : MatchingPartitionDriverStep::kPublicationUnavailable;
+  const auto progress =
+      coordinator_.progress_publications(publisher_, *supervisor_);
+  if (progress ==
+      PartitionReplayCoordinator::PublicationProgress::kUnavailable) {
+    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
+        supervisor_failed()) {
+      return MatchingPartitionDriverStep::kFailedClosed;
+    }
+    return coordinator_.ownership_permitted()
+               ? MatchingPartitionDriverStep::kPublicationUnavailable
+               : MatchingPartitionDriverStep::kOwnershipDenied;
   }
   if (supervisor_failed()) {
     return MatchingPartitionDriverStep::kFailedClosed;
   }
-  if (coordinator_.publication_retry_pending()) {
+  if (progress ==
+      PartitionReplayCoordinator::PublicationProgress::kRetryPending) {
     return MatchingPartitionDriverStep::kBackpressured;
   }
   const auto result = input_driver_.poll_once_threaded();
   const auto mapped = map_result(result);
   if (mapped == MatchingPartitionDriverStep::kOwnershipDenied ||
-      mapped == MatchingPartitionDriverStep::kFailedClosed ||
-      mapped == MatchingPartitionDriverStep::kBackpressured) {
+      mapped == MatchingPartitionDriverStep::kFailedClosed) {
     return mapped;
   }
+  // An unadmitted record is retained by the ingress driver. Continue draining
+  // and committing only completed inputs so backpressure can clear.
   if (!drain_threaded_output_until_complete()) {
-    return coordinator_.status().state ==
-                       PartitionSessionState::kFailedClosed ||
-                   supervisor_failed()
-               ? MatchingPartitionDriverStep::kFailedClosed
-               : MatchingPartitionDriverStep::kBackpressured;
+    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
+        supervisor_failed()) {
+      return MatchingPartitionDriverStep::kFailedClosed;
+    }
+    return coordinator_.ownership_permitted()
+               ? MatchingPartitionDriverStep::kBackpressured
+               : MatchingPartitionDriverStep::kOwnershipDenied;
   }
-  if (!publish_pending_events()) {
-    return coordinator_.status().state ==
-                       PartitionSessionState::kFailedClosed ||
-                   supervisor_failed()
-               ? MatchingPartitionDriverStep::kFailedClosed
-               : MatchingPartitionDriverStep::kPublicationUnavailable;
+  const auto post_drain_progress =
+      coordinator_.progress_publications(publisher_, *supervisor_);
+  if (post_drain_progress ==
+      PartitionReplayCoordinator::PublicationProgress::kUnavailable) {
+    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
+        supervisor_failed()) {
+      return MatchingPartitionDriverStep::kFailedClosed;
+    }
+    return coordinator_.ownership_permitted()
+               ? MatchingPartitionDriverStep::kPublicationUnavailable
+               : MatchingPartitionDriverStep::kOwnershipDenied;
   }
-  auto effect = supervisor_->try_begin_external_effect();
-  if (!effect.has_value()) {
-    return MatchingPartitionDriverStep::kFailedClosed;
-  }
-  static_cast<void>(input_driver_.commit_completed_synchronously());
-  effect.reset();
-  if (supervisor_failed()) {
+  if (!coordinator_.commit_completed(consumer_, *supervisor_)) {
     return MatchingPartitionDriverStep::kFailedClosed;
   }
   return result == PartitionReplayResult::kAccepted ? MatchingPartitionDriverStep::kProcessed
@@ -200,164 +228,11 @@ bool MatchingPartitionRuntimeDriver::drain_threaded_output_until_complete() {
   return false;
 }
 
-bool MatchingPartitionRuntimeDriver::prepare_recovery(
-    const PvcBaselineMetadataStore *baseline_store) {
-  recovery_plan_.reset();
-  if (baseline_store == nullptr) {
-    return true;
-  }
-  const DirectKafkaPartitionOffsets offsets = consumer_.offsets();
-  const auto baseline = baseline_store->load();
-  if (!offsets.committed_offset.has_value() || *offsets.committed_offset <= 0) {
-    return true;
-  }
-  if (offsets.earliest_retained_offset < 0 || offsets.end_offset < offsets.earliest_retained_offset ||
-      *offsets.committed_offset > offsets.end_offset) {
-    return false;
-  }
-  const RetainedRecordBatchReader reader =
-      [this](std::int64_t first_offset, std::int64_t end_offset, std::size_t maximum_records) {
-        return consumer_.read_retained_batch(first_offset, end_offset, maximum_records);
-      };
-  if (baseline.has_value()) {
-    if (!coordinator_.validate_recovery_baseline(
-            *baseline, offsets.earliest_retained_offset, *offsets.committed_offset)) {
-      return false;
-    }
-    recovery_plan_ = RecoveryPlan{
-        .baseline = *baseline,
-        .earliest_retained_offset = offsets.earliest_retained_offset};
-    return true;
-  }
-
-  const std::int64_t committed_last_offset = *offsets.committed_offset - 1;
-  if (committed_last_offset < offsets.earliest_retained_offset) {
-    return false;
-  }
-  const auto discovered = coordinator_.discover_retained_recovery_baseline(
-      offsets.earliest_retained_offset, committed_last_offset, reader);
-  if (!discovered.has_value() ||
-      !coordinator_.validate_recovery_baseline(
-          *discovered, offsets.earliest_retained_offset, *offsets.committed_offset)) {
-    return false;
-  }
-  recovery_plan_ = RecoveryPlan{
-      .baseline = *discovered,
-      .earliest_retained_offset = offsets.earliest_retained_offset};
-  return true;
-}
-
-bool MatchingPartitionRuntimeDriver::recover_before_live_processing() {
-  if (!recovery_plan_.has_value()) {
-    return true;
-  }
-  const RetainedRecordBatchReader reader =
-      [this](std::int64_t first_offset, std::int64_t end_offset, std::size_t maximum_records) {
-        return consumer_.read_retained_batch(first_offset, end_offset, maximum_records);
-      };
-  const ThreadedRecoveryStep execution_step = [this] {
-    return drain_threaded_output_until_complete() ? PartitionReplayResult::kAccepted
-                                                   : PartitionReplayResult::kFailedClosed;
-  };
-  if (coordinator_.recover_threaded(
-          recovery_plan_->baseline,
-          recovery_plan_->earliest_retained_offset,
-          reader,
-          execution_step) != PartitionReplayResult::kRecovered) {
-      return false;
-  }
-  consumer_.seek(recovery_plan_->baseline.committed_offset + 1);
-  return true;
-}
-
-bool MatchingPartitionRuntimeDriver::publish_pending_events() {
-  if (publisher_.supports_async()) {
-    return service_async_publications() && submit_async_publications();
-  }
-  while (const auto publication = coordinator_.next_unacknowledged_publication()) {
-    auto effect = supervisor_->try_begin_external_effect();
-    if (!effect.has_value()) {
-      return false;
-    }
-    const bool persisted = publisher_.publish(*publication);
-    effect.reset();
-    if (supervisor_failed() || !persisted) {
-      return false;
-    }
-    const auto result = coordinator_.acknowledge_published(
-        publication->source_input_offset, publication->output_index);
-    if (result == PartitionReplayResult::kOwnershipDenied ||
-        result == PartitionReplayResult::kFailedClosed ||
-        result == PartitionReplayResult::kOutputBackpressured) {
-      return false;
-    }
-  }
-  return !supervisor_failed();
-}
-
-bool MatchingPartitionRuntimeDriver::service_async_publications() {
-  if (supervisor_failed()) {
-    return false;
-  }
-  publisher_.service();
-  if (supervisor_failed()) {
-    return false;
-  }
-  while (const auto completion = publisher_.next_completion()) {
-    const auto result = coordinator_.acknowledge_published(
-        completion->publication_id, completion->delivery);
-    if (result == PartitionReplayResult::kFailedClosed ||
-        result == PartitionReplayResult::kOwnershipDenied) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool MatchingPartitionRuntimeDriver::submit_async_publications() {
-  while (const auto publication = coordinator_.next_unacknowledged_publication()) {
-    const auto publication_id = coordinator_.publication_id_for(
-        publication->source_input_offset, publication->output_index);
-    if (!publication_id.has_value()) {
-      return false;
-    }
-    auto effect = supervisor_->try_begin_external_effect();
-    if (!effect.has_value()) {
-      return false;
-    }
-    const auto submission = publisher_.submit_async(*publication, *publication_id);
-    effect.reset();
-    if (submission == MatchingPublicationSubmitResult::kFailedClosed) {
-      supervisor_->fail_closed("MATCHING_PUBLICATION_SUBMIT_FATAL");
-      return false;
-    }
-    if (supervisor_failed()) {
-      return false;
-    }
-    if (submission != MatchingPublicationSubmitResult::kSubmitted) {
-      return false;
-    }
-    const auto marked = coordinator_.mark_publication_submitted(
-        publication->source_input_offset, publication->output_index, *publication_id);
-    if (marked == PartitionReplayResult::kFailedClosed ||
-        marked == PartitionReplayResult::kOwnershipDenied) {
-      return false;
-    }
-  }
-  return !supervisor_failed();
-}
-
 bool MatchingPartitionRuntimeDriver::supervisor_failed() {
   if (supervisor_ == nullptr) {
     return false;
   }
-  const auto state = supervisor_->state();
-  if (state != MatchingRuntimeSupervisorState::kFailing &&
-      state != MatchingRuntimeSupervisorState::kFailedClosed) {
-    return false;
-  }
-  coordinator_.record_runtime_failure(supervisor_->failure_reason());
-  return true;
+  return coordinator_.synchronize_supervisor_failure(*supervisor_);
 }
 
 MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::map_result(
