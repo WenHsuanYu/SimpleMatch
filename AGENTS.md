@@ -6,11 +6,11 @@ These instructions apply to the whole repository.
 
 - Read [docs/development/development-workflow.md](docs/development/development-workflow.md) before making any change.
 - Identify the affected files, services, and modules before editing.
-- Write acceptance criteria first, then choose the smallest safe slice.
-- Keep code, tests, documentation, the owning GitHub Issue, and configuration aligned in the same change. Use `tasks.md` only as historical
+- Write acceptance criteria first. Then choose the smallest safe slice.
+- Keep code, tests, documentation, the owning GitHub Issue, and configuration aligned in the same change. Use `tasks.md` only for historical
   navigation.
 - Do not widen scope without a concrete reason.
-- For every code change, identify applicable design smells before editing and review them again in the final diff. Use the `code-review` skill's
+- For every code change, identify applicable design smells before editing. Review them again in the final diff. Use the `code-review` skill's
   built-in heuristics when available. Report unresolved design risks.
 - Separate temporary verification tools from permanent regression tests. Use one-off commands or scripts to check changes, such as workflow syntax,
   remaining callers, and existing tests. Remove temporary scripts after verification. Do not commit them or retain them as test infrastructure.
@@ -30,13 +30,15 @@ These instructions apply to the whole repository.
   collection require separate explicit approval, an exact reviewed retirement list, and controlled registry writes.
   Never purge the registry data volume to remove one image. Verify the remaining inventory and record removed identities.
 - Before any test that applies Compose, Docker, kind, or Kubernetes deployment resources, read
-  [docs/agents/deployment-test-lessons.md](docs/agents/deployment-test-lessons.md) and perform only the preflight checks required by the
-  selected runtime and operation. A known lesson is a gate only when its failure mode applies to the selected test. Verify the
-  applicable prevention check before that test. After a new or repeated deployment-test failure, record
-  the symptom, known root cause, safe fix (if established), prevention check, and redacted evidence in the owning Issue or run
-  evidence before declaring the run complete. Update the lessons document only if the failure meets its retention criteria.
+  [docs/agents/deployment-test-lessons.md](docs/agents/deployment-test-lessons.md).
+  Perform only the preflight checks required by the selected runtime and operation.
+  A known lesson is a gate only when its failure mode applies to the selected test. Verify the applicable prevention check before that test.
+  After a new or repeated deployment-test failure, record the symptom, known root cause, safe fix (if established), and prevention check.
+  Record these details and redacted evidence in the owning Issue or run evidence before you declare the run complete.
+  Update the lessons document only if the failure meets its retention criteria.
 - Before an expensive certification run, review the complete-local Gradle task graph, source revision, and image inputs against the
-  [current certification runbook](docs/verification/local-production-like-certification.md). Use `./gradlew verifyAll` for final source-aligned local acceptance.
+  [current certification runbook](docs/verification/local-production-like-certification.md).
+  Use `./gradlew verifyAll` for final source-aligned local acceptance.
   Require a new run-owned Kubernetes evidence directory and completed cleanup. Use normal Gradle and image-builder caches for deterministic builds.
   Focused selections and interrupted runs cannot establish a complete-local PASS. Retained-environment diagnostics require their documented
   current-state and ownership checks and cannot upgrade an earlier aggregate result. Documentation or issue metadata changes that do not change
@@ -46,9 +48,11 @@ These instructions apply to the whole repository.
   connector, and publication contracts. It does not verify deployed Kubernetes Risk CDC telemetry or Connect Pod/task reassignment. Do not reuse or
   upgrade historical diagnostic reports. Integrate scenario changes in one source-aligned batch before a final `verifyAll` execution. Rerun after
   failure or invalidation.
-- For substantial specification- or ticket-driven implementation, use the `implement` skill only when it is available and its
-  invocation policy permits use, or when the user explicitly selects it. For focused fixes and test tasks, follow Layers 1 and 2
-  and use only the relevant narrower skills. Keep the implementation slice narrow, run focused checks during the work, and run
+- For substantial specification- or ticket-driven implementation, use the `implement` skill only under either of these conditions.
+  - The skill is available and its invocation policy permits use.
+  - The user explicitly selects the skill.
+  For focused fixes and test tasks, follow Layers 1 and 2 and use only the relevant narrower skills.
+  Keep the implementation slice narrow, run focused checks during the work, and run
   the relevant complete suite before handoff. Record explicit user limits on diagnosis, validation, staging, or committing in
   the handoff. A skill's workflow does not itself authorize commits, pushes, publication, deployment, or scope expansion.
 - Maintain disk space as part of deployment-test hygiene. Inventory Docker builder caches, generated build caches, and
@@ -64,7 +68,7 @@ These instructions apply to the whole repository.
   constructors or logging. Avoid broad annotations such as `@Data`. Keep domain, config, mutable, validation-heavy, normalization-heavy,
   custom-equality, or defensive-copy types handwritten.
 - For Native C++ changes, follow [Native static analysis](docs/reference/native-static-analysis.md). Use Google formatting and the configured
-  clang-tidy checks. Report-only clang-tidy findings are not a passing Hosted CI gate; review ownership, protocol, and hot-path implications.
+  clang-tidy checks. Report-only clang-tidy findings do not establish a Hosted CI PASS. Review ownership, protocol, and hot-path implications.
 - For Spring JDBC, prefer `@Transactional` on public concrete application or service methods that own a business transaction. Keep `JdbcTemplate` in
   thin repository adapters. If only part of a method should be transactional, use `TransactionTemplate` or another narrow programmatic boundary.
   Use that boundary instead of making the full method transactional or moving transaction ownership into repositories.
@@ -72,7 +76,7 @@ These instructions apply to the whole repository.
   bypass its invocation restrictions or let its instructions override the user's scope and authorization.
 - For dependency lock issues, use `--update-locks` to update the relevant locked dependencies. Do not edit dependencies sourced from version
   catalogs to resolve a lock issue.
-- Use `config/pmd/simplematch-design.xml` as the sole authoritative PMD ruleset. Its rule count is not frozen. Before adding, removing, or changing
+- Use `config/pmd/simplematch-design.xml` as the sole authoritative PMD ruleset. Its rule count is not frozen. Before you add, remove, or change
   any rule, threshold, priority, property, or exclusion, get explicit approval from the responsible human developer for that exact change. Record
   the approver, date, approved changes, rationale, and verification plan in the owning Issue or ADR. Earlier approvals never authorize later changes.
   Do not create, rename, or delete the canonical ruleset or add another one. Keep `ExcessiveParameterList` as the sole parameter-count check. Do
@@ -88,7 +92,7 @@ sequence for design, implementation, validation, documentation, and review. Appl
 For non-trivial behavior changes, define the failing behavior and write or update the relevant test before implementation.
 Do not require a new regression test for documentation-only edits, formatting, or changes without behavior impact. Validate
 those changes with appropriate focused checks. Retain Java static analysis, applicable PostgreSQL/Flyway checks, and relevant
-service or certification tests as required by the workflow. Keep the owning Issue and documentation aligned; update the
+service or certification tests as required by the workflow. Keep the owning Issue and documentation aligned. Update the
 remaining-work inventory only when capability status or evidence changes. Do not add live task checkboxes to `tasks.md`.
 Review the final diff for consistency, unexplained literals, shared mutable state, overgrown adapters, and design risks.
 
@@ -99,8 +103,8 @@ patterns before coding.
 
 Select workflow skills for the capabilities needed by the task, not merely because descriptions overlap. Before invoking a skill,
 read its `SKILL.md` and respect its invocation restrictions, including whether the model may invoke it without explicit user
-selection. Follow applicable guidance without overriding repository guardrails or user authorization. Do not claim to use an
-unavailable or uninvoked skill; use this file and `docs/development/development-workflow.md` when a skill cannot be used.
+selection. Follow applicable guidance. Do not override repository guardrails or user authorization. Do not claim to use an
+unavailable or uninvoked skill. Use this file and `docs/development/development-workflow.md` when you cannot use a skill.
 
 - Use `asd-ste100` for English instructions, prompts, tool descriptions, or error messages when ambiguity creates a
   material risk of misinterpretation. Apply Strict to English procedures or machine-consumed instructions. Use
@@ -165,9 +169,9 @@ Rules:
   tests, and configuration without requiring an initial graph query.
 - Check that `graphify-out/graph.json` and a usable graphify command are available before querying. A graph file alone
   does not prove the command can run. If the command is unavailable, follow the skill's supported fallback when applicable
-  or use direct source inspection. Report the limitation; never claim a graph query or update ran when it did not.
+  or use direct source inspection. Report the limitation. Never claim a graph query or update ran when it did not.
 - Use `graphify query "<question>"`, `graphify path "<A>" "<B>"`, or `graphify explain "<concept>"` only when they
-  answer a relevant question. Treat graph results as navigation aids, not substitutes for current source and tests.
+  answer a relevant question. Use graph results as navigation aids. Do not use them as substitutes for current source and tests.
 - If `graphify-out/wiki/index.md` exists, use it for broad navigation. Read `graphify-out/GRAPH_REPORT.md` for broad
   architecture review or when a focused query is insufficient.
 - After a change that materially affects code structure or cross-file relationships, update the graph when the command is
@@ -196,4 +200,4 @@ Rules:
 - Do not classify PVC `Pending` as a StorageClass or Kubernetes configuration defect until you check the local-path provisioner/helper Pod and
   target-node container runtime.
 
-- Do not delete the cluster as the first remediation step. Preserve failure evidence and prefer the smallest scoped fix first.
+- Do not delete the cluster as the first remediation step. Preserve failure evidence. Prefer the smallest scoped fix first.
