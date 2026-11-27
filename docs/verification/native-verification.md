@@ -34,6 +34,56 @@ S5 retires the separate ten-cycle Shell loop and its aggregate schema.
 See the [disposition](../plans/shell-test-reduction-s5.md) for the intentional verification loss.
 Native results do not prove Kafka delivery, Kubernetes recovery, a wall-clock soak, or production capacity.
 
+## Isolated Kafka Broker tests
+
+The messaging-enabled CTest suite includes two tests that require a real Kafka Broker.
+Neither test starts a Broker. Do not connect these tests to a shared or canonical Kafka installation.
+
+`RdkafkaCppApiBrokerTest.PreservesBinaryRecordAndCommittedOffsetAcrossAdapters`
+checks the Native C++ producer and consumer against Kafka. It checks binary
+key/value integrity, partition assignment, polling, seeking, synchronous
+next-offset commit, and retained replay.
+
+`RdkafkaCppApiBrokerTest.RejectsPendingTransactionalOffsetAndRecoversFromCommittedNext`
+creates a new Consumer Group and a new `transactional.id` for each run.
+It publishes two input records. Let `B` be the initial log end offset.
+The test commits `K1 = B + 1` in a Kafka transaction.
+It then stages `K2 = B + 2` in a second, open transaction.
+The Native consumer must not return a recovery offset while `K2` is pending.
+The test checks a separate control Group to limit false failures from Broker-wide outages.
+After the transaction commits, the consumer must return `K2`.
+It must also read the retained record and resume without replaying the committed prefix.
+
+Use these steps for a dedicated integration run:
+
+1. Create an isolated, disposable Broker. Do not use the canonical kind cluster.
+2. Create a new Kafka topic with one partition. Check that the Group and Transaction coordinators are ready.
+3. Run the tests with the isolated Broker and topic:
+
+```sh
+SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS=127.0.0.1:39092 \
+SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC=your-disposable-topic \
+SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE=1 \
+ctest --test-dir out/build/full-native-dev --output-on-failure \
+  -R '^RdkafkaCppApiBrokerTest\.'
+```
+
+Use the actual address of your isolated Broker. The example address is not a running service.
+Keep the test topic private to this run. Check container identity and ownership before cleanup.
+
+Without the Broker and topic variables, normal CTest skips both tests.
+With `SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE=1`, the transactional test fails if either variable is missing.
+The Gradle `nativeTest` task rejects skipped tests. Do not count a skipped Broker test as a passed integration test.
+The old `SIMPLEMATCH_KAFKA_CPP_API_STABLE_GROUP` setting is no longer required.
+
+The 2026-11-27 isolated Kafka 4.3.1 run passed both Broker tests.
+The source-aligned Debug suite passed **215/215** tests. ASan/UBSan also passed **215/215**, with no skips.
+The source hash and the final test logs are in
+`out/verification/native-kafka-stable-offset-20261127/`.
+The source-current independent Standards and Spec review found no remaining P0–P2 issue.
+This evidence covers one isolated Broker. It does not certify multi-Broker failover,
+Consumer Group generation fencing, or a complete Matching Driver restart.
+
 ## Optional 150-book saturation check
 
 The regular CTest capacity benchmark immediately cancels each resting order. It verifies
@@ -47,7 +97,7 @@ cmake --build --preset full-native-dev --target simplematch_matching_capacity_en
 out/build/full-native-dev/simplematch_matching_capacity_envelope_test --gtest_filter='MatchingCapacityEnvelopeTest.*'
 ```
 
-The executable is excluded from CMake `ALL` and from CTest. It does not run during `nativeTest` or
+The CMake configuration excludes this executable from `ALL` and CTest. It does not run during `nativeTest` or
 `verifyAll`. Its 150-book scenario accepts one Core Open Barrier and 307,200 non-crossing orders.
 Each book holds 1,024 buy orders and 1,024 sell orders. The test rejects 300 additional orders,
 one per side per book, without changing order counts. It requires zero unintended trades.
@@ -59,8 +109,8 @@ value payloads. A Linux run reports the test process's peak RSS. That value is *
 Matching Pod's memory use.
 
 This is a deterministic Core and event-encoding test, not a deployed-service test. An
-over-capacity Core rejection causes the deployed coordinator to fail closed; the test does not
-prove non-disruptive live refusal.
+over-capacity Core rejection causes the deployed coordinator to fail closed.
+The test does not prove non-disruptive live refusal.
 
 ## Optional high-capacity Core workload
 
@@ -80,8 +130,8 @@ It requires both an exact GoogleTest filter with `--gtest_also_run_disabled_test
 run from ordinary CTest or the default opt-in test filter. Before running this expensive test,
 check current CPU and memory headroom and apply external resource and elapsed-time bounds.
 
-The high-capacity Core-only run is supplementary to the required local fill-once acceptance;
-the staging/production template contract is checked through manifests and capacity arithmetic.
+The high-capacity Core-only run supplements the required local fill-once acceptance.
+Manifests and capacity arithmetic check the staging/production template contract.
 
 ## Optional constructor and fingerprint memory profiles
 
@@ -104,6 +154,6 @@ and `--gtest_also_run_disabled_tests`. It also applies a 2 GiB process virtual-m
 The proxy has the same key/value shape as the private Coordinator map, but it is not the actual
 Kafka command ingestion path. Both profiles should run under an external elapsed-time bound.
 
-The independent memory measurements and their resource bounds are documented in
-[`matching-capacity-issue-217.md`](matching-capacity-issue-217.md). These profiles are
+See [`matching-capacity-issue-217.md`](matching-capacity-issue-217.md) for the
+independent memory measurements and their resource bounds. These profiles are
 optional diagnostic tools, not additional staging/production acceptance workloads.

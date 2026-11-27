@@ -1,15 +1,18 @@
 #include <gtest/gtest.h>
+#include <librdkafka/rdkafkacpp.h>
 
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
@@ -568,23 +571,189 @@ TEST(RdkafkaCppApiBrokerTest,
 }
 
 TEST(RdkafkaCppApiBrokerTest,
-     WaitsForTransactionalCommittedOffsetBeforeRecovery) {
+     RejectsPendingTransactionalOffsetAndRecoversFromCommittedNext) {
   const char* bootstrap =
       std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS");
   const char* topic = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
-  const char* group = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_STABLE_GROUP");
-  if (bootstrap == nullptr || topic == nullptr || group == nullptr ||
-      *bootstrap == '\0' || *topic == '\0' || *group == '\0') {
+  if (bootstrap == nullptr || topic == nullptr || *bootstrap == '\0' ||
+      *topic == '\0') {
+    const char* required =
+        std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
+    if (required != nullptr && std::string_view(required) == "1") {
+      FAIL() << "Isolated Native transactional Broker fixture is required";
+    }
     GTEST_SKIP()
         << "No isolated Native transactional offset fixture is configured";
   }
 
-  RdkafkaDirectPartitionKafkaConsumer consumer(bootstrap, group,
-                                               std::chrono::milliseconds(5000));
-  consumer.assign({.topic = topic, .partition = 0});
-  const auto offsets = consumer.offsets();
-  ASSERT_TRUE(offsets.committed_offset.has_value());
-  EXPECT_EQ(*offsets.committed_offset, 2);
+  constexpr int kTransactionTimeoutMs = 15000;
+  constexpr auto kPollTimeout = std::chrono::milliseconds(100);
+  constexpr auto kPublishTimeout = std::chrono::seconds(5);
+  const std::string topic_name(topic);
+  const std::string identity = std::to_string(
+      std::chrono::steady_clock::now().time_since_epoch().count());
+  const std::string group = "simplematch-native-stable-offset-" + identity;
+  const DirectKafkaPartitionAssignment assignment{.topic = topic_name,
+                                                  .partition = 0};
+
+  RdkafkaDirectPartitionKafkaConsumer consumer(bootstrap, group, kPollTimeout);
+  consumer.assign(assignment);
+  const auto initial = consumer.offsets();
+  ASSERT_FALSE(initial.committed_offset.has_value());
+
+  // The broker/topic are explicitly disposable; every test run owns its
+  // consumer group and transaction. Offset preconditions are never inherited.
+  RdkafkaMatchingEventPublisher publisher(bootstrap, topic_name,
+                                          kPublishTimeout);
+  for (std::int64_t index = 0; index != 2; ++index) {
+    ASSERT_TRUE(publisher.publish(
+        {.key = "transactional-input-" + identity + "-" + std::to_string(index),
+         .partition_id = 0,
+         .source_input_offset = initial.end_offset + index,
+         .output_index = 0,
+         .value = "committed-input-" + std::to_string(index)}));
+  }
+  const auto appended = consumer.offsets();
+  ASSERT_EQ(appended.end_offset, initial.end_offset + 2);
+  const auto first_next = initial.end_offset + 1;
+  const auto second_next = initial.end_offset + 2;
+
+  auto metadata_config = std::unique_ptr<RdKafka::Conf>(
+      RdKafka::Conf::create(RdKafka::Conf::CONF_GLOBAL));
+  ASSERT_NE(metadata_config, nullptr);
+  std::string error;
+  ASSERT_EQ(metadata_config->set("bootstrap.servers", bootstrap, error),
+            RdKafka::Conf::CONF_OK)
+      << error;
+  ASSERT_EQ(metadata_config->set("group.id", group, error),
+            RdKafka::Conf::CONF_OK)
+      << error;
+  ASSERT_EQ(metadata_config->set("enable.auto.commit", "false", error),
+            RdKafka::Conf::CONF_OK)
+      << error;
+  ASSERT_EQ(metadata_config->set("enable.auto.offset.store", "false", error),
+            RdKafka::Conf::CONF_OK)
+      << error;
+  auto metadata_consumer = std::unique_ptr<RdKafka::KafkaConsumer>(
+      RdKafka::KafkaConsumer::create(metadata_config.get(), error));
+  ASSERT_NE(metadata_consumer, nullptr) << error;
+  auto metadata = std::unique_ptr<RdKafka::ConsumerGroupMetadata>(
+      metadata_consumer->groupMetadata());
+  ASSERT_NE(metadata, nullptr);
+
+  auto producer_config = std::unique_ptr<RdKafka::Conf>(
+      RdKafka::Conf::create(RdKafka::Conf::CONF_GLOBAL));
+  ASSERT_NE(producer_config, nullptr);
+  ASSERT_EQ(producer_config->set("bootstrap.servers", bootstrap, error),
+            RdKafka::Conf::CONF_OK)
+      << error;
+  ASSERT_EQ(
+      producer_config->set("transactional.id",
+                           "simplematch-native-stable-" + identity, error),
+      RdKafka::Conf::CONF_OK)
+      << error;
+  ASSERT_EQ(producer_config->set("allow.auto.create.topics", "false", error),
+            RdKafka::Conf::CONF_OK)
+      << error;
+  bool transaction_open = false;
+  // An ASSERT_* may return from this test while the offset transaction is
+  // pending. Abort before deleting its producer, without masking that failure.
+  const auto dispose_producer = [&](RdKafka::Producer* handle) noexcept {
+    if (handle == nullptr) {
+      return;
+    }
+    if (transaction_open) {
+      try {
+        std::unique_ptr<RdKafka::Error> abort_error(
+            handle->abort_transaction(kTransactionTimeoutMs));
+      } catch (...) {
+        // Test cleanup is best effort; retain the original assertion result.
+      }
+    }
+    delete handle;
+  };
+  auto producer =
+      std::unique_ptr<RdKafka::Producer, decltype(dispose_producer)>(
+          RdKafka::Producer::create(producer_config.get(), error),
+          dispose_producer);
+  ASSERT_NE(producer, nullptr) << error;
+  auto transaction_error = std::unique_ptr<RdKafka::Error>(
+      producer->init_transactions(kTransactionTimeoutMs));
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+
+  const auto stage_offset = [&](std::int64_t next_offset) {
+    auto partition = std::unique_ptr<RdKafka::TopicPartition>(
+        RdKafka::TopicPartition::create(topic_name, 0, next_offset));
+    const std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
+    return std::unique_ptr<RdKafka::Error>(
+        producer->send_offsets_to_transaction(partitions, metadata.get(),
+                                              kTransactionTimeoutMs));
+  };
+
+  transaction_open = true;
+  transaction_error.reset(producer->begin_transaction());
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+  transaction_error = stage_offset(first_next);
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+  transaction_error.reset(producer->commit_transaction(kTransactionTimeoutMs));
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+  transaction_open = false;
+  ASSERT_EQ(consumer.offsets().committed_offset, first_next);
+
+  // An independent, already stable group checks coordinator responsiveness
+  // while the subject group's transactional offset remains in flight.
+  RdkafkaDirectPartitionKafkaConsumer control(
+      bootstrap, "simplematch-native-stable-control-" + identity, kPollTimeout);
+  control.assign(assignment);
+  control.commit_synchronously(first_next);
+  ASSERT_EQ(control.offsets().committed_offset, first_next);
+
+  transaction_open = true;
+  transaction_error.reset(producer->begin_transaction());
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+  transaction_error = stage_offset(second_next);
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+  ASSERT_EQ(control.offsets().committed_offset, first_next);
+  // A pending transactional commit cannot authorize a recovery seek to K2.
+  try {
+    static_cast<void>(consumer.offsets());
+    FAIL() << "Recovery admitted a pending transactional group offset";
+  } catch (const std::runtime_error& failure) {
+    const std::string_view message(failure.what());
+    EXPECT_NE(message.find("unable to query Matching Kafka committed offset:"),
+              std::string_view::npos);
+    // A broker can hold OffsetFetch while a transaction is pending until the
+    // client deadline, rather than returning ERR_UNSTABLE_OFFSET_COMMIT.
+    EXPECT_TRUE(
+        message.find(RdKafka::err2str(RdKafka::ERR_UNSTABLE_OFFSET_COMMIT)) !=
+            std::string_view::npos ||
+        message.find(RdKafka::err2str(RdKafka::ERR__TIMED_OUT)) !=
+            std::string_view::npos)
+        << failure.what();
+  }
+  ASSERT_EQ(control.offsets().committed_offset, first_next);
+
+  transaction_error.reset(producer->commit_transaction(kTransactionTimeoutMs));
+  ASSERT_EQ(transaction_error, nullptr)
+      << (transaction_error ? transaction_error->str() : "");
+  transaction_open = false;
+  const auto recovered = consumer.offsets();
+  ASSERT_EQ(recovered.committed_offset, second_next);
+  ASSERT_EQ(recovered.end_offset, second_next);
+  const auto retained =
+      consumer.read_retained_batch(first_next, second_next, 1);
+  ASSERT_EQ(retained.size(), 1U);
+  EXPECT_EQ(retained.front().offset, first_next);
+  EXPECT_EQ(retained.front().value, "committed-input-1");
+  consumer.seek(second_next);
+  EXPECT_FALSE(consumer.poll().has_value())
+      << "Recovery must resume after the committed input prefix";
 }
 
 } // namespace
