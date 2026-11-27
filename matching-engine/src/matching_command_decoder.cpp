@@ -1,7 +1,6 @@
 #include "simplematch/matching/ingress/matching_command_decoder.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <limits>
 #include <optional>

@@ -1,8 +1,12 @@
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <ctime>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 

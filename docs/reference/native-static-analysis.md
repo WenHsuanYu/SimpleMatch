@@ -95,6 +95,17 @@ does not meet this condition. Do not use `-fix-errors` to bypass parsing
 failures. After each accepted batch, inspect the diff and run the focused
 checks, source-aligned build and relevant CTest suites. Keep unresolved
 advisory findings explicit rather than suppressing entire check families.
+In particular, do not add implementation-only `<bits/...>` headers just
+because `misc-include-cleaner` proposes them for standard-library literals
+or POSIX structures. Keep supported public providers such as `<chrono>` and
+Linux-guarded `<sys/resource.h>`, and review `nlohmann/json_fwd.hpp` against
+the already-required full `<nlohmann/json.hpp>` definition. Do not remove
+canonical vendor entry-point headers based only on provider attribution.
+When diffing analyzer results, deduplicate by owned source path, line,
+column and complete combined check tag. A single header warning can use
+slightly different wording across TUs (such as `default destructor`
+versus `destructor`); establish that the source identity is unchanged
+before treating the wording change as a newly introduced warning.
 
 ## Local pilot results
 

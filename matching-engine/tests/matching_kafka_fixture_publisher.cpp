@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
@@ -15,6 +16,7 @@
 #include <string_view>
 #include <system_error>
 
+#include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 

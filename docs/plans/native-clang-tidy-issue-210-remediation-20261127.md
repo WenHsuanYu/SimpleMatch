@@ -25,7 +25,7 @@ and no parser errors. The exact subsequent result and by-check delta belong
 in the follow-up verification record; the older 1,151-site count belongs to
 a different source state and must not be used to calculate this batch's gain.
 
-The verified post-batch result is **922 unique sites**, **3,700 owned
+The verified post-first-batch result is **922 unique sites**, **3,700 owned
 emissions**, and **34 combined check tags**. The net reduction is **222 unique
 sites (19.4%)** and 222 emissions. The `misc-include-cleaner` count fell
 from **323 to 101**; the other check counts did not increase. Normalized
@@ -36,22 +36,36 @@ are in
 The exact 922-site local ledger is retained under
 `out/verification/clang-tidy-210-bulk-20261127/after-sites.csv`.
 
-| Remaining diagnostic group | Unique sites | Main action |
+The subsequent **Direct Include** batch against local source HEAD
+`5d14af2f150e6f4293fbb30b9790ea035fae8002` reviewed all 101
+remaining include diagnostics, accepted 32 portable direct include
+additions and six unused include removals, and confirmed a fresh
+**33/33-TU final result of 855 unique sites, 3,633 emissions and 34
+combined check labels**, with zero introduced warning identities.
+`misc-include-cleaner` fell from 101 to **34**. The analysis and 101-row
+decisions are in
+[`native-clang-tidy-issue-210-direct-includes-20261127.md`](../verification/native-clang-tidy-issue-210-direct-includes-20261127.md)
+and its linked CSV ledgers. These are different source states; do not
+calculate the second batch's reduction from the original 1,144 baseline.
+
+| Current remaining diagnostic group | Unique sites | Main action |
 | --- | ---: | --- |
 | Combined magic-number checks | 459 | Review domain meaning and independent test oracles |
 | `misc-non-private-member-variables-in-classes` | 134 | Verify record/aggregate contract and ownership |
-| `misc-include-cleaner` | 101 | Continue source-specific provider review; do not blanket fix |
+| `misc-include-cleaner` | 34 | Review six provider/portability cases; do not force a fix |
 | `readability-function-cognitive-complexity` | 59 | Refactor only with a public behavioral seam |
 | All other 30 combined check labels | 169 | Separate ABI, memory, concurrency and tooling exceptions |
-| **Total** | **922** | **No blanket suppression or automatic gate** |
+| **Total** | **855** | **No blanket suppression or automatic gate** |
 
 ## Risk-ranked execution program
 
-**Phase A — Direct-header hygiene.** Finish reviewed `misc-include-cleaner`
-additions in owned `.cpp` files. Filter each replacement by its destination.
-Accept portable public standard, first-party, or actually referenced
-generated headers only. Do not automatically remove existing includes,
-introduce `<bits/...>`, or add a redundant `json_fwd.hpp`.
+**Phase A — Direct-header hygiene.** The mechanically reviewable
+source-level fixes have been applied. Review the final 34 residuals as
+provider-attribution or conditional-portability cases instead of forcing
+`-fix`. Do not introduce `<bits/...>`, duplicate `json_fwd.hpp`, or remove
+canonical libcurl and full JSON headers. Any further change requires a
+source-specific public provider justification and both checkers remaining
+green; `time.h` was rejected because it triggered another enabled check.
 
 **Phase B — Semantically named constants.** Triage magic-number checks by
 source and business contract. Extract repeated invariants as typed
@@ -80,10 +94,47 @@ equivalence. LLVM 21 range fix-its previously produced invalid trailing
 commas; signedness, forwarding and overload changes need boundary tests.
 
 Order phases by actual correctness risk and safe leverage, not solely by the
-number of warnings. Phase A can run broadly because it is pre-reviewed and
-include-only; phases C–E generally require a smaller behavioral TDD slice.
+number of warnings. Phase A's safe bulk mechanical work is complete;
+phases C–E generally require a smaller behavioral TDD slice.
 If a phase discovers a P0/P1 correctness defect, prioritize the defect and
 its contract test instead of pursuing warning-count reduction.
+
+## Next high-yield implementation waves
+
+1. **B1 — Domain constants (459 sites).** Separate production invariants,
+   wire/protocol literals, negative and overflow guards, benchmark values,
+   and independent test oracles. Take 10–20 reviewed locations per slice.
+   Prefer strongly typed domain names for repeated production meaning;
+   retain meaningful fixture literals rather than binding expected values
+   to the implementation. Require a public-seam RED/GREEN test for any
+   behavior, narrowing, overflow, or numeric representation change.
+2. **C1 — Public aggregates (134 sites).** Inventory all downstream
+   construction, serialization, ABI/layout, C++ aggregate initialization,
+   and FFI use before encapsulation. Separate deliberate POD/value records
+   from mutable owner objects. Do not globally make fields private: a
+   source-level change must have independently verified caller migration.
+3. **E1 — Complexity (59 sites).** Rank production Matching order,
+   publication, replay, and Lease state machine functions separately from
+   GTest macro-expanded complexity. Identify a narrow lifecycle or public
+   driver seam before extracting functions. Preserve effect admission,
+   deterministic replay and fail-closed order; rerun performance and
+   sanitizer checks after each change.
+4. **A3 — Provider attribution (34 sites).** Maintain the 34-site
+   classification ledger. Check LLVM/standard-library/vendor provider
+   behavior with small read-only reproductions, not new repo fixtures.
+   Seek explicit per-site approval for an intentional residual or genuine
+   analyzer false positive. Do not add blanket NOLINT or vendor subheaders.
+5. **D1/F1 — Remaining 169 sites.** Prioritize ownership, lifetime,
+   enum representation, raw-memory and Kafka/Lease FFI issues by severity,
+   then smaller modernize/readability cases. Evaluate each automatic fix
+   with ABI, SPSC allocation/locking, and wire-compatibility contracts.
+   Do not batch a type/layout change with cosmetic analyzer cleanup.
+
+The initial broad triage table is not a per-site ruling. Track each new
+wave as `CONFIRMED_DEFECT`, `INTENTIONAL`, `TOOL_FALSE_POSITIVE` or
+`UNVERIFIED` at exact current-source locations; record the decision owner,
+verification evidence and remaining count. Maintain Issue #210 as OPEN
+until its required per-check/source disposition is independently approved.
 
 ## Mandatory batch gates
 
@@ -109,6 +160,9 @@ its contract test instead of pursuing warning-count reduction.
    progress lines and absence of parser errors, and record exact post-fix
    unique sites/emissions/check counts. Compare per-check counts and inspect
    newly introduced diagnostics; line movement alone is not a new defect.
+   Wording such as `default destructor` versus `destructor` may differ
+   across TUs: prove the structural file/line/column/check identity before
+   calling it an introduced diagnostic or canonicalizing its description.
 7. Run an independent Standards and Spec review including Fowler design
    smells, then retro. Check existing temporary test artifacts were removed.
    Stage only the approved batch; preserve all other WIP. Commit locally on

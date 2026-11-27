@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <thread>
 #include <utility>
 #include <variant>
 
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
+#include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {

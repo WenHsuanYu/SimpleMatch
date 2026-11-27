@@ -18,6 +18,8 @@
 #include <string_view>
 #include <utility>
 
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+
 namespace simplematch::matching {
 namespace {
 

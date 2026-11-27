@@ -1,8 +1,16 @@
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 
+#include <atomic>
+#include <cstddef>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
+
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/input_sequence.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 namespace simplematch::matching {
 namespace {

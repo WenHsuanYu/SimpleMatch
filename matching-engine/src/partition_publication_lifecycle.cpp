@@ -1,8 +1,14 @@
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
 
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/input_offset_ledger.hpp"
+#include "simplematch/matching/runtime/input_sequence.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
 #include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"

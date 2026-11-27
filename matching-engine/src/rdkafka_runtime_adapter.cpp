@@ -19,6 +19,9 @@
 #include <vector>
 
 #include "simplematch/matching/disruptor/spsc_channel.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
+#include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
 namespace {
