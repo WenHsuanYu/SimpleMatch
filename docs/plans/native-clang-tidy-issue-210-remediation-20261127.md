@@ -48,14 +48,28 @@ decisions are in
 and its linked CSV ledgers. These are different source states; do not
 calculate the second batch's reduction from the original 1,144 baseline.
 
+The subsequent **Magic Numbers** batch against local HEAD
+`530587e0b3d1ea1568b35108a3179b660cbf7c1e` reviewed all **459**
+combined-check unique sites and extracted **31** private production
+identity, checksum and fixed-format constants. Its fresh 33/33-TU scan
+reported **824 unique sites, 3,602 emissions and 34 combined check
+labels**, with Magic Numbers reduced from 459 to **428** and no new
+normalized warnings. An all-TU Magic-only `--export-fixes` produced
+639 emissions but **zero proposed replacements**; the scoped `-fix`
+attempt also applied zero edits. Reviewed manual `constexpr` changes
+and the provisional classification of all 459 initial sites are in
+[`native-clang-tidy-issue-210-magic-numbers-20261127.md`](../verification/native-clang-tidy-issue-210-magic-numbers-20261127.md).
+Each reduction is calculated only from that batch's own current-source
+baseline.
+
 | Current remaining diagnostic group | Unique sites | Main action |
 | --- | ---: | --- |
-| Combined magic-number checks | 459 | Review domain meaning and independent test oracles |
+| Combined magic-number checks | 428 | Review domain meaning and independent test oracles |
 | `misc-non-private-member-variables-in-classes` | 134 | Verify record/aggregate contract and ownership |
 | `misc-include-cleaner` | 34 | Review six provider/portability cases; do not force a fix |
 | `readability-function-cognitive-complexity` | 59 | Refactor only with a public behavioral seam |
 | All other 30 combined check labels | 169 | Separate ABI, memory, concurrency and tooling exceptions |
-| **Total** | **855** | **No blanket suppression or automatic gate** |
+| **Total** | **824** | **No blanket suppression or automatic gate** |
 
 ## Risk-ranked execution program
 
@@ -72,6 +86,8 @@ source and business contract. Extract repeated invariants as typed
 `constexpr` constants only if the name clarifies semantics. Protocol IDs,
 test or benchmark expectations, and boundaries can intentionally be literal;
 do not hide independent test oracles behind shared implementation values.
+The first batch removed 31 private identity and checksum sites; the
+remaining 428 require another deliberate slice, not a global `-fix`.
 
 **Phase C — Representation and ownership.** Review public fields, enum
 size, special members, reference members, initializer defaults, and copies
@@ -101,13 +117,22 @@ its contract test instead of pursuing warning-count reduction.
 
 ## Next high-yield implementation waves
 
-1. **B1 — Domain constants (459 sites).** Separate production invariants,
-   wire/protocol literals, negative and overflow guards, benchmark values,
-   and independent test oracles. Take 10–20 reviewed locations per slice.
-   Prefer strongly typed domain names for repeated production meaning;
-   retain meaningful fixture literals rather than binding expected values
-   to the implementation. Require a public-seam RED/GREEN test for any
-   behavior, narrowing, overflow, or numeric representation change.
+1. **B2 — Remaining Magic Numbers (428 sites).** The triage inventory
+   divides these into **365 test sites**, **13 public header sites** and
+   **50 other production sites**. Review the 10 runtime configuration
+   defaults with deployed overlay and CLI validation; do not silently
+   change their types, units, or values. The 27 Kubernetes Lease/HTTP
+   cases and remaining Kafka, ownership-clock and shutdown deadlines
+   need public-seam contract tests and explicit backoff/fencing rationale.
+   Review the five command-decoder/runtime-observation digest cases as a
+   separate wire validation slice. For tests, distinguish fixture setup
+   from independent expected values; preserve protocol literals that
+   demonstrate external behavior. Only extract a helper after its meaning
+   is shared across independent cases. The 13 public-header sites require
+   ABI, aggregate/layout and dependent-caller review. Work in 10–20
+   individually approved production locations per low-risk slice;
+   avoid an automated batch because these checkers offered **0 fix-its**.
+   Every behavior-sensitive change needs public-seam RED/GREEN evidence.
 2. **C1 — Public aggregates (134 sites).** Inventory all downstream
    construction, serialization, ABI/layout, C++ aggregate initialization,
    and FFI use before encapsulation. Separate deliberate POD/value records
@@ -144,6 +169,9 @@ until its required per-check/source disposition is independently approved.
 2. Export fix-its without mutation. Classify **every proposed replacement**
    as APPLY, RETAIN, DEFER, or UNSUPPORTED with its check, source, destination
    and reason. Do not equate a suggested fix with a correctness proof.
+   If the selected rule emits no replacements, document that limit and
+   implement only individually reviewed value-preserving changes. A
+   no-op `-fix` invocation does not count as automated remediation.
 3. Limit `clang-tidy -fix` to reviewed check names, diagnostic lines and
    source-owned targets. Do not use whole-repository `-fix`, `-fix-errors`,
    blanket `NOLINT` or repository-wide formatting. Stop if a replacement

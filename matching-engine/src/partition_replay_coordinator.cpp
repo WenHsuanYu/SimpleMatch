@@ -32,9 +32,15 @@ namespace {
 constexpr std::int32_t kPartitionCount = 15;
 constexpr std::string_view kCommandsTopic = "matching.commands";
 constexpr std::string_view kHex = "0123456789abcdef";
+constexpr std::size_t kSha256HexLength = SHA256_DIGEST_LENGTH * 2;
+constexpr std::size_t kFingerprintTextBufferLength = kSha256HexLength + 1;
+constexpr std::string_view kSha256ImagePrefix = "sha256:";
+constexpr std::size_t kCanonicalUuidTextLength = 36;
+constexpr std::array<std::size_t, 4> kUuidHyphenBytePositions{4, 6, 8, 10};
+constexpr int kHexLowNibbleMask = 0x0F;
 
 bool canonical_sha256(std::string_view value) {
-  return value.size() == 64 &&
+  return value.size() == kSha256HexLength &&
          std::ranges::all_of(value, [](unsigned char character) {
            return (character >= '0' && character <= '9') ||
                   (character >= 'a' && character <= 'f');
@@ -48,7 +54,8 @@ bool canonical_artifact_identity(std::string_view value) {
 }
 
 bool canonical_image_digest(std::string_view value) {
-  return value.starts_with("sha256:") && canonical_sha256(value.substr(7));
+  return value.starts_with(kSha256ImagePrefix) &&
+         canonical_sha256(value.substr(kSha256ImagePrefix.size()));
 }
 
 bool valid_assignment(const DirectKafkaPartitionAssignment &assignment) {
@@ -67,25 +74,29 @@ bool valid_identity(const PinnedMatchingIdentity &identity) {
 
 std::string uuid_text(const CoreUuid &value) {
   std::string encoded;
-  encoded.reserve(36);
+  encoded.reserve(kCanonicalUuidTextLength);
   for (std::size_t index = 0; index < value.bytes.size(); ++index) {
-    if (index == 4 || index == 6 || index == 8 || index == 10) {
+    if (index == kUuidHyphenBytePositions[0] ||
+        index == kUuidHyphenBytePositions[1] ||
+        index == kUuidHyphenBytePositions[2] ||
+        index == kUuidHyphenBytePositions[3]) {
       encoded.push_back('-');
     }
     encoded.push_back(kHex[value.bytes.at(index) >> 4]);
-    encoded.push_back(kHex[value.bytes.at(index) & 0x0F]);
+    encoded.push_back(kHex[value.bytes.at(index) & kHexLowNibbleMask]);
   }
   return encoded;
 }
 
-std::array<char, 65> payload_fingerprint(std::string_view value) {
+std::array<char, kFingerprintTextBufferLength> payload_fingerprint(
+    std::string_view value) {
   std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
   SHA256(
       reinterpret_cast<const unsigned char *>(value.data()), value.size(), digest.data());
-  std::array<char, 65> encoded{};
+  std::array<char, kFingerprintTextBufferLength> encoded{};
   for (std::size_t index = 0; index < digest.size(); ++index) {
     encoded.at(index * 2) = kHex[digest.at(index) >> 4];
-    encoded.at((index * 2) + 1) = kHex[digest.at(index) & 0x0F];
+    encoded.at((index * 2) + 1) = kHex[digest.at(index) & kHexLowNibbleMask];
   }
   return encoded;
 }

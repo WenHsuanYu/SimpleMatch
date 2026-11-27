@@ -1,6 +1,7 @@
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <cstddef>
@@ -16,16 +17,25 @@ namespace simplematch::matching {
 namespace {
 
 constexpr std::size_t kMaximumBooks = 150;
+constexpr int kHexAlphabetDigitOffset = 10;
+constexpr std::size_t kMaximumSymbolCharacters = CoreInstrument{}.symbol.size();
+constexpr std::size_t kCanonicalUuidTextLength = 36;
+constexpr std::array<std::size_t, 4> kCanonicalUuidHyphenPositions{8, 13, 18,
+                                                                   23};
+constexpr std::int32_t kExpectedPartitionCount = 15;
+constexpr std::uint64_t kStateChecksumSeed = 1469598103934665603ULL;
+constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
+constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
 
 int hex_value(char character) {
   if (character >= '0' && character <= '9') {
     return character - '0';
   }
   if (character >= 'a' && character <= 'f') {
-    return character - 'a' + 10;
+    return character - 'a' + kHexAlphabetDigitOffset;
   }
   if (character >= 'A' && character <= 'F') {
-    return character - 'A' + 10;
+    return character - 'A' + kHexAlphabetDigitOffset;
   }
   return -1;
 }
@@ -35,7 +45,7 @@ char uppercase(char value) {
 }
 
 bool valid_symbol(std::string_view value) {
-  return !value.empty() && value.size() <= 12 &&
+  return !value.empty() && value.size() <= kMaximumSymbolCharacters &&
          std::ranges::all_of(value, [](unsigned char character) {
            return std::isalnum(character) != 0;
          });
@@ -181,8 +191,11 @@ struct DeterministicMatchingCore::Book {
 DeterministicMatchingCore::~DeterministicMatchingCore() = default;
 
 std::optional<CoreUuid> CoreUuid::parse(std::string_view text) {
-  if (text.size() != 36 || text[8] != '-' || text[13] != '-' || text[18] != '-' ||
-      text[23] != '-') {
+  if (text.size() != kCanonicalUuidTextLength ||
+      text[kCanonicalUuidHyphenPositions[0]] != '-' ||
+      text[kCanonicalUuidHyphenPositions[1]] != '-' ||
+      text[kCanonicalUuidHyphenPositions[2]] != '-' ||
+      text[kCanonicalUuidHyphenPositions[3]] != '-') {
     return std::nullopt;
   }
   CoreUuid parsed;
@@ -383,8 +396,9 @@ MatchingProcessResult DeterministicMatchingCore::process(const CoreCommand &comm
 
 MatchingProcessResult DeterministicMatchingCore::process_open_barrier(
     const CoreCommand &command) const {
-  return command.expected_partition_count == 15 ? MatchingProcessResult::kApplied
-                                                : MatchingProcessResult::kInvalidCommand;
+  return command.expected_partition_count == kExpectedPartitionCount
+             ? MatchingProcessResult::kApplied
+             : MatchingProcessResult::kInvalidCommand;
 }
 
 std::span<const CoreEvent> DeterministicMatchingCore::events() const {
@@ -401,14 +415,14 @@ std::size_t DeterministicMatchingCore::maximum_output_events() const {
 }
 
 std::uint64_t DeterministicMatchingCore::deterministic_state_checksum() const {
-  std::uint64_t checksum = 1469598103934665603ULL;
+  std::uint64_t checksum = kStateChecksumSeed;
   const auto mix_byte = [&checksum](std::uint8_t value) {
     checksum ^= value;
-    checksum *= 1099511628211ULL;
+    checksum *= kFnvPrime;
   };
   const auto mix_integer = [&mix_byte](std::uint64_t value) {
     for (std::size_t index = 0; index < sizeof(value); ++index) {
-      mix_byte(static_cast<std::uint8_t>(value >> (index * 8)));
+      mix_byte(static_cast<std::uint8_t>(value >> (index * kBitsPerByte)));
     }
   };
   const auto mix_uuid = [&mix_byte](const CoreUuid &value) {

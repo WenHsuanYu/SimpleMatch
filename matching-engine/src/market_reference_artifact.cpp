@@ -24,6 +24,9 @@ constexpr std::string_view kChecksumMismatch =
 constexpr std::string_view kInvalid = "MARKET_REFERENCE_ARTIFACT_INVALID";
 constexpr std::int32_t kPartitionCount = 15;
 constexpr std::int32_t kMaximumInstrumentsPerPartition = 150;
+constexpr std::size_t kSha256HexLength = 64;
+constexpr unsigned int kSha256DigestLength = 32;
+constexpr int kHexLowNibbleMask = 0x0F;
 
 using Json = nlohmann::json;
 
@@ -42,7 +45,7 @@ std::string trim(std::string_view value) {
 }
 
 bool is_lower_sha256(std::string_view value) {
-  return value.size() == 64 &&
+  return value.size() == kSha256HexLength &&
          std::ranges::all_of(value, [](unsigned char character) {
            return (character >= '0' && character <= '9') ||
                   (character >= 'a' && character <= 'f');
@@ -59,7 +62,7 @@ std::string sha256(std::string_view content) {
   std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
   unsigned int digest_size = 0;
   if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_size) != 1 ||
-      digest_size != 32) {
+      digest_size != kSha256DigestLength) {
     return {};
   }
   constexpr std::string_view kHex = "0123456789abcdef";
@@ -67,7 +70,7 @@ std::string sha256(std::string_view content) {
   encoded.reserve(digest_size * 2);
   for (std::size_t index = 0; index < digest_size; ++index) {
     encoded.push_back(kHex[digest.at(index) >> 4]);
-    encoded.push_back(kHex[digest.at(index) & 0x0f]);
+    encoded.push_back(kHex[digest.at(index) & kHexLowNibbleMask]);
   }
   return encoded;
 }

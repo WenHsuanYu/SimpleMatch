@@ -27,6 +27,10 @@ constexpr std::size_t kSha256HexLength = 64;
 constexpr std::size_t kHashInputCapacity = 256;
 constexpr std::int32_t kIdentityVersion = 1;
 constexpr std::string_view kHex = "0123456789abcdef";
+constexpr std::size_t kCanonicalUuidTextLength = 36;
+constexpr std::array<std::size_t, 4> kUuidHyphenBytePositions{4, 6, 8, 10};
+constexpr int kHexLowNibbleMask = 0x0F;
+constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
 
 struct ArtifactParts {
   std::string_view trading_day;
@@ -43,7 +47,8 @@ public:
   void integer(std::int32_t value) {
     const auto unsigned_value = static_cast<std::uint32_t>(value);
     for (int byte = 3; byte >= 0; --byte) {
-      append_byte(static_cast<std::uint8_t>(unsigned_value >> (byte * 8)));
+      append_byte(
+          static_cast<std::uint8_t>(unsigned_value >> (byte * kBitsPerByte)));
     }
   }
 
@@ -137,13 +142,16 @@ std::optional<ArtifactParts> artifact_parts(std::string_view identity) {
 
 std::string uuid_text(const CoreUuid &value) {
   std::string encoded;
-  encoded.reserve(36);
+  encoded.reserve(kCanonicalUuidTextLength);
   for (std::size_t index = 0; index < value.bytes.size(); ++index) {
-    if (index == 4 || index == 6 || index == 8 || index == 10) {
+    if (index == kUuidHyphenBytePositions[0] ||
+        index == kUuidHyphenBytePositions[1] ||
+        index == kUuidHyphenBytePositions[2] ||
+        index == kUuidHyphenBytePositions[3]) {
       encoded.push_back('-');
     }
     encoded.push_back(kHex[value.bytes.at(index) >> 4]);
-    encoded.push_back(kHex[value.bytes.at(index) & 0x0F]);
+    encoded.push_back(kHex[value.bytes.at(index) & kHexLowNibbleMask]);
   }
   return encoded;
 }

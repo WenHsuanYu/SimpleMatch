@@ -106,6 +106,15 @@ column and complete combined check tag. A single header warning can use
 slightly different wording across TUs (such as `default destructor`
 versus `destructor`); establish that the source identity is unchanged
 before treating the wording change as a newly introduced warning.
+For `cppcoreguidelines-avoid-magic-numbers` and
+`readability-magic-numbers`, first inspect exported replacement counts.
+These checks can report many literals without supplying a safe fix-it:
+they cannot infer whether a number is a protocol constant, domain
+invariant, capacity limit, benchmark input, or independent test oracle.
+Use named, type-preserving `constexpr` values for reviewed production
+invariants; keep independently worked test expectations independent
+from those implementation constants. A zero-replacement `-fix` run is
+diagnostic evidence, not a completed automated repair.
 
 ## Local pilot results
 
