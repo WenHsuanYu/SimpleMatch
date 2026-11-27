@@ -95,6 +95,18 @@ final class CdcConnect {
         .path("offsets");
   }
 
+  /** Reads only non-secret properties that identify this connector's capture contract. */
+  JsonNode captureConfiguration(String connector) throws Exception {
+    final var current = mapper.readTree(request("GET", "/connectors/" + connector + "/config", ""));
+    final var result = mapper.createObjectNode();
+    for (String key : java.util.List.of(
+        "name", "connector.class", "topic.prefix", "slot.name", "publication.name",
+        "table.include.list", "snapshot.mode", "tasks.max")) {
+      result.set(key, current.path(key));
+    }
+    return result;
+  }
+
   JsonNode status(String connector) throws Exception {
     try {
       return mapper.readTree(request("GET", "/connectors/" + connector + "/status", ""));

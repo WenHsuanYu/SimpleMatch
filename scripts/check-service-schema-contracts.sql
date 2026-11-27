@@ -109,6 +109,30 @@ INSERT INTO market_data_projection.market_data_events_outbox
     decode(repeat('ef', 32), 'hex')
 );
 
+-- Streamer owns a separate positive-version, nonempty snapshot floor per instrument.
+INSERT INTO marketdata_streamer.accepted_market_data_snapshot
+    (venue_mic, symbol, instrument_sequence, snapshot_payload)
+VALUES ('XTAI', '2330', 1, decode('01', 'hex'));
+SELECT pg_temp.expect_rejected(
+    'UPDATE marketdata_streamer.accepted_market_data_snapshot SET instrument_sequence = 0', '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE marketdata_streamer.accepted_market_data_snapshot
+        SET snapshot_payload = decode('', 'hex')$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$INSERT INTO marketdata_streamer.accepted_market_data_snapshot VALUES
+        ('XTAI', '2330', 2, decode('02', 'hex'))$sql$, '23505');
+INSERT INTO marketdata_streamer.snapshot_identity_fingerprint VALUES
+    (decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'));
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE marketdata_streamer.snapshot_identity_fingerprint
+        SET event_id = decode('01', 'hex')$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE marketdata_streamer.snapshot_identity_fingerprint
+        SET business_sha256 = decode('01', 'hex')$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$INSERT INTO marketdata_streamer.snapshot_identity_fingerprint VALUES
+        (decode(repeat('ab', 32), 'hex'), decode(repeat('ef', 32), 'hex'))$sql$, '23505');
+
 -- The legacy projection model is retired, while current facts remain queryable.
 DO $$ BEGIN
     IF to_regclass('persistence.orders') IS NOT NULL

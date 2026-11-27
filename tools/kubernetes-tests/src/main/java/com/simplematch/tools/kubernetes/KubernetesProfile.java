@@ -85,7 +85,7 @@ record KubernetesProfile(List<JsonNode> documents) {
   List<String> migrationJobs() {
     final var services = javaServices();
     return List.of("account-service", "risk-service", "persistence", "quickfix-gateway",
-        "market-data-projection", "query-service")
+        "market-data-projection", "marketdata-streamer", "query-service")
         .stream().filter(services::contains).map(service -> service + "-flyway").toList();
   }
 

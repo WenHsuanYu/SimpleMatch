@@ -37,8 +37,43 @@ Market Data Connect worker group and internal topics must be independent of Risk
 Do not use connector REST readiness or outbox row counts alone as a publication oracle.
 The same-history rebuild retains intents; the public observer must use durable streamer
 bootstrap rather than expect already published intents to be recreated. The #247 normal
-publication slice does not establish #250/#251 recovery, #249/#253 public replay recovery
-or the #254 complete Local certification.
+publication slice alone does not establish recovery or complete Local certification.
+
+The #250 focused RF3 fixture establishes a committed streaming checkpoint, kills the
+actual task owner, verifies takeover by the surviving worker and resumes the retained
+slot/WAL. It also verifies output-partition leader election and total Kafka interruption,
+including producer/consumer failures, real projection commits and eventual exact logical
+publication after recovery. A leader election with two in-sync replicas does not by itself
+establish uninterrupted CDC delivery: the fixture observed delayed publication until the
+stopped broker rejoined. Outage-time projection inputs were received before interruption;
+this is not evidence of new Kafka input consumption during total outage. The fixture's
+one-second offset flush and zero scheduled rebalance delay are not deployed RTO settings.
+Lost-slot recovery (#251), resource protection (#252), replay convergence (#253) and
+complete Local certification (#254) remain separate.
+
+The #248 focused Streamer acceptance seam uses the existing Kafka listener and a separate
+PostgreSQL owner schema. Within one history, sequence is the monotonic version; the stored
+wire payload is the latest accepted complete snapshot, not a full event history. Compact
+identity fingerprints retain the accepted and otherwise valid stale identities, so even
+superseded identities cannot be reused with changed business contents or sequence.
+Equal-version or identity conflicts are isolated and observable; stale versions cannot replace
+the stored snapshot. The fingerprint table grows with distinct identities, with no automatic
+cleanup. Commit acceptance before fan-out and acknowledgment;
+verify unchanged broker offsets on storage failure, retry after the commit-before-fan-out
+window, and no duplicate visible update. A committed snapshot may not have reached a subscriber
+when a process fails, and database/Kafka/network delivery are not one atomic transaction.
+
+The #249 subscription seam registers before the committed latest-table read, delivers the
+initial set outside the bounded live queue, and uses a venue/symbol sequence watermark to
+discard overlapping stale/equivalent live records. Test a gated bootstrap with concurrent live
+publication, a bootstrap set larger than the live queue, both filter forms, gRPC readiness,
+and a blocked terminal callback isolated from another subscriber. With the real PostgreSQL and
+Kafka fixture, reconnect through a fresh Spring service and loopback gRPC transport before the
+unacknowledged durable record is retried and again after stale/duplicate and storage recovery;
+assert the exact latest snapshot and unchanged broker offset. A full queue terminates a slow
+subscriber; reconnect reads durable state, not every intervening event. These focused tests do
+not prove a deployed process kill/restart, #253 replay convergence or #254 complete Local
+certification.
 
 ## Required scenarios
 

@@ -21,6 +21,12 @@ class OutboxCdcIntegrationTest {
     new MarketDataCdcPublication().verify();
   }
 
+  @Test
+  @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void marketDataRecoversValidWalAcrossWorkerAndBrokerFailures() throws Exception {
+    new MarketDataCdcRecovery().verify();
+  }
+
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
   @ValueSource(ints = {1, 3})
   @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)

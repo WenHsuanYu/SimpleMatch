@@ -21,6 +21,8 @@ spring:
         enable-api: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
         sources:
           - name: ${spring.application.name}-secrets
+  flyway:
+    enabled: false
   kafka:
     bootstrap-servers: ${simplematch.kafka.brokers:localhost:9092}
     consumer:

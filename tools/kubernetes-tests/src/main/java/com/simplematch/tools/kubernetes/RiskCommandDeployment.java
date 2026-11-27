@@ -178,9 +178,6 @@ final class RiskCommandDeployment {
     final var databaseOwners = new java.util.TreeSet<>(inputs.profile().javaServices());
     databaseOwners.add("simplematch-flyway");
     for (String owner : databaseOwners) {
-      if ("marketdata-streamer".equals(owner)) {
-        continue;
-      }
       if ("quickfix-gateway".equals(owner)) {
         final var secret = credentials.gatewaySecret(dsn);
         final var data = secret.withObject("stringData");

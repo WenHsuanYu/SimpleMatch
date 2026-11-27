@@ -43,6 +43,7 @@ This repo's Java dependencies use an explicit ownership model.
     :shared-java:simplematch-config:dependencies \
     :shared-java:simplematch-contracts:dependencies \
     :services:account-service:dependencies \
+    :services:marketdata-streamer:dependencies \
     :services:persistence:dependencies \
     :services:quickfix-gateway:dependencies \
     :services:query-service:dependencies \
@@ -84,6 +85,10 @@ This repo's Java dependencies use an explicit ownership model.
   not manage the compiler artifact. The Flyway Gradle plugin remains an explicit build-tool
   artifact, aligned with Spring Boot 4.1's Flyway line, because the BOM has no constraint for that
   plugin artifact.
+- `services/marketdata-streamer` uses the shared PostgreSQL datasource, Spring JDBC, and the
+  service-owned Flyway plugin. Its existing `test` task includes a disposable PostgreSQL 18.4
+  and Kafka 4.4.0 fixture for durable acceptance and listener retry. Docker is required for
+  that integration test; it does not substitute H2 or a mock broker.
 - Database-backed service tests use isolated PostgreSQL databases through Testcontainers.
   Pure validation and dependency-error cases use mocks; configuration-only tests open no connection.
   H2 dependencies and runtime compatibility are removed. Historical migration SQL remains versioned.

@@ -721,8 +721,25 @@ implementation blocker.
   path uses an append-only Outbox and a dedicated Debezium Connect group instead of application
   polling. The current #247 normal RF1 fixture verifies all five committed intents against
   independent Kafka observations, including exact payload bytes and first-delivery sequence.
-  This evidence does not re-certify deployed Kubernetes, Market Data recovery, streamer
-  convergence, or Staging/Production; those boundaries remain separate.
+  The #248 focused Local Streamer gate persists the latest accepted instrument sequence and
+  original snapshot bytes in its own PostgreSQL schema before fan-out and Kafka acknowledgment.
+  An immutable Event ID/business fingerprint receipt also prevents reuse of superseded or
+  previously observed stale identities with conflicting content.
+  Its real PostgreSQL/Kafka integration test verifies restart/retry at the consumer seam and
+  an actual Spring listener that holds the committed offset through 12 failed writes, then
+  resumes ordered publication after recovery. The Local migration Job is included in the
+  trading profile. The #249 focused subscription gate registers before reading committed latest
+  snapshots, delivers bootstrap outside the bounded live queue, filters by instrument and
+  rejects overlapping older versions using a delivery watermark. Public broadcaster tests
+  exercise the concurrent handoff, transport readiness and slow-subscriber isolation; real
+  PostgreSQL/Kafka and loopback gRPC verify a fresh service reconnects to the persisted version
+  before Kafka retry and after recovery. The #250 focused RF3 CDC recovery fixture verifies
+  task-owner process loss and peer takeover, retained slot/WAL checkpoint advancement,
+  output leader election, total broker outage and exact delivery of nine committed intents
+  after recovery. Single-broker loss did not establish uninterrupted CDC publication;
+  publication resumed after broker rejoin. These focused results do not re-certify deployed
+  Kubernetes, lost-slot recovery, resource protection, end-to-end replay convergence or
+  Staging/Production; those boundaries remain separate.
 - **Intentionally excluded:** The authorized private notification stream remains a separate
   compatibility boundary; only the public snapshot stream is in this entry. The local result does
   not claim external production promotion or exactly-once network delivery.

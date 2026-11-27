@@ -12,6 +12,7 @@ import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,6 +20,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.common.Node;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -37,6 +39,7 @@ final class CdcEnvironment implements AutoCloseable {
   final GenericContainer<?> worker;
   final List<GenericContainer<?>> workers;
   private final boolean marketData;
+  private final Map<String, Integer> initialPorts = new HashMap<>();
   CdcConnect connect;
   DriverManagerDataSource database;
 
@@ -46,6 +49,10 @@ final class CdcEnvironment implements AutoCloseable {
 
   static CdcEnvironment marketData() throws IOException {
     return new CdcEnvironment(1, true);
+  }
+
+  static CdcEnvironment marketDataRecovery() throws IOException {
+    return new CdcEnvironment(3, true);
   }
 
   private CdcEnvironment(int replication, boolean marketData) throws IOException {
@@ -139,7 +146,10 @@ final class CdcEnvironment implements AutoCloseable {
                             new PortBinding(
                                 Ports.Binding.bindIpAndPort("127.0.0.1", workerPort),
                                 ExposedPort.tcp(8083)))
-                        .withRestartPolicy(RestartPolicy.onFailureRestart(0)))
+                        .withRestartPolicy(
+                            marketData && replication == 3
+                                ? RestartPolicy.noRestart()
+                                : RestartPolicy.onFailureRestart(0)))
             .waitingFor(Wait.forHttp("/connectors").forStatusCode(200))
             .withStartupTimeout(Duration.ofMinutes(2))
             .withLabel("simplematch.test", "s2-cdc")
@@ -175,13 +185,23 @@ final class CdcEnvironment implements AutoCloseable {
       }
     }
     Startables.deepStart(brokers.stream()).join();
+    for (var broker : brokers) {
+      initialPorts.put(broker.getContainerId(), broker.getMappedPort(9092));
+    }
     try (Admin admin = Admin.create(Map.of("bootstrap.servers", bootstrap()))) {
       if (marketData) {
+        final var topics = new ArrayList<>(List.of(
+            new NewTopic("marketdata.events", 15, (short) replication)
+                .configs(Map.of(
+                    "min.insync.replicas", replication == 3 ? "2" : "1",
+                    "unclean.leader.election.enable", "false")),
+            new NewTopic("matching.events", 15, (short) replication)));
+        if (replication == 3) {
+          topics.add(new NewTopic("cdc-recovery-probe", 1, (short) replication)
+              .configs(Map.of("min.insync.replicas", "2")));
+        }
         admin
-            .createTopics(
-                List.of(
-                    new NewTopic("marketdata.events", 15, (short) replication),
-                    new NewTopic("matching.events", 15, (short) replication)))
+            .createTopics(topics)
             .all()
             .get(30, java.util.concurrent.TimeUnit.SECONDS);
       } else {
@@ -201,6 +221,9 @@ final class CdcEnvironment implements AutoCloseable {
       }
     }
     Startables.deepStart(workers.stream()).join();
+    for (var connectWorker : workers) {
+      initialPorts.put(connectWorker.getContainerId(), connectWorker.getMappedPort(8083));
+    }
     connect = new CdcConnect("http://" + worker.getHost() + ":" + worker.getMappedPort(8083));
     if (marketData) {
       connect.register("market-data-projection", postgres);
@@ -228,7 +251,7 @@ final class CdcEnvironment implements AutoCloseable {
             .getBindings()
             .get(ExposedPort.tcp(port));
     assertEquals(
-        Integer.toString(container.getMappedPort(port)),
+        Integer.toString(initialPorts.get(container.getContainerId())),
         binding[0].getHostPortSpec(),
         "Run-owned port binding changed");
   }
@@ -246,6 +269,15 @@ final class CdcEnvironment implements AutoCloseable {
       assertOwned(broker);
       broker.getDockerClient().startContainerCmd(broker.getContainerId()).exec();
     }
+    awaitBrokers();
+    if (marketData) {
+      connect.awaitState("market-data-projection-outbox", "RUNNING");
+    } else {
+      connect.awaitAll();
+    }
+  }
+
+  private void awaitBrokers() throws Exception {
     final Instant deadline = Instant.now().plusSeconds(90);
     boolean ready = false;
     while (Instant.now().isBefore(deadline) && !ready) {
@@ -270,8 +302,110 @@ final class CdcEnvironment implements AutoCloseable {
     for (var broker : brokers) {
       assertBinding(broker, 9092);
     }
-    connect.awaitAll();
   }
+
+  /** Resolves an observed task address to one of this run's exact live worker containers. */
+  GenericContainer<?> workerForTask(String address) {
+    final var matches = workers.stream().filter(candidate -> workerAddress(candidate).equals(address))
+        .toList();
+    assertEquals(1, matches.size(), "Task worker_id must identify one owned worker");
+    return matches.getFirst();
+  }
+
+  String workerAddress(GenericContainer<?> candidate) {
+    assertOwned(candidate);
+    final var networks = candidate.getDockerClient().inspectContainerCmd(candidate.getContainerId())
+        .exec().getNetworkSettings().getNetworks();
+    final var matches = networks.values().stream()
+        .filter(current -> network.getId().equals(current.getNetworkID())).toList();
+    assertEquals(1, matches.size());
+    return matches.getFirst().getIpAddress() + ":8083";
+  }
+
+  CdcConnect endpoint(GenericContainer<?> candidate) {
+    assertOwned(candidate);
+    assertBinding(candidate, 8083);
+    return new CdcConnect("http://" + candidate.getHost() + ":" + initialPorts.get(candidate.getContainerId()));
+  }
+
+  ProcessIdentity process(GenericContainer<?> candidate) {
+    assertOwned(candidate);
+    final var state = candidate.getDockerClient().inspectContainerCmd(candidate.getContainerId())
+        .exec().getState();
+    return new ProcessIdentity(candidate.getContainerId(), state.getStartedAt(), state.getPidLong(),
+        Boolean.TRUE.equals(state.getRunning()), state.getExitCodeLong());
+  }
+
+  /** Leaves the exact active worker stopped so that only its existing peer can take over. */
+  ProcessIdentity killMarketDataWorker(GenericContainer<?> candidate) throws Exception {
+    assertTrue(marketData && replication == 3 && workers.contains(candidate));
+    assertBinding(candidate, 8083);
+    assertTrue(process(candidate).running());
+    candidate.getDockerClient().killContainerCmd(candidate.getContainerId()).withSignal("KILL").exec();
+    final Instant deadline = Instant.now().plusSeconds(10);
+    while (Instant.now().isBefore(deadline)) {
+      final var current = process(candidate);
+      if (!current.running()) {
+        assertEquals(137L, current.exitCode());
+        return current;
+      }
+      Thread.sleep(50);
+    }
+    throw new IllegalStateException("Killed worker did not stop");
+  }
+
+  ProcessIdentity restartMarketDataWorker(GenericContainer<?> candidate) throws Exception {
+    assertTrue(marketData && replication == 3 && workers.contains(candidate));
+    final var previous = process(candidate);
+    assertTrue(!previous.running());
+    candidate.getDockerClient().startContainerCmd(candidate.getContainerId()).exec();
+    final Instant deadline = Instant.now().plusSeconds(90);
+    while (Instant.now().isBefore(deadline)) {
+      final var current = process(candidate);
+      if (current.running() && !previous.startedAt().equals(current.startedAt())
+          && endpoint(candidate).status("market-data-projection-outbox").has("tasks")) {
+        return current;
+      }
+      Thread.sleep(250);
+    }
+    throw new IllegalStateException("Worker process did not restart");
+  }
+
+  /** Matches broker metadata to both configured node ID and frozen host port before stopping. */
+  KafkaContainer brokerForLeader(Node leader) {
+    assertTrue(marketData && replication == 3);
+    final int index = leader.id() - 1;
+    assertTrue(index >= 0 && index < brokers.size());
+    final var candidate = brokers.get(index);
+    assertOwned(candidate);
+    assertBinding(candidate, 9092);
+    assertEquals(leader.port(), initialPorts.get(candidate.getContainerId()).intValue());
+    return candidate;
+  }
+
+  ProcessIdentity stopLeader(KafkaContainer candidate) {
+    assertTrue(marketData && replication == 3 && brokers.contains(candidate));
+    assertOwned(candidate);
+    assertBinding(candidate, 9092);
+    assertTrue(process(candidate).running());
+    candidate.getDockerClient().stopContainerCmd(candidate.getContainerId()).withTimeout(10).exec();
+    final var stopped = process(candidate);
+    assertTrue(!stopped.running());
+    return stopped;
+  }
+
+  ProcessIdentity restartLeader(KafkaContainer candidate) throws Exception {
+    assertTrue(marketData && replication == 3 && brokers.contains(candidate));
+    final var previous = process(candidate);
+    assertTrue(!previous.running());
+    candidate.getDockerClient().startContainerCmd(candidate.getContainerId()).exec();
+    awaitBrokers();
+    final var current = process(candidate);
+    assertTrue(current.running() && !previous.startedAt().equals(current.startedAt()));
+    return current;
+  }
+
+  record ProcessIdentity(String containerId, String startedAt, long pid, boolean running, long exitCode) {}
 
   void crashWorker() throws Exception {
     assertOwned(worker);

@@ -15,7 +15,9 @@ snapshot stops that projection write. The new source-hash migration assumes a fr
 outbox; it does not invent a hash for older rows.
 The Redis repair payload also uses the original stored snapshot bytes. The rebuild must not
 create a second publication of already delivered records solely to trigger subscriber updates.
-The durable streamer bootstrap and end-to-end replay acceptance are tracked by #249 and #253.
+The Streamer bootstraps a reconnecting subscription from its own durable latest snapshot set
+(#249), rather than republishing already delivered intents. End-to-end same-history replay
+convergence remains #253 acceptance.
 
 The Local CDC design removes application publication markers and polling. Connector offsets
 and the PostgreSQL replication slot belong to the separate publication path. Do not reset them
@@ -23,6 +25,42 @@ as part of a projection rebuild. Start a fresh projection only after establishin
 capture boundary, and keep automatic outbox cleanup disabled until a durable delivery
 watermark and safe retention boundary are established. Normal checkpoint recovery and
 lost-slot recovery have separate acceptance requirements (#250 and #251).
+
+## Local CDC recovery with an intact slot
+
+Publication recovery does not require projection replay. Preserve the projection-owned state,
+all committed outbox intents, the connector configuration and Connect internal topics. The
+existing `market-data-projection-outbox` connector uses one source task, the
+`market_data_projection_outbox` slot, the `dbz_market_data_projection_outbox` publication and
+`snapshot.mode=no_data`. The latter establishes a fresh capture boundary; it is not a way to
+recover missing historical WAL.
+
+Before resuming an interrupted worker or broker, identify the affected Local environment and
+record the last known source checkpoint and independently observed Kafka results. Use read-only
+Connect status and offsets endpoints for the named connector, and inspect the slot in the owning
+PostgreSQL database. Record the source partition and offset, `restart_lsn`,
+`confirmed_flush_lsn`, `wal_status`, `invalidation_reason`, slot activity and replication state.
+Compare PostgreSQL LSN values as `pg_lsn`, not lexicographically. A nonempty offset response or
+RUNNING task alone is insufficient evidence of a usable streaming checkpoint.
+
+Restore the failed broker or worker using the same owned configuration, group, internal topics,
+database, slot and publication. Let the surviving worker acquire the task or the restarted
+worker rejoin; do not recreate the connector merely to clear its status. A failed task requires
+diagnosis of its actual error before restarting that task with the existing checkpoint. Check
+broker leader and ISR recovery, task assignment, active slot and streaming replication state.
+Confirm checkpoint progress after publication of intents committed during the outage. Independently
+consume Kafka and reconcile the retained intent identities, keys, exact payloads and partition
+positions; accept identical retry records without counting them as new logical intents.
+
+If the slot is missing or invalidated, retained WAL cannot satisfy the checkpoint, or the
+source checkpoint cannot be established, stop this procedure and treat recovery as unresolved.
+Use the separately verified lost-slot recovery procedure when available (#251). Do not delete
+the slot, reset connector offsets, truncate outbox rows, reset the projection group or alter
+critical connectors to make a recovery check pass. The focused #250 fixture is separate from
+deployed Kubernetes recovery and measured resource protection (#252); do not infer an RTO or a
+shared resource bound from its timeout.
+
+## Same-history projection replay
 
 Before a controlled Local reset, quiesce all projection writers, including delayed retry work,
 and retain the original source history and partition routing. The reset endpoint stops only

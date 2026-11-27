@@ -27,7 +27,7 @@ class RestingBuyProfileTest {
         .noneMatch(image -> image.startsWith("quickfix-gateway:")));
     assertEquals(List.of("account-service-flyway", "risk-service-flyway",
         "persistence-flyway", "quickfix-gateway-flyway", "market-data-projection-flyway",
-        "query-service-flyway"),
+        "marketdata-streamer-flyway", "query-service-flyway"),
         profile.migrationJobs());
     assertTrue(profile.migrationJobs().stream().allMatch(name -> identities.contains("Job/" + name)));
     assertTrue(identities.containsAll(Set.of(
@@ -39,13 +39,39 @@ class RestingBuyProfileTest {
         "Deployment/query-service", "Service/query-service",
         "ConfigMap/query-service-config", "Job/query-service-flyway",
         "Job/market-data-projection-flyway", "ConfigMap/market-data-projection-config",
-        "ConfigMap/marketdata-streamer-config",
+        "Job/marketdata-streamer-flyway", "ConfigMap/marketdata-streamer-config",
         "Job/quickfix-gateway-flyway", "ConfigMap/account-service-outbox-connector",
         "ConfigMap/quickfix-gateway-quickfix-config", "ConfigMap/quickfix-gateway-fix-spec",
         "Role/matching-partition-lease-holder", "RoleBinding/matching-partition-lease-holder",
         "Service/matching-headless", "Service/quickfix-gateway-owner-0",
         "NetworkPolicy/simplematch-fix-ingress")));
     assertEquals(15, identities.stream().filter(value -> value.startsWith("Lease/")).count());
+  }
+
+  @Test
+  void initializesStreamerSchemaOnlyForTheTradingProfile() throws Exception {
+    final Path root = Path.of(System.getProperty("verificationRepoRoot"));
+    final var commands = new BoundedCommand(root, java.util.Map.of());
+    final var profile = KubernetesProfile.restingBuy(root, commands);
+    final var job = profile.documents().stream().filter(document ->
+        "Job".equals(document.path("kind").asText())
+            && "marketdata-streamer-flyway".equals(
+                document.path("metadata").path("name").asText())).findFirst().orElseThrow();
+    final var pod = job.path("spec").path("template").path("spec");
+    assertEquals("marketdata-streamer", pod.path("serviceAccountName").asText());
+    final var values = java.util.stream.StreamSupport.stream(
+        pod.path("containers").get(0).path("env").spliterator(), false)
+        .collect(Collectors.toMap(node -> node.path("name").asText(), node -> node));
+    assertEquals("marketdata-streamer",
+        values.get("SIMPLEMATCH_FLYWAY_SERVICE_ID").path("value").asText());
+    assertEquals("marketdata_streamer",
+        values.get("SIMPLEMATCH_FLYWAY_SCHEMA").path("value").asText());
+    assertEquals("postgres_dsn", values.get("SIMPLEMATCH_POSTGRES_DSN")
+        .path("valueFrom").path("secretKeyRef").path("key").asText());
+    final var risk = KubernetesProfile.render(root, commands);
+    assertTrue(risk.migrationJobs().stream().noneMatch("marketdata-streamer-flyway"::equals));
+    assertTrue(risk.documents().stream().noneMatch(document ->
+        "marketdata-streamer-flyway".equals(document.path("metadata").path("name").asText())));
   }
 
   @Test

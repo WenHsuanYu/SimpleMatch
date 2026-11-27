@@ -240,6 +240,31 @@ binary payload by that field. Application polling settings `marketdata-events.en
 The Local deployment must establish the capture boundary before enabling projection writes.
 No staging or production CDC configuration is certified by this change.
 
+The Local Streamer owns `marketdata_streamer.accepted_market_data_snapshot` and
+`marketdata_streamer.snapshot_identity_fingerprint` in PostgreSQL.
+It uses the existing `simplematch.postgres.dsn` and shared datasource configuration, with a
+four-connection pool. Run the owner Flyway migration before enabling the Streamer; runtime
+Flyway remains disabled. Valid snapshots advance the durable instrument sequence before
+fan-out and manual Kafka acknowledgment. Storage failures are retried without a finite
+discard threshold; malformed records and conflicting identities are logged and acknowledged
+without publication. V2 records immutable 32-byte Event IDs and 32-byte business fingerprints
+for accepted and otherwise valid stale snapshots, excluding only observation timestamps from
+the fingerprint. A previously retained V1 latest row is recorded before replacement. It cannot
+reconstruct superseded V1 identities; fresh Local history is the supported scope. The identity
+table grows with distinct observed identities; no automatic cleanup or measured capacity claim.
+The existing `latest` offset-reset policy is unchanged; it does not establish a complete
+bootstrap for a new consumer group. Each gRPC subscriber registers for live updates before
+its delivery thread reads the committed latest snapshot set. The initial set is delivered
+separately from the bounded live queue, using the existing symbol filter and a per-instrument
+sequence watermark to discard overlapping older/equivalent versions. A new subscription can
+recover the durable latest view without a new Kafka delivery. Transport readiness and terminal
+callbacks stay on the subscriber delivery path; a full live queue terminates that subscription
+without blocking the publisher. The subscriber bulkhead counts terminating delivery loops until
+they exit. Bootstrap uses a single read of the latest table and retains a snapshot set and
+watermark per active subscriber; no database connection is held during network delivery.
+Measured bootstrap/receipt resource budgets remain #252 work, not a claim of bounded total
+PostgreSQL or gRPC transport memory. Network delivery is not exactly once.
+
 ## Local CDC verification harness
 
 The following environment variables belong only to the local/CI CDC verification harness. They are

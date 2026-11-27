@@ -11,6 +11,7 @@ resources:
   - kafka-connect-network-policy.yaml
   - market-data-connect.yaml
   - market-data-projection-outbox-connector.yaml
+  - marketdata-streamer-flyway.yaml
 configMapGenerator:
   - name: quickfix-gateway-fix-spec
     files:

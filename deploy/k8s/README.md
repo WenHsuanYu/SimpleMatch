@@ -94,10 +94,10 @@ The current local overlay has these declared memory stages:
 
 | Profile | Steady requests | Platform plus bootstrap Jobs | Declared stage peak |
 | --- | ---: | ---: | ---: |
-| `full` | 28.7421875 GiB | 10.25 GiB | 28.7421875 GiB |
+| `full` | 28.7421875 GiB | 11.25 GiB | 28.7421875 GiB |
 | `matching-fleet-only` | 19.2421875 GiB | 4.25 GiB | 19.2421875 GiB |
 | `risk-command` | 8 GiB | 6.125 GiB | 8 GiB |
-| `resting-buy` | 26.3671875 GiB | 8.125 GiB | 26.3671875 GiB |
+| `resting-buy` | 26.3671875 GiB | 9.125 GiB | 26.3671875 GiB |
 
 Jobs complete before business workloads start. Adding all Jobs to the steady set produces a
 conservative review envelope, not the actual startup peak. The profiles remain partial scopes;
@@ -107,6 +107,11 @@ The Market Data CDC slice adds two dedicated Connect workers with 1 GiB requests
 limits each, leaving the critical-only profile unchanged. These declared totals are not
 measured peak consumption. The Market Data resource envelope and protection policy are
 separate acceptance work under #252.
+
+The Local Streamer Flyway Job adds a 1 GiB bootstrap request to the full and resting-buy
+profiles. It completes before Streamer startup and does not change steady requests or the
+risk-command profile. The run-owned Local Streamer service configuration supplies its DSN
+for the independent `marketdata_streamer` schema. Managed overlay rollout is not certified.
 
 The supported fresh Local startup is phased. Complete PostgreSQL migrations and Kafka topic
 provisioning, start the two `market-data-connect` workers, and register

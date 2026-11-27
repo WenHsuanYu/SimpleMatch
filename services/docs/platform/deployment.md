@@ -19,11 +19,25 @@ isolation. For a fresh Market Data startup, complete Flyway migrations and provi
 topics, establish and verify the connector's capture boundary, then start the projection.
 A ready Connect REST endpoint alone is not capture readiness. See ADR-0013 and #247.
 
+The Local `marketdata-streamer-flyway` Job prepares the Streamer's independent PostgreSQL
+schema before Streamer startup. The trading profile includes this Job; the risk-command
+profile does not. The Streamer uses its own service DSN configuration and remains a single
+Recreate replica. New gRPC subscriptions bootstrap from the Streamer's committed latest table
+before draining newer queued live updates (#249). No new Kafka event is required to reconnect;
+the Kafka consumer group's existing `latest` reset policy is unchanged. Focused component
+verification does not establish a deployed restart or full Local certification.
+
 The local CDC contract check is
 `./gradlew verifyCdc`. It starts isolated PostgreSQL, Kafka, and Kafka
 Connect containers, applies one connector per owning outbox schema, and verifies binary payload
 bytes, keys, headers, timestamps, explicit partitions, and outbox retention across pause/resume.
 It uses dynamic host ports and runs both RF1 and RF3 with real dependency and worker faults.
+The dedicated Market Data RF3 recovery case (#250) verifies a durable streaming checkpoint,
+actual task reassignment, output leader change, total Kafka unavailability and eventual exact
+publication with the retained slot and offsets. Broker election alone is not CDC readiness;
+publication may wait for broker rejoin. The fixture uses a one-second offset flush and zero
+scheduled rebalance delay, not a deployed recovery-time guarantee. See the intact-slot
+procedure in [Market Data projection rebuild](marketdata-projection-rebuild.md).
 
 ## Kubernetes target
 

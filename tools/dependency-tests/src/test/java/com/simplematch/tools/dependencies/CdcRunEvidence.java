@@ -77,8 +77,40 @@ final class CdcRunEvidence {
     report.set("projection_assignments", assignments);
   }
 
+  /** Persists intermediate observations even if a later recovery assertion fails. */
+  void recoveryPhase(String phase, JsonNode observation) throws Exception {
+    report.withObjectProperty("recovery_phases").set(phase, observation);
+    writeReport("progress.json");
+  }
+
+  void failed(CdcEnvironment environment, Throwable failure) throws Exception {
+    report.put("status", "FAIL").put("failure_type", failure.getClass().getName());
+    try {
+      verifyCleanup(environment);
+      report.put("cleanup", "COMPLETE");
+    } catch (AssertionError | RuntimeException cleanupFailure) {
+      report.put("cleanup", "FAILED");
+      failure.addSuppressed(cleanupFailure);
+    }
+    writeReport("failure.json");
+  }
+
   void complete(CdcEnvironment environment, List<JsonNode> publications)
       throws Exception {
+    verifyCleanup(environment);
+    report.put("cleanup", "COMPLETE").put("status", "PASS");
+    final var events = report.putArray("publications");
+    publications.forEach(events::add);
+    writeReport("report.json");
+    System.out.println(
+        "CDC run "
+            + environment.runId
+            + " RF"
+            + environment.replication
+            + " passed with verified cleanup");
+  }
+
+  private void verifyCleanup(CdcEnvironment environment) {
     final var docker = environment.postgres.getDockerClient();
     for (String id : containers) {
       assertThrows(
@@ -90,23 +122,17 @@ final class CdcRunEvidence {
         NotFoundException.class,
         () -> docker.inspectNetworkCmd().withNetworkId(network).exec(),
         "Owned network survived cleanup");
-    report.put("cleanup", "COMPLETE").put("status", "PASS");
-    final var events = report.putArray("publications");
-    publications.forEach(events::add);
+  }
+
+  private void writeReport(String filename) throws Exception {
     final Path destination =
         FlywayOwners.root()
             .resolve(
-                "tools/dependency-tests/build/reports/dependency-tests/cdc/" + environment.runId);
+                "tools/dependency-tests/build/reports/dependency-tests/cdc/" + report.path("run_id").asText());
     Files.createDirectories(destination);
     new ObjectMapper()
         .writerWithDefaultPrettyPrinter()
-        .writeValue(destination.resolve("report.json").toFile(), report);
-    System.out.println(
-        "CDC run "
-            + environment.runId
-            + " RF"
-            + environment.replication
-            + " passed with verified cleanup");
+        .writeValue(destination.resolve(filename).toFile(), report);
   }
 
   private String fingerprint(boolean marketData) throws Exception {

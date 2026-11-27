@@ -21,13 +21,11 @@ import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import com.simplematch.contracts.matching.runtime.v1.OrderRested;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionApplicationService;
 import com.simplematch.marketdataprojection.store.JdbcMarketDataProjectionStore;
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -43,7 +41,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -51,7 +48,6 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
-import org.apache.kafka.common.utils.Utils;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -59,13 +55,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Verifies the actual projection transaction and normal CDC publication in a fresh environment. */
 final class MarketDataCdcPublication {
-  private static final String TOPIC = "marketdata.events";
-  private static final String SOURCE_TOPIC = "matching.events";
-  private static final String CONNECTOR = "market-data-projection-outbox";
-  private static final String SLOT = "market_data_projection_outbox";
-  private static final String PUBLICATION = "dbz_market_data_projection_outbox";
-  private static final String OUTBOX = "market_data_projection.market_data_events_outbox";
-  private static final int PARTITIONS = 15;
+  static final String TOPIC = "marketdata.events";
+  static final String SOURCE_TOPIC = "matching.events";
+  static final String CONNECTOR = "market-data-projection-outbox";
+  static final String SLOT = "market_data_projection_outbox";
+  static final String PUBLICATION = "dbz_market_data_projection_outbox";
+  static final String OUTBOX = "market_data_projection.market_data_events_outbox";
+  static final int PARTITIONS = 15;
   private static final String SESSION = "2026-08-11-regular";
   private static final Instant GENERATED_AT = Instant.parse("2026-08-11T01:02:03Z");
   private final ObjectMapper mapper = new ObjectMapper();
@@ -100,7 +96,7 @@ final class MarketDataCdcPublication {
     evidence.complete(environment, observations);
   }
 
-  private JsonNode awaitCapture(CdcEnvironment environment, JdbcTemplate jdbc) throws Exception {
+  JsonNode awaitCapture(CdcEnvironment environment, JdbcTemplate jdbc) throws Exception {
     assertEquals(2, environment.workers.size());
     final var deadline = Instant.now().plusSeconds(90);
     List<Map<String, Object>> slots = List.of();
@@ -214,7 +210,7 @@ final class MarketDataCdcPublication {
         && first.partitions().size() + second.partitions().size() == PARTITIONS;
   }
 
-  private void produceInputs(String bootstrap, List<Input> inputs) throws Exception {
+  void produceInputs(String bootstrap, List<Input> inputs) throws Exception {
     try (var producer = new KafkaProducer<byte[], byte[]>(Map.of(
         ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
         ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName(),
@@ -234,14 +230,7 @@ final class MarketDataCdcPublication {
 
   private Void project(CdcEnvironment environment, Replica replica) throws Exception {
     // Each Kafka group member owns its own projection store and transaction manager.
-    final var source =
-        new DriverManagerDataSource(environment.postgres.getJdbcUrl(),
-            environment.postgres.getUsername(), environment.postgres.getPassword());
-    final var service =
-        new MarketDataProjectionApplicationService(
-            new JdbcMarketDataProjectionStore(new JdbcTemplate(source)),
-            new TransactionTemplate(new DataSourceTransactionManager(source)),
-            Clock.fixed(GENERATED_AT, ZoneOffset.UTC));
+    final var service = service(environment);
     try (var consumer = sourceConsumer(environment.bootstrap())) {
       consumer.subscribe(List.of(SOURCE_TOPIC));
       final var deadline = Instant.now().plusSeconds(85);
@@ -285,7 +274,17 @@ final class MarketDataCdcPublication {
     }
   }
 
-  private Map<String, Intent> readIntents(JdbcTemplate jdbc, List<Input> inputs) throws Exception {
+  MarketDataProjectionApplicationService service(CdcEnvironment environment) {
+    final var source =
+        new DriverManagerDataSource(environment.postgres.getJdbcUrl(),
+            environment.postgres.getUsername(), environment.postgres.getPassword());
+    return new MarketDataProjectionApplicationService(
+            new JdbcMarketDataProjectionStore(new JdbcTemplate(source)),
+            new TransactionTemplate(new DataSourceTransactionManager(source)),
+            Clock.fixed(GENERATED_AT, ZoneOffset.UTC));
+  }
+
+  Map<String, Intent> readIntents(JdbcTemplate jdbc, List<Input> inputs) throws Exception {
     final var rows =
         jdbc.query(
             "SELECT event_id, source_matching_event_id, source_payload_sha256, message_key, topic,"
@@ -331,39 +330,14 @@ final class MarketDataCdcPublication {
 
   private List<JsonNode> observe(KafkaConsumer<byte[], byte[]> consumer, Map<String, Intent> intents)
       throws Exception {
-    final var seen = new HashSet<String>();
-    final var sequences = new HashMap<String, Long>();
-    final List<JsonNode> observations = new ArrayList<>();
+    final var audit = new MarketDataCdcAudit(intents);
     final Instant deadline = Instant.now().plusSeconds(90);
     Instant completeAt = null;
     while (Instant.now().isBefore(deadline)) {
       for (var record : consumer.poll(Duration.ofMillis(250))) {
-        final var snapshot = MarketDataSnapshot.parseFrom(record.value());
-        final Intent intent = intents.get(snapshot.getEventId());
-        assertNotNull(intent, "Unexpected logical event " + snapshot.getEventId());
-        verifyRecord(record, intent);
-        final boolean first = seen.add(snapshot.getEventId());
-        if (first) {
-          final long expected = sequences.getOrDefault(intent.key(), 0L) + 1;
-          assertEquals(expected, snapshot.getInstrumentSequence(), intent.key());
-          sequences.put(intent.key(), expected);
-        }
-        observations.add(
-            mapper.createObjectNode()
-                .put("event_id", snapshot.getEventId())
-                .put("source_matching_event_id", snapshot.getSourceMatchingEventId())
-                .put("key", intent.key())
-                .put("partition", record.partition())
-                .put("offset", record.offset())
-                .put("source_partition", snapshot.getSourcePartitionId())
-                .put("source_offset", snapshot.getSourceKafkaOffset())
-                .put("sequence", snapshot.getInstrumentSequence())
-                .put("generated_at_unix_ms", snapshot.getGeneratedAtUnixMs())
-                .put("payload_hex", hex(record.value()))
-                .put("id_header_hex", hex(record.headers().lastHeader("id").value()))
-                .put("first_delivery", first));
+        audit.accept(record, false);
       }
-      if (seen.size() == intents.size()) {
+      if (audit.complete()) {
         if (completeAt == null) {
           completeAt = Instant.now();
         } else if (Instant.now().isAfter(completeAt.plusSeconds(2))) {
@@ -371,23 +345,11 @@ final class MarketDataCdcPublication {
         }
       }
     }
-    assertEquals(intents.keySet(), seen, "Not every committed intent reached Kafka");
-    return observations;
+    audit.requireComplete();
+    return audit.observations();
   }
 
-  private void verifyRecord(ConsumerRecord<byte[], byte[]> record, Intent intent) {
-    final byte[] key = intent.key().getBytes(StandardCharsets.UTF_8);
-    assertEquals(intent.topic(), record.topic());
-    assertArrayEquals(key, record.key());
-    assertEquals(Utils.toPositive(Utils.murmur2(key)) % PARTITIONS, record.partition());
-    assertEquals(intent.payload(), ByteString.copyFrom(record.value()));
-    final var idHeader = record.headers().lastHeader("id");
-    assertNotNull(idHeader, "Event Router omitted its event identity header");
-    assertArrayEquals(
-        Base64.getEncoder().encode(intent.eventId().toByteArray()), idHeader.value());
-  }
-
-  private KafkaConsumer<byte[], byte[]> consumer(String bootstrap) {
+  KafkaConsumer<byte[], byte[]> consumer(String bootstrap) {
     return new KafkaConsumer<>(Map.of(
         ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
         ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName(),
@@ -409,7 +371,7 @@ final class MarketDataCdcPublication {
         ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "10000"));
   }
 
-  private Input input(int partition, long offset, String symbol, int sequence) throws Exception {
+  Input input(int partition, long offset, String symbol, int sequence) throws Exception {
     final long identity = partition * 1000L + offset;
     final String command = uuid(100 + identity);
     final var event =
@@ -447,10 +409,10 @@ final class MarketDataCdcPublication {
     return HexFormat.of().formatHex(bytes);
   }
 
-  private record Input(int partition, long offset, String symbol, long sequence,
+  record Input(int partition, long offset, String symbol, long sequence,
       FinalMatchingEventEnvelope envelope) {}
 
-  private record Intent(
+  record Intent(
       ByteString eventId,
       ByteString sourceId,
       ByteString sourceHash,

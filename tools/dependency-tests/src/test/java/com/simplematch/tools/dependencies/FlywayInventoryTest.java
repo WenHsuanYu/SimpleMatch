@@ -38,6 +38,8 @@ class FlywayInventoryTest {
             "accountService",
             "market-data-projection",
             "marketDataProjection",
+            "marketdata-streamer",
+            "marketdataStreamer",
             "persistence",
             "persistence",
             "query-service",

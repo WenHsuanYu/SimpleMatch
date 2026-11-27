@@ -35,8 +35,31 @@ fresh logical streaming boundary before committing the first intent, invoke the 
 Application Service, and compare all committed intents with an independent Kafka consumer.
 The key determines the output partition; the original Protobuf payload contains the source
 identity, sequence and generation time. Do not require the Risk/Account explicit partition or
-header schema for Market Data. Broker/worker failures, intact WAL resume and lost-slot recovery
-remain separate Market Data acceptance scenarios (#250/#251).
+header schema for Market Data.
+
+The intact-WAL recovery scenario (#250) must establish a completed streaming baseline in the
+RF3 fixture before faults. Record a committed connector source checkpoint, the active slot's
+restart/confirmed-flush LSNs and independent Kafka observations. Terminate the run-owned task
+worker and observe assignment to its distinct surviving peer; commit additional intents during
+the worker interruption. Verify an actual output partition leader change and a total broker
+outage, including actual failed producer/consumer operations while PostgreSQL accepts further
+intents. Resume the same connector, internal topics, publication and valid slot. Require
+checkpoint advance and independent exact-record coverage of the entire committed logical set;
+allow identical recovery duplicates without counting them as new logical events. Do not use
+an initial snapshot, a recreated slot, reset offsets or projection replay as evidence of resume.
+Use the existing `verifyCdc` owner and retain phase observations and exact resource cleanup.
+The separately controlled lost-slot/WAL procedure remains #251; deployed Kubernetes recovery,
+resource protection and complete Local certification remain distinct gates.
+
+The RF3 case verifies eventual delivery, not continuous publication with a broker absent.
+Observe the elected leader and ISR, independent Kafka end offsets and a separate producer
+probe while the broker remains stopped; preserve delayed publication as an observation.
+Require all committed intents and checkpoint advance after broker rejoin. The total-outage
+case commits real projection transactions using inputs already received before interruption;
+it does not claim new Kafka ingress while all brokers are down. Preserve failed attempts,
+and distinguish a physical Kafka position from a logical identity in the final bounded scan.
+Fixture-specific one-second offset flush and zero scheduled rebalance delay do not establish
+the deployed recovery-time objective.
 
 ## Shared CDC verification Module
 

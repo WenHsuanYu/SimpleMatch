@@ -1,26 +1,33 @@
 package com.simplematch.marketdatastreamer.stream;
 
 import com.simplematch.contracts.marketdata.runtime.v1.MarketDataSnapshot;
+import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Broadcasts complete market-data snapshots to symbol-filtered subscribers.
  *
- * <p>Each subscriber has a bounded queue and a dedicated daemon delivery loop. A slow subscriber
- * is terminated when that queue is full; the publisher never waits on a client and never lets a
- * client failure affect the Kafka consumer.
+ * <p>Each subscriber registers before reading committed snapshots and uses a bounded live queue
+ * and a dedicated daemon delivery loop. A per-instrument watermark prevents queued updates from
+ * regressing the bootstrap. All client callbacks run on the delivery loop, not the publisher.
  */
 public final class MarketDataSnapshotBroadcaster
     implements AutoCloseable, MarketDataSnapshotPublisher, MarketDataSnapshotSubscriptionSource {
   private final int queueCapacity;
   private final int maximumSubscribers;
+  private final Supplier<List<MarketDataSnapshot>> bootstrap;
   private final List<Subscriber> subscribers = new CopyOnWriteArrayList<>();
   private final Object subscriberLock = new Object();
   private final AtomicBoolean closed = new AtomicBoolean();
@@ -32,6 +39,12 @@ public final class MarketDataSnapshotBroadcaster
 
   /** Creates a broadcaster with bounded per-subscriber queues and subscriber count. */
   public MarketDataSnapshotBroadcaster(int queueCapacity, int maximumSubscribers) {
+    this(queueCapacity, maximumSubscribers, List::of);
+  }
+
+  /** Creates a broadcaster that bootstraps subscriptions from committed complete snapshots. */
+  public MarketDataSnapshotBroadcaster(
+      int queueCapacity, int maximumSubscribers, Supplier<List<MarketDataSnapshot>> bootstrap) {
     if (queueCapacity <= 0) {
       throw new IllegalArgumentException("queueCapacity must be positive");
     }
@@ -40,6 +53,7 @@ public final class MarketDataSnapshotBroadcaster
     }
     this.queueCapacity = queueCapacity;
     this.maximumSubscribers = maximumSubscribers;
+    this.bootstrap = Objects.requireNonNull(bootstrap, "bootstrap");
   }
 
   /**
@@ -48,7 +62,7 @@ public final class MarketDataSnapshotBroadcaster
    *
    * @param venueSymbols selected keys in the form {@code venueMic:symbol}
    * @param observer client stream observer
-   * @return a handle that removes the subscriber and completes its stream
+   * @return a handle that requests termination on the subscriber's delivery loop
    */
   @Override
   public MarketDataSnapshotSubscription subscribe(
@@ -57,7 +71,7 @@ public final class MarketDataSnapshotBroadcaster
       throw new IllegalStateException("market-data broadcaster is closed");
     }
     final Set<String> selected = validateSymbols(venueSymbols);
-    final Subscriber subscriber = new Subscriber(selected, observer, queueCapacity);
+    final Subscriber subscriber = new Subscriber(selected, observer);
     synchronized (subscriberLock) {
       if (closed.get()) {
         throw new IllegalStateException("market-data broadcaster is closed");
@@ -67,8 +81,8 @@ public final class MarketDataSnapshotBroadcaster
       }
       subscribers.add(subscriber);
       subscriber.start();
+      return () -> subscriber.stop(null);
     }
-    return () -> remove(subscriber, false);
   }
 
   /** Publishes one complete snapshot without waiting for any subscriber. */
@@ -80,7 +94,8 @@ public final class MarketDataSnapshotBroadcaster
     }
     for (Subscriber subscriber : subscribers) {
       if (subscriber.matches(snapshot) && !subscriber.offer(snapshot)) {
-        remove(subscriber, true);
+        subscriber.stop(
+            new IllegalStateException("slow market-data subscriber exceeded queue capacity"));
       }
     }
   }
@@ -94,18 +109,7 @@ public final class MarketDataSnapshotBroadcaster
         subscribers.clear();
       }
       for (Subscriber subscriber : closing) {
-        subscriber.complete();
-      }
-    }
-  }
-
-  private void remove(Subscriber subscriber, boolean slow) {
-    if (subscribers.remove(subscriber)) {
-      if (slow) {
-        subscriber.fail(
-            new IllegalStateException("slow market-data subscriber exceeded queue capacity"));
-      } else {
-        subscriber.complete();
+        subscriber.stop(null);
       }
     }
   }
@@ -121,65 +125,124 @@ public final class MarketDataSnapshotBroadcaster
     return selected;
   }
 
-  private static final class Subscriber {
+  private record Termination(Throwable failure) {}
+
+  private final class Subscriber {
     private final Set<String> selected;
     private final StreamObserver<MarketDataSnapshot> observer;
     private final ArrayBlockingQueue<MarketDataSnapshot> queue;
-    private final AtomicBoolean closed = new AtomicBoolean();
-    private Thread deliveryThread;
+    private final AtomicReference<Termination> termination = new AtomicReference<>();
+    private final Map<String, Long> deliveredSequences = new HashMap<>();
+    private final Semaphore readinessSignal = new Semaphore(0);
+    private final Thread deliveryThread;
 
     private Subscriber(
         Set<String> selected,
-        StreamObserver<MarketDataSnapshot> observer,
-        int queueCapacity) {
+        StreamObserver<MarketDataSnapshot> observer) {
       this.selected = selected;
       this.observer = Objects.requireNonNull(observer, "observer");
       this.queue = new ArrayBlockingQueue<>(queueCapacity);
+      this.deliveryThread = new Thread(this::run, "market-data-stream-subscriber");
+      deliveryThread.setDaemon(true);
+      if (observer instanceof ServerCallStreamObserver<?> grpcObserver) {
+        grpcObserver.setOnReadyHandler(this::signalReady);
+      }
     }
 
     private boolean matches(MarketDataSnapshot snapshot) {
-      final String venueSymbol = snapshot.getVenueMic() + ":" + snapshot.getSymbol();
+      final String venueSymbol = instrumentKey(snapshot);
       return selected.isEmpty()
           || selected.contains(venueSymbol)
           || selected.contains(snapshot.getSymbol());
     }
 
     private boolean offer(MarketDataSnapshot snapshot) {
-      return closed.get() || queue.offer(snapshot);
+      return termination.get() != null || queue.offer(snapshot);
     }
 
     private void start() {
-      deliveryThread =
-          new Thread(
-              () -> {
-                try {
-                  while (!closed.get() || !queue.isEmpty()) {
-                    final MarketDataSnapshot snapshot = queue.take();
-                    observer.onNext(snapshot);
-                  }
-                } catch (InterruptedException interrupted) {
-                  Thread.currentThread().interrupt();
-                } catch (RuntimeException failure) {
-                  fail(failure);
-                }
-              },
-              "market-data-stream-subscriber");
-      deliveryThread.setDaemon(true);
       deliveryThread.start();
     }
 
-    private void complete() {
-      if (closed.compareAndSet(false, true)) {
-        deliveryThread.interrupt();
-        observer.onCompleted();
+    /** Loads the durable view outside the live queue, then drains queued live updates. */
+    private void run() {
+      try {
+        if (termination.get() == null) {
+          for (MarketDataSnapshot snapshot : bootstrap.get()) {
+            if (termination.get() != null) {
+              break;
+            }
+            if (matches(snapshot)) {
+              deliver(snapshot);
+            }
+          }
+        }
+        while (termination.get() == null) {
+          deliver(queue.take());
+        }
+      } catch (InterruptedException interrupted) {
+        stop(interrupted);
+      } catch (RuntimeException failure) {
+        stop(failure);
+      } finally {
+        finish();
       }
     }
 
-    private void fail(Throwable failure) {
-      if (closed.compareAndSet(false, true)) {
-        deliveryThread.interrupt();
-        observer.onError(failure);
+    private void deliver(MarketDataSnapshot snapshot) throws InterruptedException {
+      final String key = instrumentKey(snapshot);
+      final long sequence = snapshot.getInstrumentSequence();
+      if (termination.get() == null && sequence > deliveredSequences.getOrDefault(key, 0L)) {
+        awaitReady();
+        if (termination.get() == null) {
+          observer.onNext(snapshot);
+          deliveredSequences.put(key, sequence);
+        }
       }
     }
+
+    /** Keeps gRPC transport backpressure on this subscriber's delivery thread. */
+    private void awaitReady() throws InterruptedException {
+      if (observer instanceof ServerCallStreamObserver<?> grpcObserver) {
+        while (termination.get() == null && !grpcObserver.isReady()) {
+          readinessSignal.acquire();
+        }
+      }
+    }
+
+    /** Coalesces readiness notifications into at most one pending permit. */
+    private synchronized void signalReady() {
+      if (readinessSignal.availablePermits() == 0) {
+        readinessSignal.release();
+      }
+    }
+
+    private void stop(Throwable failure) {
+      if (termination.compareAndSet(null, new Termination(failure))
+          && !deliveryThread.equals(Thread.currentThread())) {
+        deliveryThread.interrupt();
+      }
+    }
+
+    /** Releases the bulkhead slot only after the delivery loop and terminal callback have ended. */
+    private void finish() {
+      try {
+        final Termination stopped = termination.updateAndGet(
+            current -> current == null ? new Termination(null) : current);
+        // An interrupt is a wake-up signal, not a requirement on observer callbacks.
+        Thread.interrupted();
+        if (stopped.failure() == null) {
+          observer.onCompleted();
+        } else {
+          observer.onError(stopped.failure());
+        }
+      } finally {
+        subscribers.remove(this);
+      }
+    }
+  }
+
+  private static String instrumentKey(MarketDataSnapshot snapshot) {
+    return snapshot.getVenueMic() + ":" + snapshot.getSymbol();
   }
 }

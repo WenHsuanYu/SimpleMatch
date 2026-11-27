@@ -4,6 +4,7 @@ flyway_known_services() {
   printf '%s\n' \
     'account-service' \
     'market-data-projection' \
+    'marketdata-streamer' \
     'persistence' \
     'query-service' \
     'quickfix-gateway' \
@@ -12,7 +13,7 @@ flyway_known_services() {
 
 flyway_service_exists() {
   case "$1" in
-    account-service|market-data-projection|persistence|query-service|quickfix-gateway|risk-service)
+    account-service|market-data-projection|marketdata-streamer|persistence|query-service|quickfix-gateway|risk-service)
       return 0
       ;;
     *)
@@ -28,6 +29,9 @@ flyway_service_project_path() {
       ;;
     market-data-projection)
       printf '%s\n' ':services:market-data-projection'
+      ;;
+    marketdata-streamer)
+      printf '%s\n' ':services:marketdata-streamer'
       ;;
     persistence)
       printf '%s\n' ':services:persistence'
@@ -55,6 +59,9 @@ flyway_service_task_prefix() {
     market-data-projection)
       printf '%s\n' 'marketDataProjection'
       ;;
+    marketdata-streamer)
+      printf '%s\n' 'marketdataStreamer'
+      ;;
     persistence)
       printf '%s\n' 'persistence'
       ;;
@@ -80,6 +87,9 @@ flyway_service_env_prefix() {
       ;;
     market-data-projection)
       printf '%s\n' 'MARKET_DATA_PROJECTION'
+      ;;
+    marketdata-streamer)
+      printf '%s\n' 'MARKETDATA_STREAMER'
       ;;
     persistence)
       printf '%s\n' 'PERSISTENCE'
@@ -107,6 +117,9 @@ flyway_service_schema() {
     market-data-projection)
       printf '%s\n' 'market_data_projection'
       ;;
+    marketdata-streamer)
+      printf '%s\n' 'marketdata_streamer'
+      ;;
     persistence)
       printf '%s\n' 'persistence'
       ;;
@@ -127,7 +140,7 @@ flyway_service_schema() {
 
 flyway_service_migration_dir() {
   case "$1" in
-    account-service|market-data-projection|persistence|query-service|quickfix-gateway|risk-service)
+    account-service|market-data-projection|marketdata-streamer|persistence|query-service|quickfix-gateway|risk-service)
       printf '%s\n' "services/$1/src/main/resources/db/migration/$1"
       ;;
     *)
@@ -143,6 +156,9 @@ flyway_service_smoke_tables() {
       ;;
     market-data-projection)
       printf '%s\n' matching_event_inbox instrument_market_data market_data_events_outbox
+      ;;
+    marketdata-streamer)
+      printf '%s\n' accepted_market_data_snapshot snapshot_identity_fingerprint
       ;;
     persistence)
       printf '%s\n' trades order_fills matching_order_projections matching_event_inbox

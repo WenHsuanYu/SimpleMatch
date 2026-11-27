@@ -44,6 +44,7 @@ cp -a "$gradle_cache_seed_dir/caches/." "$gradle_user_home/caches/"
 case "$service_id" in
   account-service) task="accountServiceFlywayMigrate" ;;
   market-data-projection) task="marketDataProjectionFlywayMigrate" ;;
+  marketdata-streamer) task="marketdataStreamerFlywayMigrate" ;;
   persistence) task="persistenceFlywayMigrate" ;;
   query-service) task="queryServiceFlywayMigrate" ;;
   quickfix-gateway) task="quickFixGatewayFlywayMigrate" ;;

@@ -44,6 +44,7 @@
       "Deployment/market-data-projection",
       "Deployment/marketdata-streamer",
       "Job/market-data-projection-flyway",
+      "Job/marketdata-streamer-flyway",
       "Deployment/query-service",
       "Job/query-service-flyway"
     ]
