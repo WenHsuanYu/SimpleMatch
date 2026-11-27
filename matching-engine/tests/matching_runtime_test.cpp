@@ -4,7 +4,9 @@
 #include <barrier>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -15,8 +17,10 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 

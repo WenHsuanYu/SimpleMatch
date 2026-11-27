@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -15,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 

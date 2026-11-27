@@ -7,14 +7,19 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
+#include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace simplematch::matching {
 namespace {

@@ -2,14 +2,28 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
+#include <chrono>
+#include <cstddef>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
+
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/input_sequence.hpp"
+#include "simplematch/matching/runtime/matching_runtime.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 #ifdef __linux__
 #include <pthread.h>

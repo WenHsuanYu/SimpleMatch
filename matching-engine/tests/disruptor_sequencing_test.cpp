@@ -10,13 +10,16 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string_view>
 #include <thread>
 #include <vector>
 
 #include "matching_test_support.hpp"
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/disruptor/disruptor.hpp"
 #include "simplematch/matching/disruptor/spsc_channel.hpp"
+#include "simplematch/matching/runtime/input_sequence.hpp"
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 
 namespace simplematch::matching::disruptor {

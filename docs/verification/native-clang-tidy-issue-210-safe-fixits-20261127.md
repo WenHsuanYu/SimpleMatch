@@ -199,3 +199,85 @@ used the previously checked complete compilation database. No
 generated include availability must both pass the fix-it preflight.
 No temporary source test or script was added. The prior standalone
 `abi-probe` and `default-result-asan` executables remain absent.
+
+## Next batch: 33-TU source-aligned include hygiene (2026-11-27)
+
+This is a new complete scan and fix batch, **not** a continuation of the
+1,151-site baseline above. Before this batch, local `master` HEAD was
+`8460b60bebfbe6583b8cb88dfbf7316835fdd7a9`; no Native C++ file had
+uncommitted changes. LLVM 21.1.8 and the complete messaging compilation
+database matched **33/33 Git-tracked handwritten TUs** with exactly three
+generated `.pb.cc` entries excluded. The analyzer completed with zero
+Clang parsing errors, and the source hashes were stable during each scan.
+
+The **before** scan yielded **1,144 unique**
+`(relative path, line, column, full combined check tag)` sites, **3,922
+owned warning emissions**, and **34 complete tag combinations**. The
+**after** scan yielded **922 unique sites**, **3,700 emissions**, and
+the same **34 tag combinations**. That is a measured reduction of
+**222 unique sites (19.4%)**, not an estimate from the number of fix-its.
+`misc-include-cleaner` decreased **323 -> 101** and all other check
+counts remained unchanged. A multiset comparison of source, full check
+tag, and diagnostic message (ignoring line movement from added includes)
+found **zero newly introduced warning signatures/sites**.
+
+The mechanical RED was the pre-fix `misc-include-cleaner` diagnostic at
+each selected source location. Ten test and six production TUs were
+chosen after inspecting actual LLVM `--export-fixes` replacement targets.
+In those **16 TUs**, **89 replacement-bearing diagnostics** proposed
+portable additive includes, **15** proposed unsafe or undesirable edits,
+and **138** had no fix-it. The 15 excluded cases included removed
+includes, internal `<bits/chrono.h>`, and redundant
+`<nlohmann/json_fwd.hpp>`. All approved edits used per-file diagnostic
+line filters, `-header-filter='^$'`, and
+`-checks=-*,misc-include-cleaner`. `clang-tidy -fix` successfully applied
+**89 replacements** to exactly **16 owned `.cpp` files**. The reviewed
+diff changes only include directives and their ordering: no statement,
+type, ABI, allocation path, generated code, shared header, or external
+contract changed. No temporary test was introduced for this compile
+hygiene-only change.
+
+Verification on the fixed source: changed-line Google clang-format and
+`git diff --check` PASS; source-hash change set exactly matches the
+16 approved files; Debug build PASS; focused core/decoder/artifact CTest
+**25/25 PASS**; complete Debug and ASan/UBSan CTest each **213 PASS,
+2 SKIP, 0 FAIL**. The two skips were the unchanged real Kafka Broker
+fixture tests. This evidence does not establish TSan, external Broker,
+`verifyAll`, Hosted CI, or deployed Kubernetes acceptance. The earlier
+temporary `abi-probe` and `default-result-asan` binaries are still absent;
+there are no new temporary test source files.
+
+Ignored full evidence is at
+`out/verification/clang-tidy-210-bulk-20261127/`: `before-tidy.log`,
+`after-tidy.log`, `before-sites.csv`, `after-sites.csv`,
+`final-summary.json`, `fixit-disposition.csv`, reviewed line filters,
+applied-fix logs, source manifests, and test results. A durable
+34-check residual classification, including representative current
+source lines and explicit per-site unverified status, is in
+[`native-clang-tidy-issue-210-remaining-20261127-checks.csv`](native-clang-tidy-issue-210-remaining-20261127-checks.csv).
+The risk-ranked large-scale follow-up program is in
+[`native-clang-tidy-issue-210-remediation-20261127.md`](../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+Issue #210 remains OPEN: category-level triage is not a final
+true-positive/false-positive adjudication of all 922 sites, and the
+report-only policy remains unchanged.
+
+### Retrospective and next guardrails
+
+- **Measurement:** The previous 1,151-site historical baseline was not the
+  current 1,144-site RED baseline. Complete TU coverage, immutable source
+  hashes and the identical analyzer version were necessary before
+  attributing any reduction. Added include lines move later warnings;
+  comparison by line number alone would incorrectly report new defects.
+- **Safe automation:** Reviewing actual replacement destinations excluded
+  15 risky fix-it suggestions from the 16-TU sample. The 89 approved
+  insertions resolved 222 unique warnings because a direct include can
+  satisfy multiple uses. Fix-it counts cannot substitute for a post-fix
+  full-source warning count.
+- **Test economy:** The existing public Native test suite is sufficient for
+  include-only changes. There was no value in retaining an extra test for
+  the presence of a header. No test source, temporary script or fixture
+  was added to the repository.
+- **Next improvement:** A future enhancement to the existing
+  `tools/native/clang_tidy_ci.py` coverage helper could validate replacement
+  targets and calculate normalized before/after signatures automatically.
+  This batch did not change that tool or the advisory CI policy.

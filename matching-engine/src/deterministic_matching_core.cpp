@@ -3,10 +3,15 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace simplematch::matching {
 namespace {

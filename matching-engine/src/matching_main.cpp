@@ -1,3 +1,4 @@
+#include <spdlog/common.h>
 #include <spdlog/spdlog.h>
 
 #include <atomic>
@@ -6,9 +7,11 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <ios>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -17,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -26,6 +30,9 @@
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 #include "simplematch/matching/runtime/matching_runtime_observation.hpp"
+#include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+#include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
 
 namespace simplematch::matching {

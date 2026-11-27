@@ -5,14 +5,28 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <limits>
+#include <memory>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <variant>
+
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/ingress/matching_command_decoder.hpp"
+#include "simplematch/matching/runtime/input_offset_ledger.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
+#include "simplematch/matching/runtime/matching_runtime.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 namespace simplematch::matching {
 namespace {

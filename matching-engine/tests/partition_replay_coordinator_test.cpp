@@ -1,13 +1,18 @@
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+
+#include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -16,10 +21,12 @@
 #include <utility>
 #include <vector>
 
+#include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
-
-#include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
+#include "simplematch/matching/runtime/matching_runtime.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 namespace simplematch::matching {
 namespace {

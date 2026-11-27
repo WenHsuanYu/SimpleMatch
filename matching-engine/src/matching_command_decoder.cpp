@@ -2,9 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <limits>
+#include <optional>
+#include <string_view>
 
+#include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace simplematch::matching {
 namespace {

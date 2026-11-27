@@ -6,12 +6,14 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <ios>
 #include <memory>
 #include <optional>
 #include <random>
@@ -19,10 +21,19 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
+#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
+#include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+#include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
 namespace {

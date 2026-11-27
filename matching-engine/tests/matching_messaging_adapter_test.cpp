@@ -15,6 +15,9 @@
 #include <vector>
 
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+#include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
 
 namespace simplematch::matching {

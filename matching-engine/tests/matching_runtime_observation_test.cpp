@@ -1,9 +1,16 @@
 #include "simplematch/matching/runtime/matching_runtime_observation.hpp"
 
 #include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
+#include <string>
+
+#include "simplematch/matching/runtime/matching_runtime.hpp"
+#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+#include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
 namespace {

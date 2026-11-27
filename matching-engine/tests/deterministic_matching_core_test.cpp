@@ -1,14 +1,16 @@
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
-#include "matching_test_support.hpp"
+
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
 
-#include <gtest/gtest.h>
+#include "matching_test_support.hpp"
 
 namespace simplematch::matching {
 namespace {
