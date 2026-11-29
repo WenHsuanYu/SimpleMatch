@@ -19,6 +19,7 @@ import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import com.simplematch.contracts.matching.runtime.v1.OrderRested;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionHandler;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionResult;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -54,7 +55,8 @@ class MarketDataProjectionConsumerTest {
               throw new IllegalStateException("Redis is temporarily unavailable");
             },
             controller(deadLetters, 2),
-            retries);
+            retries,
+            MatchingTopologyProfile.STANDARD_15_150);
 
     consumer.onMatchingEvent(record(EVENT_ID, 7L), acknowledgment);
 
@@ -72,7 +74,8 @@ class MarketDataProjectionConsumerTest {
     final RecordingDeadLetterStore deadLetters = new RecordingDeadLetterStore();
     final MarketDataProjectionConsumer consumer =
         new MarketDataProjectionConsumer(
-            acceptedHandler(), controller(deadLetters, 1), new RecordingRetryScheduler());
+            acceptedHandler(), controller(deadLetters, 1), new RecordingRetryScheduler(),
+            MatchingTopologyProfile.STANDARD_15_150);
 
     consumer.onMatchingEvent(record(new byte[32], 7L), acknowledgment);
 
@@ -80,6 +83,32 @@ class MarketDataProjectionConsumerTest {
     assertThat(deadLetters.evidence)
         .singleElement()
         .satisfies(value -> assertThat(value.record().eventId()).isEqualTo(EVENT_ID_HEX));
+  }
+
+  @Test
+  void deadLettersAnOtherwiseValidEventFromOutsideTheSelectedLocalTopology() {
+    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
+    final RecordingDeadLetterStore deadLetters = new RecordingDeadLetterStore();
+    final MarketDataProjectionHandler handler = mock(MarketDataProjectionHandler.class);
+    final MarketDataProjectionConsumer consumer =
+        new MarketDataProjectionConsumer(
+            handler, controller(deadLetters, 1), new RecordingRetryScheduler(),
+            MatchingTopologyProfile.LOCAL_5_400);
+    final int partition = 5;
+    final byte[] foreignEventId = eventId(partition);
+
+    consumer.onMatchingEvent(
+        new ConsumerRecord<>(
+            "matching.events", partition, 7L, foreignEventId,
+            eventPayload(partition, "XTAI", "2330")),
+        acknowledgment);
+
+    verifyNoInteractions(handler);
+    verify(acknowledgment).acknowledge();
+    assertThat(deadLetters.evidence)
+        .singleElement()
+        .satisfies(value ->
+            assertThat(value.record().eventId()).isEqualTo(HexFormat.of().formatHex(foreignEventId)));
   }
 
   @ParameterizedTest
@@ -90,7 +119,8 @@ class MarketDataProjectionConsumerTest {
     final MarketDataProjectionHandler handler = mock(MarketDataProjectionHandler.class);
     final MarketDataProjectionConsumer consumer =
         new MarketDataProjectionConsumer(
-            handler, controller(deadLetters, 1), new RecordingRetryScheduler());
+            handler, controller(deadLetters, 1), new RecordingRetryScheduler(),
+            MatchingTopologyProfile.STANDARD_15_150);
     final byte[] payload = eventPayload(venueMic, symbol);
 
     consumer.onMatchingEvent(
@@ -125,12 +155,21 @@ class MarketDataProjectionConsumerTest {
   }
 
   private byte[] eventPayload(String venueMic, String symbol) {
+    return eventPayload(0, venueMic, symbol);
+  }
+
+  private byte[] eventId(int partition) {
+    return MatchingEventIdentityV1.eventId(
+        "2026-08-11-regular", partition, UUID.fromString(COMMAND_ID), 0);
+  }
+
+  private byte[] eventPayload(int partition, String venueMic, String symbol) {
     return MatchingEvent.newBuilder()
         .setSchemaVersion(1)
         .setIdentityVersion(1)
-        .setEventId(ByteString.copyFrom(EVENT_ID))
+        .setEventId(ByteString.copyFrom(eventId(partition)))
         .setTradingSessionId("2026-08-11-regular")
-        .setPartitionId(0)
+        .setPartitionId(partition)
         .setSourceCommandId(COMMAND_ID)
         .setSourceInputOffset(7L)
         .setOutputIndex(0)

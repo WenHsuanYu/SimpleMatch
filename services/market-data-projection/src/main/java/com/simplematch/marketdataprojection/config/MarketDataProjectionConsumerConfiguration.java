@@ -10,9 +10,11 @@ import com.simplematch.marketdataprojection.kafka.MarketDataProjectionRetrySched
 import com.simplematch.marketdataprojection.kafka.ScheduledMarketDataProjectionRetryScheduler;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionConsumerControl;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionHandler;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -60,11 +62,13 @@ public class MarketDataProjectionConsumerConfiguration {
   MarketDataProjectionConsumer marketDataProjectionConsumer(
       MarketDataProjectionHandler marketDataProjectionHandler,
       NonCriticalDeliveryController marketDataProjectionDeliveryController,
-      MarketDataProjectionRetryScheduler marketDataProjectionRetryScheduler) {
+      MarketDataProjectionRetryScheduler marketDataProjectionRetryScheduler,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
     return new MarketDataProjectionConsumer(
         marketDataProjectionHandler,
         marketDataProjectionDeliveryController,
-        marketDataProjectionRetryScheduler);
+        marketDataProjectionRetryScheduler,
+        topologyProfile);
   }
 
   /** Stops the named non-critical listener before an operator resets projection state. */

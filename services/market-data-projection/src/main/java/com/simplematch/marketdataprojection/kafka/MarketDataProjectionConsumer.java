@@ -8,6 +8,7 @@ import com.simplematch.config.delivery.NonCriticalDeliveryController;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionHandler;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.Objects;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
@@ -24,18 +25,30 @@ public final class MarketDataProjectionConsumer {
   private final MarketDataProjectionHandler projectionHandler;
   private final NonCriticalDeliveryController deliveryController;
   private final MarketDataProjectionRetryScheduler retryScheduler;
+  private final MatchingTopologyProfile topologyProfile;
+
+  /** Preserves the prior Standard topology constructor for existing projection callers. */
+  public MarketDataProjectionConsumer(
+      MarketDataProjectionHandler projectionHandler,
+      NonCriticalDeliveryController deliveryController,
+      MarketDataProjectionRetryScheduler retryScheduler) {
+    this(projectionHandler, deliveryController, retryScheduler,
+        MatchingTopologyProfile.STANDARD_15_150);
+  }
 
   /** Creates the non-critical Kafka seam and its independent retry policy. */
   public MarketDataProjectionConsumer(
       MarketDataProjectionHandler projectionHandler,
       NonCriticalDeliveryController deliveryController,
-      MarketDataProjectionRetryScheduler retryScheduler) {
+      MarketDataProjectionRetryScheduler retryScheduler,
+      MatchingTopologyProfile topologyProfile) {
     this.projectionHandler =
         Objects.requireNonNull(projectionHandler, "projectionHandler");
     this.deliveryController =
         Objects.requireNonNull(deliveryController, "deliveryController");
     this.retryScheduler =
         Objects.requireNonNull(retryScheduler, "retryScheduler");
+    this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
   }
 
   /** Commits after either a successful projection or durable retry/dead-letter handoff. */
@@ -65,7 +78,7 @@ public final class MarketDataProjectionConsumer {
     final DeliveryRecord delivery = finalEventDelivery(record, envelope);
     try {
       FinalMatchingEventTransportValidator.requireKafkaRecord(
-          record.key(), record.partition(), envelope);
+          record.key(), record.partition(), envelope, topologyProfile.partitionCount());
       deliver(delivery, envelope, () -> deliverRecord(record));
     } catch (RuntimeException failure) {
       deferOrDeadLetter(delivery, failure, () -> deliverRecord(record));
