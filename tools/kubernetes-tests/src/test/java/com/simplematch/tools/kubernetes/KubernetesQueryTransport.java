@@ -341,7 +341,7 @@ final class KubernetesQueryTransport implements AutoCloseable {
               throw new IOException("Query keep-alive body exceeds verification limit");
             }
             if (input.readNBytes(chunk).length != chunk) {
-              throw new EOFException("Query chunk body terminated early");
+              throw new EOFException("The Query response chunk contains fewer bytes than declared");
             }
             if (!line(input).isEmpty()) {
               throw new IOException("Query chunk terminator is invalid");
@@ -349,7 +349,8 @@ final class KubernetesQueryTransport implements AutoCloseable {
           }
         } else if (contentLength >= 0 && contentLength <= 262_144) {
           if (input.readNBytes((int) contentLength).length != contentLength) {
-            throw new EOFException("Query keep-alive body terminated early");
+            throw new EOFException(
+                "The Query response body contains fewer bytes than Content-Length");
           }
         } else {
           throw new IOException("Query keep-alive response has ambiguous body framing");

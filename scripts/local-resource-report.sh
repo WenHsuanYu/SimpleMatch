@@ -117,7 +117,7 @@ collect_snapshot() {
       return 0
     fi
     if ((attempt < snapshot_attempts)); then
-      simplematch_warn "resource snapshot collection failed (${attempt}/${snapshot_attempts}); retrying"
+      simplematch_warn "Resource snapshot collection failed (${attempt}/${snapshot_attempts}). Retrying."
       sleep 1
     fi
   done

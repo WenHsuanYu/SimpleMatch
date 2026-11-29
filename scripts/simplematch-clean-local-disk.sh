@@ -57,7 +57,7 @@ EOF_USAGE
 
 remove_compose_project() {
   if ! docker compose version >/dev/null 2>&1; then
-    simplematch_warn 'docker compose plugin is unavailable; skipping Compose cleanup'
+    simplematch_warn 'The Docker Compose plugin is unavailable. Skipping Compose cleanup.'
     return 0
   fi
   [[ -f "$compose_file" ]] || simplematch_die "Compose file does not exist: $compose_file"

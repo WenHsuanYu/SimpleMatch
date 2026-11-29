@@ -28,7 +28,7 @@ internal object FlywayDsnParser {
             val uri = URI(rawValue)
             val scheme = uri.scheme.orEmpty()
             if (scheme != "postgresql" && scheme != "postgres") {
-                throw IllegalStateException("Unsupported Flyway DSN scheme: $rawValue")
+                throw IllegalStateException("Flyway DSN must use the PostgreSQL URI scheme")
             }
 
             val userInfo = uri.userInfo.orEmpty()
@@ -36,11 +36,11 @@ internal object FlywayDsnParser {
             val username = userParts.firstOrNull()?.takeIf { it.isNotBlank() }
             val password = userParts.getOrNull(1)?.takeIf { it.isNotBlank() }
             val host =
-                uri.host ?: throw IllegalStateException("Flyway DSN host is missing: $rawValue")
+                uri.host ?: throw IllegalStateException("Flyway DSN must contain a host")
             val port = if (uri.port > 0) uri.port else 5432
             val path =
                 uri.path?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalStateException("Flyway DSN database is missing: $rawValue")
+                    ?: throw IllegalStateException("Flyway DSN must contain a database path")
             val query = uri.rawQuery?.let { "?$it" }.orEmpty()
 
             return FlywayConnection(
@@ -49,7 +49,8 @@ internal object FlywayDsnParser {
                 password = password
             )
         } catch (syntaxException: URISyntaxException) {
-            throw IllegalStateException("Failed to parse Flyway DSN: $rawValue", syntaxException)
+            val safeCause = URISyntaxException("[redacted]", "Invalid URI syntax", syntaxException.index)
+            throw IllegalStateException("Flyway DSN contains invalid URI syntax", safeCause)
         }
     }
 }

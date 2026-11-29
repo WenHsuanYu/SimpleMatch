@@ -39,7 +39,8 @@ final class JdbcMarketDataSnapshotStore {
         """,
         byte[].class, identity);
     if (retained == null) {
-      throw new IllegalStateException("Missing durable market-data identity fingerprint");
+      throw new IllegalStateException(
+          "PostgreSQL returned no identity fingerprint for the existing Market Data Event ID");
     }
     return Arrays.equals(retained, fingerprint);
   }
@@ -84,7 +85,8 @@ final class JdbcMarketDataSnapshotStore {
             incoming.getVenueMic(),
             incoming.getSymbol());
     if (current == null) {
-      throw new IllegalStateException("Missing durable market-data snapshot");
+      throw new IllegalStateException(
+          "PostgreSQL returned no Snapshot for the selected instrument");
     }
     return current;
   }
@@ -96,11 +98,13 @@ final class JdbcMarketDataSnapshotStore {
       if (snapshot.getInstrumentSequence() != row.getLong(3)
           || !snapshot.getVenueMic().equals(row.getString(1))
           || !snapshot.getSymbol().equals(row.getString(2))) {
-        throw new IllegalStateException("Inconsistent durable market-data snapshot");
+        throw new IllegalStateException(
+            "The stored Snapshot instrument or sequence differs from the PostgreSQL row");
       }
       return snapshot;
     } catch (InvalidProtocolBufferException invalid) {
-      throw new IllegalStateException("Invalid durable market-data snapshot", invalid);
+      throw new IllegalStateException(
+          "PostgreSQL contains an invalid Market Data Snapshot protobuf", invalid);
     }
   }
 
@@ -118,7 +122,8 @@ final class JdbcMarketDataSnapshotStore {
             snapshot.getSymbol(),
             snapshot.getInstrumentSequence());
     if (updated != 1) {
-      throw new IllegalStateException("Durable market-data snapshot update lost its locked row");
+      throw new IllegalStateException(
+          "PostgreSQL did not update the locked Market Data Snapshot row");
     }
   }
 }

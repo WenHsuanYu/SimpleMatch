@@ -72,7 +72,7 @@ simplematch_local_image_lock_validate_file() {
     source_repository="${source_image%:*}"
     source_tag="${source_image##*:}"
     [[ -n "$source_repository" && "$source_repository" != "$source_image" && -n "$source_tag" ]] || {
-      printf 'source image must be tag qualified in local image lock: %s\n' "$source_image" >&2
+      printf 'source image reference must include a tag in the local image lock: %s\n' "$source_image" >&2
       return 1
     }
     expected_source_repository="${canonical_repositories[$service]}"
@@ -90,7 +90,7 @@ simplematch_local_image_lock_validate_file() {
     registry_tag_repository="${registry_tag%:*}"
     registry_tag_tag="${registry_tag##*:}"
     [[ -n "$registry_tag_repository" && "$registry_tag_repository" != "$registry_tag" && -n "$registry_tag_tag" ]] || {
-      printf 'registry image must be tag qualified for service %s: %s\n' "$service" "$registry_tag" >&2
+      printf 'registry image reference must include a tag for service %s: %s\n' "$service" "$registry_tag" >&2
       return 1
     }
     [[ "$registry_tag_tag" == "$source_tag" ]] || {
@@ -181,7 +181,7 @@ simplematch_local_image_lock_render_profile() {
   mapfile -t overlay_services < <(simplematch_local_image_inventory_local_overlay_services)
   for service in "${overlay_services[@]}"; do
     [[ -n "${locked_services[$service]+x}" ]] || {
-      printf 'local image lock is not complete for local overlay; missing service: %s\n' "$service" >&2
+      printf 'The Local overlay image lock lacks service %s.\n' "$service" >&2
       return 1
     }
   done

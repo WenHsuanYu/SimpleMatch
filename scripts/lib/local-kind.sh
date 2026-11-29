@@ -247,7 +247,7 @@ simplematch_kind_create_disposable_namespace() {
   "$SIMPLEMATCH_KIND_KUBECTL_BIN" --context "$context" create namespace "$namespace" >/dev/null
   if ! "$SIMPLEMATCH_KIND_KUBECTL_BIN" --context "$context" label namespace "$namespace" \
       "${labels[@]}" >/dev/null; then
-    simplematch_warn "failed to establish disposable ownership labels on namespace $namespace; removing it"
+    simplematch_warn "Could not apply disposable ownership labels to namespace $namespace. Attempting deletion."
     "$SIMPLEMATCH_KIND_KUBECTL_BIN" --context "$context" delete namespace "$namespace" \
       --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1 || true
     return 1
@@ -302,7 +302,7 @@ simplematch_kind_wait_claim_pvs_gone() {
     sleep 1
   done
 
-  simplematch_warn "PV cleanup could not be confirmed within ${timeout_seconds}s for namespace $namespace"
+  simplematch_warn "The tool did not observe PV claim cleanup within ${timeout_seconds}s for namespace $namespace"
   return 1
 }
 
@@ -312,7 +312,7 @@ simplematch_kind_delete_disposable_namespace() {
   local timeout_seconds="${3:-180}"
 
   if ! simplematch_kind_namespace_is_disposable "$context" "$namespace"; then
-    simplematch_warn "refusing to delete namespace without simplematch.io/lifecycle=disposable: $namespace"
+    simplematch_warn "Namespace deletion requires a verified simplematch.io/lifecycle=disposable label: $namespace"
     return 1
   fi
 
@@ -347,7 +347,7 @@ simplematch_kind_delete_disposable_namespaces() {
 
   simplematch_require_command "$SIMPLEMATCH_KIND_KUBECTL_BIN"
   if ! simplematch_kind_exists "$cluster_name"; then
-    simplematch_info "kind cluster does not exist; skipping namespace cleanup: $cluster_name"
+    simplematch_info "The kind cluster is not available to this tool. Skipping namespace cleanup: $cluster_name"
     return 0
   fi
 
@@ -375,7 +375,7 @@ simplematch_kind_prune_unused_images() {
   local nodes
 
   if ! simplematch_kind_exists "$cluster_name"; then
-    simplematch_info "kind cluster does not exist; skipping node image prune: $cluster_name"
+    simplematch_info "The kind cluster is not available to this tool. Skipping node image prune: $cluster_name"
     return 0
   fi
 

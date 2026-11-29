@@ -14,13 +14,13 @@ usage() {
     '  --namespace NAME       Kubernetes namespace (default: SIMPLEMATCH_NAMESPACE or production).' \
     '  --statefulset NAME     Matching StatefulSet (default: SIMPLEMATCH_MATCHING_STATEFULSET or matching).' \
     '  --kubectl PATH         kubectl executable (default: KUBECTL or kubectl).' \
-    '  --allow-shared-node    Local-only topology mode; permit 15 logical owners to share nodes.' \
+    '  --allow-shared-node    For this 15-owner Matching gate, permit shared Local nodes.' \
     '  --allow-local-image IMAGE' \
-    '                         kind-load fallback; require this exact non-digest local image.' \
+    '                         kind-load fallback. Require this exact non-digest local image.' \
     '' \
     'The gate requires 15 Ready pods, 15 current Lease holders and 15 Bound' \
-    'ReadWriteOncePod PVCs. Registry mode requires real digest-pinned images;' \
-    'the explicit kind-load fallback may instead require one exact local image reference.'
+    'ReadWriteOncePod PVCs. Registry mode requires real digest-pinned images.' \
+    'The explicit kind-load fallback may require one exact local image reference.'
 }
 
 while [[ $# -gt 0 ]]; do

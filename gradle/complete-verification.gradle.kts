@@ -22,18 +22,18 @@ val scope = tasks.register("verifyAllScope") {
             == "resting-buy") { "Complete verification requires the resting-buy Kubernetes scenario." }
         check(providers.gradleProperty("kubernetesRetain").orElse("false").get()
             .equals("false", ignoreCase = true)) {
-            "Complete verification requires Kubernetes cleanup; kubernetesRetain must be false."
+            "Complete verification requires Kubernetes cleanup. kubernetesRetain must be false."
         }
         check(providers.gradleProperty("kubernetesDockerContext").orElse("default").get()
             == "default") {
-            "Complete verification requires Native Docker context default; " +
-                "override any stale user Gradle property with -PkubernetesDockerContext=default."
+            "Complete verification requires the default Native Docker context. " +
+                "Set -PkubernetesDockerContext=default to override a stale Gradle property."
         }
         // Gradle applies --tests filters after task configuration, so check the
         // selected task graph at execution time, before any test can run.
         for (testTask in gradle.taskGraph.allTasks.filterIsInstance<Test>()) {
             val filter = testTask.filter as? DefaultTestFilter
-                ?: error("Complete verification cannot inspect ${testTask.path} test filters.")
+                ?: error("Complete verification requires a supported test filter for ${testTask.path}.")
             check(filter.commandLineIncludePatterns.isEmpty()) {
                 "Complete verification does not permit --tests on ${testTask.path}."
             }
@@ -51,8 +51,8 @@ val scope = tasks.register("verifyAllScope") {
             path == ".env" || path == ".secret" || path == "secrets" ||
                 path.startsWith("secrets/") || path.startsWith(".scratch/")
         }) {
-            "Complete verification requires committed or ignored build inputs; " +
-                "unexpected non-ignored untracked files exist."
+            "Complete verification requires committed or ignored build inputs. " +
+                "Unexpected non-ignored untracked files exist."
         }
         val trackedShellPaths = providers.exec {
             commandLine("git", "ls-files", "-z", "--", "*.sh")
@@ -64,8 +64,8 @@ val scope = tasks.register("verifyAllScope") {
                 if (bytes.isNotEmpty() && bytes.last() != '\n'.code.toByte()) 1 else 0
         }
         check(trackedShellFiles.size <= 34 && shellLines <= 6984) {
-            "S5 P5b Shell retirement is incomplete: ${trackedShellFiles.size} files / " +
-                "$shellLines physical lines; 80% design target requires at most 34 files / 6984 lines."
+            "S5 P5b Shell retirement is incomplete. Found ${trackedShellFiles.size} files / " +
+                "$shellLines physical lines. The 80% design target permits at most 34 files / 6984 lines."
         }
     }
 }

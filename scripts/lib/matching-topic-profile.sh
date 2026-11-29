@@ -196,9 +196,9 @@ matching_validate_capacity_evidence() {
     "Capacity evidence is below the required per-broker headroom: " \
     "required=${required_broker_bytes}, usable=${usable_broker_bytes}"
 
-  printf '%s\n' \
-    "Matching Kafka capacity evidence is valid (required cluster bytes: ${required_cluster_bytes}; " \
-    "required broker bytes: ${required_broker_bytes})."
+  printf '%s%s\n' \
+    "Matching Kafka capacity evidence is valid. Required cluster bytes: ${required_cluster_bytes}. " \
+    "Required broker bytes: ${required_broker_bytes}."
 }
 
 matching_capacity_requirements() {
@@ -235,7 +235,7 @@ matching_require_certification_evidence() {
 
 matching_require_production_profile() {
   [[ "${PROFILE_NAME}" == "production" ]] || matching_die \
-    "The local Matching Kafka profile cannot pass the local RF3 durability gate"
+    "The Matching Kafka durability gate requires the production profile"
   matching_assert_profile_value certifies.production true
 }
 
@@ -259,5 +259,5 @@ matching_find_kafka_command() {
       return
     fi
   done
-  matching_die "Cannot find ${command_name}; set --kafka-bin-dir if needed"
+  matching_die "Cannot find ${command_name}. Set --kafka-bin-dir if needed."
 }

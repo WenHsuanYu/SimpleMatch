@@ -64,7 +64,7 @@ simplematch_local_image_inventory_validate || exit 2
 case "$transport" in
   registry)
     if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
-      printf 'DRY RUN: verify local registry integration for kind cluster %s\n' "$cluster_name"
+      printf 'DRY RUN: make sure the local registry is integrated with kind cluster %s\n' "$cluster_name"
     else
       simplematch_registry_verify "$cluster_name"
     fi

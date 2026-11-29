@@ -30,13 +30,13 @@ usage() {
   cat <<'EOF_USAGE'
 Usage: scripts/manage-simplematch-live.sh {create|verify|delete} [--dry-run]
 
-Manage the repository-owned canonical one-control-plane, three-worker kind lab.
-create also creates/connects the repository-owned local registry, verifies the
-cluster-wide local kubelet image-GC policy, and records a clean resource baseline
-after topology/storage verification and probe cleanup. The registry cache
-survives cluster deletion so a rebuilt cluster can pull current images without
-re-publishing them. Normal resilience runs reuse the cluster; delete is reserved
-for explicit rebuilds.
+Manage the repository-owned canonical kind lab with one control plane and three workers.
+The create command also creates or connects the repository-owned local registry.
+It checks the cluster-wide local kubelet image-GC policy.
+After topology and storage verification and probe cleanup, it records a clean resource baseline.
+The registry cache remains after cluster deletion.
+A rebuilt cluster can pull current images without publishing them again.
+Normal resilience runs reuse the cluster. The delete command is for explicit rebuilds.
 EOF_USAGE
 }
 
@@ -54,7 +54,7 @@ verify_docker_storage() {
   [[ -n "$filesystem" ]] || simplematch_die "cannot determine filesystem for Docker root $docker_root"
   case "$filesystem" in
     ntfs|ntfs3|exfat|vfat|fuseblk|cifs|smb3)
-      simplematch_die "Docker root $docker_root uses unsupported filesystem $filesystem; move Docker data to a Linux-backed filesystem before creating kind"
+      simplematch_die "Docker root $docker_root uses unsupported filesystem $filesystem. Move Docker data to a Linux-backed filesystem before creating kind."
       ;;
   esac
 }
@@ -130,7 +130,7 @@ verify_kubelet_image_gc_policy() {
   local -a nodes
 
   mapfile -t nodes < <(kind get nodes --name "$cluster_name")
-  [[ ${#nodes[@]} -eq 4 ]] || simplematch_die 'cannot verify kubelet image GC policy without four canonical nodes'
+  [[ ${#nodes[@]} -eq 4 ]] || simplematch_die 'The canonical cluster must have four nodes before the tool reads kubelet image GC settings.'
   for node in "${nodes[@]}"; do
     assert_kubelet_config_value "$node" imageMinimumGCAge "$kubelet_image_minimum_gc_age"
     assert_kubelet_config_value "$node" imageMaximumGCAge "$kubelet_image_maximum_gc_age"
@@ -149,7 +149,7 @@ verify_storage_class() {
 
 verify_pv_affinity() {
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
-    printf '%s\n' 'DRY RUN: create disposable PVC/Pod probe, verify PV node affinity, and wait for probe PV cleanup.'
+    printf '%s\n' 'DRY RUN: create a disposable PVC/Pod probe. Make sure PV node affinity is correct. Wait for probe PV cleanup.'
     return 0
   fi
 
@@ -267,14 +267,17 @@ create_cluster() {
     simplematch_quote_command kind create cluster --config "$config"
     printf 'DRY RUN: configure kind nodes for registry %s\n' "$(simplematch_registry_endpoint)"
     simplematch_quote_command kubectl --context "$context" apply --filename "$storage_manifest"
-    printf '%s\n' 'DRY RUN: verify topology, local kubelet image GC policy, local registry, StorageClass, executable PV node affinity, and clean resource baseline.'
+    printf '%s%s%s\n' \
+      'DRY RUN: make sure topology and local kubelet image GC policy are correct. ' \
+      'Make sure the local registry and StorageClass are correct. ' \
+      'Make sure executable PV node affinity is correct and the resource baseline is clean.'
     printf 'DRY RUN: write resource baseline %q\n' "$resource_baseline_file"
     return 0
   fi
 
   require_tools
   verify_docker_storage
-  exists && simplematch_die "refusing to modify existing kind cluster $cluster_name"
+  exists && simplematch_die "The tool will not change an existing kind cluster: $cluster_name"
   simplematch_registry_create
   kind create cluster --config "$config"
   simplematch_registry_connect_kind_cluster "$cluster_name"
@@ -292,7 +295,9 @@ verify_cluster() {
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
     simplematch_quote_command kind get clusters
     simplematch_quote_command kubectl --context "$context" get nodes
-    printf '%s\n' 'DRY RUN: verify local kubelet image GC policy, local registry, StorageClass, and executable PV node affinity.'
+    printf '%s%s\n' \
+      'DRY RUN: make sure the local kubelet image GC policy and local registry are correct. ' \
+      'Make sure StorageClass and executable PV node affinity are correct.'
     return 0
   fi
   verify_identity
@@ -305,12 +310,12 @@ verify_cluster() {
 delete_cluster() {
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
     simplematch_quote_command kind delete cluster --name "$cluster_name"
-    printf '%s\n' 'DRY RUN: local registry cache and previous resource baseline are preserved; create will replace the baseline for the next cluster generation.'
+    printf '%s\n' 'DRY RUN: The local registry cache and previous resource baseline remain unchanged. The next create operation will replace the baseline for the new cluster generation.'
     return 0
   fi
   verify_delete_identity
   kind delete cluster --name "$cluster_name"
-  printf 'Deleted %s; local registry cache preserved. Previous baseline remains forensic-only until the next create replaces it.\n' "$cluster_name"
+  printf 'The tool deleted kind cluster %s. The local registry cache remains unchanged. The previous baseline is for diagnostics only until the next create operation replaces it.\n' "$cluster_name"
 }
 
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }

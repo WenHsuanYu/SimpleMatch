@@ -325,7 +325,7 @@ simplematch_local_resource_compare_files() {
   baseline_fingerprint="$(jq -r '.kind.cluster_fingerprint // empty' "$baseline_file")"
   current_fingerprint="$(jq -r '.kind.cluster_fingerprint // empty' "$current_file")"
   [[ -n "$baseline_fingerprint" && "$baseline_fingerprint" == "$current_fingerprint" ]] || {
-    simplematch_warn 'resource baseline belongs to a different kind cluster generation; establish a new baseline'
+    simplematch_warn 'A kind cluster fingerprint is missing or differs from the resource baseline. Create a new baseline.'
     return 2
   }
 

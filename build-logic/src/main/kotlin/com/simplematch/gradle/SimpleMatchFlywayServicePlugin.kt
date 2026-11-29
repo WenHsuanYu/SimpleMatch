@@ -247,7 +247,7 @@ class SimpleMatchFlywayServicePlugin : Plugin<Project> {
                 ?: propertyOrEnv(providers, "flywayJdbcUrl", "FLYWAY_JDBC_URL")
                 ?: propertyOrEnv(providers, "flywayUrl", "FLYWAY_URL")
                 ?: throw IllegalStateException(
-                    "Missing Flyway connection settings for ${projectPath}; set -P${serviceTaskPrefix}FlywayDsn, "
+                    "Missing Flyway connection settings for ${projectPath}. Set -P${serviceTaskPrefix}FlywayDsn, "
                             + "-P${serviceTaskPrefix}FlywayJdbcUrl, or the matching environment variables."
                 )
 

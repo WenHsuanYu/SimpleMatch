@@ -22,7 +22,8 @@ host_arch="$(uname -m)"
 case "$host_arch" in
   x86_64|amd64) ;;
   *)
-    printf 'Local BootBuildImage requires an amd64 host; found %s\n' "$host_arch" >&2
+    printf 'Local BootBuildImage requires an amd64 host. Detected host architecture: %s\n' \
+      "$host_arch" >&2
     exit 2
     ;;
 esac
@@ -45,5 +46,5 @@ docker image save --platform "$platform" "$image_reference" -o "$temporary_archi
   exit 1
 }
 
-printf 'Local BootBuildImage run image is usable: %s (%s/%s)\n' \
+printf 'Local BootBuildImage image has the expected platform and can be exported: %s (%s/%s)\n' \
   "$image_reference" "$image_os" "$image_arch"

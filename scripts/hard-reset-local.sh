@@ -27,12 +27,12 @@ usage() {
 Usage:
   scripts/hard-reset-local.sh [options]
 
-Project hard reset removes only attributable SimpleMatch local runtime state:
+Project hard reset removes only attributable SimpleMatch Local runtime state:
 the canonical kind cluster, the canonical local-certification Compose project,
 explicitly selected additional SimpleMatch clusters/projects, the local registry
 cache, unreferenced SimpleMatch-tagged host images, and generated repository
-build/evidence state. It does not manually mutate containerd snapshot metadata;
-deleting a verified kind cluster removes those node-local caches.
+build/evidence state. It does not manually change containerd snapshot metadata.
+Deleting a verified kind cluster removes those node-local caches.
 
 If another SimpleMatch kind cluster or Compose project exists, hard reset refuses
 to start until that runtime is either stopped separately or explicitly added with
@@ -166,7 +166,7 @@ printf 'Daemon-wide unused Docker cleanup: %s\n' "$aggressive_unused_docker"
 if [[ "$assume_yes" != true && "$SIMPLEMATCH_DRY_RUN" != true ]]; then
   printf 'Type exactly HARD-RESET-SIMPLEMATCH to continue: '
   read -r confirmation
-  [[ "$confirmation" == HARD-RESET-SIMPLEMATCH ]] || simplematch_die 'confirmation did not match; nothing was removed'
+  [[ "$confirmation" == HARD-RESET-SIMPLEMATCH ]] || simplematch_die 'Confirmation did not match. Nothing was removed.'
 fi
 
 simplematch_log 'Remove selected Docker Compose projects'
@@ -178,14 +178,14 @@ if docker compose version >/dev/null 2>&1 && [[ -f "$compose_file" ]]; then
       down --volumes --remove-orphans
   done
 else
-  simplematch_warn 'docker compose unavailable; selected label cleanup will handle residual containers'
+  simplematch_warn 'Docker Compose or its configuration file is unavailable. Selected label cleanup will handle residual containers.'
 fi
 
 simplematch_log 'Delete selected kind clusters'
 current_clusters=""
 if command -v kind >/dev/null 2>&1; then
   if ! current_clusters="$(kind get clusters 2>/dev/null)"; then
-    simplematch_warn 'kind cluster discovery failed; Docker ownership evidence will still protect canonical deletion'
+    simplematch_warn 'Kind cluster discovery failed. Docker ownership evidence still protects canonical deletion.'
     current_clusters=""
   fi
 fi
@@ -292,7 +292,7 @@ if [[ "$aggressive_unused_docker" == true ]]; then
 fi
 
 if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
-  simplematch_log 'Hard-reset dry run completed; no state was changed'
+  simplematch_log 'Hard-reset dry run completed. No state was changed.'
   exit 0
 fi
 

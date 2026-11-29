@@ -2,6 +2,8 @@ package com.simplematch.gradle
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 
 class FlywayDsnParserTest {
     @Test
@@ -18,5 +20,22 @@ class FlywayDsnParserTest {
         )
         assertEquals("user", connection.username)
         assertEquals("password", connection.password)
+    }
+
+    @Test
+    fun `invalid DSN diagnostics do not reveal credentials or raw input`() {
+        val invalidInputs = listOf(
+            "https://user:ste100SensitiveValue@example.net/database",
+            "postgresql:///database?token=ste100SensitiveValue",
+            "postgresql://user:ste100SensitiveValue@example.net",
+            "postgresql://user:ste100SensitiveValue@example.net/database name"
+        )
+        for (input in invalidInputs) {
+            val exception = assertFailsWith<IllegalStateException> {
+                FlywayDsnParser.parse(input)
+            }
+            assertFalse(exception.stackTraceToString().contains("ste100SensitiveValue"))
+            assertFalse(exception.stackTraceToString().contains(input))
+        }
     }
 }

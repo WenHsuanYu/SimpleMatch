@@ -847,7 +847,7 @@ create_kafka_marker() {
       --bootstrap-server kafka:9092 --list)" ||
       die 'could not resolve Kafka marker creation outcome'
     if grep -Fxq "$marker_topic" <<<"$topics_after"; then
-      die "Kafka marker creation outcome is ambiguous; topic exists without proven ownership: $marker_topic"
+      die "The Kafka marker topic exists. This run cannot prove ownership: $marker_topic"
     fi
     bounded_sleep 2
   done
@@ -1008,7 +1008,7 @@ fi
 if [[ "$dry_run" == true ]]; then
   printf 'DRY RUN: component=%s cluster=%s context=%s namespace=%s fault=%s deadline=%ss\n' \
     "$component" "$cluster_name" "$context" "$namespace" "$fault_mode" "$deadline_seconds"
-  printf '%s\n' 'DRY RUN: verify Docker/context/topology/namespace ownership, capture exact identity, write a marker, inject one bounded fault, restore, validate evidence, and clean only run-owned marker state.'
+  printf '%s\n' 'DRY RUN: The command would make sure Docker, context, topology, and namespace ownership are valid. It would capture identity and write a marker. It would inject one bounded fault and restore the system. It would inspect evidence and remove only run-owned marker state.'
   exit 0
 fi
 
