@@ -1058,6 +1058,26 @@ TEST(PartitionReplayCoordinatorTest, RejectsBaselineNumbersThatNarrowOrTruncate)
       std::invalid_argument);
 }
 
+TEST(PartitionReplayCoordinatorTest,
+     ReportsMissingMetadataFieldWithoutCallingValidJsonMalformed) {
+  const ScopedBaselineFixture fixture;
+  {
+    std::ofstream output(fixture.file(), std::ios::trunc);
+    ASSERT_TRUE(output.good());
+    output << R"({"partition":0})" << '\n';
+  }
+
+  const PvcBaselineMetadataStore store(fixture.file().string());
+  try {
+    static_cast<void>(store.load());
+    FAIL() << "A baseline without schema fields must be rejected";
+  } catch (const std::runtime_error& failure) {
+    const std::string_view diagnostic(failure.what());
+    EXPECT_NE(diagnostic.find("commandSchemaVersion"), std::string_view::npos);
+    EXPECT_EQ(diagnostic.find("invalid JSON"), std::string_view::npos);
+  }
+}
+
 class RecordingDirectConsumer final : public DirectPartitionKafkaConsumer {
 public:
   void assign(const DirectKafkaPartitionAssignment &assignment) override {

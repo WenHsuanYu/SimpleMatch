@@ -160,7 +160,8 @@ PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
       !is_version_one(command_schema) || !is_version_one(event_schema) ||
       !is_version_one(event_identity) || !valid_offset(open_offset) ||
       !valid_offset(committed_offset)) {
-    throw std::runtime_error("invalid partition baseline metadata numeric field");
+    throw std::runtime_error(
+        "PVC baseline has an invalid partition, schema version, or offset");
   }
   const PartitionBaselineMetadata metadata{
       .assignment = {.topic = value.at("topic").get<std::string>(),
@@ -210,9 +211,9 @@ std::optional<PartitionBaselineMetadata> PvcBaselineMetadataStore::load() const 
     nlohmann::json encoded;
     input >> encoded;
     return metadata_from_json(encoded);
-  } catch (const nlohmann::json::exception &failure) {
-    throw std::runtime_error(
-        std::string("invalid partition baseline metadata JSON: ") + failure.what());
+  } catch (const nlohmann::json::exception& failure) {
+    throw std::runtime_error(std::string("PVC baseline metadata is invalid: ") +
+                             failure.what());
   }
 }
 
@@ -268,7 +269,9 @@ PartitionReplayCoordinator::PartitionReplayCoordinator(
       ownership_permit_->partition_id() != assignment_.partition ||
       maximum_distinct_commands_ == 0 || local_capacity_invalid ||
       !publication_.can_reserve_outputs(runtime_.maximum_output_events())) {
-    throw std::invalid_argument("invalid partition replay coordinator capacity or identity");
+    throw std::invalid_argument(
+        "Replay coordinator requires valid assignment, identity, ownership, "
+        "and capacity");
   }
 }
 

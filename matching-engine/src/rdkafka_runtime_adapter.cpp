@@ -305,7 +305,8 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
   if (result.error != RdKafka::ERR_NO_ERROR) {
     if (result.error_from_query) {
       throw std::runtime_error(
-          "unable to query Matching Kafka committed offset: " + kafka_error(result.error));
+          "unable to query Matching Kafka committed offset: " +
+          kafka_error(result.error));
     }
     throw std::runtime_error(
         "unable to read Matching Kafka committed offset: " + kafka_error(result.error));

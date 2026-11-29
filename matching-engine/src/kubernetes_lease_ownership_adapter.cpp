@@ -648,7 +648,9 @@ KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
       namespace_name_.empty() || api_server_.empty() || bearer_token_.empty() ||
       request_timeout_ <= std::chrono::milliseconds::zero() ||
       request_timeout_.count() > LONG_MAX || implementation_->curl == nullptr) {
-    throw std::invalid_argument("incomplete Kubernetes Lease adapter configuration");
+    throw std::invalid_argument(
+        "Kubernetes Lease adapter requires identity, connection, timeout, and "
+        "HTTP handle");
   }
   if (!api_server_.starts_with("https://")) {
     throw std::invalid_argument("Kubernetes API server must use HTTPS");

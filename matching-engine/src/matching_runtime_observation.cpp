@@ -93,7 +93,9 @@ void validate_observation(
       identity.event_schema_version != 1 ||
       identity.event_identity_version != 1 ||
       !supported_runtime_state(observation.runtime_state)) {
-    throw std::invalid_argument("Matching runtime observation is invalid");
+    throw std::invalid_argument(
+        "Matching observation has invalid partition, owner, identity, "
+        "timestamp, schema, or state");
   }
 }
 
