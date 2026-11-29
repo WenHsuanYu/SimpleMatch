@@ -39,7 +39,8 @@ final class MatchingEventFactStore {
           persistTerminal(eventId, event.getOrderCancelled(), "CANCELLED");
       case MATCHING_EVENT_TYPE_ORDER_EXPIRED ->
           persistTerminal(eventId, event.getOrderExpired(), "EXPIRED");
-      default -> throw new IllegalArgumentException("validated matching event type is required");
+      default -> throw new IllegalArgumentException(
+          "Matching Event type must be a validated final event type");
     }
   }
 

@@ -68,7 +68,8 @@ public final class JdbcPersistenceQuarantineStore implements QuarantineStore {
             position.partition(),
             position.offset())
         != 1) {
-      throw new IllegalStateException("persistence quarantine recovery found no open record");
+      throw new IllegalStateException(
+          "Persistence quarantine recovery did not update exactly one open record");
     }
   }
 

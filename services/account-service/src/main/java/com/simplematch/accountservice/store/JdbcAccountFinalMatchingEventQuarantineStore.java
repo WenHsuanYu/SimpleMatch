@@ -69,7 +69,7 @@ public final class JdbcAccountFinalMatchingEventQuarantineStore implements Quara
             position.offset())
         != 1) {
       throw new IllegalStateException(
-          "Account final-event quarantine recovery found no open record");
+          "Account final Matching Event recovery requires exactly one quarantined record.");
     }
   }
 

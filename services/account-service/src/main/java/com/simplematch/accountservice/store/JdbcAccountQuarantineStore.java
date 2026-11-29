@@ -54,7 +54,8 @@ public final class JdbcAccountQuarantineStore implements QuarantineStore {
             position.partition(),
             position.offset())
         != 1) {
-      throw new IllegalStateException("account quarantine recovery found no open record");
+      throw new IllegalStateException(
+          "Account quarantine recovery requires exactly one quarantined record.");
     }
   }
 }

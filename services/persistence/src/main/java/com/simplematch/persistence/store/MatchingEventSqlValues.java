@@ -16,7 +16,7 @@ final class MatchingEventSqlValues {
       case TRADE_LEG_STATE_FILLED -> "FILLED";
       case TRADE_LEG_STATE_PARTIALLY_FILLED -> "PARTIALLY_FILLED";
       case TRADE_LEG_STATE_UNSPECIFIED, UNRECOGNIZED ->
-          throw new IllegalArgumentException("validated trade leg state is required");
+          throw new IllegalArgumentException("Matching trade leg state must be validated");
     };
   }
 }

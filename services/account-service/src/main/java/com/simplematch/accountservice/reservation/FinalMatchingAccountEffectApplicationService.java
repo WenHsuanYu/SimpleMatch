@@ -40,7 +40,8 @@ public class FinalMatchingAccountEffectApplicationService
             .orElseThrow(() -> new IllegalArgumentException("reservation not found for order"));
     if (!reservation.accountIdentity().equals(accountId)
         || !reservation.terms().symbol().equals(symbol)) {
-      throw new IllegalArgumentException("matching execution reservation identity does not match");
+      throw new IllegalArgumentException(
+          "Matching Account identity or instrument symbol differs from the stored reservation.");
     }
     return reservation;
   }
@@ -82,7 +83,7 @@ public class FinalMatchingAccountEffectApplicationService
         };
     if (record.status() != expected) {
       throw new IllegalStateException(
-          "Matching resulting state does not match Account reservation state");
+          "Matching resulting state differs from the stored Account reservation status.");
     }
     return record;
   }
