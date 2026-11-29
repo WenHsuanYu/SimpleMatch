@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
+
 namespace simplematch::matching {
 
 /** Fixed sixteen-byte identity used by the matching hot path. */
@@ -226,6 +228,11 @@ public:
       std::vector<CoreInstrument> assigned_instruments,
       std::size_t maximum_resting_orders_per_instrument,
       std::int32_t owned_partition);
+  DeterministicMatchingCore(
+      const std::vector<CoreInstrument>& assigned_instruments,
+      std::size_t maximum_resting_orders_per_instrument,
+      std::int32_t owned_partition,
+      MatchingTopologyProfile profile);
   ~DeterministicMatchingCore();
 
   DeterministicMatchingCore(const DeterministicMatchingCore &) = delete;
@@ -253,6 +260,7 @@ private:
   std::vector<CoreEvent> events_;
   std::size_t maximum_resting_orders_per_instrument_;
   std::int32_t owned_partition_;
+  MatchingTopologyProfile profile_;
   std::uint64_t arrival_sequence_{};
 };
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
+
 #include <string>
 #include <string_view>
 
@@ -21,6 +23,10 @@ public:
  [[nodiscard]] MarketReferenceArtifactDecision load(
      std::string_view artifact_json, std::string_view external_checksum,
      std::string_view expected_trading_day) const;
+
+ [[nodiscard]] static MarketReferenceArtifactDecision load(
+     std::string_view artifact_json, std::string_view external_checksum,
+     std::string_view expected_trading_day, MatchingTopologyProfile profile);
 };
 
 } // namespace simplematch::matching

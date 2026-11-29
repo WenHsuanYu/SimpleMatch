@@ -177,20 +177,31 @@ processing liveness.
 ## Native Matching capacity
 
 The C++ Matching executable uses `MATCHING_*` environment variables at startup. These variables
-are not Spring configuration properties. When no override is present, its local-size fallback is
-1,024 resting orders per instrument per side, 524,288 output slots, 524,288 pending publications,
-and 500,000 distinct command fingerprints. The input ring remains at 1,024 slots.
+are not Spring configuration properties. `MATCHING_TOPOLOGY_PROFILE` is required and accepts only
+`STANDARD_15_150` or `LOCAL_5_400`. The Standard topology retains 15 partitions with at most
+150 assigned books per partition. Its default capacities are 1,024 resting orders per side per
+book, 1,024 input slots, 524,288 output slots, 524,288 pending publications, and 500,000
+distinct command fingerprints. The base Matching StatefulSet explicitly selects Standard.
+
+The Gate 2 Native Local profile uses five partitions (`0` through `4`) with a maximum of 400
+assigned books per owner. The approved Local Artifact currently assigns `386/386/386/386/385`
+books, respectively; the 400-book limit is a capacity bound, not the actual allocation.
+`LOCAL_5_400` requires `MATCHING_ENVIRONMENT=local` and exactly 1,024 input slots, 1,048,576
+output slots, 819,201 pending publications, 1,000,000 distinct fingerprints, and 1,024 resting
+orders per side per book. The Native process validates the selected profile, partition, Artifact,
+Open Barrier, and capacities before accepting input. This is a Local Native implementation; Local
+deployment and certification belong to the later Gate, not this profile's unit-test evidence.
 
 The Kubernetes base retains the same local-size capacity. The `local` overlay has lower CPU and
 memory requests and does not require dedicated CPUs. The `staging` and `production` overlays select
 the shared high-capacity patch: 4,096 resting orders per side, 2,097,152 output slots, 1,500,000
 pending publications, and a provisional budget of 4,000,000 distinct commands per partition.
 
-With 150 books, the local fill-once scenario requires at least 307,201 distinct commands, including
+With 150 books, the Standard fill-once scenario requires at least 307,201 distinct commands, including
 one Open Barrier. The high-capacity fill-cancel-refill scenario requires at least 3,686,401. The
 distinct-command limit counts different command identities over the coordinator's lifetime. It is
-not the number of currently resting orders. Local 150-book fill-once behavior is the executable
-acceptance target; staging and production remain offline configuration templates whose configured
+not the number of currently resting orders. Standard 150-book fill-once behavior remains covered;
+staging and production remain offline configuration templates whose configured
 values are checked for consistency, not subjected to full trading-day workloads.
 
 An optional offline Core-only test has already processed all 3,686,401 high-template commands

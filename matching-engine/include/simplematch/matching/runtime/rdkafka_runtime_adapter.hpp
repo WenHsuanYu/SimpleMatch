@@ -74,12 +74,25 @@ private:
 
 /** Idempotent Kafka producer for the deterministic matching.events record value. */
 class RdkafkaMatchingEventPublisher final : public MatchingEventPublisher {
+  static constexpr std::size_t kDefaultMaximumInFlight = 1024;
+
 public:
+  RdkafkaMatchingEventPublisher(
+      const std::string &bootstrap_servers,
+      std::string topic,
+      std::chrono::milliseconds flush_timeout,
+      MatchingTopologyProfile profile);
   RdkafkaMatchingEventPublisher(
       std::string bootstrap_servers,
       std::string topic,
       std::chrono::milliseconds flush_timeout,
-      std::size_t maximum_in_flight = 1024);
+      std::size_t maximum_in_flight = kDefaultMaximumInFlight);
+  RdkafkaMatchingEventPublisher(
+      const std::string &bootstrap_servers,
+      std::string topic,
+      std::chrono::milliseconds flush_timeout,
+      std::size_t maximum_in_flight,
+      MatchingTopologyProfile profile);
   ~RdkafkaMatchingEventPublisher() override;
 
   RdkafkaMatchingEventPublisher(const RdkafkaMatchingEventPublisher &) = delete;
@@ -99,6 +112,7 @@ private:
   std::string topic_;
   std::chrono::milliseconds flush_timeout_;
   std::size_t maximum_in_flight_;
+  MatchingTopologyProfile profile_;
 };
 
 } // namespace simplematch::matching

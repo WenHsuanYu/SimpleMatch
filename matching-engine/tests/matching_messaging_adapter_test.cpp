@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
@@ -29,6 +30,8 @@ constexpr auto kTestPermitDeadlineSeconds = 5;
 constexpr auto kResolvedCommittedOffset = 42;
 constexpr auto kConsumerPollTimeoutMs = 100;
 constexpr auto kMaximumPollAttempts = 100;
+constexpr std::int32_t kFirstOutOfRangeLocalPartition = 5;
+constexpr std::int64_t kTestSourceInputOffset = 10;
 
 class CandidateClock final : public LeaseMonotonicClock {
  public:
@@ -394,6 +397,29 @@ TEST(RdkafkaRuntimeAdapterTest, GivesRecoveryMetadataQueriesAtLeastOneSecond) {
             std::chrono::seconds(1));
   EXPECT_EQ(detail::kafka_offset_query_timeout(std::chrono::milliseconds(1500)),
             std::chrono::milliseconds(1500));
+}
+
+TEST(RdkafkaRuntimeAdapterTest, RejectsLocalOutOfRangeConsumerPartitionBeforeAssign) {
+  RdkafkaDirectPartitionKafkaConsumer consumer(
+      "127.0.0.1:1", "local-partition-check",
+      std::chrono::milliseconds(kConsumerPollTimeoutMs));
+  EXPECT_THROW(consumer.assign({.topic = "matching.commands",
+                                .partition = kFirstOutOfRangeLocalPartition,
+                                .profile = MatchingTopologyProfile::kLocalFiveFourHundred}),
+               std::invalid_argument);
+}
+
+TEST(RdkafkaRuntimeAdapterTest, RejectsLocalOutOfRangeEventPartitionBeforePublish) {
+  RdkafkaMatchingEventPublisher publisher(
+      "127.0.0.1:1", "matching.events",
+      std::chrono::milliseconds(kConsumerPollTimeoutMs),
+      MatchingTopologyProfile::kLocalFiveFourHundred);
+  const MatchingEventRecord event{.key = "event",
+                                  .partition_id = kFirstOutOfRangeLocalPartition,
+                                  .source_input_offset = kTestSourceInputOffset,
+                                  .output_index = 0,
+                                  .value = "payload"};
+  EXPECT_THROW((void)publisher.submit_async(event, 1), std::invalid_argument);
 }
 
 TEST(RdkafkaRuntimeAdapterTest,

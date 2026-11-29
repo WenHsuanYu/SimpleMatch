@@ -157,3 +157,56 @@ Kafka command ingestion path. Both profiles should run under an external elapsed
 See [`matching-capacity-issue-217.md`](matching-capacity-issue-217.md) for the
 independent memory measurements and their resource bounds. These profiles are
 optional diagnostic tools, not additional staging/production acceptance workloads.
+
+## Opt-in Local 400-book populated memory and deterministic replay
+
+The separate Native memory target also contains a **disabled-by-default** Local
+`LOCAL_5_400` workload. Run it with an exact filter and explicit opt-in, in a
+standalone process (the example uses the lightweight non-messaging preset):
+
+```bash
+cmake --preset dev-debug
+cmake --build --preset dev-debug --target simplematch_matching_memory_envelope_test --parallel 2
+SIMPLEMATCH_RUN_LOCAL_400_ENVELOPE=1 timeout 900s \
+  out/build/dev-debug/simplematch_matching_memory_envelope_test \
+  --gtest_also_run_disabled_tests \
+  --gtest_filter='MatchingMemoryEnvelopeTest.DISABLED_Local400BooksPopulatedFillOnceAndDeterministicReplay'
+```
+
+The test requires Linux `/proc/self/status`, `getrusage`, at least 4 GiB of
+host `MemAvailable`, and a fully visible cgroup v2 ancestry with at least
+4 GiB of effective headroom (or verified unlimited memory across its ancestors).
+Unknown, hidden, or cgroup v1 limits cause the opt-in test to skip. It applies
+a 3 GiB process-wide `RLIMIT_AS` before constructing the Local
+Core, Runtime, and Coordinator. Unmet preflight requirements skip the test;
+resource exhaustion or an incorrect command/output contract fails it. The
+declared limit bounds the opt-in process's virtual address space; it does not
+certify the entire deployed Local Kubernetes workload or establish that all
+Kubernetes stress/recovery tests complete without OOM.
+
+Each of two sequential runs creates 400 actual books and processes a fresh
+five-partition Open Barrier plus **819,200 unique non-crossing new orders**
+(1,024 per side per book). The real Coordinator verifies one published event
+per order, delivery submission and persisted ACK, contiguous next-offset
+commit, and final completion with no pending inputs or outputs. The offline
+fixture supplies `kPersisted` delivery callbacks to the Coordinator; these
+are not Kafka Broker acknowledgments. Results print
+the actual accepted, ACKed and committed counts; the process's cumulative
+`ru_maxrss`/`VmHWM` peak; Runtime input/output ring high-water marks; observed
+Pending peak; and an ordered checksum of published key/value bytes and source
+offsets, which must match between runs. The checksum covers output replay,
+not an inaccessible private Core state checksum.
+
+While the first order's publication is still unacknowledged, the test submits
+offset 2 and requires explicit `kOutputBackpressured` without changing input
+or commit progress. After persisted ACK and commit of offset 1, it retries the
+same offset-2 record and requires acceptance. Successful complete runs emit
+`LOCAL_400_BACKPRESSURE_RESUMED=PASS`.
+
+The Coordinator conservatively reserves the full theoretical maximum output
+before accepting another distinct command. With Local Pending capacity of
+819,201, each outstanding event requires ACK before subsequent admission.
+Consequently this sequential fill-once workload does **not** establish the
+resident RSS of 819,201 simultaneously occupied Pending entries; the test
+reports that unmeasured envelope explicitly as **UNVERIFIED**. Existing
+Standard 150-book opt-in coverage remains separate.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 #include <cstdint>
@@ -38,7 +39,15 @@ struct MatchingCommandDecodeResult {
 /** Decodes and validates final matching.commands protobuf bytes outside the matching hot path. */
 class MatchingCommandDecoder {
 public:
+  explicit MatchingCommandDecoder(
+      MatchingTopologyProfile profile =
+          MatchingTopologyProfile::kStandardFifteenOneFifty) noexcept
+      : profile_(profile) {}
+
   [[nodiscard]] MatchingCommandDecodeResult decode(std::string_view payload) const;
+
+private:
+  MatchingTopologyProfile profile_;
 };
 
 } // namespace simplematch::matching

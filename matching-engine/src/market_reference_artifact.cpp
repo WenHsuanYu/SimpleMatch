@@ -13,6 +13,8 @@
 #include <string>
 #include <string_view>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
+
 namespace simplematch::matching {
 namespace {
 
@@ -22,8 +24,9 @@ constexpr std::string_view kChecksumInvalid =
 constexpr std::string_view kChecksumMismatch =
     "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH";
 constexpr std::string_view kInvalid = "MARKET_REFERENCE_ARTIFACT_INVALID";
-constexpr std::int32_t kPartitionCount = 15;
-constexpr std::int32_t kMaximumInstrumentsPerPartition = 150;
+constexpr std::size_t kMaximumPartitionCount = static_cast<std::size_t>(
+    matching_topology_limits(MatchingTopologyProfile::kStandardFifteenOneFifty)
+        .partition_count);
 constexpr std::size_t kSha256HexLength = 64;
 constexpr unsigned int kSha256DigestLength = 32;
 constexpr int kHexLowNibbleMask = 0x0F;
@@ -154,21 +157,23 @@ bool validate_instruments(const Json &snapshot,
 
 bool validate_routes(const Json &routing_policy,
                      const Json &metadata,
-                     const std::set<std::string> &eligible_instruments) {
+                     const std::set<std::string> &eligible_instruments,
+                     MatchingTopologyProfile profile) {
+  const auto limits = matching_topology_limits(profile);
   if (!routing_policy.is_object() ||
       !is_string(routing_policy, "algorithmVersion") ||
       routing_policy.at("algorithmVersion") !=
           metadata.at("routingAlgorithmVersion") ||
       !is_integer(routing_policy, "partitionCount") ||
-      routing_policy.at("partitionCount") != kPartitionCount ||
+      routing_policy.at("partitionCount") != limits.partition_count ||
       !is_integer(routing_policy, "maximumInstrumentsPerPartition") ||
       routing_policy.at("maximumInstrumentsPerPartition") !=
-          kMaximumInstrumentsPerPartition ||
+          limits.maximum_books_per_owner ||
       !routing_policy.contains("assignments") ||
       !routing_policy.at("assignments").is_array()) {
     return false;
   }
-  std::array<std::int32_t, kPartitionCount> loads{};
+  std::array<std::size_t, kMaximumPartitionCount> loads{};
   std::set<std::string> routed_instruments;
   for (const auto &assignment : routing_policy.at("assignments")) {
     const auto key = instrument_key(assignment);
@@ -176,21 +181,22 @@ bool validate_routes(const Json &routing_policy,
       return false;
     }
     const auto &partition_id = assignment.at("partitionId");
-    if (partition_id < 0 || partition_id >= kPartitionCount) {
+    if (partition_id < 0 || partition_id >= limits.partition_count) {
       return false;
     }
     const auto partition = partition_id.get<std::int32_t>();
     if (!eligible_instruments.contains(key) ||
         !routed_instruments.insert(key).second ||
         ++loads.at(static_cast<std::size_t>(partition)) >
-            kMaximumInstrumentsPerPartition) {
+            limits.maximum_books_per_owner) {
       return false;
     }
   }
   return routed_instruments == eligible_instruments;
 }
 
-bool valid_artifact(const Json &artifact, std::string_view expected_trading_day) {
+bool valid_artifact(const Json &artifact, std::string_view expected_trading_day,
+                    MatchingTopologyProfile profile) {
   if (!artifact.is_object() || !artifact.contains("metadata") ||
       !artifact.contains("marketRules") || !artifact.contains("marketSnapshot") ||
       !artifact.contains("routingPolicy") ||
@@ -202,7 +208,7 @@ bool valid_artifact(const Json &artifact, std::string_view expected_trading_day)
   return validate_instruments(artifact.at("marketSnapshot"),
                               &eligible_instruments) &&
          validate_routes(artifact.at("routingPolicy"), artifact.at("metadata"),
-                         eligible_instruments);
+                         eligible_instruments, profile);
 }
 
 } // namespace
@@ -210,6 +216,13 @@ bool valid_artifact(const Json &artifact, std::string_view expected_trading_day)
 MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
     std::string_view artifact_json, std::string_view external_checksum,
     std::string_view expected_trading_day) const {
+  return load(artifact_json, external_checksum, expected_trading_day,
+              MatchingTopologyProfile::kStandardFifteenOneFifty);
+}
+
+MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
+    std::string_view artifact_json, std::string_view external_checksum,
+    std::string_view expected_trading_day, MatchingTopologyProfile profile) {
   const auto checksum = trim(external_checksum);
   if (!is_lower_sha256(checksum)) {
     return {.action = MarketReferenceArtifactAction::kStop,
@@ -220,7 +233,8 @@ MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
             .reason = std::string(kChecksumMismatch)};
   }
   const auto artifact = Json::parse(artifact_json, nullptr, false);
-  if (artifact.is_discarded() || !valid_artifact(artifact, expected_trading_day)) {
+  if (artifact.is_discarded() ||
+      !valid_artifact(artifact, expected_trading_day, profile)) {
     return {.action = MarketReferenceArtifactAction::kStop,
             .reason = std::string(kInvalid)};
   }

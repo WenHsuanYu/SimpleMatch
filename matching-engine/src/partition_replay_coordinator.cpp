@@ -14,10 +14,12 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/ingress/matching_command_decoder.hpp"
 #include "simplematch/matching/runtime/input_offset_ledger.hpp"
@@ -29,7 +31,6 @@
 namespace simplematch::matching {
 namespace {
 
-constexpr std::int32_t kPartitionCount = 15;
 constexpr std::string_view kCommandsTopic = "matching.commands";
 constexpr std::string_view kHex = "0123456789abcdef";
 constexpr std::size_t kSha256HexLength = SHA256_DIGEST_LENGTH * 2;
@@ -59,8 +60,18 @@ bool canonical_image_digest(std::string_view value) {
 }
 
 bool valid_assignment(const DirectKafkaPartitionAssignment &assignment) {
-  return assignment.topic == kCommandsTopic && assignment.partition >= 0 &&
-         assignment.partition < kPartitionCount;
+  return assignment.topic == kCommandsTopic &&
+         valid_matching_partition(assignment.profile, assignment.partition);
+}
+
+std::string_view topology_profile_name(MatchingTopologyProfile profile) {
+  switch (profile) {
+    case MatchingTopologyProfile::kLocalFiveFourHundred:
+      return "LOCAL_5_400";
+    case MatchingTopologyProfile::kStandardFifteenOneFifty:
+      return "STANDARD_15_150";
+  }
+  return {};
 }
 
 bool valid_identity(const PinnedMatchingIdentity &identity) {
@@ -105,6 +116,7 @@ nlohmann::json metadata_json(const PartitionBaselineMetadata &metadata) {
   return {
       {"topic", metadata.assignment.topic},
       {"partition", metadata.assignment.partition},
+      {"topologyProfile", std::string(topology_profile_name(metadata.assignment.profile))},
       {"artifactIdentity", metadata.identity.artifact_identity},
       {"tradingSessionId", metadata.identity.trading_session_id},
       {"routingAlgorithmVersion", metadata.identity.routing_algorithm_version},
@@ -118,6 +130,13 @@ nlohmann::json metadata_json(const PartitionBaselineMetadata &metadata) {
 
 PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
   const auto &partition = value.at("partition");
+  // Historical PVC coordinates belong exclusively to the original Standard topology.
+  const auto profile_name =
+      value.value("topologyProfile", std::string("STANDARD_15_150"));
+  const auto profile = parse_matching_topology_profile(profile_name);
+  if (!profile.has_value()) {
+    throw std::runtime_error("PVC baseline specifies an unsupported Matching topology profile");
+  }
   const auto &command_schema = value.at("commandSchemaVersion");
   const auto &event_schema = value.at("eventSchemaVersion");
   const auto &event_identity = value.at("eventIdentityVersion");
@@ -136,7 +155,8 @@ PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
     }
     return encoded.get<std::int64_t>() >= 0;
   };
-  if (!partition.is_number_integer() || partition < 0 || partition >= kPartitionCount ||
+  if (!partition.is_number_integer() || partition < 0 ||
+      partition >= matching_topology_limits(*profile).partition_count ||
       !is_version_one(command_schema) || !is_version_one(event_schema) ||
       !is_version_one(event_identity) || !valid_offset(open_offset) ||
       !valid_offset(committed_offset)) {
@@ -144,7 +164,8 @@ PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
   }
   const PartitionBaselineMetadata metadata{
       .assignment = {.topic = value.at("topic").get<std::string>(),
-                     .partition = partition.get<std::int32_t>()},
+                     .partition = partition.get<std::int32_t>(),
+                     .profile = *profile},
       .identity = {.artifact_identity =
                        value.at("artifactIdentity").get<std::string>(),
                    .trading_session_id =
@@ -230,14 +251,22 @@ PartitionReplayCoordinator::PartitionReplayCoordinator(
     : assignment_(std::move(assignment)),
       identity_(std::move(identity)),
       ownership_permit_(std::move(ownership_permit)),
+      decoder_(assignment_.profile),
       runtime_(std::move(core), input_capacity, output_capacity,
                ownership_permit_),
       publication_(input_capacity, maximum_pending_publications),
       maximum_distinct_commands_(maximum_distinct_commands) {
+  const auto limits = matching_topology_limits(assignment_.profile);
+  const bool local_capacity_invalid =
+      assignment_.profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
+      (input_capacity != limits.input_capacity ||
+       output_capacity != limits.output_capacity ||
+       maximum_distinct_commands != limits.maximum_distinct_commands ||
+       maximum_pending_publications != limits.maximum_pending_publications);
   if (!valid_assignment(assignment_) || !valid_identity(identity_) ||
       ownership_permit_ == nullptr ||
       ownership_permit_->partition_id() != assignment_.partition ||
-      maximum_distinct_commands_ == 0 ||
+      maximum_distinct_commands_ == 0 || local_capacity_invalid ||
       !publication_.can_reserve_outputs(runtime_.maximum_output_events())) {
     throw std::invalid_argument("invalid partition replay coordinator capacity or identity");
   }

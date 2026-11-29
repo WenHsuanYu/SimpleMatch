@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/disruptor/spsc_channel.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 #include "simplematch/matching/runtime/matching_event_publisher.hpp"
@@ -32,7 +33,6 @@ using KafkaProducer = std::unique_ptr<RdKafka::Producer>;
 using KafkaTopic = std::unique_ptr<RdKafka::Topic>;
 using KafkaPartition = std::unique_ptr<RdKafka::TopicPartition>;
 using KafkaMessage = std::unique_ptr<RdKafka::Message>;
-constexpr std::int32_t kPartitionCount = 15;
 constexpr auto kMinimumOffsetQueryTimeout = std::chrono::milliseconds(1000);
 constexpr std::size_t kMaximumOffsetQueryAttempts = 5;
 constexpr std::size_t kMaximumRetainedBatchIdlePolls = 1000;
@@ -90,9 +90,11 @@ std::string kafka_error(RdKafka::ErrorCode error) {
   return RdKafka::err2str(error);
 }
 
-std::int32_t checked_partition(std::int32_t partition) {
-  if (partition < 0 || partition >= kPartitionCount) {
-    throw std::invalid_argument("Matching Kafka partition must be between 0 and 14");
+std::int32_t checked_partition(std::int32_t partition,
+                               MatchingTopologyProfile profile) {
+  if (!valid_matching_partition(profile, partition)) {
+    throw std::invalid_argument(
+        "Matching Kafka partition is outside the configured topology");
   }
   return partition;
 }
@@ -192,7 +194,7 @@ RdkafkaDirectPartitionKafkaConsumer::~RdkafkaDirectPartitionKafkaConsumer() {
 
 void RdkafkaDirectPartitionKafkaConsumer::assign(
     const DirectKafkaPartitionAssignment &assignment) {
-  checked_partition(assignment.partition);
+  checked_partition(assignment.partition, assignment.profile);
   if (assignment.topic.empty()) {
     throw std::invalid_argument("Matching Kafka assignment topic must not be empty");
   }
@@ -221,11 +223,17 @@ std::optional<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::poll()
     const auto error = message->err() == RdKafka::ERR_NO_ERROR
                            ? RdKafka::ERR__FAIL
                            : message->err();
-    throw std::runtime_error("Kafka consumer poll failed: " + kafka_error(error));
+    throw std::runtime_error("Kafka consumer returned an error or invalid record: " +
+                             kafka_error(error));
+  }
+  if (!assignment_.has_value() || message->topic_name() != assignment_->topic ||
+      message->partition() != assignment_->partition) {
+    throw std::runtime_error("Kafka consumer returned a record outside its Matching assignment");
   }
   AssignedCommandRecord record{
       .assignment = {.topic = message->topic_name(),
-                     .partition = message->partition()},
+                     .partition = message->partition(),
+                     .profile = assignment_->profile},
       .offset = message->offset(),
       .key = message->key_pointer() == nullptr
                  ? std::string{}
@@ -241,7 +249,8 @@ void RdkafkaDirectPartitionKafkaConsumer::commit_synchronously(std::int64_t next
     throw std::logic_error("cannot commit a Matching Kafka partition before assign");
   }
   auto partition = new_partition(assignment_->topic,
-                                 checked_partition(assignment_->partition),
+                                 checked_partition(assignment_->partition,
+                                                   assignment_->profile),
                                  checked_offset(next_offset));
   std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
   const auto error = implementation_->consumer->commitSync(partitions);
@@ -260,7 +269,8 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
       detail::kafka_offset_query_timeout(poll_timeout_).count());
   const auto watermark_error =
       implementation_->consumer->query_watermark_offsets(
-          assignment_->topic, checked_partition(assignment_->partition),
+          assignment_->topic,
+          checked_partition(assignment_->partition, assignment_->profile),
           &earliest, &end, query_timeout_millis);
   if (watermark_error != RdKafka::ERR_NO_ERROR) {
     throw std::runtime_error(
@@ -269,7 +279,8 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
 
   const auto result = detail::kafka_offset_query_with_retry([&] {
     auto partition = new_partition(assignment_->topic,
-                                   checked_partition(assignment_->partition),
+                                   checked_partition(assignment_->partition,
+                                                     assignment_->profile),
                                    RdKafka::Topic::OFFSET_INVALID);
     std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
     const auto committed_error =
@@ -350,7 +361,8 @@ void RdkafkaDirectPartitionKafkaConsumer::seek(std::int64_t next_offset) {
     throw std::logic_error("cannot seek Matching Kafka before assign");
   }
   auto partition = new_partition(assignment_->topic,
-                                 checked_partition(assignment_->partition),
+                                 checked_partition(assignment_->partition,
+                                                   assignment_->profile),
                                  checked_offset(next_offset));
   const auto error = implementation_->consumer->seek(
       *partition, static_cast<int>(poll_timeout_.count()));
@@ -451,17 +463,40 @@ bool power_of_two(std::size_t value) {
 }
 
 RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
+    // This by-value parameter preserves the existing 4-argument ABI.
+    // NOLINTNEXTLINE(performance-unnecessary-value-param)
     std::string bootstrap_servers,
     std::string topic,
     std::chrono::milliseconds flush_timeout,
     std::size_t maximum_in_flight)
+    : RdkafkaMatchingEventPublisher(
+          bootstrap_servers, std::move(topic), flush_timeout,
+          maximum_in_flight,
+          MatchingTopologyProfile::kStandardFifteenOneFifty) {}
+
+RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
+    const std::string &bootstrap_servers,
+    std::string topic,
+    std::chrono::milliseconds flush_timeout,
+    MatchingTopologyProfile profile)
+    : RdkafkaMatchingEventPublisher(
+          bootstrap_servers, std::move(topic), flush_timeout,
+          kDefaultMaximumInFlight, profile) {}
+
+RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
+    const std::string &bootstrap_servers,
+    std::string topic,
+    std::chrono::milliseconds flush_timeout,
+    std::size_t maximum_in_flight,
+    MatchingTopologyProfile profile)
     : implementation_(
           power_of_two(maximum_in_flight)
               ? std::make_unique<Implementation>(maximum_in_flight)
               : nullptr),
       topic_(std::move(topic)),
       flush_timeout_(flush_timeout),
-      maximum_in_flight_(maximum_in_flight) {
+      maximum_in_flight_(maximum_in_flight),
+      profile_(profile) {
   if (bootstrap_servers.empty() || topic_.empty() ||
       !valid_librdkafka_timeout(flush_timeout_) || implementation_ == nullptr) {
     throw std::invalid_argument(
@@ -543,7 +578,7 @@ MatchingPublicationSubmitResult RdkafkaMatchingEventPublisher::submit_async(
       nullptr) {
     return MatchingPublicationSubmitResult::kFailedClosed;
   }
-  checked_partition(record.partition_id);
+  checked_partition(record.partition_id, profile_);
   if (record.key.empty() || record.value.empty()) {
     throw std::invalid_argument("Matching Event publication requires a key and value");
   }

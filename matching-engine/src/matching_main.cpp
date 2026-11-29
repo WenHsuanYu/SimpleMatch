@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "simplematch/matching/config/market_reference_artifact.hpp"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
@@ -42,14 +43,8 @@ namespace {
 using Json = nlohmann::json;
 using namespace std::chrono_literals;
 
-constexpr std::int32_t kPartitionCount = 15;
 constexpr std::string_view kDefaultStatusPath = "/var/lib/simplematch/matching/runtime-status";
 constexpr std::string_view kDefaultMetricsPath = "/var/lib/simplematch/matching/runtime-metrics.json";
-constexpr std::size_t kDefaultInputCapacity = 1024;
-constexpr std::size_t kDefaultOutputCapacity = 524288;
-constexpr std::size_t kDefaultRestingOrdersPerInstrument = 1024;
-constexpr std::size_t kDefaultDistinctCommands = 500000;
-constexpr std::size_t kDefaultPendingPublications = 524288;
 constexpr std::int64_t kDefaultPollTimeoutMillis = 100;
 constexpr std::int64_t kDefaultFlushTimeoutMillis = 5000;
 constexpr std::int64_t kDefaultLeaseRequestTimeoutMillis = 1000;
@@ -61,6 +56,7 @@ void request_shutdown(int /*unused*/) noexcept {
 }
 
 struct RuntimeConfiguration {
+  MatchingTopologyProfile profile{};
   std::string brokers;
   std::string consumer_group;
   std::string commands_topic;
@@ -179,7 +175,14 @@ std::string trim_text(std::string value) {
 }
 
 RuntimeConfiguration load_configuration() {
+  const auto profile = parse_matching_topology_profile(
+      required_environment("MATCHING_TOPOLOGY_PROFILE"));
+  if (!profile.has_value()) {
+    throw std::invalid_argument("MATCHING_TOPOLOGY_PROFILE must name an approved topology");
+  }
+  const auto limits = matching_topology_limits(*profile);
   RuntimeConfiguration configuration{
+      .profile = *profile,
       .brokers = required_environment("MATCHING_KAFKA_BROKERS"),
       .consumer_group = environment_value("MATCHING_CONSUMER_GROUP",
                                           "matching-partition-consumer"),
@@ -205,16 +208,16 @@ RuntimeConfiguration load_configuration() {
       .partition_id =
           non_negative_environment<std::int32_t>("MATCHING_PARTITION_ID", -1),
       .input_capacity = positive_environment<std::size_t>(
-          "MATCHING_INPUT_CAPACITY", kDefaultInputCapacity),
+          "MATCHING_INPUT_CAPACITY", limits.input_capacity),
       .output_capacity = positive_environment<std::size_t>(
-          "MATCHING_OUTPUT_CAPACITY", kDefaultOutputCapacity),
+          "MATCHING_OUTPUT_CAPACITY", limits.output_capacity),
       .maximum_resting_orders = positive_environment<std::size_t>(
           "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT",
-          kDefaultRestingOrdersPerInstrument),
+          limits.maximum_resting_orders_per_side),
       .maximum_distinct_commands = positive_environment<std::size_t>(
-          "MATCHING_MAX_DISTINCT_COMMANDS", kDefaultDistinctCommands),
+          "MATCHING_MAX_DISTINCT_COMMANDS", limits.maximum_distinct_commands),
       .maximum_pending_publications = positive_environment<std::size_t>(
-          "MATCHING_MAX_PENDING_PUBLICATIONS", kDefaultPendingPublications),
+          "MATCHING_MAX_PENDING_PUBLICATIONS", limits.maximum_pending_publications),
       .poll_timeout =
           std::chrono::milliseconds(positive_environment<std::int64_t>(
               "MATCHING_POLL_TIMEOUT_MILLIS", kDefaultPollTimeoutMillis)),
@@ -242,8 +245,17 @@ RuntimeConfiguration load_configuration() {
       .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
       .static_ownership_confirmed =
           boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false)};
-  if (configuration.partition_id < 0 || configuration.partition_id >= kPartitionCount) {
-    throw std::invalid_argument("MATCHING_PARTITION_ID must be between 0 and 14");
+  if (!valid_matching_partition(configuration.profile, configuration.partition_id)) {
+    throw std::invalid_argument("MATCHING_PARTITION_ID is outside the selected topology");
+  }
+  if (configuration.profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
+      (environment_value("MATCHING_ENVIRONMENT") != "local" ||
+       configuration.input_capacity != limits.input_capacity ||
+       configuration.output_capacity != limits.output_capacity ||
+       configuration.maximum_resting_orders != limits.maximum_resting_orders_per_side ||
+       configuration.maximum_distinct_commands != limits.maximum_distinct_commands ||
+       configuration.maximum_pending_publications != limits.maximum_pending_publications)) {
+    throw std::invalid_argument("Local Matching requires its approved environment and capacities");
   }
   if (configuration.trading_session_id !=
       configuration.trading_day + "-regular") {
@@ -419,8 +431,8 @@ int run_runtime() {
     write_status(configuration.status_path, "STARTING");
     const std::string artifact_json = read_file(configuration.artifact_path);
     const std::string checksum = read_file(configuration.checksum_path);
-    const auto decision = MarketReferenceArtifactLoader().load(
-        artifact_json, checksum, configuration.trading_day);
+    const auto decision = MarketReferenceArtifactLoader::load(
+        artifact_json, checksum, configuration.trading_day, configuration.profile);
     if (decision.action != MarketReferenceArtifactAction::kProceed) {
       write_status(configuration.status_path, "FAILED");
       throw std::runtime_error("Matching artifact rejected: " + decision.reason);
@@ -481,16 +493,18 @@ int run_runtime() {
     auto core = std::make_unique<DeterministicMatchingCore>(
         assigned_instruments(artifact_json, configuration.partition_id),
         configuration.maximum_resting_orders,
-        configuration.partition_id);
+        configuration.partition_id, configuration.profile);
     const DirectKafkaPartitionAssignment assignment{
         .topic = configuration.commands_topic,
-        .partition = configuration.partition_id};
+        .partition = configuration.partition_id,
+        .profile = configuration.profile};
     RdkafkaDirectPartitionKafkaConsumer consumer(
         configuration.brokers,
         configuration.consumer_group + "-" + std::to_string(configuration.partition_id),
         configuration.poll_timeout);
     RdkafkaMatchingEventPublisher publisher(
-        configuration.brokers, configuration.events_topic, configuration.flush_timeout);
+        configuration.brokers, configuration.events_topic, configuration.flush_timeout,
+        configuration.profile);
     PartitionReplayCoordinator coordinator(
         assignment,
         pinned_identity,

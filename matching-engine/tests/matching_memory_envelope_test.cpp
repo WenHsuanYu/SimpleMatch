@@ -4,8 +4,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -16,7 +18,12 @@
 #include <utility>
 #include <vector>
 
+#include "common_v2.pb.h"
+#include "matching_runtime_v1.pb.h"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
@@ -54,6 +61,21 @@ constexpr std::size_t kSmallInputSlots = 8;
 constexpr std::size_t kSmallOutputSlots = 32;
 constexpr std::size_t kSmallMaximumPending = 32;
 constexpr std::size_t kSmallMaximumDistinct = 128;
+constexpr std::size_t kLocalBooks = 400;
+constexpr std::size_t kLocalRestingPerSide = 1024;
+constexpr std::size_t kLocalOrders = kLocalBooks * 2 * kLocalRestingPerSide;
+constexpr std::size_t kLocalUuidRoleIndex = 17;
+constexpr std::size_t kLocalUuidSerialDigits = 12;
+constexpr std::size_t kLocalUuidLastDigitIndex = 35;
+constexpr std::uint64_t kLocalHexMask = 15;
+constexpr std::uint64_t kLocalChecksumPrime = 1099511628211ULL;
+constexpr std::int64_t kLocalSellPriceUnits = 2'000'000;
+constexpr std::uint64_t kLocalProcessLimitBytes = 3 * kMiB * kKiB;
+constexpr std::uint64_t kLocalRequiredAvailableBytes = 4 * kMiB * kKiB;
+constexpr std::string_view kLocalTradingDay = "2026-08-17";
+constexpr std::string_view kLocalArtifactHash =
+    "3107a01e84724fc0742b6648ceeb158409d7bea69f2179a5a35769613ee0295c";
+constexpr std::string_view kLocalSession = "2026-08-17-regular";
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:"
     "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
@@ -257,6 +279,446 @@ CoreCommand resting_buy() {
       uuid("0198a001-0000-7000-8000-000000000033"), instruments(1).front(),
       CoreSide::kBuy, ShareQuantity(1), FixedPrice(kFixtureLimitPriceUnits),
       CoreOrderType::kLimit, CoreTimeInForce::kRod);
+}
+
+std::string local_uuid(std::uint64_t serial, char role) {
+  constexpr std::string_view hex = "0123456789abcdef";
+  std::string result = "0198a001-0000-7000-8000-000000000000";
+  result.at(kLocalUuidRoleIndex) = role;
+  for (std::size_t index = 0; index < kLocalUuidSerialDigits; ++index) {
+    result.at(kLocalUuidLastDigitIndex - index) = hex.at(serial & kLocalHexMask);
+    serial >>= 4U;
+  }
+  return result;
+}
+
+simplematch::matching::runtime::v1::MatchingCommand local_command(
+    std::string_view command_id) {
+  simplematch::matching::runtime::v1::MatchingCommand command;
+  auto* header = command.mutable_header();
+  header->set_schema_version(1);
+  header->set_command_id(std::string(command_id));
+  header->set_trading_session_id(std::string(kLocalSession));
+  header->set_partition_id(0);
+  header->mutable_artifact_identity()->set_trading_day(std::string(kLocalTradingDay));
+  header->mutable_artifact_identity()->set_content_sha256(std::string(kLocalArtifactHash));
+  header->set_routing_algorithm_version("stable-least-loaded-v1");
+  return command;
+}
+
+AssignedCommandRecord local_open_record() {
+  const std::string command_id = local_uuid(0, '1');
+  auto command = local_command(command_id);
+  auto* barrier = command.mutable_open_barrier();
+  barrier->set_expected_partition_count(
+      matching_topology_limits(MatchingTopologyProfile::kLocalFiveFourHundred)
+          .partition_count);
+  barrier->set_event_schema_version(1);
+  barrier->set_event_identity_version(1);
+  barrier->set_matching_image_digest(std::string(kImageDigest));
+  return {.assignment = {.topic = "matching.commands", .partition = 0,
+                         .profile = MatchingTopologyProfile::kLocalFiveFourHundred},
+          .offset = 0, .key = command_id,
+          .value = command.SerializeAsString()};
+}
+
+AssignedCommandRecord local_order_record(std::int64_t offset,
+                                         std::string_view symbol,
+                                         CoreSide side) {
+  const std::string command_id = local_uuid(static_cast<std::uint64_t>(offset), '1');
+  auto command = local_command(command_id);
+  auto* order = command.mutable_new_order();
+  order->set_order_id(local_uuid(static_cast<std::uint64_t>(offset), '2'));
+  order->set_account_id(local_uuid(1, '3'));
+  order->mutable_instrument()->set_symbol(std::string(symbol));
+  order->mutable_instrument()->set_venue_mic("XTAI");
+  order->set_side(side == CoreSide::kBuy ? simplematch::common::v2::SIDE_BUY
+                                       : simplematch::common::v2::SIDE_SELL);
+  order->set_quantity_shares(1);
+  order->set_limit_price_units(side == CoreSide::kBuy ? kFixtureLimitPriceUnits
+                                                   : kLocalSellPriceUnits);
+  order->set_order_type(simplematch::common::v2::ORDER_TYPE_LIMIT);
+  order->set_time_in_force(simplematch::common::v2::TIME_IN_FORCE_ROD);
+  return {.assignment = {.topic = "matching.commands", .partition = 0,
+                         .profile = MatchingTopologyProfile::kLocalFiveFourHundred},
+          .offset = offset, .key = command_id,
+          .value = command.SerializeAsString()};
+}
+
+PinnedMatchingIdentity local_identity() {
+  return {.artifact_identity = std::string(kLocalTradingDay) + ":" +
+                               std::string(kLocalArtifactHash),
+          .trading_session_id = std::string(kLocalSession),
+          .routing_algorithm_version = "stable-least-loaded-v1",
+          .matching_image_digest = std::string(kImageDigest),
+          .command_schema_version = 1,
+          .event_schema_version = 1,
+          .event_identity_version = 1};
+}
+
+std::optional<std::uint64_t> local_host_available_bytes() {
+#ifdef __linux__
+  std::ifstream input("/proc/meminfo");
+  std::string field;
+  std::uint64_t kib{};
+  while (input >> field >> kib) {
+    if (field == "MemAvailable:") {
+      return kib * kKiB;
+    }
+    std::string rest;
+    std::getline(input, rest);
+  }
+#endif
+  return std::nullopt;
+}
+
+bool local_cgroup2_root_visible() {
+  std::ifstream mounts("/proc/self/mountinfo");
+  std::string line;
+  while (std::getline(mounts, line)) {
+    if (line.find(" - cgroup2 ") == std::string::npos) {
+      continue;
+    }
+    std::istringstream fields(line);
+    std::string mount_id;
+    std::string parent;
+    std::string device;
+    std::string mount_root;
+    std::string mount_point;
+    if (fields >> mount_id >> parent >> device >> mount_root >> mount_point &&
+        mount_root == "/" && mount_point == "/sys/fs/cgroup") {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::optional<std::uint64_t> local_cgroup_path_available_bytes(
+    const std::filesystem::path& path, bool is_mount_root) {
+  std::ifstream maximum(path / "memory.max");
+  if (!maximum) {
+    return is_mount_root
+               ? std::optional{std::numeric_limits<std::uint64_t>::max()}
+               : std::nullopt;
+  }
+  std::string configured;
+  if (!(maximum >> configured)) {
+    return std::nullopt;
+  }
+  if (configured == "max") {
+    return std::numeric_limits<std::uint64_t>::max();
+  }
+  std::istringstream configured_value(configured);
+  std::ifstream current(path / "memory.current");
+  std::uint64_t limit{};
+  std::uint64_t used{};
+  if (!(configured_value >> limit) || !(current >> used)) {
+    return std::nullopt;
+  }
+  return limit > used ? limit - used : 0;
+}
+
+std::optional<std::uint64_t> local_cgroup_available_bytes() {
+#ifdef __linux__
+  // A hidden cgroup v2 parent or a legacy v1 hierarchy cannot be certified.
+  std::ifstream membership("/proc/self/cgroup");
+  std::string group;
+  if (!local_cgroup2_root_visible() || !std::getline(membership, group) ||
+      !group.starts_with("0::/")) {
+    return std::nullopt;
+  }
+  const std::filesystem::path root("/sys/fs/cgroup");
+  auto path = root / group.substr(4);
+  std::uint64_t headroom = std::numeric_limits<std::uint64_t>::max();
+  while (true) {
+    const auto available = local_cgroup_path_available_bytes(path, path == root);
+    if (!available.has_value()) {
+      return std::nullopt;
+    }
+    headroom = std::min(headroom, *available);
+    if (path == root) {
+      break;
+    }
+    path = path.parent_path();
+    if (path.empty()) {
+      return std::nullopt;
+    }
+  }
+  return headroom;
+#else
+  return std::nullopt;
+#endif
+}
+
+struct Local400Summary {
+  std::size_t accepted_commands{};
+  std::size_t acknowledged_events{};
+  std::size_t committed_commands{};
+  std::size_t pending_publication_peak{};
+  bool observed_output_backpressure{};
+  bool resumed_same_input{};
+  MatchingRuntimeMetrics ring_metrics{};
+  std::uint64_t publication_checksum{1469598103934665603ULL};
+  MemorySample populated_memory{};
+};
+
+void checksum_local_bytes(std::uint64_t* checksum, std::string_view value) {
+  for (const unsigned char byte : value) {
+    *checksum ^= byte;
+    *checksum *= kLocalChecksumPrime;
+  }
+}
+
+void checksum_local_publication(std::uint64_t* checksum,
+                                const MatchingEventRecord& record) {
+  checksum_local_bytes(checksum, record.key);
+  checksum_local_bytes(checksum, record.value);
+  auto offset = static_cast<std::uint64_t>(record.source_input_offset);
+  for (std::size_t index = 0; index < sizeof(offset); ++index) {
+    *checksum ^= static_cast<std::uint8_t>(offset);
+    *checksum *= kLocalChecksumPrime;
+    offset >>= kBitsPerByte;
+  }
+}
+
+void verify_retryable_local_backpressure(
+    PartitionReplayCoordinator* coordinator,
+    std::optional<AssignedCommandRecord>* blocked_retry,
+    std::string_view symbol, CoreSide side) {
+  *blocked_retry = local_order_record(2, symbol, side);
+  const auto before = coordinator->status();
+  const auto refused = coordinator->ingest(**blocked_retry);
+  const auto after_refusal = coordinator->status();
+  const bool expected_pending =
+      before.state == PartitionSessionState::kOpen &&
+      before.pending_input_count == 1 && before.pending_publication_count == 1 &&
+      !before.next_commit_offset.has_value() &&
+      before.highest_contiguous_completed_offset == 0;
+  const bool unchanged =
+      after_refusal.pending_input_count == before.pending_input_count &&
+      after_refusal.pending_publication_count == before.pending_publication_count &&
+      after_refusal.next_commit_offset == before.next_commit_offset &&
+      after_refusal.highest_contiguous_completed_offset ==
+          before.highest_contiguous_completed_offset;
+  if (refused != PartitionReplayResult::kOutputBackpressured ||
+      !expected_pending || !unchanged) {
+    throw std::runtime_error(
+        "Full-output reservation did not preserve a retryable offset 2");
+  }
+}
+
+void acknowledge_local_output(PartitionReplayCoordinator* coordinator,
+                              std::int64_t offset, Local400Summary* summary) {
+  const auto publication = coordinator->next_unacknowledged_publication();
+  if (!publication.has_value() ||
+      publication->source_input_offset != offset ||
+      publication->output_index != 0 || publication->partition_id != 0 ||
+      publication->key.empty() || publication->value.empty() ||
+      coordinator->next_commit_offset().has_value()) {
+    throw std::runtime_error("Missing/unexpected publication or early commit at offset " +
+                             std::to_string(offset));
+  }
+  checksum_local_publication(&summary->publication_checksum, *publication);
+  const auto publication_id = coordinator->publication_id_for(offset, 0);
+  if (!publication_id.has_value() ||
+      coordinator->mark_publication_submitted(offset, 0, *publication_id) !=
+          PartitionReplayResult::kAccepted ||
+      coordinator->acknowledge_published(
+          *publication_id, MatchingPublicationDelivery::kPersisted) !=
+          PartitionReplayResult::kAccepted) {
+    throw std::runtime_error("Publication was not submitted/ACKed at offset " +
+                             std::to_string(offset));
+  }
+  ++summary->acknowledged_events;
+  if (coordinator->next_commit_offset() != offset + 1 ||
+      !coordinator->acknowledge_commit(offset + 1)) {
+    throw std::runtime_error("ACK-before-commit failed at offset " +
+                             std::to_string(offset));
+  }
+  ++summary->committed_commands;
+}
+
+void verify_completed_local_fill(const PartitionReplayCoordinator& coordinator,
+                                 const Local400Summary& result) {
+  const auto status = coordinator.status();
+  if (result.accepted_commands != kLocalOrders + 1 ||
+      result.acknowledged_events != kLocalOrders ||
+      result.committed_commands != kLocalOrders + 1 ||
+      !result.observed_output_backpressure || !result.resumed_same_input ||
+      status.state != PartitionSessionState::kOpen ||
+      status.pending_input_count != 0 || status.pending_publication_count != 0 ||
+      status.highest_contiguous_completed_offset !=
+          static_cast<std::int64_t>(kLocalOrders) ||
+      coordinator.next_commit_offset().has_value()) {
+    throw std::runtime_error("Local fill-once did not complete and commit every command");
+  }
+}
+
+void ingest_and_complete_local_order(
+    PartitionReplayCoordinator* coordinator, std::string_view symbol,
+    CoreSide side, Local400Summary* result,
+    std::optional<AssignedCommandRecord>* blocked_retry) {
+  const auto offset = static_cast<std::int64_t>(result->accepted_commands);
+  const auto record = offset == 2 && blocked_retry->has_value()
+                          ? **blocked_retry
+                          : local_order_record(offset, symbol, side);
+  if (coordinator->ingest(record) != PartitionReplayResult::kAccepted) {
+    throw std::runtime_error("Local order rejected at offset " +
+                             std::to_string(offset) + ": " +
+                             coordinator->status().reason);
+  }
+  ++result->accepted_commands;
+  const auto status = coordinator->status();
+  result->pending_publication_peak = std::max(
+      result->pending_publication_peak, status.pending_publication_count);
+  if (offset == 1) {
+    verify_retryable_local_backpressure(coordinator, blocked_retry, symbol,
+                                        side);
+    result->observed_output_backpressure = true;
+  }
+  acknowledge_local_output(coordinator, offset, result);
+  if (offset == 2) {
+    result->resumed_same_input = true;
+    blocked_retry->reset();
+  }
+}
+
+Local400Summary local_400_fill_once() {
+  const auto limits = matching_topology_limits(MatchingTopologyProfile::kLocalFiveFourHundred);
+  auto permit = std::make_shared<OfflinePermit>();
+  auto core = std::make_unique<DeterministicMatchingCore>(
+      instruments(kLocalBooks), kLocalRestingPerSide, 0,
+      MatchingTopologyProfile::kLocalFiveFourHundred);
+  if (core->maximum_output_events() != kLocalOrders + 1) {
+    throw std::runtime_error("Local Core has an incorrect full-output reservation");
+  }
+  PartitionReplayCoordinator coordinator(
+      {.topic = "matching.commands", .partition = 0,
+       .profile = MatchingTopologyProfile::kLocalFiveFourHundred},
+      local_identity(), permit,
+      std::move(core), limits.input_capacity, limits.output_capacity,
+      limits.maximum_distinct_commands, limits.maximum_pending_publications);
+
+  Local400Summary result;
+  if (coordinator.ingest(local_open_record()) != PartitionReplayResult::kAccepted ||
+      coordinator.status().state != PartitionSessionState::kOpen ||
+      coordinator.next_commit_offset() != 1 ||
+      !coordinator.acknowledge_commit(1)) {
+    throw std::runtime_error("Local five-partition Open Barrier was not completed and committed");
+  }
+  ++result.accepted_commands;
+  ++result.committed_commands;
+  std::optional<AssignedCommandRecord> blocked_retry;
+  for (std::size_t book = 0; book < kLocalBooks; ++book) {
+    const auto symbol = "M" + std::to_string(book);
+    for (const CoreSide side : {CoreSide::kBuy, CoreSide::kSell}) {
+      for (std::size_t slot = 0; slot < kLocalRestingPerSide; ++slot) {
+        ingest_and_complete_local_order(&coordinator, symbol, side, &result,
+                                        &blocked_retry);
+      }
+    }
+  }
+  verify_completed_local_fill(coordinator, result);
+  result.ring_metrics = coordinator.runtime().metrics();
+  const auto sample = memory_sample();
+  if (!sample.has_value()) {
+    throw std::runtime_error("Cannot sample populated Local Core/Runtime/Coordinator RSS");
+  }
+  result.populated_memory = *sample;
+  return result;
+}
+
+void print_local_400_summary(const Local400Summary& summary) {
+  const auto limits = matching_topology_limits(
+      MatchingTopologyProfile::kLocalFiveFourHundred);
+  if (summary.accepted_commands != kLocalOrders + 1 ||
+      summary.acknowledged_events != kLocalOrders ||
+      summary.committed_commands != kLocalOrders + 1 ||
+      summary.ring_metrics.input_capacity != limits.input_capacity ||
+      summary.ring_metrics.output_capacity != limits.output_capacity ||
+      summary.ring_metrics.input_high_watermark == 0 ||
+      summary.ring_metrics.output_high_watermark < 2 ||
+      summary.ring_metrics.input_occupancy != 0 ||
+      summary.ring_metrics.output_occupancy != 0) {
+    throw std::runtime_error("Incorrect Local filled workload or ring high-water measurement");
+  }
+  std::cout << "LOCAL_400_POPULATED accepted=" << summary.accepted_commands
+            << " output_persisted_acks=" << summary.acknowledged_events
+            << " completed_and_committed=" << summary.committed_commands
+            << " input_high_water=" << summary.ring_metrics.input_high_watermark
+            << " output_high_water=" << summary.ring_metrics.output_high_watermark
+            << " pending_peak=" << summary.pending_publication_peak
+            << " peak_rss_kib=" << summary.populated_memory.ru_maxrss_kib
+            << " vm_hwm_kib=" << summary.populated_memory.vm_hwm_kib
+            << " publication_replay_checksum=" << summary.publication_checksum
+            << '\n';
+}
+
+struct LocalMemoryAdmission {
+  MemorySample baseline;
+  std::uint64_t host_available_bytes;
+  std::uint64_t cgroup_available_bytes;
+};
+
+std::optional<LocalMemoryAdmission> local_memory_admission() {
+  const auto baseline = memory_sample();
+  const auto host_available = local_host_available_bytes();
+  const auto cgroup_available = local_cgroup_available_bytes();
+  if (!baseline.has_value() || !host_available.has_value() ||
+      *host_available < kLocalRequiredAvailableBytes ||
+      !cgroup_available.has_value() ||
+      *cgroup_available < kLocalRequiredAvailableBytes) {
+    return std::nullopt;
+  }
+  return LocalMemoryAdmission{.baseline = *baseline,
+                              .host_available_bytes = *host_available,
+                              .cgroup_available_bytes = *cgroup_available};
+}
+
+void run_local_400_memory_measurement(const LocalMemoryAdmission& admission) {
+  std::cout << "LOCAL_400_ADMISSION host_available_bytes="
+            << admission.host_available_bytes << " cgroup_available_bytes="
+            << (admission.cgroup_available_bytes ==
+                        std::numeric_limits<std::uint64_t>::max()
+                    ? "UNLIMITED_VERIFIED_ANCESTRY"
+                    : std::to_string(admission.cgroup_available_bytes))
+            << " process_rlimit_as_bytes=" << kLocalProcessLimitBytes
+            << " books=" << kLocalBooks
+            << " resting_per_side=" << kLocalRestingPerSide
+            << " expected_distinct_commands=" << kLocalOrders + 1 << '\n';
+
+  const auto first = local_400_fill_once();
+  const auto between = memory_sample();
+  if (!between.has_value()) {
+    throw std::runtime_error("Cannot sample RSS between Local fill and replay");
+  }
+  print_sample("local_400_first_populated", admission.baseline,
+               first.populated_memory);
+  const auto replay = local_400_fill_once();
+  const auto after = memory_sample();
+  if (!after.has_value()) {
+    throw std::runtime_error("Cannot sample RSS after Local replay");
+  }
+  print_sample("local_400_replay_populated", *between, replay.populated_memory);
+  print_local_400_summary(first);
+  print_local_400_summary(replay);
+  if (first.publication_checksum != replay.publication_checksum ||
+      first.pending_publication_peak != 1 ||
+      replay.pending_publication_peak != 1 ||
+      !first.observed_output_backpressure || !first.resumed_same_input ||
+      !replay.observed_output_backpressure || !replay.resumed_same_input) {
+    throw std::runtime_error("Local publication replay or backpressure resume did not match");
+  }
+  std::cout << "LOCAL_400_BACKPRESSURE_RESUMED=PASS"
+               " rejected_offset=2 retried_offset=2"
+               " after_persisted_ack_and_contiguous_commit\n";
+  std::cout << "LOCAL_400_FULL_PENDING_RESIDENT_RSS=UNVERIFIED"
+               " reason=conservative_full_output_reservation"
+               " pending_limit=819201 actual_pending_peak="
+            << first.pending_publication_peak
+            << " process_peak_rss_kib=" << after->ru_maxrss_kib
+            << " replay_checksum_scope=ordered_published_key_value_and_offset"
+               " resource_scope=isolated_host_process_not_deployed_pod\n";
 }
 
 void print_layout_projection() {
@@ -558,6 +1020,40 @@ TEST(MatchingMemoryEnvelopeTest,
                " 4GiB_peak_is_NOT_certified\n";
 #else
   GTEST_SKIP() << "Full memory profiling requires Linux";
+#endif
+}
+
+TEST(MatchingMemoryEnvelopeTest,
+     DISABLED_Local400BooksPopulatedFillOnceAndDeterministicReplay) {
+  const char* opt_in = std::getenv("SIMPLEMATCH_RUN_LOCAL_400_ENVELOPE");
+  if (opt_in == nullptr || std::string_view(opt_in) != "1") {
+    GTEST_SKIP() << "Set SIMPLEMATCH_RUN_LOCAL_400_ENVELOPE=1 and an exact "
+                    "filter with --gtest_also_run_disabled_tests";
+  }
+#ifdef __linux__
+  const auto admission = local_memory_admission();
+  if (!admission.has_value()) {
+    GTEST_SKIP() << "Local profile requires Linux RSS and >=4 GiB verified "
+                    "host/cgroup v2 ancestry headroom";
+  }
+  struct rlimit inherited{};
+  if (getrlimit(RLIMIT_AS, &inherited) != 0) {
+    GTEST_SKIP() << "Cannot inspect process virtual-address-space ceiling";
+  }
+  if ((inherited.rlim_cur != RLIM_INFINITY &&
+       inherited.rlim_cur < kLocalProcessLimitBytes) ||
+      (admission->baseline.vm_size_kib * kKiB) + kTwoGiB >=
+          kLocalProcessLimitBytes) {
+    GTEST_SKIP() << "Insufficient virtual address space for bounded Local workload";
+  }
+  ScopedAddressSpaceLimit process_bound(inherited);
+  if (!process_bound.apply(static_cast<rlim_t>(kLocalProcessLimitBytes),
+                           admission->baseline.vm_size_kib * kKiB)) {
+    GTEST_SKIP() << "Cannot apply the 3 GiB process address-space bound";
+  }
+  run_local_400_memory_measurement(*admission);
+#else
+  GTEST_SKIP() << "Host-memory-bounded Local profile requires Linux";
 #endif
 }
 

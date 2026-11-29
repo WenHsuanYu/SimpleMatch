@@ -15,6 +15,7 @@
 #include <variant>
 #include <vector>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/ingress/matching_command_decoder.hpp"
 #include "simplematch/matching/runtime/input_offset_ledger.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
@@ -30,6 +31,9 @@ class MatchingRuntimeSupervisor;
 struct DirectKafkaPartitionAssignment {
   std::string topic;
   std::int32_t partition;
+  // Preserve aggregate designated initialization for this pinned Kafka boundary.
+  // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
+  MatchingTopologyProfile profile{MatchingTopologyProfile::kStandardFifteenOneFifty};
 
   bool operator==(const DirectKafkaPartitionAssignment &) const = default;
 };

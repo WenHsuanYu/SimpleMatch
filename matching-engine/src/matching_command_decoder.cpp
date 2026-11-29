@@ -2,13 +2,13 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string_view>
 
 #include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace simplematch::matching {
@@ -16,7 +16,6 @@ namespace {
 
 constexpr std::size_t kSha256HexDigits = 64;
 constexpr std::string_view kImageDigestPrefix = "sha256:";
-constexpr std::int32_t kPartitionCount = 15;
 
 MatchingCommandDecodeResult failure(MatchingCommandDecodeError error) {
   return {.error = error,
@@ -84,7 +83,8 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
   }
   const auto &header = wire.header();
   if (header.schema_version() != 1 || header.command_id().empty() ||
-      header.trading_session_id().empty() || header.partition_id() < 0 ||
+      header.trading_session_id().empty() ||
+      !valid_matching_partition(profile_, header.partition_id()) ||
       !header.has_artifact_identity() || header.routing_algorithm_version().empty()) {
     return failure(MatchingCommandDecodeError::kInvalidHeader);
   }
@@ -153,7 +153,8 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
     }
     case simplematch::matching::runtime::v1::MatchingCommand::kOpenBarrier: {
       const auto &barrier = wire.open_barrier();
-      if (barrier.expected_partition_count() != kPartitionCount ||
+      if (barrier.expected_partition_count() !=
+              matching_topology_limits(profile_).partition_count ||
           barrier.event_schema_version() <= 0 ||
           barrier.event_identity_version() <= 0 ||
           !canonical_image_digest(barrier.matching_image_digest())) {

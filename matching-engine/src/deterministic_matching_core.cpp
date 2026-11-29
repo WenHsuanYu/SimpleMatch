@@ -13,16 +13,16 @@
 #include <string_view>
 #include <vector>
 
+#include "simplematch/matching/config/matching_topology_profile.hpp"
+
 namespace simplematch::matching {
 namespace {
 
-constexpr std::size_t kMaximumBooks = 150;
 constexpr int kHexAlphabetDigitOffset = 10;
 constexpr std::size_t kMaximumSymbolCharacters = CoreInstrument{}.symbol.size();
 constexpr std::size_t kCanonicalUuidTextLength = 36;
 constexpr std::array<std::size_t, 4> kCanonicalUuidHyphenPositions{8, 13, 18,
                                                                    23};
-constexpr std::int32_t kExpectedPartitionCount = 15;
 constexpr std::uint64_t kStateChecksumSeed = 1469598103934665603ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
@@ -351,11 +351,27 @@ DeterministicMatchingCore::DeterministicMatchingCore(
     std::vector<CoreInstrument> assigned_instruments,
     std::size_t maximum_resting_orders_per_instrument,
     std::int32_t owned_partition)
+    : DeterministicMatchingCore(assigned_instruments,
+                                maximum_resting_orders_per_instrument,
+                                owned_partition,
+                                MatchingTopologyProfile::kStandardFifteenOneFifty) {}
+
+DeterministicMatchingCore::DeterministicMatchingCore(
+    const std::vector<CoreInstrument>& assigned_instruments,
+    std::size_t maximum_resting_orders_per_instrument,
+    std::int32_t owned_partition, MatchingTopologyProfile profile)
     : maximum_resting_orders_per_instrument_(maximum_resting_orders_per_instrument),
-      owned_partition_(owned_partition) {
-  if (assigned_instruments.empty() || assigned_instruments.size() > kMaximumBooks ||
-      maximum_resting_orders_per_instrument == 0 || owned_partition < 0) {
-    throw std::invalid_argument("invalid fixed matching-core capacity or owned partition");
+      owned_partition_(owned_partition),
+      profile_(profile) {
+  if (assigned_instruments.empty() ||
+      assigned_instruments.size() > matching_topology_limits(profile).maximum_books_per_owner ||
+      maximum_resting_orders_per_instrument == 0 ||
+      (profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
+       maximum_resting_orders_per_instrument >
+           matching_topology_limits(profile).maximum_resting_orders_per_side) ||
+      !valid_matching_partition(profile, owned_partition)) {
+    throw std::invalid_argument(
+        "Matching Core requires a valid owned partition, assigned instruments, and capacity");
   }
   const std::size_t maximum_output_events =
       maximum_output_events_for(assigned_instruments.size(), maximum_resting_orders_per_instrument);
@@ -400,7 +416,7 @@ MatchingProcessResult DeterministicMatchingCore::process(const CoreCommand &comm
 
 MatchingProcessResult DeterministicMatchingCore::process_open_barrier(
     const CoreCommand &command) const {
-  return command.expected_partition_count == kExpectedPartitionCount
+  return command.expected_partition_count == matching_topology_limits(profile_).partition_count
              ? MatchingProcessResult::kApplied
              : MatchingProcessResult::kInvalidCommand;
 }

@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -23,6 +24,7 @@
 
 #include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/matching_runtime.hpp"
@@ -37,6 +39,15 @@ constexpr auto kFixtureMaximumDistinctCommands = 32;
 constexpr auto kFixtureMaximumPendingPublications = 64;
 constexpr auto kFixtureQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr std::size_t kLocalInputCapacity = 1'024;
+constexpr std::size_t kLocalOutputCapacity = 1'048'576;
+constexpr std::size_t kLocalDistinctCommandCapacity = 1'000'000;
+constexpr std::size_t kLocalPendingPublicationCapacity = 819'201;
+constexpr std::int32_t kLocalPartitionCount = 5;
+constexpr std::int32_t kLocalLastPartition = 4;
+constexpr std::int64_t kLocalOpenOffset = 10;
+constexpr std::int64_t kLocalRestingOffset = 11;
+constexpr std::int64_t kLocalTradeOffset = 12;
 
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
@@ -45,6 +56,12 @@ constexpr std::string_view kImageDigest =
 
 DirectKafkaPartitionAssignment assignment() {
   return {.topic = "matching.commands", .partition = 0};
+}
+
+DirectKafkaPartitionAssignment local_assignment() {
+  auto result = assignment();
+  result.profile = MatchingTopologyProfile::kLocalFiveFourHundred;
+  return result;
 }
 
 PinnedMatchingIdentity identity() {
@@ -88,6 +105,20 @@ PartitionReplayCoordinator coordinator(
           kFixtureOutputCapacity,
           kFixtureMaximumDistinctCommands,
           kFixtureMaximumPendingPublications};
+}
+
+PartitionReplayCoordinator local_coordinator(
+    std::size_t pending_capacity = kLocalPendingPublicationCapacity) {
+  return {local_assignment(),
+          identity(),
+          ready_permit(),
+          std::make_unique<DeterministicMatchingCore>(
+              std::vector<CoreInstrument>{instrument()}, kFixtureRestingPerSide,
+              0, MatchingTopologyProfile::kLocalFiveFourHundred),
+          kLocalInputCapacity,
+          kLocalOutputCapacity,
+          kLocalDistinctCommandCapacity,
+          pending_capacity};
 }
 
 simplematch::matching::runtime::v1::MatchingCommand base_command(std::string_view command_id) {
@@ -809,6 +840,174 @@ TEST(PartitionReplayCoordinatorTest, PersistsOnlyBoundedBaselineCoordinatesOnThe
   store.save(expected);
 
   EXPECT_EQ(store.load(), expected);
+}
+
+TEST(PartitionReplayCoordinatorTest, PinsLocalTopologyInRetainedBaselineMetadata) {
+  const ScopedBaselineFixture fixture;
+  const auto path = fixture.file();
+  const PvcBaselineMetadataStore store(path.string());
+  const PartitionBaselineMetadata local{
+      .assignment = {.topic = "matching.commands",
+                     .partition = kLocalLastPartition,
+                     .profile = MatchingTopologyProfile::kLocalFiveFourHundred},
+      .identity = identity(),
+      .open_barrier_offset = kLocalOpenOffset,
+      .committed_offset = kLocalTradeOffset};
+
+  store.save(local);
+  EXPECT_EQ(store.load(), local);
+  nlohmann::json encoded;
+  {
+    std::ifstream input(path);
+    ASSERT_TRUE(input.good());
+    input >> encoded;
+  }
+  EXPECT_EQ(encoded.at("topologyProfile"), "LOCAL_5_400");
+
+  encoded["topologyProfile"] = "UNKNOWN_PROFILE";
+  {
+    std::ofstream output(path, std::ios::trunc);
+    ASSERT_TRUE(output.good());
+    output << encoded.dump() << '\n';
+  }
+  EXPECT_THROW((void)store.load(), std::runtime_error);
+
+  encoded["topologyProfile"] = "LOCAL_5_400";
+  encoded["partition"] = kLocalPartitionCount;
+  {
+    std::ofstream output(path, std::ios::trunc);
+    ASSERT_TRUE(output.good());
+    output << encoded.dump() << '\n';
+  }
+  EXPECT_THROW((void)store.load(), std::runtime_error);
+}
+
+TEST(PartitionReplayCoordinatorTest, ReadsLegacyBaselineOnlyAsStandardTopology) {
+  const ScopedBaselineFixture fixture;
+  const auto path = fixture.file();
+  const PvcBaselineMetadataStore store(path.string());
+  const PartitionBaselineMetadata standard{
+      .assignment = assignment(),
+      .identity = identity(),
+      .open_barrier_offset = kLocalOpenOffset,
+      .committed_offset = kLocalTradeOffset};
+  store.save(standard);
+
+  nlohmann::json encoded;
+  {
+    std::ifstream input(path);
+    ASSERT_TRUE(input.good());
+    input >> encoded;
+  }
+  encoded.erase("topologyProfile");
+  {
+    std::ofstream output(path, std::ios::trunc);
+    ASSERT_TRUE(output.good());
+    output << encoded.dump() << '\n';
+  }
+  EXPECT_EQ(store.load(), standard);
+}
+
+TEST(PartitionReplayCoordinatorTest, RejectsCrossTopologyReplayBeforeReadingRecords) {
+  auto standard = coordinator();
+  const PartitionBaselineMetadata local{
+      .assignment = {.topic = "matching.commands",
+                     .partition = 0,
+                     .profile = MatchingTopologyProfile::kLocalFiveFourHundred},
+      .identity = identity(),
+      .open_barrier_offset = kLocalOpenOffset,
+      .committed_offset = kLocalOpenOffset};
+  const RetainedRecordBatchReader should_not_read =
+      [](std::int64_t, std::int64_t, std::size_t) {
+        ADD_FAILURE() << "Cross-profile baseline must not replay commands";
+        return std::vector<AssignedCommandRecord>{};
+      };
+
+  EXPECT_EQ(standard.recover(local, kLocalOpenOffset, should_not_read),
+            PartitionReplayResult::kIdentityMismatch);
+  EXPECT_EQ(standard.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_FALSE(standard.next_commit_offset().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest, FailsClosedOnCrossTopologyIngressRecord) {
+  auto standard = coordinator();
+  auto local_record = open_record(kLocalOpenOffset);
+  local_record.assignment.profile = MatchingTopologyProfile::kLocalFiveFourHundred;
+
+  EXPECT_EQ(standard.ingest(local_record), PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(standard.status().reason, "ASSIGNED_COMMAND_RECORD_INVALID");
+  EXPECT_FALSE(standard.next_commit_offset().has_value());
+}
+
+TEST(PartitionReplayCoordinatorTest, RejectsUndersizedLocalPendingPublicationCapacity) {
+  EXPECT_THROW((void)local_coordinator(kLocalPendingPublicationCapacity - 1),
+               std::invalid_argument);
+}
+
+std::vector<AssignedCommandRecord> local_retained_records() {
+  auto local_open = open_record(kLocalOpenOffset);
+  local_open.assignment = local_assignment();
+  simplematch::matching::runtime::v1::MatchingCommand open_wire;
+  if (!open_wire.ParseFromString(local_open.value)) {
+    throw std::logic_error("invalid local retained Open Barrier fixture");
+  }
+  open_wire.mutable_open_barrier()->set_expected_partition_count(
+      kLocalPartitionCount);
+  local_open.value = open_wire.SerializeAsString();
+  auto local_sell = order_record(
+      kLocalRestingOffset, "0198a001-0000-7000-8000-000000000002",
+      "0198a001-0000-7000-8000-000000000012",
+      simplematch::common::v2::SIDE_SELL);
+  local_sell.assignment = local_assignment();
+  return {std::move(local_open), std::move(local_sell)};
+}
+
+void expect_local_replay_without_new_commits(
+    const PartitionReplayCoordinator& replay) {
+  EXPECT_EQ(replay.status().state, PartitionSessionState::kOpen);
+  EXPECT_EQ(replay.status().highest_contiguous_completed_offset,
+            kLocalRestingOffset);
+  EXPECT_FALSE(replay.next_unacknowledged_publication().has_value());
+  EXPECT_FALSE(replay.next_commit_offset().has_value());
+}
+
+std::size_t acknowledge_local_trade_publications(
+    PartitionReplayCoordinator& replay) {
+  std::size_t publication_count = 0;
+  while (const auto publication = replay.next_unacknowledged_publication()) {
+    EXPECT_EQ(publication->source_input_offset, kLocalTradeOffset);
+    EXPECT_EQ(replay.acknowledge_published(
+                  publication->source_input_offset, publication->output_index),
+              PartitionReplayResult::kAccepted);
+    ++publication_count;
+  }
+  return publication_count;
+}
+
+TEST(PartitionReplayCoordinatorTest,
+     LocalRetainedReplayRestoresCommittedNextAndRequiresNewOutputAck) {
+  auto restarted = local_coordinator();
+  const auto retained = local_retained_records();
+  const PartitionBaselineMetadata baseline{
+      .assignment = local_assignment(),
+      .identity = identity(),
+      .open_barrier_offset = kLocalOpenOffset,
+      .committed_offset = kLocalRestingOffset};
+
+  ASSERT_EQ(restarted.recover(baseline, kLocalOpenOffset, retained),
+            PartitionReplayResult::kRecovered);
+  EXPECT_EQ(restarted.baseline_metadata(), baseline);
+  expect_local_replay_without_new_commits(restarted);
+
+  auto buy = order_record(
+      kLocalTradeOffset, "0198a001-0000-7000-8000-000000000003",
+      "0198a001-0000-7000-8000-000000000013",
+      simplematch::common::v2::SIDE_BUY);
+  buy.assignment = local_assignment();
+  ASSERT_EQ(restarted.ingest(buy), PartitionReplayResult::kAccepted);
+  EXPECT_FALSE(restarted.next_commit_offset().has_value());
+  EXPECT_GT(acknowledge_local_trade_publications(restarted), 0U);
+  EXPECT_EQ(restarted.next_commit_offset(), kLocalTradeOffset + 1);
 }
 
 TEST(PartitionReplayCoordinatorTest, RejectsBaselineNumbersThatNarrowOrTruncate) {

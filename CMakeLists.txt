@@ -152,6 +152,8 @@ if(BUILD_TESTING)
   # Offline memory profiles are opt-in and may allocate large rings.
   add_executable(simplematch_matching_memory_envelope_test EXCLUDE_FROM_ALL
       matching-engine/tests/matching_memory_envelope_test.cpp)
+  target_include_directories(simplematch_matching_memory_envelope_test
+      PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
   target_link_libraries(simplematch_matching_memory_envelope_test
       PRIVATE simplematch_matching_ingress GTest::gtest GTest::gtest_main Threads::Threads)
   simplematch_enable_warnings(simplematch_matching_memory_envelope_test)

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 
 #ifdef __linux__
@@ -23,6 +24,7 @@ namespace simplematch::matching {
 namespace {
 
 constexpr std::size_t kInstrumentCount = 150;
+constexpr std::size_t kLocalBookCount = 400;
 constexpr std::size_t kRestingPerSide = 1024;
 constexpr std::size_t kRestingTotal = kInstrumentCount * 2 * kRestingPerSide;
 constexpr std::int64_t kQuantity = 1;
@@ -529,6 +531,30 @@ TEST(MatchingCapacityEnvelopeTest, RejectsUnsupportedCoreCapacity) {
                std::invalid_argument);
   keys.pop_back();
   EXPECT_THROW((DeterministicMatchingCore(keys, 0, 0)), std::invalid_argument);
+}
+
+TEST(MatchingCapacityEnvelopeTest, LocalProfileAdmits400BooksButRejects401) {
+  const auto profile = MatchingTopologyProfile::kLocalFiveFourHundred;
+  static_assert(kLocalBookCount == kLocalFiveFourHundredLimits.maximum_books_per_owner);
+  DeterministicMatchingCore local(instruments(kLocalBookCount), 1, 4, profile);
+  EXPECT_EQ(local.maximum_output_events(), 801U);
+  auto owner_context = context();
+  owner_context.partition_id = 4;
+  EXPECT_EQ(local.process(CoreCommand::open(owner_context, uuid(0, 0x44), 5)),
+            MatchingProcessResult::kApplied);
+  EXPECT_THROW((DeterministicMatchingCore(instruments(kLocalBookCount + 1), 1, 0, profile)),
+               std::invalid_argument);
+  EXPECT_THROW((DeterministicMatchingCore(instruments(1), 1, 5, profile)),
+               std::invalid_argument);
+}
+
+TEST(MatchingCapacityEnvelopeTest, LocalProfileChecksFiveOwnerOpenBarrier) {
+  const auto profile = MatchingTopologyProfile::kLocalFiveFourHundred;
+  DeterministicMatchingCore local(instruments(1), 1, 0, profile);
+  EXPECT_EQ(local.process(CoreCommand::open(context(), uuid(0, 0x44), 5)),
+            MatchingProcessResult::kApplied);
+  EXPECT_EQ(local.process(CoreCommand::open(context(), uuid(1, 0x44), 15)),
+            MatchingProcessResult::kInvalidCommand);
 }
 
 TEST(MatchingCapacityEnvelopeTest,
