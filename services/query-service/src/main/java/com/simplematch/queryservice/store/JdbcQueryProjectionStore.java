@@ -44,7 +44,7 @@ public final class JdbcQueryProjectionStore implements QueryProjectionStore {
     final String eventId = event.getMetadata().getEventId();
     if (!UUID.fromString(eventId).toString().equals(eventId)) {
       throw new IllegalArgumentException(
-          "account lifecycle event_id must be a canonical lowercase UUID");
+          "Account lifecycle event_id must be a canonical lowercase UUID");
     }
     final QueryProjectionPosition position = source.position();
     if (!JdbcQueryProjectionState.claimInbox(

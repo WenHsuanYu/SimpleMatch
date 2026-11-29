@@ -70,7 +70,8 @@ final class JdbcQueryMatchingProjection {
                   event.getOrderExpired().getLeavesQuantityShares(),
                   "EXPIRED",
                   new ProjectionSource(eventId, position)));
-      default -> throw new IllegalArgumentException("final Matching Event type is required");
+      default -> throw new IllegalArgumentException(
+          "Matching Event type must be a validated final event type");
     }
   }
 
@@ -138,7 +139,7 @@ final class JdbcQueryMatchingProjection {
       case TRADE_LEG_STATE_FILLED -> "FILLED";
       case TRADE_LEG_STATE_PARTIALLY_FILLED -> "PARTIALLY_FILLED";
       case TRADE_LEG_STATE_UNSPECIFIED, UNRECOGNIZED ->
-          throw new IllegalArgumentException("validated trade leg state is required");
+          throw new IllegalArgumentException("Matching trade leg state must be validated");
     };
   }
 

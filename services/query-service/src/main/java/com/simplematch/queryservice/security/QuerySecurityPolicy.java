@@ -87,7 +87,7 @@ public final class QuerySecurityPolicy {
     try {
       return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
     } catch (NoSuchAlgorithmException failure) {
-      throw new IllegalStateException("SHA-256 is required by the Query runtime", failure);
+      throw new IllegalStateException("The Query JVM does not support SHA-256", failure);
     }
   }
 

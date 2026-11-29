@@ -27,7 +27,7 @@ final class JdbcQueryMarketReferenceProjection {
       long installedAtUnixMs) {
     final ArtifactIdentity identity = verifiedArtifact.identity();
     if (verifiedArtifact.artifact().metadata().releaseState() != ArtifactReleaseState.FINAL) {
-      throw new IllegalArgumentException("only a final market-reference artifact is queryable");
+      throw new IllegalArgumentException("Query requires a FINAL market-reference artifact");
     }
     jdbcTemplate.update(
         "DELETE FROM query_service.active_market_reference WHERE trading_day = ?",
@@ -45,7 +45,7 @@ final class JdbcQueryMarketReferenceProjection {
       final Integer routingPartition = assignments.get(instrument.instrument());
       if (routingPartition == null) {
         throw new IllegalArgumentException(
-            "eligible market-reference instrument has no routing assignment: "
+            "Eligible market-reference instrument has no assigned routing partition: "
                 + instrument.instrument());
       }
       insert(jdbcTemplate, identity, instrument, routingPartition, installedAtUnixMs);

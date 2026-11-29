@@ -43,7 +43,8 @@ final class JdbcQueryProjectionState {
               .orElseThrow(
                   () ->
                       new IllegalStateException(
-                          "query projection inbox position conflicts", duplicate));
+                          "Query projection inbox has no record after a duplicate-key error",
+                          duplicate));
       Inbox.acceptEquivalentDuplicate(
           jdbcTemplate, eventId, sourceTopic, payloadSha256, position, inserted);
       return false;
@@ -118,11 +119,11 @@ final class JdbcQueryProjectionState {
   private static QueryProjectionGapException gap(
       String sourceTopic, QueryProjectionPosition position) {
     return new QueryProjectionGapException(
-        "query projection requires replay for "
+        "Query projection requires replay. Kafka topic="
             + sourceTopic
-            + "-"
+            + " partition="
             + position.partition()
-            + "-"
+            + " offset="
             + position.offset());
   }
 
@@ -132,7 +133,7 @@ final class JdbcQueryProjectionState {
       QueryProjectionPosition position,
       String state) {
     if (!READY.equals(state) && !GAP_DETECTED.equals(state)) {
-      throw new IllegalArgumentException("unsupported query projection recovery state");
+      throw new IllegalArgumentException("Query projection recovery state is not supported");
     }
     jdbcTemplate.update(
         "INSERT INTO query_service.projection_checkpoint "
@@ -217,19 +218,22 @@ final class JdbcQueryProjectionState {
           QueryProjectionPosition observedPosition) {
         if (!Arrays.equals(payloadSha256, observedPayloadSha256)) {
           throw new IllegalStateException(
-              "query projection received conflicting payload for event " + eventId);
+              "Query projection received different payload bytes for EventID " + eventId);
         }
         if (!sourceTopic.equals(observedTopic)) {
           throw new IllegalStateException(
-              "query projection duplicate event changed source topic for " + eventId);
+              "Query projection received a duplicate EventID from a different Kafka topic: "
+                  + eventId);
         }
         if (partition != observedPosition.partition()) {
           throw new IllegalStateException(
-              "query projection duplicate event changed Kafka partition for " + eventId);
+              "Query projection received a duplicate EventID from a different Kafka partition: "
+                  + eventId);
         }
         if (observedPosition.offset() < offset) {
           throw new IllegalStateException(
-              "query projection duplicate event moved before original Kafka offset for " + eventId);
+              "Query projection received a duplicate EventID at an earlier Kafka offset: "
+                  + eventId);
         }
       }
     }

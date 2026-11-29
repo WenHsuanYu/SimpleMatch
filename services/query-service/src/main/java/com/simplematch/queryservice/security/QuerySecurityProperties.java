@@ -17,7 +17,7 @@ public record QuerySecurityProperties(
   /** Rejects incomplete or ambiguous policy snapshots before they can authorize HTTP requests. */
   public QuerySecurityProperties {
     if (schemaVersion != 1) {
-      throw new IllegalArgumentException("unsupported Query security policy schema");
+      throw new IllegalArgumentException("Query security policy schema is not supported");
     }
     if (policyVersion <= 0) {
       throw new IllegalArgumentException("Query security policy version must be positive");
@@ -63,7 +63,8 @@ public record QuerySecurityProperties(
       validateGrants(accountGrants);
       accountGrants = accountGrants == null ? List.of() : List.copyOf(accountGrants);
       if (status != PrincipalStatus.ACTIVE && !accountGrants.isEmpty()) {
-        throw new IllegalArgumentException("inactive Query principal cannot retain account grants");
+        throw new IllegalArgumentException(
+            "Only an ACTIVE Query principal can have account grants");
       }
     }
 
@@ -102,7 +103,7 @@ public record QuerySecurityProperties(
   private static void requireEntries(List<?> entries) {
     if (entries == null || entries.isEmpty() || entries.stream().anyMatch(value -> value == null)) {
       throw new IllegalArgumentException(
-          "Query security policy requires complete nonempty registrations");
+          "Query security policy requires a nonempty list without null registrations");
     }
   }
 
@@ -110,7 +111,7 @@ public record QuerySecurityProperties(
     final Set<String> principalIds = new HashSet<>();
     for (PrincipalRegistration principal : principals) {
       if (!principalIds.add(principal.id())) {
-        throw new IllegalArgumentException("duplicate Query principal identity");
+        throw new IllegalArgumentException("Query security policy has a duplicate principal ID");
       }
     }
     return Set.copyOf(principalIds);
@@ -122,7 +123,8 @@ public record QuerySecurityProperties(
     final Set<String> verifiers = new HashSet<>();
     for (CredentialRegistration credential : credentials) {
       if (!credentialIds.add(credential.id()) || !verifiers.add(credential.sha256())) {
-        throw new IllegalArgumentException("duplicate Query credential identity or verifier");
+        throw new IllegalArgumentException(
+            "Query security policy has a duplicate credential ID or SHA-256 verifier");
       }
       if (!principalIds.contains(credential.principalId())) {
         throw new IllegalArgumentException("Query credential references an unknown principal");
@@ -137,7 +139,7 @@ public record QuerySecurityProperties(
             .codePoints()
             .anyMatch(value -> Character.isWhitespace(value) || Character.isISOControl(value))) {
       throw new IllegalArgumentException(
-          "Query identity must be nonblank without whitespace or controls");
+          "Query identity must not be empty or contain whitespace or control characters");
     }
   }
 
@@ -151,7 +153,7 @@ public record QuerySecurityProperties(
         throw new IllegalArgumentException("Query account grant requires a canonical Account UUID");
       }
       if (!unique.add(grant)) {
-        throw new IllegalArgumentException("duplicate Query account grant");
+        throw new IllegalArgumentException("Query principal has a duplicate account grant");
       }
     }
   }

@@ -6,17 +6,17 @@ public record QueryProjectionSource(
   /** Validates the complete source identity before it reaches the durable inbox. */
   public QueryProjectionSource {
     if (topic == null || topic.isBlank()) {
-      throw new IllegalArgumentException("query projection source topic is required");
+      throw new IllegalArgumentException("Query projection source topic is required");
     }
     if (partition < 0) {
-      throw new IllegalArgumentException("query projection source partition must not be negative");
+      throw new IllegalArgumentException("Query projection source partition must not be negative");
     }
     if (offset < 0) {
-      throw new IllegalArgumentException("query projection source offset must not be negative");
+      throw new IllegalArgumentException("Query projection source offset must not be negative");
     }
     if (observedAtUnixMs < 0) {
       throw new IllegalArgumentException(
-          "query projection observation timestamp must not be negative");
+          "Query projection observation timestamp must not be negative");
     }
   }
 

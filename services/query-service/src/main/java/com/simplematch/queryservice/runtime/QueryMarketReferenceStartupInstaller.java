@@ -27,7 +27,7 @@ public final class QueryMarketReferenceStartupInstaller {
       return;
     }
     if (reference.tradingDay().isBlank()) {
-      throw new IllegalStateException("query market-reference trading day is required");
+      throw new IllegalStateException("Query market-reference trading day is required");
     }
     installationService.install(LocalDate.parse(reference.tradingDay()));
   }
