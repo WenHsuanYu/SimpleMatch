@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.operations;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Duration;
 import java.time.Instant;
 
@@ -15,15 +16,15 @@ public final class TradingSystemStatusEvaluator {
   private final MatchingFleetReadinessAssessment matchingFleetAssessment;
   private final CriticalConsumerReadinessAssessment criticalConsumerAssessment;
 
-  /** Creates the Phase 1 fixed-fleet readiness policy. */
+  /** Creates a readiness policy for the explicitly selected immutable Matching topology. */
   public TradingSystemStatusEvaluator(
-      int expectedPartitionCount,
+      MatchingTopologyProfile profile,
       Duration staleStatusAfter,
       Duration warningOldestEventAfter,
       Duration pauseOldestEventAfter) {
     final TradingSystemReadinessThresholds thresholds =
         new TradingSystemReadinessThresholds(
-            expectedPartitionCount,
+            OperationalStatusValidation.required(profile, "profile").partitionCount(),
             staleStatusAfter,
             warningOldestEventAfter,
             pauseOldestEventAfter);

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatus;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
 import com.simplematch.quickfixgateway.operations.TradingReadiness;
@@ -24,6 +25,29 @@ class LiveTradingSystemObservationCollectorTest {
   private static final String CHECKSUM = "a".repeat(64);
   private static final String IMAGE = "sha256:" + "b".repeat(64);
   private final ObjectMapper mapper = new ObjectMapper();
+
+  @Test
+  void localFiveOwnerObservationAndAllCriticalProgressSetsPermitTrading() {
+    final Fixture fixture = fixture(NOW, MatchingTopologyProfile.LOCAL_5_400);
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+
+    assertThat(observation.matchingFleet().partitions()).hasSize(5);
+    assertThat(observation.criticalConsumers())
+        .allSatisfy(consumer -> assertThat(consumer.partitionProgress()).hasSize(5));
+    assertThat(evaluate(observation, NOW, MatchingTopologyProfile.LOCAL_5_400).readiness())
+        .isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
+  }
+
+  @Test
+  void localUnexpectedCommittedPartitionFailsClosed() {
+    final Fixture fixture = fixture(NOW, MatchingTopologyProfile.LOCAL_5_400);
+    fixture.commits().put(CriticalConsumer.ACCOUNT, Map.of(5, 0L));
+
+    assertThatThrownBy(() -> fixture.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("outside the LOCAL_5_400 topology");
+  }
 
   @Test
   void completeHealthySourcesProduceAnOpenEligibleObservation() {
@@ -162,12 +186,16 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   private Fixture fixture(Instant observedAt) {
+    return fixture(observedAt, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  private Fixture fixture(Instant observedAt, MatchingTopologyProfile profile) {
     final Map<String, JsonNode> documents = new HashMap<>();
     documents.put("risk", riskStatus(observedAt));
-    documents.put("account", consumerStatus(observedAt));
-    documents.put("persistence", consumerStatus(observedAt));
-    documents.put("quickfix", consumerStatus(observedAt));
-    for (int partition = 0; partition < 15; partition++) {
+    documents.put("account", consumerStatus(observedAt, profile));
+    documents.put("persistence", consumerStatus(observedAt, profile));
+    documents.put("quickfix", consumerStatus(observedAt, profile));
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
       documents.put(
           "matching-" + partition,
           matchingStatus(partition, "owner-" + partition, true, observedAt));
@@ -189,9 +217,10 @@ class LiveTradingSystemObservationCollectorTest {
             endpoints,
             () ->
                 new CriticalConsumerOperationalStatus(
-                    false, zeroOffsets(), Map.of(), observedAt),
-            Runnable::run);
-    final Map<Integer, Long> offsets = zeroOffsets();
+                    false, zeroOffsets(profile), Map.of(), observedAt),
+            Runnable::run,
+            profile);
+    final Map<Integer, Long> offsets = zeroOffsets(profile);
     final Map<Integer, Long> commandEndOffsets = new HashMap<>(offsets);
     final Map<Integer, Long> matchingCommits = new HashMap<>(offsets);
     final Map<Integer, Long> eventEndOffsets = new HashMap<>(offsets);
@@ -209,7 +238,8 @@ class LiveTradingSystemObservationCollectorTest {
         new LiveTradingSystemObservationCollector(
             statusClient,
             () -> new KafkaAdmissionSnapshot(
-                15, 15, commandEndOffsets, matchingCommits, eventEndOffsets, commits, observedAt),
+                profile.partitionCount(), profile.partitionCount(),
+                commandEndOffsets, matchingCommits, eventEndOffsets, commits, observedAt),
             Runnable::run));
   }
 
@@ -256,18 +286,22 @@ class LiveTradingSystemObservationCollectorTest {
     return root;
   }
 
-  private ObjectNode consumerStatus(Instant observedAt) {
+  private ObjectNode consumerStatus(Instant observedAt, MatchingTopologyProfile profile) {
     final ObjectNode root = mapper.createObjectNode();
     root.put("quarantined", false);
-    root.set("committedOffsets", mapper.valueToTree(zeroOffsets()));
+    root.set("committedOffsets", mapper.valueToTree(zeroOffsets(profile)));
     root.set("oldestUnprocessedAgeMillis", mapper.createObjectNode());
     root.put("observedAt", observedAt.toString());
     return root;
   }
 
   private static Map<Integer, Long> zeroOffsets() {
+    return zeroOffsets(MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  private static Map<Integer, Long> zeroOffsets(MatchingTopologyProfile profile) {
     final Map<Integer, Long> offsets = new HashMap<>();
-    for (int partition = 0; partition < 15; partition++) {
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
       offsets.put(partition, 0L);
     }
     return Map.copyOf(offsets);
@@ -275,8 +309,13 @@ class LiveTradingSystemObservationCollectorTest {
 
   private static com.simplematch.quickfixgateway.operations.TradingSystemStatus evaluate(
       TradingSystemObservation observation, Instant now) {
+    return evaluate(observation, now, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  private static com.simplematch.quickfixgateway.operations.TradingSystemStatus evaluate(
+      TradingSystemObservation observation, Instant now, MatchingTopologyProfile profile) {
     return new TradingSystemStatusEvaluator(
-            15, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2))
+            profile, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2))
         .evaluate(observation, now);
   }
 

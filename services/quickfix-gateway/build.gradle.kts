@@ -8,6 +8,7 @@ plugins {
 val testSourceSet = the<JavaPluginExtension>().sourceSets.getByName("test")
 
 dependencies {
+    implementation(project(":shared-java:market-reference-contract"))
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-kafka")

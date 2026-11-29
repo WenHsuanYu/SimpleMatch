@@ -2,6 +2,7 @@ package com.simplematch.quickfixgateway.operations.live;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatus;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.operations.ConsumerPartitionProgress;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
@@ -24,9 +25,8 @@ import java.util.function.Supplier;
 
 /** Normalizes internal Risk, Matching, and consumer HTTP documents into Gateway domain facts. */
 public final class GatewayLiveStatusClient {
-  private static final int PARTITION_COUNT = 15;
-
   private final StatusDocumentClient documents;
+  private final MatchingTopologyProfile profile;
   private final GatewayLiveObservationProperties.Endpoints endpoints;
   private final Supplier<CriticalConsumerOperationalStatus> quickfixStatus;
   private final Executor executor;
@@ -36,11 +36,13 @@ public final class GatewayLiveStatusClient {
       StatusDocumentClient documents,
       GatewayLiveObservationProperties.Endpoints endpoints,
       Supplier<CriticalConsumerOperationalStatus> quickfixStatus,
-      Executor executor) {
+      Executor executor,
+      MatchingTopologyProfile profile) {
     this.documents = Objects.requireNonNull(documents, "documents");
     this.endpoints = Objects.requireNonNull(endpoints, "endpoints");
     this.quickfixStatus = Objects.requireNonNull(quickfixStatus, "quickfixStatus");
     this.executor = Objects.requireNonNull(executor, "executor");
+    this.profile = Objects.requireNonNull(profile, "profile");
   }
 
   /** Reads Risk availability and the canonical daily trading identity. */
@@ -52,12 +54,14 @@ public final class GatewayLiveStatusClient {
    * Combines each owner's recovery facts with Kafka-authoritative committed command progress.
    *
    * @param kafka snapshot of acknowledged command commits and command-log end offsets
-   * @return normalized recovery and durable-progress facts for all fifteen Matching partitions
+   * @return normalized recovery and durable-progress facts for the selected Matching topology
    */
   public MatchingFleetStatus matchingFleet(KafkaAdmissionSnapshot kafka) {
     final List<CompletableFuture<MatchingPartitionStatus>> pending =
-        new ArrayList<>(PARTITION_COUNT);
-    for (int partition = 0; partition < PARTITION_COUNT; partition++) {
+        new ArrayList<>(profile.partitionCount());
+    requireProfileRange(kafka.commandEndOffsets());
+    requireProfileRange(kafka.matchingCommittedOffsets());
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
       final int expectedPartition = partition;
       pending.add(
           CompletableFuture.supplyAsync(
@@ -130,8 +134,11 @@ public final class GatewayLiveStatusClient {
       throw new IllegalStateException("Kafka consumer group progress is missing: " + component);
     }
     final Map<Integer, Long> ages = source.oldestUnprocessedAgeMillis();
-    final List<ConsumerPartitionProgress> progress = new ArrayList<>(PARTITION_COUNT);
-    for (int partition = 0; partition < PARTITION_COUNT; partition++) {
+    requireProfileRange(eventEndOffsets);
+    requireProfileRange(kafkaCommittedOffsets);
+    requireProfileRange(ages);
+    final List<ConsumerPartitionProgress> progress = new ArrayList<>(profile.partitionCount());
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
       final long endOffset = requiredOffset(eventEndOffsets, partition);
       final long kafkaOffset = observedOffset(kafkaCommittedOffsets, partition, endOffset);
       progress.add(
@@ -151,6 +158,16 @@ public final class GatewayLiveStatusClient {
         progress,
         observedAt,
         quarantined ? "QUARANTINED" : "READY");
+  }
+
+  private void requireProfileRange(Map<Integer, ?> values) {
+    if (values.keySet().stream()
+        .anyMatch(
+            partition ->
+                partition == null || partition < 0 || partition >= profile.partitionCount())) {
+      throw new IllegalStateException(
+          "Observed partition is outside the " + profile + " topology");
+    }
   }
 
   /** A missing commit proves zero progress only when the corresponding Kafka log is empty. */

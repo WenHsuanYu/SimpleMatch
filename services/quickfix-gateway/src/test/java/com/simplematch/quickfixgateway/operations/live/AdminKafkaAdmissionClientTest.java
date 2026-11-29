@@ -6,8 +6,11 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
 import java.time.Clock;
@@ -40,12 +43,13 @@ class AdminKafkaAdmissionClientTest {
   private final Admin admin = mock(Admin.class);
   private final Map<String, Map<TopicPartition, OffsetAndMetadata>> groupOffsets = new HashMap<>();
   private long commandEndOffset = 100;
+  private MatchingTopologyProfile profile = MatchingTopologyProfile.STANDARD_15_150;
 
   @BeforeEach
   void configureKafkaResponses() {
     final DescribeTopicsResult descriptions = mock(DescribeTopicsResult.class);
     when(admin.describeTopics(anyCollection())).thenReturn(descriptions);
-    when(descriptions.allTopicNames()).thenReturn(KafkaFuture.completedFuture(
+    when(descriptions.allTopicNames()).thenAnswer(invocation -> KafkaFuture.completedFuture(
         Map.of(COMMANDS, topic(COMMANDS), EVENTS, topic(EVENTS))));
     when(admin.listOffsets(anyMap())).thenAnswer(invocation -> {
       final Map<TopicPartition, OffsetSpec> request = invocation.getArgument(0);
@@ -71,6 +75,29 @@ class AdminKafkaAdmissionClientTest {
           KafkaFuture.completedFuture(groupOffsets.getOrDefault(group, Map.of())));
       return result;
     });
+  }
+
+  @Test
+  void localProfileReadsExactlyFiveOwnerGroupsAndMatchingTopics() {
+    profile = MatchingTopologyProfile.LOCAL_5_400;
+
+    final KafkaAdmissionSnapshot snapshot = client().observe();
+
+    assertThat(snapshot.commandPartitionCount()).isEqualTo(5);
+    assertThat(snapshot.eventPartitionCount()).isEqualTo(5);
+    assertThat(snapshot.commandEndOffsets()).hasSize(5).containsKey(4).doesNotContainKey(5);
+    assertThat(snapshot.matchingCommittedOffsets()).hasSize(5).containsEntry(4, 5L);
+    verify(admin, never()).listConsumerGroupOffsets("matching-partition-consumer-5");
+  }
+
+  @Test
+  void localProfileRejectsOutOfRangeConsumerCommittedProgress() {
+    profile = MatchingTopologyProfile.LOCAL_5_400;
+    groupOffsets.put("account", Map.of(new TopicPartition(EVENTS, 5), new OffsetAndMetadata(5)));
+
+    assertThatThrownBy(() -> client().observe())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("outside the LOCAL_5_400 topology");
   }
 
   @Test
@@ -115,11 +142,11 @@ class AdminKafkaAdmissionClientTest {
   private AdminKafkaAdmissionClient client() {
     return new AdminKafkaAdmissionClient(admin, COMMANDS, EVENTS,
         new GatewayLiveObservationProperties.ConsumerGroups("persistence", "account", "quickfix"),
-        Duration.ofSeconds(1), Clock.fixed(NOW, ZoneOffset.UTC));
+        Duration.ofSeconds(1), Clock.fixed(NOW, ZoneOffset.UTC), profile);
   }
 
-  private static TopicDescription topic(String name) {
-    final List<TopicPartitionInfo> partitions = IntStream.range(0, 15)
+  private TopicDescription topic(String name) {
+    final List<TopicPartitionInfo> partitions = IntStream.range(0, profile.partitionCount())
         .mapToObj(partition -> new TopicPartitionInfo(partition, Node.noNode(), List.of(), List.of()))
         .toList();
     return new TopicDescription(name, false, partitions);

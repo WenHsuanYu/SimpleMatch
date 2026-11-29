@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.operations.live;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
 import java.time.Clock;
@@ -22,8 +23,8 @@ import org.apache.kafka.common.TopicPartition;
 
 /** Kafka Admin adapter for required topology, end offsets, and durable group progress. */
 public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
-  private static final int EXPECTED_PARTITION_COUNT = 15;
   private final Admin admin;
+  private final MatchingTopologyProfile profile;
   private final String commandsTopic;
   private final String eventsTopic;
   private final Map<CriticalConsumer, String> consumerGroups;
@@ -37,8 +38,10 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       String eventsTopic,
       GatewayLiveObservationProperties.ConsumerGroups consumerGroups,
       Duration timeout,
-      Clock clock) {
+      Clock clock,
+      MatchingTopologyProfile profile) {
     this.admin = Objects.requireNonNull(admin, "admin");
+    this.profile = Objects.requireNonNull(profile, "profile");
     this.commandsTopic = required(commandsTopic, "commandsTopic");
     this.eventsTopic = required(eventsTopic, "eventsTopic");
     this.consumerGroups =
@@ -59,7 +62,7 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       final KafkaFuture<Map<String, TopicDescription>> descriptionsPending =
           admin.describeTopics(List.of(commandsTopic, eventsTopic)).allTopicNames();
       final Map<TopicPartition, OffsetSpec> endOffsetRequest = new HashMap<>();
-      for (int partition = 0; partition < EXPECTED_PARTITION_COUNT; partition++) {
+      for (int partition = 0; partition < profile.partitionCount(); partition++) {
         endOffsetRequest.put(new TopicPartition(commandsTopic, partition), OffsetSpec.latest());
         endOffsetRequest.put(new TopicPartition(eventsTopic, partition), OffsetSpec.latest());
       }
@@ -112,7 +115,7 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       matchingCommitsPending() {
     final Map<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> pending =
         new HashMap<>();
-    for (int partition = 0; partition < EXPECTED_PARTITION_COUNT; partition++) {
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
       pending.put(
           partition,
           admin.listConsumerGroupOffsets("matching-partition-consumer-" + partition)
@@ -154,6 +157,7 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
           if (result.offset() < 0) {
             throw new IllegalStateException("Kafka end offset is negative: " + partition);
           }
+          requireProfilePartition(partition.partition());
           normalized.put(partition.partition(), result.offset());
         });
     if (normalized.size() != description.partitions().size()) {
@@ -173,6 +177,7 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
           if (offset.offset() < 0) {
             throw new IllegalStateException("Kafka committed offset is negative: " + partition);
           }
+          requireProfilePartition(partition.partition());
           normalized.put(partition.partition(), offset.offset());
         });
     return Map.copyOf(normalized);
@@ -185,6 +190,13 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       throw new IllegalStateException("Kafka topic description is missing: " + topic);
     }
     return description;
+  }
+
+  private void requireProfilePartition(int partition) {
+    if (partition < 0 || partition >= profile.partitionCount()) {
+      throw new IllegalStateException(
+          "Kafka partition is outside the " + profile + " topology. partition=" + partition);
+    }
   }
 
   private static String required(String value, String name) {

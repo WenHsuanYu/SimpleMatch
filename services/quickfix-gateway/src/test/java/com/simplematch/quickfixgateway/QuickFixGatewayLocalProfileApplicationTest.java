@@ -3,6 +3,7 @@ package com.simplematch.quickfixgateway;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.simplematch.config.EnvironmentProperties;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,14 +20,18 @@ import org.springframework.test.context.ActiveProfiles;
       "spring.kafka.listener.auto-startup=false",
       "spring.task.scheduling.enabled=false",
       "simplematch.quickfix-gateway.operations.monitor-enabled=false",
+      "simplematch.matching.topology-profile=LOCAL_5_400",
       "spring.main.web-application-type=none"
     })
 @ActiveProfiles("local")
 class QuickFixGatewayLocalProfileApplicationTest {
   @Autowired private EnvironmentProperties environmentProperties;
 
+  @Autowired private MatchingTopologyProfile matchingTopologyProfile;
+
   @Test
   void startsWithTheLocalProfile() {
     assertThat(environmentProperties.environment()).isEqualTo("local");
+    assertThat(matchingTopologyProfile).isEqualTo(MatchingTopologyProfile.LOCAL_5_400);
   }
 }

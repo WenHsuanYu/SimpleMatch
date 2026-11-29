@@ -6,6 +6,7 @@ import com.simplematch.config.delivery.DeliveryMetrics;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.MicrometerDeliveryMetrics;
 import com.simplematch.config.delivery.QuarantineStore;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.FinalFixDeliveryDispatcher;
 import com.simplematch.quickfixgateway.fix.FinalFixExecutionReportMapper;
 import com.simplematch.quickfixgateway.fix.FixSessionMessageSender;
@@ -129,9 +130,10 @@ public class QuickFixGatewayFinalMatchingEventConfiguration {
   FinalMatchingEventFixConsumer finalMatchingEventFixConsumer(
       FinalMatchingEventFixDeliveryHandler handler,
       CriticalDeliveryController quickFixFinalMatchingEventDeliveryController,
-      QuickFixFinalMatchingEventStatus status) {
+      QuickFixFinalMatchingEventStatus status,
+      MatchingTopologyProfile profile) {
     return new FinalMatchingEventFixConsumer(
-        handler, quickFixFinalMatchingEventDeliveryController, status);
+        handler, quickFixFinalMatchingEventDeliveryController, status, profile);
   }
 
   /** Creates a readiness indicator that becomes unavailable only for an actual quarantine. */

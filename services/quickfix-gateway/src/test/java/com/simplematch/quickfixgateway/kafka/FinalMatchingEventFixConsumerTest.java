@@ -14,6 +14,7 @@ import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.common.v2.TimeInForce;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.OrderSessionRegistry;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryApplicationService;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryHandler;
@@ -87,7 +88,8 @@ class FinalMatchingEventFixConsumerTest {
         new FinalMatchingEventFixConsumer(
             realHandler(),
             controller(new RecordingQuarantineStore(), 2),
-            new QuickFixFinalMatchingEventStatus());
+            new QuickFixFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
 
     finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
 
@@ -110,7 +112,8 @@ class FinalMatchingEventFixConsumerTest {
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final FinalMatchingEventFixConsumer finalEventConsumer =
-        new FinalMatchingEventFixConsumer(handler, controller, status);
+        new FinalMatchingEventFixConsumer(
+            handler, controller, status, MatchingTopologyProfile.STANDARD_15_150);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
     finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
@@ -131,7 +134,8 @@ class FinalMatchingEventFixConsumerTest {
         new FinalMatchingEventFixConsumer(
             handler,
             controller(quarantines, 2),
-            new QuickFixFinalMatchingEventStatus());
+            new QuickFixFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
     final ConsumerRecord<byte[], byte[]> record = record(new byte[32]);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 

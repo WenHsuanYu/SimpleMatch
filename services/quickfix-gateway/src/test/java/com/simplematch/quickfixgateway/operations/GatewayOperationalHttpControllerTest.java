@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.operations;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -105,7 +106,8 @@ class GatewayOperationalHttpControllerTest {
         new GatewayOperationalController(
             new GatewayAdmissionGate(),
             new TradingSystemStatusEvaluator(
-                15, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2)),
+                MatchingTopologyProfile.STANDARD_15_150,
+                Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2)),
             new GatewayOperationalPolicy(
                 3,
                 Duration.ofSeconds(5),

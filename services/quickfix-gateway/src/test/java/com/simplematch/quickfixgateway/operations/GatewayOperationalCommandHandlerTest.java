@@ -2,6 +2,7 @@ package com.simplematch.quickfixgateway.operations;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import java.time.Clock;
 import java.time.Duration;
@@ -20,7 +21,8 @@ class GatewayOperationalCommandHandlerTest {
         new GatewayOperationalController(
             gate,
             new TradingSystemStatusEvaluator(
-                15, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2)),
+                MatchingTopologyProfile.STANDARD_15_150,
+                Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2)),
             new GatewayOperationalPolicy(
                 3,
                 Duration.ofSeconds(5),

@@ -3,6 +3,7 @@ package com.simplematch.quickfixgateway.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.config.KafkaProperties;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatusProvider;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.matching.QuickFixFinalMatchingEventStatus;
 import com.simplematch.quickfixgateway.operations.DeadlineTradingSystemObservationCollector;
 import com.simplematch.quickfixgateway.operations.GatewayLiveObservationReporter;
@@ -61,7 +62,8 @@ public class QuickFixGatewayLiveObservationConfiguration {
       GatewayLiveObservationProperties properties,
       CriticalConsumerOperationalStatusProvider quickFixCriticalConsumerOperationalStatusProvider,
       QuickFixFinalMatchingEventStatus quickFixFinalMatchingEventStatus,
-      ExecutorService gatewayLiveObservationExecutor) {
+      ExecutorService gatewayLiveObservationExecutor,
+      MatchingTopologyProfile profile) {
     return new GatewayLiveStatusClient(
         documents,
         properties.endpoints(),
@@ -69,7 +71,8 @@ public class QuickFixGatewayLiveObservationConfiguration {
             quickFixCriticalConsumerOperationalStatusProvider.current(
                 quickFixFinalMatchingEventStatus.committedOffsets(),
                 quickFixFinalMatchingEventStatus.oldestUnprocessedAgeMillis()),
-        gatewayLiveObservationExecutor);
+        gatewayLiveObservationExecutor,
+        profile);
   }
 
   /** Creates a dedicated Kafka Admin connection for admission observation. */
@@ -87,14 +90,16 @@ public class QuickFixGatewayLiveObservationConfiguration {
       Admin gatewayAdmissionKafkaAdmin,
       KafkaProperties kafkaProperties,
       GatewayLiveObservationProperties properties,
-      Clock quickFixGatewayClock) {
+      Clock quickFixGatewayClock,
+      MatchingTopologyProfile profile) {
     return new AdminKafkaAdmissionClient(
         gatewayAdmissionKafkaAdmin,
         kafkaProperties.topics().matchingCommands(),
         kafkaProperties.topics().matchingEvents(),
         properties.consumerGroups(),
         properties.requestTimeout(),
-        quickFixGatewayClock);
+        quickFixGatewayClock,
+        profile);
   }
 
   /** Creates the all-or-nothing production observation collector. */

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.FixSessionMessageSender;
 import com.simplematch.quickfixgateway.fix.OrderSessionRegistry;
 import com.simplematch.quickfixgateway.matching.QuickFixFinalMatchingEventStatus;
@@ -98,6 +99,8 @@ class QuickFixFinalMatchingEventProgressRestartTest {
             "simplematch.quickfix-gateway.final-matching-events.enabled=true")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)
         .withBean(Clock.class, Clock::systemUTC)
+        .withBean(
+            MatchingTopologyProfile.class, () -> MatchingTopologyProfile.STANDARD_15_150)
         .withBean(OrderSessionRegistry.class, OrderSessionRegistry::new)
         .withBean(FixSessionMessageSender.class, () -> (sessionId, message) -> {});
   }

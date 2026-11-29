@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.config;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import com.simplematch.quickfixgateway.operations.GatewayOperationAuditStore;
 import com.simplematch.quickfixgateway.operations.GatewayOperationalCommandHandler;
@@ -12,6 +13,7 @@ import com.simplematch.quickfixgateway.store.JdbcGatewayOperationAuditStore;
 import java.time.Clock;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -42,12 +44,19 @@ public class QuickFixGatewayOperationsConfiguration {
         properties.automaticCloseEnabled());
   }
 
-  /** Creates the pure readiness evaluator with the fixed 15-partition Phase 1 topology. */
+  /** Resolves the single explicitly configured Matching topology for Gateway admission. */
+  @Bean
+  MatchingTopologyProfile matchingTopologyProfile(
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile profile) {
+    return profile;
+  }
+
+  /** Creates the pure readiness evaluator using the same selected topology as its observers. */
   @Bean
   TradingSystemStatusEvaluator tradingSystemStatusEvaluator(
-      QuickFixGatewayOperationsProperties properties) {
+      QuickFixGatewayOperationsProperties properties, MatchingTopologyProfile profile) {
     return new TradingSystemStatusEvaluator(
-        15,
+        profile,
         properties.staleStatusAfter(),
         properties.warningOldestEventAfter(),
         properties.pauseOldestEventAfter());

@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.operations;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -9,14 +10,18 @@ import java.util.stream.IntStream;
 
 /** Creates complete, internally consistent Phase 1 operational status observations for tests. */
 final class TradingSystemStatusFixtures {
-  private static final int PARTITION_COUNT = 15;
-
   private TradingSystemStatusFixtures() {}
 
   static TradingSystemObservation readyObservation(Instant observedAt) {
+    return readyObservation(observedAt, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  static TradingSystemObservation readyObservation(
+      Instant observedAt, MatchingTopologyProfile profile) {
+    final int partitionCount = profile.partitionCount();
     final TradingIdentity identity = identity();
     final List<MatchingPartitionStatus> matchingPartitions =
-        IntStream.range(0, PARTITION_COUNT)
+        IntStream.range(0, partitionCount)
             .mapToObj(
                 partitionId ->
                     new MatchingPartitionStatus(
@@ -33,17 +38,17 @@ final class TradingSystemStatusFixtures {
             .toList();
     final List<CriticalConsumerStatus> consumers =
         List.of(
-            consumer(CriticalConsumer.PERSISTENCE, observedAt),
-            consumer(CriticalConsumer.ACCOUNT, observedAt),
-            consumer(CriticalConsumer.QUICKFIX, observedAt));
+            consumer(CriticalConsumer.PERSISTENCE, observedAt, partitionCount),
+            consumer(CriticalConsumer.ACCOUNT, observedAt, partitionCount),
+            consumer(CriticalConsumer.QUICKFIX, observedAt, partitionCount));
     return new TradingSystemObservation(
         new RiskStatus(OperationalComponentState.READY, identity, observedAt, "READY"),
         new MatchingFleetStatus(matchingPartitions, observedAt),
         consumers,
         new KafkaStatus(
             OperationalComponentState.READY,
-            PARTITION_COUNT,
-            PARTITION_COUNT,
+            partitionCount,
+            partitionCount,
             false,
             observedAt,
             "READY"));
@@ -159,9 +164,9 @@ final class TradingSystemStatusFixtures {
   }
 
   private static CriticalConsumerStatus consumer(
-      CriticalConsumer component, Instant observedAt) {
+      CriticalConsumer component, Instant observedAt, int partitionCount) {
     final List<ConsumerPartitionProgress> progress =
-        IntStream.range(0, PARTITION_COUNT)
+        IntStream.range(0, partitionCount)
             .mapToObj(partitionId -> new ConsumerPartitionProgress(partitionId, 500, 500, Optional.empty()))
             .toList();
     return new CriticalConsumerStatus(

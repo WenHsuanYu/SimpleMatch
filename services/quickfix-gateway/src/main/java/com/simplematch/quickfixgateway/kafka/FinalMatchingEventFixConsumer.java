@@ -7,6 +7,7 @@ import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.DeliveryRecord;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryHandler;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryOutcome;
 import com.simplematch.quickfixgateway.matching.QuickFixFinalMatchingEventStatus;
@@ -32,16 +33,19 @@ public final class FinalMatchingEventFixConsumer {
   private final FinalMatchingEventFixDeliveryHandler deliveryHandler;
   private final CriticalDeliveryController deliveryController;
   private final QuickFixFinalMatchingEventStatus status;
+  private final MatchingTopologyProfile profile;
 
   /** Creates the strict Kafka seam for Gateway final Matching Event delivery. */
   public FinalMatchingEventFixConsumer(
       FinalMatchingEventFixDeliveryHandler deliveryHandler,
       CriticalDeliveryController deliveryController,
-      QuickFixFinalMatchingEventStatus status) {
+      QuickFixFinalMatchingEventStatus status,
+      MatchingTopologyProfile profile) {
     this.deliveryHandler = Objects.requireNonNull(deliveryHandler, "deliveryHandler");
     this.deliveryController =
         Objects.requireNonNull(deliveryController, "deliveryController");
     this.status = Objects.requireNonNull(status, "status");
+    this.profile = Objects.requireNonNull(profile, "profile");
   }
 
   /** Consumes one final event with in-place retry and no ordinary dead-letter escape path. */
@@ -75,7 +79,7 @@ public final class FinalMatchingEventFixConsumer {
       final FinalMatchingEventEnvelope envelope = FinalMatchingEventEnvelope.parse(payload);
       delivery = finalEventDelivery(record, payload, envelope);
       FinalMatchingEventTransportValidator.requireKafkaRecord(
-          record.key(), record.partition(), envelope);
+          record.key(), record.partition(), envelope, profile.partitionCount());
       final FinalMatchingEventFixDeliveryOutcome outcome =
           deliveryHandler.persist(envelope, record.partition(), record.offset());
       if (outcome == FinalMatchingEventFixDeliveryOutcome.DUPLICATE) {

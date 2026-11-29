@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.operations;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
@@ -282,7 +283,8 @@ class GatewayOperationalControllerTest {
     return new GatewayOperationalController(
         gate,
         new TradingSystemStatusEvaluator(
-            15, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120)),
+            MatchingTopologyProfile.STANDARD_15_150,
+            Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120)),
         new GatewayOperationalPolicy(
             3,
             Duration.ofSeconds(5),

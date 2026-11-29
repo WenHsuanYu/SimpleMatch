@@ -69,6 +69,8 @@ management:
         metrics: metrics
 
 simplematch:
+  matching:
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:STANDARD_15_150}
   environment: local
   quickfix-gateway:
     data-plane-enabled: true
