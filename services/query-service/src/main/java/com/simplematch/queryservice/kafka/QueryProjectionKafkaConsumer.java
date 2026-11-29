@@ -4,6 +4,7 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.store.QueryProjectionGapException;
 import com.simplematch.queryservice.store.QueryProjectionSource;
@@ -29,16 +30,26 @@ public final class QueryProjectionKafkaConsumer {
   private final QueryProjectionApplicationService projectionService;
   private final QueryProjectionStore store;
   private final Clock clock;
+  private final MatchingTopologyProfile topologyProfile;
+
+  /** Preserves the prior Standard topology constructor for existing Query consumers. */
+  public QueryProjectionKafkaConsumer(
+      QueryProjectionApplicationService projectionService, QueryProjectionStore store,
+      Clock clock) {
+    this(projectionService, store, clock, MatchingTopologyProfile.STANDARD_15_150);
+  }
 
   /** Creates the query-only consumer seam; no critical service is called from this class. */
   public QueryProjectionKafkaConsumer(
       QueryProjectionApplicationService projectionService,
       QueryProjectionStore store,
-      Clock clock) {
+      Clock clock,
+      MatchingTopologyProfile topologyProfile) {
     this.projectionService =
         Objects.requireNonNull(projectionService, "projectionService");
     this.store = Objects.requireNonNull(store, "store");
     this.clock = Objects.requireNonNull(clock, "clock");
+    this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
   }
 
   /** Applies a final Matching Event only after the local PostgreSQL transaction succeeds. */
@@ -61,7 +72,7 @@ public final class QueryProjectionKafkaConsumer {
       final FinalMatchingEventEnvelope envelope =
           FinalMatchingEventEnvelope.parse(rawPayload);
       FinalMatchingEventTransportValidator.requireKafkaRecord(
-          record.key(), record.partition(), envelope);
+          record.key(), record.partition(), envelope, topologyProfile.partitionCount());
       projectionService.projectMatching(
           envelope, source(record));
       acknowledgment.acknowledge();

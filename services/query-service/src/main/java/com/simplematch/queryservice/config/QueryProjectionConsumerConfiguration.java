@@ -1,10 +1,12 @@
 package com.simplematch.queryservice.config;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.queryservice.kafka.QueryProjectionKafkaConsumer;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.runtime.QueryProjectionConsumerControl;
 import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.annotation.EnableKafka;
@@ -20,8 +22,10 @@ public class QueryProjectionConsumerConfiguration {
   QueryProjectionKafkaConsumer queryProjectionKafkaConsumer(
       QueryProjectionApplicationService projectionService,
       QueryProjectionStore projectionStore,
-      Clock queryServiceClock) {
-    return new QueryProjectionKafkaConsumer(projectionService, projectionStore, queryServiceClock);
+      Clock queryServiceClock,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
+    return new QueryProjectionKafkaConsumer(
+        projectionService, projectionStore, queryServiceClock, topologyProfile);
   }
 
   /** Stops both named non-critical listeners before an operator resets query state. */
