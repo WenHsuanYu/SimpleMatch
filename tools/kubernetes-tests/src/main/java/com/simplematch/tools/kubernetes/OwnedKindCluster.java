@@ -62,8 +62,8 @@ final class OwnedKindCluster {
           Duration.ofSeconds(20)).checked()).get(0);
       final String name = node.path("Config").path("Labels").path("io.x-k8s.kind.cluster").asText();
       if (name.startsWith("simplematch-s3-")) {
-        throw new IllegalStateException("existing disposable run requires explicit cleanup: "
-            + name + ", node " + id + "; use that run's ownership.json");
+        throw new IllegalStateException("An existing disposable run requires explicit cleanup: "
+            + name + ", node " + id + ". Use that run's ownership.json");
       }
     }
   }
@@ -84,7 +84,9 @@ final class OwnedKindCluster {
     }
     final Path marker = kubeconfig.resolveSibling("owner");
     if (Files.isSymbolicLink(marker) || !runId.equals(Files.readString(marker))) {
-      throw new IllegalStateException("kind ownership marker changed; refusing deletion");
+      throw new IllegalStateException(
+          "The kind ownership marker is a symlink or differs from this run ID. "
+              + "Cluster deletion is blocked.");
     }
     requireOwnedNodes(current, marker);
     if (KindMode.DEDICATED.cluster("").equals(cluster.name())) {
@@ -113,7 +115,9 @@ final class OwnedKindCluster {
     for (var node : current) {
       if (!hasOwnerMount(node, marker, context)
           || (!expected.isEmpty() && !expected.contains(node.path("Id").asText()))) {
-        throw new IllegalStateException("kind node ownership changed; refusing cluster deletion");
+        throw new IllegalStateException(
+            "A kind node has an unexpected owner mount or container ID. "
+                + "Cluster deletion is blocked.");
       }
     }
   }
@@ -128,7 +132,9 @@ final class OwnedKindCluster {
     if (result.exitCode() == 0
         && !cluster.uid().equals(new ObjectMapper().readTree(result.checked())
         .path("metadata").path("uid").asText())) {
-      throw new IllegalStateException("reachable cluster UID changed; refusing node deletion");
+      throw new IllegalStateException(
+          "The reachable Kubernetes cluster UID differs from the recorded UID. "
+              + "Node deletion is blocked.");
     }
   }
 

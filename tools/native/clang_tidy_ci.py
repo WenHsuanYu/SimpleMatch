@@ -94,7 +94,8 @@ def diagnostics(log: Path, repo: Path, expected: set[str]
                 source = relative_source(path, repo)
                 sites[(source, int(number), int(column), check)] += 1
             elif OTHER_DIAGNOSTIC.match(line):
-                raise RuntimeError("Unparsed analyzer diagnostic; inspect the analyzer log")
+                raise RuntimeError(
+                    "The analyzer emitted an unrecognized diagnostic. Inspect the analyzer log.")
     if indices != set(range(1, len(expected) + 1)) or scanned != expected:
         raise RuntimeError("Analyzer did not scan every tracked Native source")
     return sites

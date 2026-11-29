@@ -50,7 +50,8 @@ public final class ApprovedArtifactStore {
           candidate.contentSha256() + '\n');
       writeJson(candidateDirectory.resolve("candidate-review.json"), candidate.reviewSummary());
     } catch (IOException exception) {
-      throw new MarketReferenceBuildException("failed to retain preliminary candidate", exception);
+      throw new MarketReferenceBuildException(
+          "The artifact store could not save the preliminary candidate", exception);
     }
   }
 

@@ -15,7 +15,8 @@ record OwnedNamespace(KubernetesClient client, String name, String uid, String r
     final var metadata = current.orElseThrow().path("metadata");
     if (!uid.equals(metadata.path("uid").asText())
         || !runId.equals(metadata.path("labels").path(OWNER_LABEL).asText())) {
-      throw new IllegalStateException("namespace identity or owner changed; refusing deletion");
+      throw new IllegalStateException(
+          "The namespace UID or owner label differs from this run. Namespace deletion is blocked.");
     }
     final var options = Map.of("apiVersion", "v1", "kind", "DeleteOptions",
         "propagationPolicy", "Foreground", "preconditions", Map.of("uid", uid,

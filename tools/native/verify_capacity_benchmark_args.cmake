@@ -18,6 +18,6 @@ foreach(invalid_value IN ITEMS "+1" " 1")
      NOT "${error}" MATCHES "benchmark setup failed: --warmup must be a positive integer")
     message(FATAL_ERROR
         "Rejected CLI token '${invalid_value}' must exit 2 with the argument error. "
-        "Result=${result}; stderr=${error}; stdout=${output}")
+        "Exit result: ${result}. Standard error: ${error}. Standard output: ${output}")
   endif()
 endforeach()
