@@ -139,10 +139,14 @@ public final class KafkaCdcDeliveryListener {
   }
 
   private static void requireCorrelated(CdcDeliveryObservationResult result, UUID eventId) {
-    if (result == CdcDeliveryObservationResult.NOT_CORRELATED
-        || result == CdcDeliveryObservationResult.CONFLICT) {
+    if (result == CdcDeliveryObservationResult.NOT_CORRELATED) {
       throw new IllegalStateException(
-          "Debezium delivery did not correlate with the Risk outbox: " + eventId);
+          "Risk has no CDC delivery observation for this Debezium event: " + eventId);
+    }
+    if (result == CdcDeliveryObservationResult.CONFLICT) {
+      throw new IllegalStateException(
+          "Risk found a conflicting CDC delivery observation for this Debezium event: "
+              + eventId);
     }
   }
 

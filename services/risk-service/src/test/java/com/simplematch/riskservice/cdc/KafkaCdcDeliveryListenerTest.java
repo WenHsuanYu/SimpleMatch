@@ -123,8 +123,8 @@ class KafkaCdcDeliveryListenerTest {
   }
 
   @Test
-  @DisplayName("does not acknowledge an event that is absent from the Risk outbox")
-  void doesNotAcknowledgeAnEventThatIsAbsentFromTheRiskOutbox() {
+  @DisplayName("does not acknowledge a Debezium event without a durable CDC observation")
+  void doesNotAcknowledgeAnEventWithoutADurableCdcObservation() {
     final RecordingProgressStore store = new RecordingProgressStore();
     store.result = CdcDeliveryObservationResult.NOT_CORRELATED;
     final KafkaCdcDeliveryListener listener = new KafkaCdcDeliveryListener(store, CLOCK);
@@ -133,7 +133,7 @@ class KafkaCdcDeliveryListenerTest {
 
     assertThatThrownBy(() -> listener.onDelivery(record, acknowledgment))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("did not correlate with the Risk outbox");
+        .hasMessage("Risk has no CDC delivery observation for this Debezium event: " + EVENT_ID);
     verify(acknowledgment, never()).acknowledge();
   }
 
@@ -160,7 +160,9 @@ class KafkaCdcDeliveryListenerTest {
 
     assertThatThrownBy(() -> listener.onDelivery(validRecord(), acknowledgment))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("did not correlate with the Risk outbox");
+        .hasMessage(
+            "Risk found a conflicting CDC delivery observation for this Debezium event: "
+                + EVENT_ID);
     verify(acknowledgment, never()).acknowledge();
   }
 
