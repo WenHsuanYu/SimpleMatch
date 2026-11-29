@@ -120,7 +120,8 @@ public final class WalReplayService {
     recoveryJournal.appendAndFlush(walRecord.recordId(), recoveredState);
     if (recoveredState == WalRecoveryState.UNKNOWN) {
       throw new IllegalStateException(
-          "Risk outcome remains unknown after WAL recovery: " + walRecord.recordId());
+          "Risk outcome is still unknown after the Gateway attempted to submit "
+              + "the WAL command to Risk. commandId=" + walRecord.recordId());
     }
     restoreSessionContext(walRecord, recoveredState);
   }
@@ -167,7 +168,8 @@ public final class WalReplayService {
   private static RiskReconciliationClient reconciliationRequired() {
     return commandId -> {
       throw new IllegalStateException(
-          "reconciliation client is required for uncertain WAL command: " + commandId);
+          "WAL recovery requires a Risk reconciliation client. commandId="
+              + commandId);
     };
   }
 }

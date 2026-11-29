@@ -38,6 +38,16 @@ class WalAppenderTest {
 
   private final ObjectMapper objectMapper = new ObjectMapper();
 
+  @Test
+  void walReplayExceptionPreservesTheOriginalLineAndCauseFormat() {
+    final IllegalArgumentException cause = new IllegalArgumentException("invalid WAL payload");
+    final WalReplayException failure = new WalReplayException(3, cause);
+
+    assertThat(failure.getMessage()).isEqualTo("failed to replay WAL line 3: invalid WAL payload");
+    assertThat(failure.lineNumber()).isEqualTo(3);
+    assertThat(failure.getCause()).isSameAs(cause);
+  }
+
   @DisplayName("append completes short writes before forcing the full WAL record")
   @Test
   void appendCompletesShortWritesBeforeForce() throws Exception {

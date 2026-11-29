@@ -13,14 +13,14 @@ public final class GatewayLiveObservationReporter {
   private final TradingSystemObservationCollector collector;
   private final GatewayOperationalController controller;
 
-  /** Creates the fail-closed scheduled reporting boundary. */
+  /** Creates the scheduled reporting boundary; the controller owns admission protection. */
   public GatewayLiveObservationReporter(
       TradingSystemObservationCollector collector, GatewayOperationalController controller) {
     this.collector = Objects.requireNonNull(collector, "collector");
     this.controller = Objects.requireNonNull(controller, "controller");
   }
 
-  /** Publishes a complete sample; source failures leave the prior sample to become stale. */
+  /** Attempts one complete observation and reports failures without claiming a gate transition. */
   @Scheduled(
       fixedDelayString =
           "${simplematch.quickfix-gateway.live-observation.interval-millis:1000}")
@@ -28,7 +28,7 @@ public final class GatewayLiveObservationReporter {
     try {
       controller.report(collector.collect());
     } catch (RuntimeException failure) {
-      LOGGER.warn("live trading-system observation failed closed", failure);
+      LOGGER.warn("Gateway did not complete live trading-system observation processing", failure);
     }
   }
 }

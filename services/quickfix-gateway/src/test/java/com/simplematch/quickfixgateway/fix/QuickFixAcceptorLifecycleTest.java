@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.simplematch.quickfixgateway.config.QuickFixGatewayRuntime;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,12 +16,59 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import quickfix.SessionSettings;
 import quickfix.SocketAcceptor;
 
 /** Verifies configured FIX identities fit the Gateway-owned JDBC component columns. */
 class QuickFixAcceptorLifecycleTest {
   @TempDir Path directory;
+
+  @Test
+  void startedAcceptorKeepsTheOriginalStructuredLogFieldsAndArgumentPositions() throws Exception {
+    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
+    final QuickFixAcceptorLifecycle lifecycle = lifecycle(settings(""), loaded);
+    final Logger logger = (Logger) LoggerFactory.getLogger(QuickFixAcceptorLifecycle.class);
+    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      lifecycle.start();
+
+      final ILoggingEvent starting =
+          appender.list.stream()
+              .filter(
+                  event ->
+                      event.getArgumentArray() != null
+                          && event.getArgumentArray().length == 1
+                          && event.getArgumentArray()[0] instanceof Path)
+              .findFirst()
+              .orElseThrow();
+      final ILoggingEvent started =
+          appender.list.stream()
+              .filter(
+                  event ->
+                      event.getMessage()
+                          .contains("env={} owner_id={} quickfix_cfg={} wal={} store=jdbc"))
+              .findFirst()
+              .orElseThrow();
+      assertThat(starting.getLevel()).isEqualTo(Level.INFO);
+      assertThat(started.getLevel()).isEqualTo(Level.INFO);
+      assertThat(started.getMessage())
+          .contains("env={} owner_id={} quickfix_cfg={} wal={} store=jdbc");
+      assertThat(started.getArgumentArray()).hasSize(4);
+      assertThat(started.getArgumentArray()[0]).isEqualTo("test");
+      assertThat(started.getArgumentArray()[1]).isEqualTo("gateway-test");
+      assertThat(started.getArgumentArray()[2]).isInstanceOf(Path.class);
+      assertThat(started.getArgumentArray()[2]).isEqualTo(starting.getArgumentArray()[0]);
+      assertThat(Files.isRegularFile((Path) started.getArgumentArray()[2])).isTrue();
+      assertThat(started.getArgumentArray()[3]).isEqualTo(directory.resolve("wal"));
+    } finally {
+      lifecycle.stop();
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
 
   @Test
   void refusesPlaintextBeforeConstructingTheAcceptor() throws Exception {

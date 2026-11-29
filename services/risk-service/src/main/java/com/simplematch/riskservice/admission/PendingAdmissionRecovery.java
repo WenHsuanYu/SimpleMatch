@@ -69,8 +69,8 @@ public final class PendingAdmissionRecovery {
         recovered++;
       } catch (RuntimeException failure) {
         LOGGER.warn(
-            "pending admission recovery failed command_id={} order_id={} account_id={} "
-                + "state_remains_pending=true",
+            "Pending admission recovery attempt failed: "
+                + "command_id={} order_id={} account_id={} state_remains_pending=unknown",
             command.identity().commandId().value(),
             command.identity().orderId().value(),
             command.identity().accountId().value(),

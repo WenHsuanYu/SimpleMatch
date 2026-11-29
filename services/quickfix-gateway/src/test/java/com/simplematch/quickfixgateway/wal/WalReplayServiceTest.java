@@ -8,6 +8,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.contracts.common.v2.OrderType;
@@ -29,6 +33,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import quickfix.SessionID;
 
 class WalReplayServiceTest {
@@ -37,6 +42,70 @@ class WalReplayServiceTest {
   private static final String ACCOUNT_ID = "0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c13";
 
   @TempDir Path tempDir;
+
+  @Test
+  void replaySummaryRetainsItsLogTemplateLevelAndPositionalArguments() throws Exception {
+    try (WalAppender wal = wal("empty-summary")) {
+      final WalRecoveryJournal states = states(wal);
+      final Logger logger = (Logger) LoggerFactory.getLogger(WalReplayService.class);
+      final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+      appender.start();
+      logger.addAppender(appender);
+      try {
+        assertThat(replay(wal, states, mock(RiskSubmissionClient.class),
+            mock(RiskReconciliationClient.class), new OrderSessionRegistry()).replayAll())
+            .isZero();
+
+        final ILoggingEvent summary = appender.list.stream()
+            .filter(event -> event.getMessage().contains("non-terminal WAL records"))
+            .findFirst().orElseThrow();
+        assertThat(summary.getLevel()).isEqualTo(Level.INFO);
+        assertThat(summary.getMessage())
+            .isEqualTo("recovered {} non-terminal WAL records from {} using state journal {}");
+        assertThat(summary.getArgumentArray())
+            .containsExactly(0, wal.walPath(), states.path());
+      } finally {
+        logger.detachAppender(appender);
+        appender.stop();
+      }
+    }
+  }
+
+  @Test
+  void unknownOutcomeAfterFirstRiskSubmissionDoesNotClaimResubmission() throws Exception {
+    try (WalAppender wal = wal("unknown-first-submit")) {
+      final WalRecoveryJournal states = states(wal);
+      wal.appendAndFlush(newOrder());
+      final RiskSubmissionClient risk = mock(RiskSubmissionClient.class);
+      when(risk.submitNewOrder(any(NewOrderCommand.class)))
+          .thenReturn(new RiskSubmissionResult(ORDER_ID, RiskSubmissionResult.Outcome.UNKNOWN,
+              "", ""));
+
+      assertThatThrownBy(() -> replay(wal, states, risk,
+          mock(RiskReconciliationClient.class), new OrderSessionRegistry()).replayAll())
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(
+              "Risk outcome is still unknown after the Gateway attempted to submit "
+                  + "the WAL command to Risk. commandId=" + COMMAND_ID);
+    }
+  }
+
+  @Test
+  void pendingRecoveryWithoutReconciliationDoesNotClaimAnUnknownRiskOutcome() throws Exception {
+    try (WalAppender wal = wal("pending-needs-reconciliation")) {
+      final WalRecoveryJournal states = states(wal);
+      wal.appendAndFlush(newOrder());
+      states.appendAndFlush(COMMAND_ID, WalRecoveryState.PENDING);
+      final RiskSubmissionClient risk = mock(RiskSubmissionClient.class);
+
+      assertThatThrownBy(() -> new WalReplayService(wal, RiskTestSupport.submitter(risk))
+          .replayAll())
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage(
+              "WAL recovery requires a Risk reconciliation client. commandId=" + COMMAND_ID);
+      verifyNoInteractions(risk);
+    }
+  }
 
   @Test
   void terminalAcceptedStateSkipsRemoteWorkAndRestoresSession() throws Exception {
