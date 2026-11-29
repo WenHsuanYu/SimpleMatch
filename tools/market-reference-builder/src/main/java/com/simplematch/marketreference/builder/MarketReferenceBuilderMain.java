@@ -28,6 +28,37 @@ public final class MarketReferenceBuilderMain {
   static void run(String[] arguments, Clock clock) {
     final MarketReferenceCommandLine commandLine = MarketReferenceCommandLine.parse(arguments);
     final ObjectMapper mapper = new ObjectMapper();
+    if (commandLine.command().equals("derive-local")) {
+      final String previous = commandLine.value("previous-artifact");
+      new LocalArtifactDerivation(mapper)
+          .writeReview(
+              Path.of(commandLine.requiredValue("source-artifact")),
+              previous == null ? null : Path.of(previous),
+              Path.of(commandLine.requiredValue("output-dir")),
+              commandLine.tradingDay(),
+              commandLine.requiredValue("expected-parent-sha256"),
+              commandLine.value("expected-previous-sha256"));
+      return;
+    }
+    if (commandLine.command().equals("approve-local")) {
+      final String previous = commandLine.value("previous-artifact");
+      final var approval =
+          new LocalArtifactDerivation.Approval(
+              Path.of(commandLine.requiredValue("review-dir")),
+              Path.of(commandLine.requiredValue("approved-root")),
+              commandLine.requiredValue("expected-sha256"),
+              new OperatorApproval(commandLine.requiredValue("approved-by"), clock.millis()),
+              commandLine.value("oci-data-image"));
+      new LocalArtifactDerivation(mapper)
+          .approve(
+              Path.of(commandLine.requiredValue("source-artifact")),
+              previous == null ? null : Path.of(previous),
+              commandLine.tradingDay(),
+              commandLine.requiredValue("expected-parent-sha256"),
+              commandLine.value("expected-previous-sha256"),
+              approval);
+      return;
+    }
     final DailyMarketReferenceWorkflow workflow =
         new DailyMarketReferenceWorkflow(mapper, clock);
     final OfficialMarketDataSources sources = sources(commandLine, clock);

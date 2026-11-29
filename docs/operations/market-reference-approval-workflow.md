@@ -57,6 +57,15 @@ The final command requires exactly one source mode, a trading day, an approved-a
 
 `approval-report.json` records the artifact identity, operator and approval time, full source provenance, and a bounded review summary. That summary contains eligible/unsupported totals, additions/removals, eligibility and route changes, all partition loads, size, hash, selected delivery type, and validation results. It therefore makes a decision reviewable without asking an operator to inspect every instrument row.
 
+## Local 5/400 derivation and approval
+
+Derive Local routing from the approved Standard FINAL without re-fetching official market data.
+Follow the [Local builder review and approval procedure](../../config/market-reference/README.md#local-5400-derivation-and-independent-approval).
+The derivation emits review-only FINAL-shaped bytes, a checksum and parent identity. A separate
+approval decision covering the exact new Local SHA-256 is required before `approve-local` creates the
+non-overwritable Local approved directory and delivery manifest. This process neither changes
+the Standard approval nor makes an unapproved candidate eligible for deployment.
+
 ## Delivery gate
 
 Only a `FINAL` artifact with a generated delivery plan is deployable. Apply its ConfigMap or OCI

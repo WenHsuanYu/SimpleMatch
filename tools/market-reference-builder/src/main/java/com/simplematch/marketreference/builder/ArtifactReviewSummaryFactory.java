@@ -21,7 +21,8 @@ final class ArtifactReviewSummaryFactory {
       RoutingAllocationResult allocation,
       long artifactSizeBytes,
       String contentSha256,
-      ArtifactDeliveryPlan deliveryPlan) {
+      ArtifactDeliveryPlan deliveryPlan,
+      String sourceEvidence) {
     final Map<InstrumentRef, ArtifactInstrument> currentInstruments = index(current);
     final Map<InstrumentRef, ArtifactInstrument> previousInstruments = index(previous);
     return new ArtifactReviewSummary(
@@ -39,17 +40,18 @@ final class ArtifactReviewSummaryFactory {
         artifactSizeBytes,
         contentSha256,
         deliveryPlan == null ? "NOT_DEPLOYABLE" : deliveryPlan.deliveryType().name(),
-        validationResults(deliveryPlan));
+        validationResults(deliveryPlan, sourceEvidence));
   }
 
-  private List<String> validationResults(ArtifactDeliveryPlan deliveryPlan) {
+  private List<String> validationResults(
+      ArtifactDeliveryPlan deliveryPlan, String sourceEvidence) {
     if (deliveryPlan == null) {
       return List.of(
-          "OFFICIAL_SOURCES_RECONCILED", "ARTIFACT_VALIDATED", "CONTENT_SHA256_CALCULATED",
+          sourceEvidence, "ARTIFACT_VALIDATED", "CONTENT_SHA256_CALCULATED",
           "CANDIDATE_NOT_DEPLOYABLE");
     }
     return List.of(
-        "OFFICIAL_SOURCES_RECONCILED",
+        sourceEvidence,
         "ARTIFACT_VALIDATED",
         "EXTERNAL_CHECKSUM_VERIFIED",
         "DELIVERY_PLAN_VALIDATED");

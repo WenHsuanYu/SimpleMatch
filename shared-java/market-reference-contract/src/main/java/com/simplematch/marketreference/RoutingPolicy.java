@@ -15,14 +15,8 @@ public record RoutingPolicy(
     if (algorithmVersion == null || algorithmVersion.isBlank()) {
       throw new MarketReferenceValidationException("routing algorithm version is required");
     }
-    if (partitionCount != 15) {
-      throw new MarketReferenceValidationException(
-          "routing policy must declare exactly 15 partitions");
-    }
-    if (maximumInstrumentsPerPartition != 150) {
-      throw new MarketReferenceValidationException(
-          "routing policy must cap each partition at exactly 150 instruments");
-    }
+    MatchingTopologyProfile.fromRoutingDimensions(
+        partitionCount, maximumInstrumentsPerPartition);
     assignments =
         List.copyOf(
             Objects.requireNonNull(assignments, "routing assignments are required").stream()

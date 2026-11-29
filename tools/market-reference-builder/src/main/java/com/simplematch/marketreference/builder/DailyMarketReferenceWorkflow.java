@@ -53,7 +53,8 @@ public final class DailyMarketReferenceWorkflow {
             result.routingAllocation(),
             artifactBytes.length,
             checksum,
-            null);
+            null,
+            "OFFICIAL_SOURCES_RECONCILED");
     return new CandidateArtifact(result, artifactBytes, checksum, reviewSummary);
   }
 
@@ -89,7 +90,8 @@ public final class DailyMarketReferenceWorkflow {
             result.routingAllocation(),
             artifactBytes.length,
             checksum,
-            deliveryPlan);
+            deliveryPlan,
+            "OFFICIAL_SOURCES_RECONCILED");
     final MarketReferenceApprovalReport report =
         new MarketReferenceApprovalReport(
             1,

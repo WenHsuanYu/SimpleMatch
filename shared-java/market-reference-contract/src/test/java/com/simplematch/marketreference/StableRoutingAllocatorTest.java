@@ -47,6 +47,34 @@ class StableRoutingAllocatorTest {
         .containsExactly(new RouteChange(new InstrumentRef("ROCO", "6488"), null, 0));
   }
 
+  @DisplayName("Local routing uses five bounded partitions and rejects a Standard prior policy")
+  @Test
+  void allocatesOnlyWithinTheSelectedLocalProfile() {
+    final StableRoutingAllocator local =
+        new StableRoutingAllocator(MatchingTopologyProfile.LOCAL_5_400);
+    final RoutingAllocationResult result =
+        local.allocate(
+            List.of(
+                eligible("XTAI", "2330"),
+                eligible("ROCO", "6488"),
+                eligible("XTAI", "1101"),
+                eligible("XTAI", "2317"),
+                eligible("XTAI", "2454"),
+                eligible("XTAI", "2882")),
+            null);
+
+    assertThat(result.routingPolicy().partitionCount()).isEqualTo(5);
+    assertThat(result.routingPolicy().maximumInstrumentsPerPartition()).isEqualTo(400);
+    assertThat(result.partitionLoads()).containsEntry(0, 2).containsEntry(4, 1).hasSize(5);
+    assertThatThrownBy(
+            () ->
+                local.allocate(
+                    List.of(eligible("XTAI", "2330")),
+                    new RoutingPolicy("stable-least-loaded-v1", 15, 150, List.of())))
+        .isInstanceOf(MarketReferenceValidationException.class)
+        .hasMessageContaining("incompatible topology");
+  }
+
   @DisplayName("more than the fixed fleet capacity fails with an actionable diagnostic")
   @Test
   void rejectsEligibleUniverseBeyondFleetCapacity() {

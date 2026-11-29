@@ -12,9 +12,14 @@ final class MarketReferenceOptionParser {
           "source-dir",
           "fetch-live",
           "output-dir",
+          "source-artifact",
+          "expected-parent-sha256",
+          "review-dir",
+          "expected-sha256",
           "approved-root",
           "approved-by",
           "previous-artifact",
+          "expected-previous-sha256",
           "oci-data-image");
 
   RawCommandLine parse(String[] arguments) {
@@ -26,7 +31,10 @@ final class MarketReferenceOptionParser {
       throw MarketReferenceCommandLineValidator.usage();
     }
     final String command = arguments[0];
-    if (!command.equals("candidate") && !command.equals("final")) {
+    if (!command.equals("candidate")
+        && !command.equals("final")
+        && !command.equals("derive-local")
+        && !command.equals("approve-local")) {
       throw MarketReferenceCommandLineValidator.usage();
     }
     return command;

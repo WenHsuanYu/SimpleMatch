@@ -23,11 +23,34 @@ public final class MarketReferenceArtifactStartupValidator {
    */
   public VerifiedMarketReferenceArtifact validate(
       byte[] artifactBytes, String externalChecksum, LocalDate expectedTradingDay) {
+    return validate(
+        artifactBytes,
+        externalChecksum,
+        expectedTradingDay,
+        MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  /**
+   * Verifies an immutable final artifact against the explicitly selected Matching topology.
+   *
+   * @param artifactBytes exact mounted artifact bytes
+   * @param externalChecksum separately mounted lowercase SHA-256 checksum
+   * @param expectedTradingDay expected trading day
+   * @param profile immutable deployment topology requirement
+   * @return verified artifact with its external identity
+   */
+  public VerifiedMarketReferenceArtifact validate(
+      byte[] artifactBytes,
+      String externalChecksum,
+      LocalDate expectedTradingDay,
+      MatchingTopologyProfile profile) {
     final MarketReferenceArtifact artifact =
         codec.readVerified(
             artifactBytes,
             externalChecksum,
             Objects.requireNonNull(expectedTradingDay, "expected trading day is required"));
+    Objects.requireNonNull(profile, "Matching topology profile is required")
+        .requireRoutingPolicy(artifact.routingPolicy());
     return new VerifiedMarketReferenceArtifact(
         artifact, ArtifactIdentity.of(artifact.metadata().tradingDay(), externalChecksum));
   }

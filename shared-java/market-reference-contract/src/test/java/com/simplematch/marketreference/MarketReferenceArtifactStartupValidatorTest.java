@@ -30,6 +30,18 @@ class MarketReferenceArtifactStartupValidatorTest {
 
     assertThat(verified.identity().value()).isEqualTo(TRADING_DAY + ":" + checksum);
     assertThat(verified.artifact().routingPolicy().assignments()).hasSize(1);
+    assertThat(
+            validator
+                .validate(
+                    artifact, checksum, TRADING_DAY, MatchingTopologyProfile.STANDARD_15_150)
+                .identity())
+        .isEqualTo(verified.identity());
+    assertThatThrownBy(
+            () ->
+                validator.validate(
+                    artifact, checksum, TRADING_DAY, MatchingTopologyProfile.LOCAL_5_400))
+        .isInstanceOf(MarketReferenceValidationException.class)
+        .hasMessageContaining("incompatible topology");
   }
 
   @DisplayName("a startup checksum mismatch fails before parsing the fixture bytes")

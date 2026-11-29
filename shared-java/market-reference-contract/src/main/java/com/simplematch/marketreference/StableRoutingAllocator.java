@@ -14,10 +14,21 @@ import java.util.Set;
 public final class StableRoutingAllocator {
   /** Fixed Phase 1 routing algorithm version. */
   public static final String ALGORITHM_VERSION = "stable-least-loaded-v1";
-  /** Fixed number of Phase 1 Matching partitions. */
+  /** Standard fleet count retained for callers of the original fixed-profile API. */
   public static final int PARTITION_COUNT = 15;
-  /** Fixed per-partition instrument order-book capacity. */
+  /** Standard fleet capacity retained for callers of the original fixed-profile API. */
   public static final int MAXIMUM_INSTRUMENTS_PER_PARTITION = 150;
+  private final MatchingTopologyProfile profile;
+
+  /** Creates the original Standard allocator for existing Standard-only callers. */
+  public StableRoutingAllocator() {
+    this(MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  /** Creates an allocator bound to one explicitly selected immutable fleet profile. */
+  public StableRoutingAllocator(MatchingTopologyProfile profile) {
+    this.profile = Objects.requireNonNull(profile, "Matching topology profile is required");
+  }
 
   /**
    * Allocates routes for all eligible instruments while retaining current prior routes.
@@ -37,7 +48,7 @@ public final class StableRoutingAllocator {
     validateEligibleUniverse(eligibleInstruments);
 
     final Map<InstrumentRef, Integer> previousAssignments = previousAssignments(previousPolicy);
-    final int[] partitionLoads = new int[PARTITION_COUNT];
+    final int[] partitionLoads = new int[profile.partitionCount()];
     final Map<InstrumentRef, Integer> assignments = new HashMap<>();
     for (ArtifactInstrument instrument : eligibleInstruments) {
       final Integer priorPartition = previousAssignments.get(instrument.instrument());
@@ -63,7 +74,10 @@ public final class StableRoutingAllocator {
             .toList();
     final RoutingPolicy policy =
         new RoutingPolicy(
-            ALGORITHM_VERSION, PARTITION_COUNT, MAXIMUM_INSTRUMENTS_PER_PARTITION, routes);
+            ALGORITHM_VERSION,
+            profile.partitionCount(),
+            profile.maximumBooksPerPartition(),
+            routes);
     return new RoutingAllocationResult(
         policy,
         loads(partitionLoads),
@@ -71,14 +85,14 @@ public final class StableRoutingAllocator {
   }
 
   private void validateEligibleUniverse(List<ArtifactInstrument> eligibleInstruments) {
-    final int capacity = PARTITION_COUNT * MAXIMUM_INSTRUMENTS_PER_PARTITION;
+    final int capacity = profile.partitionCount() * profile.maximumBooksPerPartition();
     if (eligibleInstruments.size() > capacity) {
       throw new MarketReferenceValidationException(
           "eligible universe has %,d instruments but %d partitions x %d allows %,d"
               .formatted(
                   eligibleInstruments.size(),
-                  PARTITION_COUNT,
-                  MAXIMUM_INSTRUMENTS_PER_PARTITION,
+                  profile.partitionCount(),
+                  profile.maximumBooksPerPartition(),
                   capacity));
     }
     final Set<InstrumentRef> identities = new HashSet<>();
@@ -100,8 +114,9 @@ public final class StableRoutingAllocator {
 
   private void validatePreviousTopology(RoutingPolicy previousPolicy) {
     if (!ALGORITHM_VERSION.equals(previousPolicy.algorithmVersion())
-        || previousPolicy.partitionCount() != PARTITION_COUNT
-        || previousPolicy.maximumInstrumentsPerPartition() != MAXIMUM_INSTRUMENTS_PER_PARTITION) {
+        || previousPolicy.partitionCount() != profile.partitionCount()
+        || previousPolicy.maximumInstrumentsPerPartition()
+            != profile.maximumBooksPerPartition()) {
       throw new MarketReferenceValidationException(
           "previous routing policy has an incompatible topology");
     }
@@ -117,7 +132,7 @@ public final class StableRoutingAllocator {
 
   private void addPreviousAssignment(
       Map<InstrumentRef, Integer> assignments, RoutingAssignment assignment) {
-    if (assignment.partitionId() >= PARTITION_COUNT) {
+    if (assignment.partitionId() >= profile.partitionCount()) {
       throw new MarketReferenceValidationException(
           "previous routing policy has an out-of-range partition");
     }
@@ -129,7 +144,7 @@ public final class StableRoutingAllocator {
 
   private void validateRetainedLoads(int[] partitionLoads) {
     for (int load : partitionLoads) {
-      if (load > MAXIMUM_INSTRUMENTS_PER_PARTITION) {
+      if (load > profile.maximumBooksPerPartition()) {
         throw new MarketReferenceValidationException("retained routes exceed partition capacity");
       }
     }

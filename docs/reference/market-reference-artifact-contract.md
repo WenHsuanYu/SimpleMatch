@@ -26,8 +26,11 @@ loader performs the same ordering before a Matching process can become ready.
 
 `PRELIMINARY` candidates contain the same universe, eligibility, rules, and routing but no final
 reference/limit prices. They can never be mounted for startup. A `FINAL` artifact requires those
-price facts, one route for every eligible instrument, no route for an unsupported one, 15 partitions,
-and no partition with more than 150 instruments.
+price facts, one route for every eligible instrument, and no route for an unsupported one.
+The selected, environment-bound `STANDARD_15_150` profile requires 15 partitions and at most
+150 instruments per owner; `LOCAL_5_400` requires 5 partitions and at most 400 per owner.
+Incompatible artifact routing dimensions fail startup validation. The Standard approval and
+its exact bytes remain unchanged.
 
 ## Stable routing
 
@@ -35,7 +38,8 @@ The algorithm version is `stable-least-loaded-v1`. On a baseline build, eligible
 by `(venueMic, symbol)` and go to the least-loaded partition; equal loads choose the lower partition
 ID. With a prior approved artifact, still-eligible instruments retain their original partition,
 removed instruments disappear, and only new eligible instruments use the least-loaded rule. More
-than 2,250 eligible instruments fails the build rather than moving routes or growing partitions.
+than 2,250 eligible instruments fails the Standard build rather than moving routes or growing
+partitions. The Local profile has its own capacity envelope and independent approval process.
 
 The builder writes a bounded review summary containing partition loads and route changes. The
 canonical artifact itself keeps instrument facts and routing assignments in separate sections so a
@@ -69,6 +73,11 @@ config/market-reference/approved/YYYY-MM-DD/
 └── delivery/
     └── manifest.yaml
 ```
+
+Local FINAL artifacts use the separate non-overwritable
+`config/market-reference/approved/local/YYYY-MM-DD/` tree, retaining their own exact-byte
+checksum, derivation review, and independent operator approval. Risk and Matching load the
+same immutable approved profile-specific bytes at startup; neither derives routes at runtime.
 
 The builder chooses delivery only after re-verifying the exact bytes and external checksum:
 

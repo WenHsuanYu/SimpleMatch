@@ -61,6 +61,11 @@ public final class ApprovedArtifactStore {
    * @param finalArtifact fully verified operator-approved final output
    */
   public void writeFinal(Path approvedRoot, FinalArtifact finalArtifact) {
+    writeFinal(approvedRoot, finalArtifact, null);
+  }
+
+  private void writeFinal(
+      Path approvedRoot, FinalArtifact finalArtifact, byte[] derivationEvidence) {
     Objects.requireNonNull(approvedRoot, "approved artifact root is required");
     Objects.requireNonNull(finalArtifact, "final artifact is required");
     final Path target = approvedRoot.resolve(finalArtifact.identity().tradingDay().toString());
@@ -71,10 +76,20 @@ public final class ApprovedArtifactStore {
       Files.createDirectories(approvedRoot);
       Files.createDirectory(target);
       writeFinalContent(target, finalArtifact);
+      if (derivationEvidence != null) {
+        writeBytes(target.resolve("derivation-review.json"), derivationEvidence);
+      }
     } catch (IOException exception) {
       throw new MarketReferenceBuildException(
           "failed to retain approved final artifact", exception);
     }
+  }
+
+  /** Writes a Local approved FINAL beneath a separate immutable topology root. */
+  void writeApprovedLocal(
+      Path approvedRoot, FinalArtifact finalArtifact, byte[] derivationEvidence) {
+    Objects.requireNonNull(derivationEvidence, "Local derivation evidence is required");
+    writeFinal(approvedRoot.resolve("local"), finalArtifact, derivationEvidence);
   }
 
   private void writeFinalContent(Path target, FinalArtifact finalArtifact) throws IOException {
