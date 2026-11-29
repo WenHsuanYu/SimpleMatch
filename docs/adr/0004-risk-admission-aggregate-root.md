@@ -17,5 +17,9 @@ Three application modules divide this work:
 - `AdmissionLifecycleTransactions` owns pending and terminal local transactions.
 - `PendingAdmissionRecovery` owns scheduled retries.
 
+The synchronous application interface exposes new-order admission, cancellation admission, and
+durable outcome lookup. Transaction-phase entry points belong to `AdmissionLifecycleTransactions`
+rather than the synchronous application interface.
+
 Repositories remain thin adapters. Account reservation RPCs remain outside database transactions.
 Terminal journal state and its outbox record remain one atomic local outcome.

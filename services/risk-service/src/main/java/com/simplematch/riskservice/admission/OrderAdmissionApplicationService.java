@@ -53,22 +53,6 @@ public class OrderAdmissionApplicationService {
         validated.identity().commandId().value(), ReservationOutcome.accepted(null));
   }
 
-  /** Validates and starts a pending saga without making a remote call. */
-  public AdmissionResult beginAdmission(NewOrderCommand command) {
-    final AdmissionCommand validated = validator.validate(command);
-    return lifecycleTransactions.beginAdmission(validated);
-  }
-
-  /** Persists one pending journal row in its own bounded local transaction. */
-  public AdmissionResult beginAdmission(AdmissionCommand command) {
-    return lifecycleTransactions.beginAdmission(command);
-  }
-
-  /** Finalizes the journal and terminal event in one local transaction. */
-  public AdmissionResult finalizeAdmission(UUID commandId, ReservationOutcome reservation) {
-    return lifecycleTransactions.finalizeAdmission(commandId, reservation);
-  }
-
   /** Returns the durable outcome currently visible for one admission command. */
   public Optional<AdmissionResult> findOutcome(UUID commandId) {
     return lifecycleTransactions.findAdmission(commandId);

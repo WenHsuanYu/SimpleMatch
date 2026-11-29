@@ -5,7 +5,6 @@ import java.time.Clock;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -83,56 +82,31 @@ public final class AdmissionLifecycleTransactions {
 
   /** Applies pending idempotency and conflict rules inside the local transaction. */
   private AdmissionResult beginAdmissionInTransaction(AdmissionCommand command) {
-    final AdmissionJournalEntry existingByCommand =
-        journal.findByCommandId(command.identity().commandId().value()).orElse(null);
-    if (existingByCommand != null) {
-      if (!existingByCommand.matches(command)) {
-        throw new AdmissionConflictException();
-      }
-      return result(existingByCommand);
-    }
-    final AdmissionJournalEntry existingByBusiness =
-        journal.findByBusinessKey(command).orElse(null);
-    if (existingByBusiness != null) {
-      if (!existingByBusiness
-          .command()
-          .identity()
-          .commandId()
-          .value()
-          .equals(command.identity().commandId().value())) {
-        throw new AdmissionConflictException();
-      }
-      return result(existingByBusiness);
+    final Optional<AdmissionResult> existing = findEquivalentAdmission(command);
+    if (existing.isPresent()) {
+      return existing.get();
     }
     final AdmissionDeliveryRoute route = routingPolicyResolver.resolve(command, clock.instant());
     final AdmissionJournalEntry pending =
         AdmissionJournalEntry.pending(command, route, clock.millis());
-    try {
-      if (journal.insert(pending)) {
-        return result(pending);
-      }
-      return journal
-          .findByCommandId(command.identity().commandId().value())
-          .map(
-              existing -> {
-                if (!existing.matches(command)) {
-                  throw new AdmissionConflictException();
-                }
-                return result(existing);
-              })
-          .orElseThrow(AdmissionConflictException::new);
-    } catch (DuplicateKeyException duplicate) {
-      return journal
-          .findByCommandId(command.identity().commandId().value())
-          .map(
-              existing -> {
-                if (!existing.matches(command)) {
-                  throw new AdmissionConflictException();
-                }
-                return result(existing);
-              })
-          .orElseThrow(AdmissionConflictException::new);
+    if (journal.insert(pending)) {
+      return result(pending);
     }
+    return findEquivalentAdmission(command).orElseThrow(AdmissionConflictException::new);
+  }
+
+  /** Returns a persisted equivalent command or rejects a conflicting command/FIX identity. */
+  private Optional<AdmissionResult> findEquivalentAdmission(AdmissionCommand command) {
+    return journal
+        .findByCommandId(command.identity().commandId().value())
+        .or(() -> journal.findByBusinessKey(command))
+        .map(
+            existing -> {
+              if (!existing.matches(command)) {
+                throw new AdmissionConflictException();
+              }
+              return result(existing);
+            });
   }
 
   /** Applies the terminal lifecycle and journal/outbox atomicity inside the local transaction. */

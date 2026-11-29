@@ -38,6 +38,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -59,6 +60,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
   private static final String ROUTING_ALGORITHM_VERSION = "stable-least-loaded-v1";
   private final JdbcTemplate jdbcTemplate;
   private final OrderAdmissionApplicationService admissions;
+  private final AdmissionLifecycleTransactions lifecycleTransactions;
+  private final OrderAdmissionValidator validator = new OrderAdmissionValidator();
   private final PendingAdmissionRecovery recovery;
   private final TestAccountReservationClient account;
   private final Clock clock;
@@ -69,6 +72,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
   OrderAdmissionApplicationServiceTransactionTest(
       JdbcTemplate jdbcTemplate,
       OrderAdmissionApplicationService admissions,
+      AdmissionLifecycleTransactions lifecycleTransactions,
       PendingAdmissionRecovery recovery,
       TestAccountReservationClient account,
       Clock clock,
@@ -77,6 +81,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
       TransactionTemplate transactionTemplate) {
     this.jdbcTemplate = jdbcTemplate;
     this.admissions = admissions;
+    this.lifecycleTransactions = lifecycleTransactions;
     this.recovery = recovery;
     this.account = account;
     this.clock = clock;
@@ -102,7 +107,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
     final NewOrderCommand command = command();
     final UUID commandId = UUID.fromString(command.getCommandId());
     final UUID reservationId = UUID.randomUUID();
-    admissions.beginAdmission(command);
+    lifecycleTransactions.beginAdmission(validator.validate(command));
 
     // Both transactions must read the same PENDING revision before either writes.
     final var coordinated = new CoordinatedJournalRepository(journal);
@@ -141,7 +146,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
   void optimisticConflictWithStillPendingJournalRemainsAnError() {
     final NewOrderCommand command = command();
     final UUID commandId = UUID.fromString(command.getCommandId());
-    admissions.beginAdmission(command);
+    lifecycleTransactions.beginAdmission(validator.validate(command));
     final var stale = new JdbcAdmissionJournalRepository(jdbcTemplate) {
       @Override
       public void update(AdmissionJournalEntry entry, long expectedVersion) {
@@ -168,9 +173,9 @@ class OrderAdmissionApplicationServiceTransactionTest {
   @Test
   void commitsAcceptedAdmissionAtomically() throws Exception {
     final NewOrderCommand command = command();
-    final AdmissionResult pending = admissions.beginAdmission(command);
+    final AdmissionResult pending = lifecycleTransactions.beginAdmission(validator.validate(command));
     final AdmissionResult accepted =
-        admissions.finalizeAdmission(
+        lifecycleTransactions.finalizeAdmission(
             UUID.fromString(command.getCommandId()),
             ReservationOutcome.accepted(UUID.randomUUID()));
 
@@ -224,8 +229,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
   void equivalentReplayIsIdempotent() {
     final NewOrderCommand command = command();
 
-    final AdmissionResult first = admissions.beginAdmission(command);
-    final AdmissionResult replay = admissions.beginAdmission(command);
+    final AdmissionResult first = lifecycleTransactions.beginAdmission(validator.validate(command));
+    final AdmissionResult replay = lifecycleTransactions.beginAdmission(validator.validate(command));
 
     assertThat(replay).isEqualTo(first);
     assertThat(
@@ -239,9 +244,9 @@ class OrderAdmissionApplicationServiceTransactionTest {
   void duplicateReplayReusesPersistedRoute() {
     final NewOrderCommand command = command();
 
-    final AdmissionResult first = admissions.beginAdmission(command);
+    final AdmissionResult first = lifecycleTransactions.beginAdmission(validator.validate(command));
     routingResolver.partition = 11;
-    final AdmissionResult replay = admissions.beginAdmission(command);
+    final AdmissionResult replay = lifecycleTransactions.beginAdmission(validator.validate(command));
 
     assertThat(first.route())
         .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
@@ -252,6 +257,115 @@ class OrderAdmissionApplicationServiceTransactionTest {
             jdbcTemplate.queryForObject(
                 "SELECT routing_partition FROM risk_service.admission_journal", Integer.class))
         .isEqualTo(7);
+  }
+
+  @DisplayName("concurrent equivalent commands reuse one persisted pending admission")
+  @Test
+  void concurrentEquivalentBeginAdmissionsReturnOnePersistedResult() throws Exception {
+    final AdmissionCommand command = validator.validate(command());
+    final AdmissionLifecycleTransactions transactions = concurrentBeginTransactions();
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var first = executor.submit(() -> transactions.beginAdmission(command));
+      final var second = executor.submit(() -> transactions.beginAdmission(command));
+      final AdmissionResult winner = first.get(12, TimeUnit.SECONDS);
+      final AdmissionResult replay = second.get(12, TimeUnit.SECONDS);
+      assertThat(replay).isEqualTo(winner);
+      assertThat(replay.state()).isEqualTo(AdmissionState.PENDING);
+    }
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
+        .isEqualTo(1);
+    assertThat(
+            jdbcTemplate.queryForObject("SELECT COUNT(*) FROM risk_service.outbox", Integer.class))
+        .isZero();
+  }
+
+  @DisplayName("concurrent different command IDs on one FIX business key admit only one")
+  @Test
+  void concurrentFixBusinessIdentityConflictRejectsOneCommand() throws Exception {
+    final NewOrderCommand first = command();
+    final AdmissionCommand firstCommand = validator.validate(first);
+    final AdmissionCommand secondCommand =
+        validator.validate(
+            first.toBuilder().setCommandId(UUID.randomUUID().toString()).build());
+    final AdmissionLifecycleTransactions transactions = concurrentBeginTransactions();
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var firstResult = executor.submit(() -> beginWithoutConflict(transactions, firstCommand));
+      final var secondResult =
+          executor.submit(() -> beginWithoutConflict(transactions, secondCommand));
+      assertThat(List.of(firstResult.get(12, TimeUnit.SECONDS), secondResult.get(12, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder(true, false);
+    }
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
+        .isEqualTo(1);
+    assertThat(
+            jdbcTemplate.queryForObject("SELECT COUNT(*) FROM risk_service.outbox", Integer.class))
+        .isZero();
+  }
+
+  @DisplayName("a FIX business-key lookup still rejects changed content under the same command ID")
+  @Test
+  void businessKeyLookupRequiresFullCommandIdentity() {
+    final NewOrderCommand original = command();
+    lifecycleTransactions.beginAdmission(validator.validate(original));
+    final AdmissionJournalRepository missedCommandLookup =
+        new JdbcAdmissionJournalRepository(jdbcTemplate) {
+          @Override
+          public Optional<AdmissionJournalEntry> findByCommandId(UUID commandId) {
+            return Optional.empty();
+          }
+        };
+    final AdmissionLifecycleTransactions transactions =
+        new AdmissionLifecycleTransactions(
+            missedCommandLookup,
+            new JdbcOutboxRepository(jdbcTemplate),
+            new AdmissionOutboxFactory("matching.commands", clock),
+            routingResolver,
+            clock,
+            transactionTemplate);
+    final NewOrderCommand changed =
+        original.toBuilder().setOrderId(UUID.randomUUID().toString()).build();
+
+    assertThatThrownBy(() -> transactions.beginAdmission(validator.validate(changed)))
+        .isInstanceOf(AdmissionConflictException.class);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
+        .isEqualTo(1);
+  }
+
+  @DisplayName("a repository duplicate-key error is not reclassified as an Admission identity conflict")
+  @Test
+  void repositoryDuplicateKeyFailurePropagates() {
+    final DuplicateKeyException databaseFailure =
+        new DuplicateKeyException("simulated unrelated database constraint failure");
+    final AdmissionJournalRepository failingJournal =
+        new JdbcAdmissionJournalRepository(jdbcTemplate) {
+          @Override
+          public boolean insert(AdmissionJournalEntry entry) {
+            throw databaseFailure;
+          }
+        };
+    final AdmissionLifecycleTransactions transactions =
+        new AdmissionLifecycleTransactions(
+            failingJournal,
+            new JdbcOutboxRepository(jdbcTemplate),
+            new AdmissionOutboxFactory("matching.commands", clock),
+            routingResolver,
+            clock,
+            transactionTemplate);
+
+    assertThatThrownBy(() -> transactions.beginAdmission(validator.validate(command())))
+        .isSameAs(databaseFailure);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
+        .isZero();
   }
 
   @DisplayName("missing routing policy fails before Account Authority is called")
@@ -274,7 +388,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
   @Test
   void terminalFailureRollsBackJournalUpdate() {
     final NewOrderCommand command = command();
-    admissions.beginAdmission(command);
+    lifecycleTransactions.beginAdmission(validator.validate(command));
     final AdmissionOutboxFactory events =
         new AdmissionOutboxFactory("matching.commands", clock);
     final OutboxRepository failingOutbox =
@@ -305,14 +419,14 @@ class OrderAdmissionApplicationServiceTransactionTest {
   @Test
   void terminalReplayRemainsIdempotentWhenOutcomeIsAbsent() {
     final NewOrderCommand command = command();
-    admissions.beginAdmission(command);
+    lifecycleTransactions.beginAdmission(validator.validate(command));
     final AdmissionResult terminal =
-        admissions.finalizeAdmission(
+        lifecycleTransactions.finalizeAdmission(
             UUID.fromString(command.getCommandId()),
             ReservationOutcome.accepted(UUID.randomUUID()));
 
     assertThat(
-            admissions.finalizeAdmission(
+            lifecycleTransactions.finalizeAdmission(
                 UUID.fromString(command.getCommandId()), null))
         .isEqualTo(terminal);
     assertThat(
@@ -331,11 +445,13 @@ class OrderAdmissionApplicationServiceTransactionTest {
             .setClOrdId("CL-2")
             .build();
 
-    final AdmissionResult first = admissions.beginAdmission(firstCommand);
-    final AdmissionResult second = admissions.beginAdmission(secondCommand);
-    admissions.finalizeAdmission(
+    final AdmissionResult first =
+        lifecycleTransactions.beginAdmission(validator.validate(firstCommand));
+    final AdmissionResult second =
+        lifecycleTransactions.beginAdmission(validator.validate(secondCommand));
+    lifecycleTransactions.finalizeAdmission(
         UUID.fromString(firstCommand.getCommandId()), ReservationOutcome.accepted(UUID.randomUUID()));
-    admissions.finalizeAdmission(
+    lifecycleTransactions.finalizeAdmission(
         UUID.fromString(secondCommand.getCommandId()),
         ReservationOutcome.accepted(UUID.randomUUID()));
 
@@ -391,11 +507,12 @@ class OrderAdmissionApplicationServiceTransactionTest {
   @DisplayName("a different command cannot claim an existing FIX business identity")
   @Test
   void conflictingReplayIsStableConflict() {
-    admissions.beginAdmission(command());
+    lifecycleTransactions.beginAdmission(validator.validate(command()));
     final NewOrderCommand conflicting =
         command().toBuilder().setCommandId(UUID.randomUUID().toString()).build();
 
-    assertThatThrownBy(() -> admissions.beginAdmission(conflicting))
+    assertThatThrownBy(
+            () -> lifecycleTransactions.beginAdmission(validator.validate(conflicting)))
         .isInstanceOf(AdmissionConflictException.class);
   }
 
@@ -403,10 +520,10 @@ class OrderAdmissionApplicationServiceTransactionTest {
   @Test
   void changedSameCommandIsConflict() {
     final NewOrderCommand original = command();
-    admissions.beginAdmission(original);
+    lifecycleTransactions.beginAdmission(validator.validate(original));
     final NewOrderCommand changed = original.toBuilder().setClOrdId("CL-CHANGED").build();
 
-    assertThatThrownBy(() -> admissions.beginAdmission(changed))
+    assertThatThrownBy(() -> lifecycleTransactions.beginAdmission(validator.validate(changed)))
         .isInstanceOf(AdmissionConflictException.class);
   }
 
@@ -516,8 +633,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
             .setOrderId("01971cbe-0f5a-7c69-9d6c-8e7f6a5b4c41")
             .setClOrdId("CL-2")
             .build();
-    admissions.beginAdmission(first);
-    admissions.beginAdmission(second);
+    lifecycleTransactions.beginAdmission(validator.validate(first));
+    lifecycleTransactions.beginAdmission(validator.validate(second));
     jdbcTemplate.update(
         "UPDATE risk_service.admission_journal SET created_at_unix_ms = 0, updated_at_unix_ms = 0");
 
@@ -685,6 +802,42 @@ class OrderAdmissionApplicationServiceTransactionTest {
                 .build())
         .setSessionState(SessionState.SESSION_STATE_CONTINUOUS)
         .build();
+  }
+
+  private AdmissionLifecycleTransactions concurrentBeginTransactions() {
+    final CyclicBarrier inserts = new CyclicBarrier(2);
+    final AdmissionJournalRepository racingJournal =
+        new JdbcAdmissionJournalRepository(jdbcTemplate) {
+          @Override
+          public boolean insert(AdmissionJournalEntry entry) {
+            try {
+              inserts.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+              Thread.currentThread().interrupt();
+              throw new IllegalStateException("concurrent insert interrupted", interrupted);
+            } catch (BrokenBarrierException | java.util.concurrent.TimeoutException failure) {
+              throw new IllegalStateException("both admissions must reach JDBC insert", failure);
+            }
+            return super.insert(entry);
+          }
+        };
+    return new AdmissionLifecycleTransactions(
+        racingJournal,
+        new JdbcOutboxRepository(jdbcTemplate),
+        new AdmissionOutboxFactory("matching.commands", clock),
+        routingResolver,
+        clock,
+        transactionTemplate);
+  }
+
+  private static boolean beginWithoutConflict(
+      AdmissionLifecycleTransactions transactions, AdmissionCommand command) {
+    try {
+      transactions.beginAdmission(command);
+      return true;
+    } catch (AdmissionConflictException conflict) {
+      return false;
+    }
   }
 
   /** Coordinates two JDBC revisions without replacing the real persistence adapter. */
