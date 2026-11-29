@@ -27,10 +27,18 @@ class GatewayOperationalHttpControllerTest {
 
     assertThatThrownBy(() -> controller.status(null))
         .isInstanceOf(ResponseStatusException.class)
-        .hasMessageContaining("401 UNAUTHORIZED");
+        .hasMessageContaining("401 UNAUTHORIZED")
+        .satisfies(
+            error ->
+                assertThat(((ResponseStatusException) error).getReason())
+                    .isEqualTo("operator token is invalid"));
     assertThatThrownBy(() -> controller.status("wrong"))
         .isInstanceOf(ResponseStatusException.class)
-        .hasMessageContaining("401 UNAUTHORIZED");
+        .hasMessageContaining("401 UNAUTHORIZED")
+        .satisfies(
+            error ->
+                assertThat(((ResponseStatusException) error).getReason())
+                    .isEqualTo("operator token is invalid"));
   }
 
   @Test
@@ -60,7 +68,11 @@ class GatewayOperationalHttpControllerTest {
                     new GatewayOperationalHttpController.OperatorCommandRequest("ops", "test"),
                     TOKEN))
         .isInstanceOf(ResponseStatusException.class)
-        .hasMessageContaining("400 BAD_REQUEST");
+        .hasMessageContaining("400 BAD_REQUEST")
+        .satisfies(
+            error ->
+                assertThat(((ResponseStatusException) error).getReason())
+                    .isEqualTo("unsupported Gateway operation: restart-process"));
   }
 
   @Test
