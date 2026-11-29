@@ -7,6 +7,7 @@ import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.DeliveryRecord;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalLong;
@@ -29,16 +30,19 @@ public final class FinalMatchingEventAccountConsumer {
   private final FinalMatchingEventAccountHandler accountHandler;
   private final CriticalDeliveryController deliveryController;
   private final AccountFinalMatchingEventStatus status;
+  private final MatchingTopologyProfile topologyProfile;
 
   /** Creates Account's critical final-event consumer seam. */
   public FinalMatchingEventAccountConsumer(
       FinalMatchingEventAccountHandler accountHandler,
       CriticalDeliveryController deliveryController,
-      AccountFinalMatchingEventStatus status) {
+      AccountFinalMatchingEventStatus status,
+      MatchingTopologyProfile topologyProfile) {
     this.accountHandler = Objects.requireNonNull(accountHandler, "accountHandler");
     this.deliveryController =
         Objects.requireNonNull(deliveryController, "deliveryController");
     this.status = Objects.requireNonNull(status, "status");
+    this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
   }
 
   /** Commits one Kafka record after Account's final inbox and authority transaction commits. */
@@ -73,7 +77,7 @@ public final class FinalMatchingEventAccountConsumer {
           FinalMatchingEventEnvelope.parse(payload);
       delivery = finalEventDelivery(record, payload, envelope);
       FinalMatchingEventTransportValidator.requireKafkaRecord(
-          record.key(), record.partition(), envelope);
+          record.key(), record.partition(), envelope, topologyProfile.partitionCount());
       final FinalMatchingEventAccountCommand command =
           FinalMatchingEventAccountAdapter.adapt(envelope);
       final FinalMatchingEventAccountOutcome outcome =

@@ -5,6 +5,7 @@ import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryMetrics;
 import com.simplematch.config.delivery.MicrometerDeliveryMetrics;
 import com.simplematch.config.delivery.QuarantineStore;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.persistence.kafka.JdbcPersistenceQuarantineStore;
 import com.simplematch.persistence.kafka.PersistenceMatchingEventConsumer;
 import com.simplematch.persistence.kafka.PersistenceMatchingEventConsumerProperties;
@@ -16,6 +17,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
@@ -91,11 +93,13 @@ public class PersistenceMatchingEventConsumerConfiguration {
   PersistenceMatchingEventConsumer persistenceMatchingEventConsumer(
       MatchingEventPersistenceHandler persistenceHandler,
       CriticalDeliveryController persistenceMatchingEventDeliveryController,
-      PersistenceMatchingEventStatus persistenceMatchingEventStatus) {
+      PersistenceMatchingEventStatus persistenceMatchingEventStatus,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
     return new PersistenceMatchingEventConsumer(
         persistenceHandler,
         persistenceMatchingEventDeliveryController,
-        persistenceMatchingEventStatus);
+        persistenceMatchingEventStatus,
+        topologyProfile);
   }
 
   /** Exposes final-event consumer readiness to the standard actuator health endpoint. */

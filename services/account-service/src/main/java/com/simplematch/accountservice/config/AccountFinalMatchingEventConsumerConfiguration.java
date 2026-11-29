@@ -12,11 +12,13 @@ import com.simplematch.config.delivery.DeliveryMetrics;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.MicrometerDeliveryMetrics;
 import com.simplematch.config.delivery.QuarantineStore;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
@@ -93,8 +95,10 @@ public class AccountFinalMatchingEventConsumerConfiguration {
       FinalMatchingEventAccountHandler handler,
       @Qualifier("accountFinalMatchingEventDeliveryController")
           CriticalDeliveryController deliveryController,
-      AccountFinalMatchingEventStatus status) {
-    return new FinalMatchingEventAccountConsumer(handler, deliveryController, status);
+      AccountFinalMatchingEventStatus status,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
+    return new FinalMatchingEventAccountConsumer(
+        handler, deliveryController, status, topologyProfile);
   }
 
   /** Exposes final Matching Event critical-consumer readiness via actuator health. */

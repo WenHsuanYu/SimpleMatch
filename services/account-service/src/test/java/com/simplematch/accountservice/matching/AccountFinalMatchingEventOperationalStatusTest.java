@@ -9,6 +9,7 @@ import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.QuarantineEvidence;
 import com.simplematch.config.delivery.QuarantineStore;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -36,7 +37,8 @@ class AccountFinalMatchingEventOperationalStatusTest {
                 "Correct Account Authority, then resume the same topic partition and offset.",
                 CLOCK,
                 new NoopQuarantineStore()),
-            status);
+            status,
+            MatchingTopologyProfile.STANDARD_15_150);
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
 

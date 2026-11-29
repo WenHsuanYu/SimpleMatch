@@ -13,6 +13,7 @@ import java.time.Clock;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -94,10 +95,16 @@ class PersistenceMatchingEventProgressRestartTest {
 
   private ApplicationContextRunner contextRunner(JdbcTemplate jdbcTemplate) {
     return new ApplicationContextRunner()
+        .withInitializer(
+            context ->
+                context
+                    .getBeanFactory()
+                    .setConversionService(ApplicationConversionService.getSharedInstance()))
         .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
         .withUserConfiguration(PersistenceMatchingEventConsumerConfiguration.class)
         .withPropertyValues(
             "simplematch.persistence.matching-events.enabled=true",
+            "simplematch.matching.topology-profile=STANDARD_15_150",
             "spring.kafka.bootstrap-servers=localhost:65535",
             "spring.kafka.consumer.group-id=persistence-matching-events")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)

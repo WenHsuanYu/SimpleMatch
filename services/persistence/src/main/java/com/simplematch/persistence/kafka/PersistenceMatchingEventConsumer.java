@@ -7,6 +7,7 @@ import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.DeliveryRecord;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.persistence.matching.MatchingEventPersistenceHandler;
 import com.simplematch.persistence.matching.MatchingEventPersistenceOutcome;
 import java.util.List;
@@ -28,17 +29,20 @@ public final class PersistenceMatchingEventConsumer {
   private final MatchingEventPersistenceHandler persistenceHandler;
   private final CriticalDeliveryController deliveryController;
   private final PersistenceMatchingEventStatus status;
+  private final MatchingTopologyProfile topologyProfile;
 
   /** Creates the critical final-event Kafka seam. */
   public PersistenceMatchingEventConsumer(
       MatchingEventPersistenceHandler persistenceHandler,
       CriticalDeliveryController deliveryController,
-      PersistenceMatchingEventStatus status) {
+      PersistenceMatchingEventStatus status,
+      MatchingTopologyProfile topologyProfile) {
     this.persistenceHandler =
         Objects.requireNonNull(persistenceHandler, "persistenceHandler");
     this.deliveryController =
         Objects.requireNonNull(deliveryController, "deliveryController");
     this.status = Objects.requireNonNull(status, "status");
+    this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
   }
 
   /** Consumes one final Matching Event and never skips a failed or quarantined offset. */
@@ -70,7 +74,7 @@ public final class PersistenceMatchingEventConsumer {
           FinalMatchingEventEnvelope.parse(payload);
       delivery = finalEventDelivery(record, payload, envelope);
       FinalMatchingEventTransportValidator.requireKafkaRecord(
-          record.key(), record.partition(), envelope);
+          record.key(), record.partition(), envelope, topologyProfile.partitionCount());
       final MatchingEventPersistenceOutcome outcome =
           persistenceHandler.persist(envelope, record.partition(), record.offset());
       if (outcome == MatchingEventPersistenceOutcome.DUPLICATE) {

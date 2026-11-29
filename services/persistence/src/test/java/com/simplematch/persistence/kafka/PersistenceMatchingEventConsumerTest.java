@@ -11,6 +11,7 @@ import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.QuarantineEvidence;
 import com.simplematch.config.delivery.QuarantineStore;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.persistence.matching.MatchingEventPersistenceApplicationService;
 import com.simplematch.persistence.matching.MatchingEventPersistenceHandler;
 import com.simplematch.persistence.matching.MatchingEventPersistenceOutcome;
@@ -69,7 +70,8 @@ class PersistenceMatchingEventConsumerTest {
         new PersistenceMatchingEventConsumer(
             realHandler(),
             controller(new RecordingQuarantineStore(), 2),
-            new PersistenceMatchingEventStatus());
+            new PersistenceMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
 
     matchingConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
 
@@ -93,7 +95,8 @@ class PersistenceMatchingEventConsumerTest {
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final PersistenceMatchingEventConsumer matchingConsumer =
-        new PersistenceMatchingEventConsumer(handler, controller, status);
+        new PersistenceMatchingEventConsumer(
+            handler, controller, status, MatchingTopologyProfile.STANDARD_15_150);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
     matchingConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
@@ -114,7 +117,8 @@ class PersistenceMatchingEventConsumerTest {
         new PersistenceMatchingEventConsumer(
             handler,
             controller(quarantines, 2),
-            new PersistenceMatchingEventStatus());
+            new PersistenceMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
     final ConsumerRecord<byte[], byte[]> record = record(new byte[32]);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 

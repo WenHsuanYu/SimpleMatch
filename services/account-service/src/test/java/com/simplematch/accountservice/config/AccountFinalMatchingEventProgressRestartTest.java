@@ -12,6 +12,7 @@ import com.simplematch.config.delivery.DeliveryPosition;
 import java.time.Clock;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -95,8 +96,14 @@ class AccountFinalMatchingEventProgressRestartTest {
 
   private ApplicationContextRunner contextRunner(JdbcTemplate jdbcTemplate) {
     return new ApplicationContextRunner()
+        .withInitializer(
+            context ->
+                context.getBeanFactory()
+                    .setConversionService(ApplicationConversionService.getSharedInstance()))
         .withUserConfiguration(AccountFinalMatchingEventConsumerConfiguration.class)
-        .withPropertyValues("simplematch.account-service.final-matching-events.enabled=true")
+        .withPropertyValues(
+            "simplematch.account-service.final-matching-events.enabled=true",
+            "simplematch.matching.topology-profile=STANDARD_15_150")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)
         .withBean(Clock.class, Clock::systemUTC)
         .withBean(

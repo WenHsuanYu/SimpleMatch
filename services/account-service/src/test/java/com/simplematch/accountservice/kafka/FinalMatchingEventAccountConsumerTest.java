@@ -29,6 +29,7 @@ import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.contracts.matching.runtime.v1.TradeLegState;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -100,7 +101,8 @@ class FinalMatchingEventAccountConsumerTest {
         new FinalMatchingEventAccountConsumer(
             realHandler(),
             controller(new RecordingQuarantineStore(), 2),
-            new AccountFinalMatchingEventStatus());
+            new AccountFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
 
     matchingConsumer.onMatchingEvent(
         record(EVENT_ID, nativeTradePayload()), acknowledgment, kafkaConsumer);
@@ -129,7 +131,8 @@ class FinalMatchingEventAccountConsumerTest {
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final FinalMatchingEventAccountConsumer matchingConsumer =
-        new FinalMatchingEventAccountConsumer(realHandler(), controller, status);
+        new FinalMatchingEventAccountConsumer(
+            realHandler(), controller, status, MatchingTopologyProfile.STANDARD_15_150);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
     matchingConsumer.onMatchingEvent(
@@ -155,7 +158,8 @@ class FinalMatchingEventAccountConsumerTest {
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final FinalMatchingEventAccountConsumer matchingConsumer =
         new FinalMatchingEventAccountConsumer(
-            realHandler(), controller(quarantines, 2), new AccountFinalMatchingEventStatus());
+            realHandler(), controller(quarantines, 2), new AccountFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
     final ConsumerRecord<byte[], byte[]> record = record(EVENT_ID, partialMakerPayload());
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
@@ -180,7 +184,8 @@ class FinalMatchingEventAccountConsumerTest {
         new FinalMatchingEventAccountConsumer(
             (command, partition, offset) -> FinalMatchingEventAccountOutcome.APPLIED,
             controller(quarantines, 2),
-            new AccountFinalMatchingEventStatus());
+            new AccountFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
     final ConsumerRecord<byte[], byte[]> record = record(new byte[32], nativeTradePayload());
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 

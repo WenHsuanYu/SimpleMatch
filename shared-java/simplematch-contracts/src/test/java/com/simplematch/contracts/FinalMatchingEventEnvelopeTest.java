@@ -5,15 +5,18 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.google.protobuf.ByteString;
 import com.simplematch.contracts.common.v2.VenueInstrument;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
+import com.simplematch.contracts.matching.runtime.v1.MatchingEventIdentityV1;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -99,6 +102,49 @@ class FinalMatchingEventEnvelopeTest {
                 envelope.eventIdBytes(),
                 envelope.event().getPartitionId() + 1,
                 envelope));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"5,4,true", "5,5,false", "15,5,true", "15,14,true"})
+  void requiresTransportPartitionWithinTheSelectedTopology(
+      int selectedPartitionCount, int partition, boolean accepted) throws IOException {
+    final MatchingEvent original =
+        MatchingEvent.parseFrom(fixture("cpp-matching-order-rested-v1.hex"));
+    final byte[] eventId =
+        MatchingEventIdentityV1.eventId(
+            original.getTradingSessionId(),
+            partition,
+            UUID.fromString(original.getSourceCommandId()),
+            original.getOutputIndex());
+    final MatchingEvent event =
+        original.toBuilder()
+            .setPartitionId(partition)
+            .setEventId(ByteString.copyFrom(eventId))
+            .build();
+    final FinalMatchingEventEnvelope envelope =
+        FinalMatchingEventEnvelope.parse(event.toByteArray());
+
+    if (accepted) {
+      assertDoesNotThrow(
+          () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
+              eventId, partition, envelope, selectedPartitionCount));
+    } else {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
+              eventId, partition, envelope, selectedPartitionCount));
+    }
+  }
+
+  @Test
+  void refusesUnsupportedSelectedPartitionCounts() throws IOException {
+    final FinalMatchingEventEnvelope envelope =
+        FinalMatchingEventEnvelope.parse(fixture("cpp-matching-order-rested-v1.hex"));
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
+            envelope.eventIdBytes(), envelope.event().getPartitionId(), envelope, 6));
   }
 
   @Test
