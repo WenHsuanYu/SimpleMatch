@@ -10,6 +10,7 @@ import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeRequest;
 import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeResponse;
 import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
 import com.simplematch.contracts.risk.v2.OrderAdmissionServiceGrpc;
+import com.simplematch.riskservice.admission.AdmissionBackpressureException;
 import com.simplematch.riskservice.admission.AdmissionConflictException;
 import com.simplematch.riskservice.admission.AdmissionFailure;
 import com.simplematch.riskservice.admission.AdmissionResult;
@@ -17,7 +18,6 @@ import com.simplematch.riskservice.admission.AdmissionState;
 import com.simplematch.riskservice.admission.AdmissionUnavailableException;
 import com.simplematch.riskservice.admission.AdmissionValidationException;
 import com.simplematch.riskservice.admission.OrderAdmissionApplicationService;
-import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 import java.time.Clock;
 import java.util.UUID;
@@ -55,12 +55,10 @@ public final class OrderAdmissionGrpcService
     } catch (AdmissionValidationException invalid) {
       responseObserver.onNext(rejection(request, invalid.failure()));
       responseObserver.onCompleted();
-    } catch (AdmissionConflictException conflict) {
-      responseObserver.onError(
-          Status.ALREADY_EXISTS.withDescription(conflict.getMessage()).asRuntimeException());
-    } catch (AdmissionUnavailableException unavailable) {
-      responseObserver.onError(
-          Status.UNAVAILABLE.withDescription(unavailable.getMessage()).asRuntimeException());
+    } catch (AdmissionConflictException
+        | AdmissionUnavailableException
+        | AdmissionBackpressureException expected) {
+      responseObserver.onError(AdmissionGrpcFailureMapper.map(expected));
     } catch (RuntimeException failure) {
       log.error(
           "Unexpected order admission failure: commandId={}, orderId={}, accountId={}",
@@ -68,8 +66,7 @@ public final class OrderAdmissionGrpcService
           request.getOrderId(),
           request.getAccountId(),
           failure);
-      responseObserver.onError(
-          Status.INTERNAL.withDescription("failed to admit order").asRuntimeException());
+      responseObserver.onError(AdmissionGrpcFailureMapper.map(failure));
     }
   }
 
@@ -83,9 +80,10 @@ public final class OrderAdmissionGrpcService
     } catch (AdmissionValidationException invalid) {
       responseObserver.onNext(rejection(request, invalid.failure()));
       responseObserver.onCompleted();
-    } catch (AdmissionConflictException conflict) {
-      responseObserver.onError(
-          Status.ALREADY_EXISTS.withDescription(conflict.getMessage()).asRuntimeException());
+    } catch (AdmissionConflictException
+        | AdmissionUnavailableException
+        | AdmissionBackpressureException expected) {
+      responseObserver.onError(AdmissionGrpcFailureMapper.map(expected));
     } catch (RuntimeException failure) {
       log.error(
           "Unexpected cancel admission failure: commandId={}, orderId={}, accountId={}",
@@ -93,8 +91,7 @@ public final class OrderAdmissionGrpcService
           request.getOrderId(),
           request.getAccountId(),
           failure);
-      responseObserver.onError(
-          Status.INTERNAL.withDescription("failed to admit cancel").asRuntimeException());
+      responseObserver.onError(AdmissionGrpcFailureMapper.map(failure));
     }
   }
 
@@ -103,7 +100,15 @@ public final class OrderAdmissionGrpcService
   public void getAdmissionOutcome(
       GetAdmissionOutcomeRequest request,
       StreamObserver<GetAdmissionOutcomeResponse> responseObserver) {
-    outcomeResponder.respond(request, responseObserver);
+    try {
+      outcomeResponder.respond(request, responseObserver);
+    } catch (RuntimeException failure) {
+      log.error(
+          "Risk encountered an unexpected error during admission outcome lookup: commandId={}",
+          request.getCommandId(),
+          failure);
+      responseObserver.onError(AdmissionGrpcFailureMapper.map(failure));
+    }
   }
 
   private OrderAdmissionResponse toResponse(AdmissionResult result) {

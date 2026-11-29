@@ -22,12 +22,14 @@ import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import lombok.extern.log4j.Log4j2;
 
 /**
  * Bridges risk admission to account reservation without holding a local transaction.
  *
  * <p>The admission application service invokes this adapter only between its local transactions.
  */
+@Log4j2
 public final class GrpcAccountReservationClient implements AccountReservationClient, AutoCloseable {
   private final ManagedChannel channel;
   private final AccountReservationServiceGrpc.AccountReservationServiceBlockingStub account;
@@ -103,21 +105,16 @@ public final class GrpcAccountReservationClient implements AccountReservationCli
   private RuntimeException translate(StatusRuntimeException failure) {
     return switch (Status.fromThrowable(failure).getCode()) {
       case ALREADY_EXISTS -> new AdmissionConflictException();
-      case INVALID_ARGUMENT ->
-          new AdmissionValidationException(
-              AdmissionFailure.invalidCommand(accountDescription(failure)));
+      case INVALID_ARGUMENT -> {
+        log.debug("Account reservation returned INVALID_ARGUMENT.");
+        yield new AdmissionValidationException(
+            AdmissionFailure.invalidCommand("account reservation command was invalid"));
+      }
       case FAILED_PRECONDITION -> new AdmissionInvariantException(failure);
       case DEADLINE_EXCEEDED, UNAVAILABLE, RESOURCE_EXHAUSTED ->
           new AdmissionUnavailableException(failure);
       default -> new AdmissionAccountFailureException(failure);
     };
-  }
-
-  private String accountDescription(StatusRuntimeException failure) {
-    final String description = Status.fromThrowable(failure).getDescription();
-    return description == null || description.isBlank()
-        ? "account reservation command was invalid"
-        : "account reservation command was invalid: " + description;
   }
 
   /** Closes the account gRPC channel. */

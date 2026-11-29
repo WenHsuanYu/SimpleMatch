@@ -13,6 +13,8 @@ import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class ResilientRiskSubmissionClientTest {
   private static final NewOrderCommand NEW_ORDER =
@@ -30,8 +32,11 @@ class ResilientRiskSubmissionClientTest {
    * attempt count and backoff sleep count should match expectations.
    */
   @DisplayName("temporary failures are retried with the same command until success")
-  @Test
-  void retriesTransientFailureWithSameCommandUntilSuccess() {
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = Status.Code.class,
+      names = {"UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED"})
+  void retriesTransientFailureWithSameCommandUntilSuccess(Status.Code statusCode) {
     final AtomicInteger attempts = new AtomicInteger();
     final AtomicInteger sleepCalls = new AtomicInteger();
     final RiskSubmissionClient delegate =
@@ -40,7 +45,7 @@ class ResilientRiskSubmissionClientTest {
           public RiskSubmissionResult submitNewOrder(NewOrderCommand command) {
             attempts.incrementAndGet();
             if (attempts.get() == 1) {
-              throw new StatusRuntimeException(Status.UNAVAILABLE);
+              throw new StatusRuntimeException(Status.fromCode(statusCode));
             }
             return new RiskSubmissionResult(command.getOrderId(), true, "", "");
           }
@@ -64,6 +69,37 @@ class ResilientRiskSubmissionClientTest {
     assertThat(result.accepted()).isTrue();
     assertThat(attempts.get()).isEqualTo(2);
     assertThat(sleepCalls.get()).isEqualTo(1);
+  }
+
+  @DisplayName("nonretryable gRPC status does not repeat a Risk submission")
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(value = Status.Code.class, names = {"ALREADY_EXISTS", "INTERNAL"})
+  void nonretryableStatusDoesNotRepeatSubmission(Status.Code statusCode) {
+    final AtomicInteger attempts = new AtomicInteger();
+    final RiskSubmissionClient delegate =
+        new RiskSubmissionClient() {
+          @Override
+          public RiskSubmissionResult submitNewOrder(NewOrderCommand command) {
+            attempts.incrementAndGet();
+            throw new StatusRuntimeException(Status.fromCode(statusCode));
+          }
+
+          @Override
+          public RiskSubmissionResult submitCancel(CancelOrderCommand command) {
+            throw new UnsupportedOperationException();
+          }
+        };
+    final ResilientRiskSubmissionClient client =
+        new ResilientRiskSubmissionClient(
+            delegate,
+            3,
+            0,
+            new RiskSubmissionCircuitBreaker(fixedClock(), 3, 1_000),
+            delayMillis -> {});
+
+    assertThatThrownBy(() -> client.submitNewOrder(NEW_ORDER))
+        .isInstanceOf(RiskSubmissionFailure.class);
+    assertThat(attempts.get()).isEqualTo(1);
   }
 
   /**

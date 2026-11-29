@@ -98,6 +98,31 @@ Risk is authoritative for durable admission state. `GetAdmissionOutcome(command_
 `NOT_FOUND` is a fact, not automatic retry permission. The caller combines it with its own durable
 recovery state before deciding whether a first submission or resubmission is safe.
 
+### Risk admission gRPC failure mapping
+
+New-order submission, cancellation, and outcome lookup use one failure mapping policy:
+
+| Failure | gRPC status |
+|---|---|
+| Admission identity conflict | `ALREADY_EXISTS` |
+| Account reservation unavailable | `UNAVAILABLE` |
+| CDC publication backlog exceeds its bound | `RESOURCE_EXHAUSTED` |
+| CDC metric missing, invalid, stale, or unavailable | `UNAVAILABLE` |
+| Unexpected Risk error | `INTERNAL` |
+
+Invalid new-order and cancel requests retain their existing protobuf business rejection. Invalid
+outcome-lookup command IDs retain `INVALID_ARGUMENT`. The four durable reconciliation states remain
+unchanged. gRPC error descriptions use fixed, client-safe text without internal exception details.
+An Account reservation RPC `INVALID_ARGUMENT` remains a Risk `INVALID_COMMAND` protobuf rejection,
+but its untrusted gRPC description is replaced at the Account adapter with a fixed client-safe
+detail. This protects the rejection text forwarded to Gateway FIX without changing retry or
+reconciliation semantics. A successful Account RPC's explicit business-rejection payload remains a
+separate contract and is not implicitly certified safe by this transport-error mapping.
+The Java enforcement decisions and remaining review-only risks are recorded in
+`docs/reference/java-code-quality-rule-catalog.md`.
+The Gateway retries only `UNAVAILABLE`, `DEADLINE_EXCEEDED`, and `RESOURCE_EXHAUSTED` for a bounded
+number of attempts. Transport failures do not prove a terminal business rejection.
+
 ## Gateway WAL and recovery sidecar
 
 The write-before-submit ordering is a recovery invariant:

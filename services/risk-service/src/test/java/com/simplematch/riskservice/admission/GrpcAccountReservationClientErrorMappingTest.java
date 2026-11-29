@@ -51,10 +51,11 @@ class GrpcAccountReservationClientErrorMappingTest {
     }
   }
 
-  @DisplayName("Account validation remains a validation failure")
+  @DisplayName("Account validation remains a business rejection without exposing remote details")
   @Test
   void mapsInvalidArgumentToValidation() throws Exception {
-    server = serverFailing(Status.INVALID_ARGUMENT.withDescription("venue_mic is required"));
+    final String remoteDetail = "private account schema=customer_secrets, key=restricted";
+    server = serverFailing(Status.INVALID_ARGUMENT.withDescription(remoteDetail));
 
     try (GrpcAccountReservationClient client = reservationClient()) {
       assertThatThrownBy(() -> client.reserve(command()))
@@ -62,7 +63,8 @@ class GrpcAccountReservationClientErrorMappingTest {
               AdmissionValidationException.class,
               failure -> {
                 assertThat(failure.reasonCode()).isEqualTo("INVALID_COMMAND");
-                assertThat(failure.detail()).contains("venue_mic is required");
+                assertThat(failure.detail()).isEqualTo("account reservation command was invalid");
+                assertThat(failure.getMessage()).doesNotContain(remoteDetail);
               });
     }
   }
