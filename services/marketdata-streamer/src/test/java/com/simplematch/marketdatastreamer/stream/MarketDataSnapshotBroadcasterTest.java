@@ -71,7 +71,7 @@ class MarketDataSnapshotBroadcasterTest {
     try {
       assertThatThrownBy(() -> broadcaster.subscribe(Set.of(), new RecordingObserver()))
           .isInstanceOf(IllegalArgumentException.class)
-          .hasMessageContaining("capacity");
+          .hasMessageContaining("subscriber limit");
     } finally {
       ignored.close();
       broadcaster.close();

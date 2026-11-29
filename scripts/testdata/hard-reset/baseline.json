@@ -71,7 +71,7 @@
       "1"
     ],
     "status": 1,
-    "message": "PV cleanup could not be confirmed",
+    "message": "The tool did not observe PV claim cleanup",
     "mutations": [
       "disposable namespace deletion"
     ]

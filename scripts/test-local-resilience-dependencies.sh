@@ -265,7 +265,7 @@ grep -Fq marker-cleanup-failed "$fixture_dir/cleanup-failure.events" ||
 observed_line="$(awk '/marker-observed-after-recovery/ {print NR; exit}' "$fixture_dir/cleanup-failure.events")"
 cleanup_line="$(awk '/marker-cleanup-failed/ {print NR; exit}' "$fixture_dir/cleanup-failure.events")"
 [[ "$observed_line" -lt "$cleanup_line" ]] || fail 'cleanup did not follow recovery observation'
-expect_diagnostic_rejection uncertain-topic 'Kafka marker creation outcome is ambiguous' kafka
+expect_diagnostic_rejection uncertain-topic 'The Kafka marker topic exists. This run cannot prove ownership' kafka
 [[ "$(grep -c -- '--create' "$fixture_dir/uncertain-topic.events")" == 1 ]] ||
   fail 'uncertain marker creation was retried'
 if grep -Eq -- '--delete|kafka-console-producer| delete |Docker command: (stop|start)' \

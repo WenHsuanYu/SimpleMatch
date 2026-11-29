@@ -68,16 +68,19 @@ public final class MarketDataSnapshotBroadcaster
   public MarketDataSnapshotSubscription subscribe(
       Set<String> venueSymbols, StreamObserver<MarketDataSnapshot> observer) {
     if (closed.get()) {
-      throw new IllegalStateException("market-data broadcaster is closed");
+      throw new IllegalStateException(
+          "The Market Data broadcaster does not accept new subscriptions after close");
     }
     final Set<String> selected = validateSymbols(venueSymbols);
     final Subscriber subscriber = new Subscriber(selected, observer);
     synchronized (subscriberLock) {
       if (closed.get()) {
-        throw new IllegalStateException("market-data broadcaster is closed");
+        throw new IllegalStateException(
+            "The Market Data broadcaster does not accept new subscriptions after close");
       }
       if (subscribers.size() >= maximumSubscribers) {
-        throw new IllegalArgumentException("market-data subscriber capacity is exhausted");
+        throw new IllegalArgumentException(
+            "The Market Data broadcaster has reached its subscriber limit");
       }
       subscribers.add(subscriber);
       subscriber.start();
