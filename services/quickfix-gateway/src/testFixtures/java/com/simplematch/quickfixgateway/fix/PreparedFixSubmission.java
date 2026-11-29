@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -394,11 +395,13 @@ public class PreparedFixSubmission {
     return value.replace("\\", "\\\\").replace("\"", "\\\"");
   }
 
-  private final class PreparedInitiatorApplication implements Application {
+  final class PreparedInitiatorApplication implements Application {
+    private static final int MAX_DEFERRED_REPORTS = 64;
     private final java.util.concurrent.CountDownLatch logonLatch =
         new java.util.concurrent.CountDownLatch(1);
     private final AtomicReference<SessionID> sessionId = new AtomicReference<>();
     private final LinkedBlockingQueue<Message> applicationMessages = new LinkedBlockingQueue<>();
+    private final ArrayDeque<ExecutionReport> deferredReports = new ArrayDeque<>();
     private final FixRecoveryProbe recoveryProbe =
         new FixRecoveryProbe(PreparedFixSubmission.this::environmentValue);
 
@@ -445,6 +448,13 @@ public class PreparedFixSubmission {
 
     ExecutionReport awaitExecutionReport(
         String clOrdId, int timeoutSeconds, Predicate<ExecutionReport> predicate) throws Exception {
+      for (var iterator = deferredReports.iterator(); iterator.hasNext();) {
+        final var report = iterator.next();
+        if (matches(report, clOrdId, predicate)) {
+          iterator.remove();
+          return report;
+        }
+      }
       final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
       while (System.nanoTime() < deadlineNanos) {
         final long remainingNanos = deadlineNanos - System.nanoTime();
@@ -458,11 +468,20 @@ public class PreparedFixSubmission {
           continue;
         }
         final ExecutionReport report = (ExecutionReport) message;
-        if (report.getString(ClOrdID.FIELD).equals(clOrdId) && predicate.test(report)) {
+        if (matches(report, clOrdId, predicate)) {
           return report;
         }
+        if (deferredReports.size() == MAX_DEFERRED_REPORTS) {
+          throw new IllegalStateException("Too many unmatched FIX ExecutionReports");
+        }
+        deferredReports.addLast(report);
       }
       throw new AssertionError("expected FIX ExecutionReport was not observed before the deadline");
+    }
+
+    private boolean matches(ExecutionReport report, String clOrdId,
+        Predicate<ExecutionReport> predicate) throws FieldNotFound {
+      return report.getString(ClOrdID.FIELD).equals(clOrdId) && predicate.test(report);
     }
 
     SessionID sessionId() {
