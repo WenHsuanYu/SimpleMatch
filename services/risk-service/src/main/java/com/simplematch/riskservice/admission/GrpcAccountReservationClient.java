@@ -85,31 +85,34 @@ public final class GrpcAccountReservationClient implements AccountReservationCli
                     .setIsoDate(order.tradingDay().toString())
                     .build())
             .build();
-    final var response = reserve(request);
-    if (response.getState() == AccountLifecycleState.ACCOUNT_LIFECYCLE_STATE_RESERVED
-        || response.getState() == AccountLifecycleState.ACCOUNT_LIFECYCLE_STATE_FILLED) {
-      return ReservationOutcome.accepted(UUID.fromString(response.getReservationId()));
-    }
-    return ReservationOutcome.rejected(response.getReasonCode(), response.getReasonDetail());
+    return reserve(request);
   }
 
-  private com.simplematch.contracts.account.v2.AccountLifecycleEvent reserve(
-      ReservationCommand request) {
+  private ReservationOutcome reserve(ReservationCommand request) {
     try {
-      return account.withDeadlineAfter(2, TimeUnit.SECONDS).reserve(request);
+      final var response = account.withDeadlineAfter(2, TimeUnit.SECONDS).reserve(request);
+      if (response.getState() == AccountLifecycleState.ACCOUNT_LIFECYCLE_STATE_RESERVED
+          || response.getState() == AccountLifecycleState.ACCOUNT_LIFECYCLE_STATE_FILLED) {
+        return ReservationOutcome.accepted(UUID.fromString(response.getReservationId()));
+      }
+      return ReservationOutcome.rejected(response.getReasonCode(), response.getReasonDetail());
     } catch (StatusRuntimeException failure) {
-      throw translate(failure);
+      return translate(failure);
     }
   }
 
-  private RuntimeException translate(StatusRuntimeException failure) {
+  private ReservationOutcome translate(StatusRuntimeException failure) {
+    if (Status.fromThrowable(failure).getCode() == Status.Code.INVALID_ARGUMENT) {
+      log.debug("Account reservation returned INVALID_ARGUMENT.");
+      return ReservationOutcome.rejected(
+          "INVALID_COMMAND", "account reservation command was invalid");
+    }
+    throw transportFailure(failure);
+  }
+
+  private RuntimeException transportFailure(StatusRuntimeException failure) {
     return switch (Status.fromThrowable(failure).getCode()) {
       case ALREADY_EXISTS -> new AdmissionConflictException();
-      case INVALID_ARGUMENT -> {
-        log.debug("Account reservation returned INVALID_ARGUMENT.");
-        yield new AdmissionValidationException(
-            AdmissionFailure.invalidCommand("account reservation command was invalid"));
-      }
       case FAILED_PRECONDITION -> new AdmissionInvariantException(failure);
       case DEADLINE_EXCEEDED, UNAVAILABLE, RESOURCE_EXHAUSTED ->
           new AdmissionUnavailableException(failure);

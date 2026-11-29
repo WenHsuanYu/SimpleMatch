@@ -53,19 +53,17 @@ class GrpcAccountReservationClientErrorMappingTest {
 
   @DisplayName("Account validation remains a business rejection without exposing remote details")
   @Test
-  void mapsInvalidArgumentToValidation() throws Exception {
+  void mapsInvalidArgumentToRejectedReservationOutcome() throws Exception {
     final String remoteDetail = "private account schema=customer_secrets, key=restricted";
     server = serverFailing(Status.INVALID_ARGUMENT.withDescription(remoteDetail));
 
     try (GrpcAccountReservationClient client = reservationClient()) {
-      assertThatThrownBy(() -> client.reserve(command()))
-          .isInstanceOfSatisfying(
-              AdmissionValidationException.class,
-              failure -> {
-                assertThat(failure.reasonCode()).isEqualTo("INVALID_COMMAND");
-                assertThat(failure.detail()).isEqualTo("account reservation command was invalid");
-                assertThat(failure.getMessage()).doesNotContain(remoteDetail);
-              });
+      final ReservationOutcome outcome = client.reserve(command());
+      assertThat(outcome)
+          .isEqualTo(
+              ReservationOutcome.rejected(
+                  "INVALID_COMMAND", "account reservation command was invalid"));
+      assertThat(outcome.reasonDetail()).doesNotContain(remoteDetail);
     }
   }
 

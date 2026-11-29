@@ -106,6 +106,44 @@ class OrderAdmissionGrpcServiceFailureMappingTest {
     assertBusinessRejection(cancel, CANCEL_COMMAND_ID);
   }
 
+  @DisplayName("durable rejected submissions retain the submitted instrument and authoritative identity")
+  @Test
+  void durableRejectedSubmissionsKeepTheirProtobufContract() {
+    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final AdmissionResult rejected = mock(AdmissionResult.class);
+    when(rejected.state()).thenReturn(AdmissionState.REJECTED);
+    when(rejected.commandId()).thenReturn(COMMAND_ID);
+    when(rejected.orderId()).thenReturn(UUID.fromString(ORDER_ID));
+    when(rejected.accountId()).thenReturn(UUID.fromString(ACCOUNT_ID));
+    when(rejected.reasonCode()).thenReturn("INVALID_COMMAND");
+    when(rejected.reasonDetail()).thenReturn("invalid order facts");
+    when(admissions.admit(any(NewOrderCommand.class))).thenReturn(rejected);
+    when(admissions.admitCancel(any(CancelOrderCommand.class))).thenReturn(rejected);
+    final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
+    final NewOrderCommand newOrderRequest =
+        NewOrderCommand.newBuilder()
+            .setCommandId(COMMAND_ID.toString())
+            .setOrderId(ORDER_ID)
+            .setAccountId(ACCOUNT_ID)
+            .setInstrument(INSTRUMENT)
+            .build();
+    final CancelOrderCommand cancelRequest =
+        CancelOrderCommand.newBuilder()
+            .setCommandId(COMMAND_ID.toString())
+            .setOrderId(ORDER_ID)
+            .setAccountId(ACCOUNT_ID)
+            .setInstrument(INSTRUMENT)
+            .build();
+
+    final TestStreamObserver<OrderAdmissionResponse> newOrder = new TestStreamObserver<>();
+    service.submitNewOrder(newOrderRequest, newOrder);
+    assertBusinessRejection(newOrder, COMMAND_ID.toString());
+
+    final TestStreamObserver<OrderAdmissionResponse> cancel = new TestStreamObserver<>();
+    service.submitCancel(cancelRequest, cancel);
+    assertBusinessRejection(cancel, COMMAND_ID.toString());
+  }
+
   @DisplayName("accepted new orders and cancels retain the existing v2 protobuf response")
   @Test
   void acceptedSubmissionsKeepTheirProtobufResponse() {

@@ -113,11 +113,25 @@ New-order submission, cancellation, and outcome lookup use one failure mapping p
 Invalid new-order and cancel requests retain their existing protobuf business rejection. Invalid
 outcome-lookup command IDs retain `INVALID_ARGUMENT`. The four durable reconciliation states remain
 unchanged. gRPC error descriptions use fixed, client-safe text without internal exception details.
-An Account reservation RPC `INVALID_ARGUMENT` remains a Risk `INVALID_COMMAND` protobuf rejection,
-but its untrusted gRPC description is replaced at the Account adapter with a fixed client-safe
-detail. This protects the rejection text forwarded to Gateway FIX without changing retry or
-reconciliation semantics. A successful Account RPC's explicit business-rejection payload remains a
-separate contract and is not implicitly certified safe by this transport-error mapping.
+Before Risk journals an admission, local command validation can return a protobuf business
+rejection without a journal row. After Risk commits `PENDING`, an Account reservation RPC
+`INVALID_ARGUMENT` is instead translated at the Account adapter into a fixed client-safe
+`ReservationOutcome.rejected(INVALID_COMMAND, ...)`. The existing terminal transaction must then
+durably commit `REJECTED` before Risk sends the protobuf business rejection. Pending recovery uses
+the same Account outcome mapping. A rejected admission creates no Matching command outbox entry.
+If finalization fails, Risk returns a transport failure rather than an uncommitted terminal
+rejection, so Gateway retains `UNKNOWN` and reconciles. Other Account transport/invariant failures
+remain non-terminal. This mapping assumes Account `INVALID_ARGUMENT` identifies invalid request
+facts without a committed Account-side reservation; the Account reservation transaction rolls back
+on such exceptions. The Account v2 gRPC adapter now emits `INVALID_ARGUMENT` only from request
+translation before it invokes the reservation owner. Errors during reservation execution or
+response projection are not reclassified as input errors; observer callbacks are outside the
+business-error handlers, so a delivery failure cannot fabricate a second validation response.
+This protects the current adapter's phase boundary but does not certify every remote/network
+failure or any alternate Account implementation. The raw Account gRPC description never crosses
+the Risk client boundary.
+A successful Account RPC's explicit business-rejection payload remains a separate contract and
+is not implicitly certified safe by this transport-error mapping.
 The Java enforcement decisions and remaining review-only risks are recorded in
 `docs/reference/java-code-quality-rule-catalog.md`.
 The Gateway retries only `UNAVAILABLE`, `DEADLINE_EXCEEDED`, and `RESOURCE_EXHAUSTED` for a bounded

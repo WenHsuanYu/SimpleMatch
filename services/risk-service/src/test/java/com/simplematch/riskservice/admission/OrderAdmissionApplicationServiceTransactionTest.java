@@ -3,7 +3,11 @@ package com.simplematch.riskservice.admission;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simplematch.config.GrpcProperties;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
+import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
+import com.simplematch.contracts.account.v2.AccountReservationServiceGrpc;
+import com.simplematch.contracts.account.v2.ReservationCommand;
 import com.simplematch.contracts.common.v2.Currency;
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.SessionState;
@@ -13,10 +17,21 @@ import com.simplematch.contracts.common.v2.VenueInstrument;
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.orders.v2.CancelOrderCommand;
 import com.simplematch.contracts.orders.v2.NewOrderCommand;
+import com.simplematch.contracts.risk.v2.AdmissionOutcomeStatus;
+import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeRequest;
+import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeResponse;
+import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
 import com.simplematch.marketreference.ArtifactIdentity;
+import com.simplematch.riskservice.grpc.OrderAdmissionGrpcService;
 import com.simplematch.riskservice.outbox.OutboxRepository;
 import com.simplematch.riskservice.store.JdbcAdmissionJournalRepository;
 import com.simplematch.riskservice.store.JdbcOutboxRepository;
+import io.grpc.Server;
+import io.grpc.ServerBuilder;
+import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -25,9 +40,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,6 +52,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -110,11 +128,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
     lifecycleTransactions.beginAdmission(validator.validate(command));
 
     // Both transactions must read the same PENDING revision before either writes.
-    final var coordinated = new CoordinatedJournalRepository(journal);
-    final var transactions = new AdmissionLifecycleTransactions(
-        coordinated, new JdbcOutboxRepository(jdbcTemplate),
-        new AdmissionOutboxFactory("matching.commands", clock),
-        routingResolver, clock, transactionTemplate);
+    final AdmissionLifecycleTransactions transactions = coordinatedFinalizers();
 
     try (var executor = Executors.newFixedThreadPool(2)) {
       final var first = executor.submit(() -> transactions.finalizeAdmission(
@@ -140,6 +154,65 @@ class OrderAdmissionApplicationServiceTransactionTest {
     assertThat(jdbcTemplate.queryForObject(
         "SELECT message_key FROM risk_service.outbox", String.class))
         .isEqualTo(commandId.toString());
+  }
+
+  @DisplayName("competing accepted and rejected finalizers follow the first durable winner")
+  @ParameterizedTest(name = "first terminal: {0}")
+  @EnumSource(value = AdmissionState.class, names = {"ACCEPTED", "REJECTED"})
+  void conflictingTerminalOutcomesConvergeOnOneJournalDecision(AdmissionState preferredWinner)
+      throws Exception {
+    final NewOrderCommand command = command();
+    final UUID commandId = UUID.fromString(command.getCommandId());
+    final UUID reservationId = UUID.randomUUID();
+    final ReservationOutcome accepted = ReservationOutcome.accepted(reservationId);
+    final ReservationOutcome rejected =
+        ReservationOutcome.rejected("INVALID_COMMAND", "account reservation was rejected");
+    lifecycleTransactions.beginAdmission(validator.validate(command));
+    final CountDownLatch firstCommitted = new CountDownLatch(1);
+    final AdmissionLifecycleTransactions transactions =
+        coordinatedFinalizers(preferredWinner, firstCommitted);
+
+    final ReservationOutcome firstOutcome =
+        preferredWinner == AdmissionState.ACCEPTED ? accepted : rejected;
+    final ReservationOutcome secondOutcome =
+        preferredWinner == AdmissionState.ACCEPTED ? rejected : accepted;
+    final AdmissionResult firstReply;
+    final AdmissionResult secondReply;
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var first = executor.submit(() -> {
+        try {
+          return transactions.finalizeAdmission(commandId, firstOutcome);
+        } finally {
+          firstCommitted.countDown();
+        }
+      });
+      final var second = executor.submit(
+          () -> transactions.finalizeAdmission(commandId, secondOutcome));
+      firstReply = first.get(12, TimeUnit.SECONDS);
+      secondReply = second.get(12, TimeUnit.SECONDS);
+    }
+
+    assertThat(firstReply).isEqualTo(secondReply);
+    assertThat(firstReply.state()).isEqualTo(preferredWinner);
+    assertThat(lifecycleTransactions.findAdmission(commandId)).contains(firstReply);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT version FROM risk_service.admission_journal WHERE command_id = ?",
+        Long.class, commandId)).isEqualTo(1L);
+    final boolean acceptedWon = preferredWinner == AdmissionState.ACCEPTED;
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM risk_service.outbox", Integer.class))
+        .isEqualTo(acceptedWon ? 1 : 0);
+    if (acceptedWon) {
+      assertThat(firstReply.reservationId()).isEqualTo(reservationId);
+    } else {
+      assertThat(firstReply.reasonCode()).isEqualTo("INVALID_COMMAND");
+    }
+
+    assertThat(lifecycleTransactions.finalizeAdmission(commandId, secondOutcome))
+        .isEqualTo(firstReply);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM risk_service.outbox", Integer.class))
+        .isEqualTo(acceptedWon ? 1 : 0);
   }
 
   @Test
@@ -544,14 +617,249 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .isZero();
   }
 
-  @DisplayName("account validation is not mislabeled as an unavailable dependency")
+  @DisplayName("an unnormalized Account validation cannot issue a terminal rejection after journaling")
   @Test
-  void accountValidationRemainsValidation() {
-    account.failure =
-        new AdmissionValidationException(AdmissionFailure.invalidCommand("invalid account facts"));
+  void unexpectedAccountValidationKeepsPendingForReconciliation() {
+    final String privateDetail = "private account schema=restricted_reservations";
+    final AdmissionValidationException unexpected =
+        new AdmissionValidationException(AdmissionFailure.invalidCommand(privateDetail));
+    unexpected.initCause(new IllegalStateException("internal reservation key=secret"));
+    account.failure = unexpected;
 
     assertThatThrownBy(() -> admissions.admit(command()))
-        .isInstanceOf(AdmissionValidationException.class);
+        .isInstanceOf(AdmissionAccountFailureException.class)
+        .isNotInstanceOf(AdmissionValidationException.class)
+        .satisfies(
+            failure -> {
+              final StringWriter stackTrace = new StringWriter();
+              failure.printStackTrace(new PrintWriter(stackTrace));
+              assertThat(stackTrace.toString())
+                  .contains("underlying failure type: IllegalStateException")
+                  .doesNotContain(privateDetail, "internal reservation key=secret");
+              assertThat(failure.getCause().getCause()).isNull();
+            });
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT state FROM risk_service.admission_journal", String.class))
+        .isEqualTo("PENDING");
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
+  }
+
+  @DisplayName("Account INVALID_ARGUMENT is durable REJECTED before a terminal admission reply")
+  @Test
+  void accountInvalidArgumentFinalizesBeforeTerminalReply() throws Exception {
+    final AtomicInteger remoteCalls = new AtomicInteger();
+    final String remoteDetail = "internal account schema=private_reservations";
+    final Server server = invalidArgumentAccountServer(remoteCalls, remoteDetail);
+    try (GrpcAccountReservationClient client = accountClient(server)) {
+      final OrderAdmissionApplicationService actual =
+          new OrderAdmissionApplicationService(
+              validator, lifecycleTransactions, client, new NoopAdmissionBackpressurePolicy());
+      final NewOrderCommand submitted = command();
+      final OrderAdmissionGrpcService riskGrpc = new OrderAdmissionGrpcService(actual, clock);
+      final UnaryObserver<OrderAdmissionResponse> first = new UnaryObserver<>();
+      riskGrpc.submitNewOrder(submitted, first);
+      assertThat(first.error()).isNull();
+      assertThat(first.completed()).isTrue();
+      assertThat(first.value().hasRejected()).isTrue();
+      assertThat(first.value().getRejected().getCommandId()).isEqualTo(submitted.getCommandId());
+      assertThat(first.value().getRejected().getOrderId()).isEqualTo(submitted.getOrderId());
+      assertThat(first.value().getRejected().getAccountId()).isEqualTo(submitted.getAccountId());
+      assertThat(first.value().getRejected().getInstrument()).isEqualTo(submitted.getInstrument());
+      assertThat(first.value().getRejected().getReasonDetail())
+          .isEqualTo("INVALID_COMMAND: account reservation command was invalid");
+      assertThat(first.value().getRejected().getMetadata().getEventId())
+          .isEqualTo(submitted.getCommandId());
+
+      final AdmissionResult rejected =
+          actual.findOutcome(UUID.fromString(submitted.getCommandId())).orElseThrow();
+      assertThat(rejected.commandId().toString()).isEqualTo(submitted.getCommandId());
+      assertThat(rejected.state()).isEqualTo(AdmissionState.REJECTED);
+      assertThat(rejected.reasonCode()).isEqualTo("INVALID_COMMAND");
+      assertThat(rejected.reasonDetail()).isEqualTo("account reservation command was invalid");
+      assertThat(rejected.reasonDetail()).doesNotContain(remoteDetail);
+      assertThat(actual.findOutcome(UUID.fromString(submitted.getCommandId())))
+          .contains(rejected);
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT state FROM risk_service.admission_journal", String.class))
+          .isEqualTo("REJECTED");
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT version FROM risk_service.admission_journal", Long.class))
+          .isEqualTo(1L);
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT reason_code FROM risk_service.admission_journal", String.class))
+          .isEqualTo("INVALID_COMMAND");
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
+
+      final UnaryObserver<GetAdmissionOutcomeResponse> outcome = new UnaryObserver<>();
+      riskGrpc.getAdmissionOutcome(
+          GetAdmissionOutcomeRequest.newBuilder().setCommandId(submitted.getCommandId()).build(),
+          outcome);
+      assertThat(outcome.error()).isNull();
+      assertThat(outcome.value().getStatus())
+          .isEqualTo(AdmissionOutcomeStatus.ADMISSION_OUTCOME_STATUS_REJECTED);
+      assertThat(outcome.value().getReasonCode()).isEqualTo("INVALID_COMMAND");
+      assertThat(outcome.value().getReasonDetail())
+          .isEqualTo("account reservation command was invalid");
+
+      final UnaryObserver<OrderAdmissionResponse> replay = new UnaryObserver<>();
+      riskGrpc.submitNewOrder(submitted, replay);
+      assertThat(replay.error()).isNull();
+      assertThat(replay.value()).isEqualTo(first.value());
+      assertThat(remoteCalls.get()).isEqualTo(1);
+    } finally {
+      server.shutdownNow();
+      assertThat(server.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
+  }
+
+  @DisplayName("pending Account INVALID_ARGUMENT recovery finalizes rejection exactly once")
+  @Test
+  void pendingAccountInvalidArgumentRecoveryFinalizesOnce() throws Exception {
+    final NewOrderCommand submitted = command();
+    final AdmissionCommand validated = validator.validate(submitted);
+    lifecycleTransactions.beginAdmission(validated);
+    jdbcTemplate.update(
+        "UPDATE risk_service.admission_journal SET created_at_unix_ms = 0, updated_at_unix_ms = 0");
+    final AtomicInteger remoteCalls = new AtomicInteger();
+    final Server server =
+        invalidArgumentAccountServer(remoteCalls, "internal account storage detail");
+
+    try (GrpcAccountReservationClient client = accountClient(server)) {
+      final PendingAdmissionRecovery actualRecovery =
+          new PendingAdmissionRecovery(journal, client, lifecycleTransactions, clock);
+
+      assertThat(actualRecovery.recover()).isEqualTo(1);
+      assertThat(admissions.findOutcome(UUID.fromString(submitted.getCommandId())))
+          .get()
+          .satisfies(
+              result -> {
+                assertThat(result.state()).isEqualTo(AdmissionState.REJECTED);
+                assertThat(result.reasonCode()).isEqualTo("INVALID_COMMAND");
+                assertThat(result.reasonDetail())
+                    .isEqualTo("account reservation command was invalid");
+              });
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT version FROM risk_service.admission_journal", Long.class))
+          .isEqualTo(1L);
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
+      assertThat(actualRecovery.recover()).isZero();
+      assertThat(remoteCalls.get()).isEqualTo(1);
+    } finally {
+      server.shutdownNow();
+      assertThat(server.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
+  }
+
+  @DisplayName("a failed Risk terminal transaction cannot report a final Account rejection")
+  @Test
+  void accountRejectionFinalizationFailureRemainsPendingForRecovery() throws Exception {
+    final NewOrderCommand submitted = command();
+    final Server server =
+        invalidArgumentAccountServer(new AtomicInteger(), "internal account storage detail");
+    try (GrpcAccountReservationClient client = accountClient(server)) {
+      final AdmissionJournalRepository failingJournal =
+          new JdbcAdmissionJournalRepository(jdbcTemplate) {
+            @Override
+            public void update(AdmissionJournalEntry entry, long expectedVersion) {
+              throw new IllegalStateException("simulated terminal journal failure");
+            }
+          };
+      final AdmissionLifecycleTransactions failingTransactions =
+          new AdmissionLifecycleTransactions(
+              failingJournal,
+              new JdbcOutboxRepository(jdbcTemplate),
+              new AdmissionOutboxFactory("matching.commands", clock),
+              routingResolver,
+              clock,
+              transactionTemplate);
+      final OrderAdmissionApplicationService failingAdmission =
+          new OrderAdmissionApplicationService(
+              validator, failingTransactions, client, new NoopAdmissionBackpressurePolicy());
+
+      assertThatThrownBy(() -> failingAdmission.admit(submitted))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessage("simulated terminal journal failure");
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT state FROM risk_service.admission_journal", String.class))
+          .isEqualTo("PENDING");
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
+
+      jdbcTemplate.update(
+          "UPDATE risk_service.admission_journal SET created_at_unix_ms = 0, updated_at_unix_ms = 0");
+      final PendingAdmissionRecovery actualRecovery =
+          new PendingAdmissionRecovery(journal, client, lifecycleTransactions, clock);
+      assertThat(actualRecovery.recover()).isEqualTo(1);
+      assertThat(admissions.findOutcome(UUID.fromString(submitted.getCommandId())))
+          .get()
+          .extracting(AdmissionResult::state)
+          .isEqualTo(AdmissionState.REJECTED);
+      assertThat(jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
+    } finally {
+      server.shutdownNow();
+      assertThat(server.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
+  }
+
+  private Server invalidArgumentAccountServer(AtomicInteger remoteCalls, String remoteDetail)
+      throws Exception {
+    return ServerBuilder.forPort(0)
+        .addService(new AccountReservationServiceGrpc.AccountReservationServiceImplBase() {
+          @Override
+          public void reserve(
+              ReservationCommand request,
+              StreamObserver<AccountLifecycleEvent> observer) {
+            remoteCalls.incrementAndGet();
+            observer.onError(
+                Status.INVALID_ARGUMENT.withDescription(remoteDetail).asRuntimeException());
+          }
+        })
+        .build()
+        .start();
+  }
+
+  private GrpcAccountReservationClient accountClient(Server server) {
+    return new GrpcAccountReservationClient(
+        new GrpcProperties(
+            new GrpcProperties.GrpcTargetsProperties(
+                "localhost:" + server.getPort(), "localhost:0")));
+  }
+
+  private static final class UnaryObserver<T> implements StreamObserver<T> {
+    private T value;
+    private Throwable error;
+    private boolean completed;
+
+    @Override
+    public void onNext(T next) {
+      value = next;
+    }
+
+    @Override
+    public void onError(Throwable failure) {
+      error = failure;
+    }
+
+    @Override
+    public void onCompleted() {
+      completed = true;
+    }
+
+    private T value() {
+      return value;
+    }
+
+    private Throwable error() {
+      return error;
+    }
+
+    private boolean completed() {
+      return completed;
+    }
   }
 
   @DisplayName("account invariant failure remains distinct from an unavailable dependency")
@@ -830,6 +1138,19 @@ class OrderAdmissionApplicationServiceTransactionTest {
         transactionTemplate);
   }
 
+  private AdmissionLifecycleTransactions coordinatedFinalizers() {
+    return coordinatedFinalizers(null, null);
+  }
+
+  private AdmissionLifecycleTransactions coordinatedFinalizers(
+      AdmissionState preferredWinner, CountDownLatch firstCommitted) {
+    return new AdmissionLifecycleTransactions(
+        new CoordinatedJournalRepository(journal, preferredWinner, firstCommitted),
+        new JdbcOutboxRepository(jdbcTemplate),
+        new AdmissionOutboxFactory("matching.commands", clock),
+        routingResolver, clock, transactionTemplate);
+  }
+
   private static boolean beginWithoutConflict(
       AdmissionLifecycleTransactions transactions, AdmissionCommand command) {
     try {
@@ -843,10 +1164,17 @@ class OrderAdmissionApplicationServiceTransactionTest {
   /** Coordinates two JDBC revisions without replacing the real persistence adapter. */
   private static final class CoordinatedJournalRepository implements AdmissionJournalRepository {
     private final AdmissionJournalRepository delegate;
+    private final AdmissionState preferredWinner;
+    private final CountDownLatch firstCommitted;
     private final CyclicBarrier updates = new CyclicBarrier(2);
 
-    private CoordinatedJournalRepository(AdmissionJournalRepository delegate) {
+    private CoordinatedJournalRepository(
+        AdmissionJournalRepository delegate,
+        AdmissionState preferredWinner,
+        CountDownLatch firstCommitted) {
       this.delegate = delegate;
+      this.preferredWinner = preferredWinner;
+      this.firstCommitted = firstCommitted;
     }
 
     @Override
@@ -873,6 +1201,16 @@ class OrderAdmissionApplicationServiceTransactionTest {
         throw new IllegalStateException("concurrent admission test interrupted", interrupted);
       } catch (BrokenBarrierException | java.util.concurrent.TimeoutException failure) {
         throw new IllegalStateException("both finalizers must read PENDING first", failure);
+      }
+      if (firstCommitted != null && entry.lifecycle().state() != preferredWinner) {
+        try {
+          if (!firstCommitted.await(12, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("preferred terminal finalizer did not finish");
+          }
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("terminal finalizer ordering interrupted", interrupted);
+        }
       }
       delegate.update(entry, expectedVersion);
     }

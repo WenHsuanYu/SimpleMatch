@@ -1,6 +1,7 @@
 package com.simplematch.accountservice.grpc;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -25,12 +26,14 @@ import com.simplematch.contracts.common.v2.TradingDay;
 import com.simplematch.contracts.common.v2.VenueInstrument;
 import com.simplematch.contracts.orders.v2.ShareQuantity;
 import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -99,6 +102,51 @@ class AccountReservationV2GrpcServiceTest {
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM account_service.account_reservations", Integer.class))
+        .isEqualTo(1);
+  }
+
+  @DisplayName("a response failure after persistence cannot report INVALID_ARGUMENT")
+  @Test
+  void responseObserverFailureAfterPersistenceIsNotAccountValidation() {
+    usePostgres();
+    final ReservationCommand request = validRequest();
+    final AtomicReference<Throwable> reportedFailure = new AtomicReference<>();
+    final StreamObserver<AccountLifecycleEvent> brokenObserver = new StreamObserver<>() {
+      @Override
+      public void onNext(AccountLifecycleEvent value) {
+        throw new IllegalArgumentException("simulated observer failure after persistence");
+      }
+
+      @Override
+      public void onError(Throwable failure) {
+        reportedFailure.set(failure);
+      }
+
+      @Override
+      public void onCompleted() {
+        throw new AssertionError("failed observer must not complete");
+      }
+    };
+
+    assertThatThrownBy(() -> service.reserve(request, brokenObserver))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("simulated observer failure after persistence");
+
+    assertThat(reportedFailure.get()).isNull();
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM account_service.account_reservations", Integer.class))
+        .isEqualTo(1);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM account_service.outbox", Integer.class))
+        .isEqualTo(1);
+
+    final TestStreamObserver<AccountLifecycleEvent> retry = new TestStreamObserver<>();
+    service.reserve(request, retry);
+    assertThat(retry.error()).isNull();
+    assertThat(retry.value().getState())
+        .isEqualTo(AccountLifecycleState.ACCOUNT_LIFECYCLE_STATE_RESERVED);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM account_service.account_reservations", Integer.class))
         .isEqualTo(1);
   }
 
@@ -228,6 +276,22 @@ class AccountReservationV2GrpcServiceTest {
     assertThat(Status.fromThrowable(observer.error()).getCode()).isEqualTo(Status.Code.INTERNAL);
     assertThat(Status.fromThrowable(observer.error()).getDescription())
         .isEqualTo("failed to persist reservation");
+  }
+
+  @DisplayName("an application-side invalid argument is not evidence of an invalid request")
+  @Test
+  void reserveDoesNotClassifyApplicationFailureAsInvalidRequest() {
+    when(application.reserve(any(ReserveOperation.class)))
+        .thenThrow(new IllegalArgumentException("private post-validation failure"));
+    final TestStreamObserver<AccountLifecycleEvent> observer = new TestStreamObserver<>();
+
+    service.reserve(validRequest(), observer);
+
+    assertThat(Status.fromThrowable(observer.error()).getCode()).isEqualTo(Status.Code.INTERNAL);
+    assertThat(Status.fromThrowable(observer.error()).getDescription())
+        .isEqualTo("failed to persist reservation");
+    assertThat(Status.fromThrowable(observer.error()).getDescription())
+        .doesNotContain("private post-validation failure");
   }
 
   private ReservationCommand validRequest() {

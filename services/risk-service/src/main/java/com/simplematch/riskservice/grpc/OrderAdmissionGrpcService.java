@@ -50,7 +50,7 @@ public final class OrderAdmissionGrpcService
   public void submitNewOrder(
       NewOrderCommand request, StreamObserver<OrderAdmissionResponse> responseObserver) {
     try {
-      responseObserver.onNext(toResponse(admissions.admit(request)));
+      responseObserver.onNext(toResponse(admissions.admit(request), request.getInstrument()));
       responseObserver.onCompleted();
     } catch (AdmissionValidationException invalid) {
       responseObserver.onNext(rejection(request, invalid.failure()));
@@ -75,7 +75,7 @@ public final class OrderAdmissionGrpcService
   public void submitCancel(
       CancelOrderCommand request, StreamObserver<OrderAdmissionResponse> responseObserver) {
     try {
-      responseObserver.onNext(toResponse(admissions.admitCancel(request)));
+      responseObserver.onNext(toResponse(admissions.admitCancel(request), request.getInstrument()));
       responseObserver.onCompleted();
     } catch (AdmissionValidationException invalid) {
       responseObserver.onNext(rejection(request, invalid.failure()));
@@ -111,7 +111,8 @@ public final class OrderAdmissionGrpcService
     }
   }
 
-  private OrderAdmissionResponse toResponse(AdmissionResult result) {
+  private OrderAdmissionResponse toResponse(
+      AdmissionResult result, VenueInstrument instrument) {
     final EventMetadata metadata = metadata(result.commandId());
     if (result.state() == AdmissionState.ACCEPTED) {
       return OrderAdmissionResponse.newBuilder()
@@ -127,7 +128,7 @@ public final class OrderAdmissionGrpcService
                   .build())
           .build();
     }
-    return rejection(RejectedAdmission.from(result));
+    return rejection(RejectedAdmission.from(result, instrument));
   }
 
   private OrderAdmissionResponse rejection(NewOrderCommand request, AdmissionFailure failure) {
@@ -179,12 +180,12 @@ public final class OrderAdmissionGrpcService
       String accountId,
       VenueInstrument instrument,
       AdmissionFailure failure) {
-    private static RejectedAdmission from(AdmissionResult result) {
+    private static RejectedAdmission from(AdmissionResult result, VenueInstrument instrument) {
       return new RejectedAdmission(
           result.commandId().toString(),
           result.orderId().toString(),
           result.accountId().toString(),
-          VenueInstrument.getDefaultInstance(),
+          instrument,
           new AdmissionFailure(
               new AdmissionFailure.ReasonCode(result.reasonCode()),
               new AdmissionFailure.Detail(result.reasonDetail())));

@@ -28,8 +28,16 @@ public class OrderAdmissionApplicationService {
     final ReservationOutcome reservation;
     try {
       reservation = account.reserve(validated);
-    } catch (AdmissionValidationException
-        | AdmissionConflictException
+    } catch (AdmissionValidationException unexpectedValidation) {
+      // Keep a useful failure category, never the untrusted upstream message or cause chain.
+      final Throwable underlying = unexpectedValidation.getCause();
+      final String failureType =
+          underlying == null ? "none" : underlying.getClass().getSimpleName();
+      throw new AdmissionAccountFailureException(
+          new IllegalStateException(
+              "Account returned validation after pending journal commit; underlying failure type: "
+                  + failureType));
+    } catch (AdmissionConflictException
         | AdmissionUnavailableException
         | AdmissionInvariantException
         | AdmissionAccountFailureException knownFailure) {

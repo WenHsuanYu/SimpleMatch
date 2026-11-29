@@ -4,6 +4,7 @@ import com.simplematch.accountservice.reservation.AccountReservationApplicationS
 import com.simplematch.accountservice.reservation.AccountReservationInvariantException;
 import com.simplematch.accountservice.reservation.ReservationRecord;
 import com.simplematch.accountservice.reservation.ReservationRequestConflictException;
+import com.simplematch.accountservice.reservation.ReserveOperation;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.account.v2.AccountLifecycleState;
 import com.simplematch.contracts.account.v2.AccountReservationServiceGrpc;
@@ -32,28 +33,43 @@ public final class AccountReservationV2GrpcService
   @Override
   public void reserve(
       ReservationCommand request, StreamObserver<AccountLifecycleEvent> responseObserver) {
+    final ReserveOperation operation;
+    try {
+      operation = AccountReservationV2CommandAdapter.toReserveOperation(request);
+    } catch (IllegalArgumentException invalid) {
+      responseObserver.onError(
+          Status.INVALID_ARGUMENT.withDescription(invalid.getMessage()).asRuntimeException());
+      return;
+    } catch (RuntimeException failure) {
+      responseObserver.onError(
+          Status.INTERNAL.withDescription("failed to persist reservation").asRuntimeException());
+      return;
+    }
+
+    final AccountLifecycleEvent outcome;
     try {
       final ReservationRecord reservation =
-          reservationService.reserve(
-              AccountReservationV2CommandAdapter.toReserveOperation(request));
-      responseObserver.onNext(toOutcome(request, reservation));
-      responseObserver.onCompleted();
+          reservationService.reserve(operation);
+      outcome = toOutcome(request, reservation);
     } catch (ReservationRequestConflictException conflict) {
       responseObserver.onError(
           Status.ALREADY_EXISTS.withDescription("reservation request conflicts with existing facts")
               .asRuntimeException());
-    } catch (IllegalArgumentException invalid) {
-      responseObserver.onError(
-          Status.INVALID_ARGUMENT.withDescription(invalid.getMessage()).asRuntimeException());
+      return;
     } catch (AccountReservationInvariantException invariant) {
       responseObserver.onError(
           Status.FAILED_PRECONDITION
               .withDescription("account reservation invariant failed")
               .asRuntimeException());
+      return;
     } catch (RuntimeException failure) {
       responseObserver.onError(
           Status.INTERNAL.withDescription("failed to persist reservation").asRuntimeException());
+      return;
     }
+    // The Account operation has returned. Observer errors cannot be reclassified as input errors.
+    responseObserver.onNext(outcome);
+    responseObserver.onCompleted();
   }
 
   private AccountLifecycleEvent toOutcome(
