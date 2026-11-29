@@ -2,6 +2,7 @@ package com.simplematch.riskservice.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.config.KafkaProperties;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import com.simplematch.riskservice.admission.AdmissionRoutingPolicyResolver;
 import com.simplematch.riskservice.admission.DailyArtifactAdmissionRoutingResolver;
@@ -10,6 +11,7 @@ import com.simplematch.riskservice.admission.TradingSessionBarrierService;
 import com.simplematch.riskservice.operations.RiskOperationalIdentity;
 import com.simplematch.riskservice.operations.RiskOperationalStatusProvider;
 import com.simplematch.riskservice.outbox.OutboxRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
@@ -31,8 +33,10 @@ public class RiskDailyArtifactConfiguration {
   VerifiedMarketReferenceArtifact verifiedMarketReferenceArtifact(
       MarketReferenceArtifactProperties properties,
       ResourceLoader resourceLoader,
-      ObjectMapper objectMapper) {
-    return new DailyMarketReferenceArtifactLoader(resourceLoader, objectMapper).load(properties);
+      ObjectMapper objectMapper,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
+    return new DailyMarketReferenceArtifactLoader(resourceLoader, objectMapper)
+        .load(properties, topologyProfile);
   }
 
   /** Resolves every new admission from the immutable artifact loaded at startup. */
@@ -67,10 +71,12 @@ public class RiskDailyArtifactConfiguration {
       KafkaProperties kafkaProperties,
       VerifiedMarketReferenceArtifact artifact,
       MarketReferenceArtifactProperties properties,
-      java.time.Clock riskServiceClock) {
+      java.time.Clock riskServiceClock,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
     return new MatchingBarrierOutboxFactory(
         kafkaProperties.topics().matchingCommands(),
         artifact,
+        topologyProfile,
         properties.matchingImageDigest(),
         riskServiceClock);
   }

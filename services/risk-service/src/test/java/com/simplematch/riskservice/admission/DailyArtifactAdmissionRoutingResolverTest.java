@@ -5,12 +5,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +64,34 @@ class DailyArtifactAdmissionRoutingResolverTest {
         .isInstanceOf(AdmissionValidationException.class)
         .extracting(error -> ((AdmissionValidationException) error).reasonCode())
         .isEqualTo("ROUTING_INSTRUMENT_NOT_ASSIGNED");
+  }
+
+  @DisplayName("Local admission targets the owner declared by the approved artifact")
+  @Test
+  void resolvesApprovedLocalArtifactRoute() throws IOException {
+    final Path approved =
+        Path.of("..", "..", "config", "market-reference", "approved", "local", "2026-08-17");
+    Assumptions.assumeTrue(
+        Files.isRegularFile(approved.resolve("market_reference.json"))
+            && Files.isRegularFile(approved.resolve("market_reference.sha256"))
+            && Files.isRegularFile(approved.resolve("approval-report.json")),
+        "approved Local artifact is a separate untracked delivery input");
+    final VerifiedMarketReferenceArtifact local =
+        new MarketReferenceArtifactStartupValidator(new ObjectMapper())
+            .validate(
+                Files.readAllBytes(approved.resolve("market_reference.json")),
+                Files.readString(approved.resolve("market_reference.sha256")).trim(),
+                LocalDate.of(2026, 8, 17),
+                MatchingTopologyProfile.LOCAL_5_400);
+    final var route =
+        new DailyArtifactAdmissionRoutingResolver(local)
+            .resolve(
+                command("2330", LocalDate.of(2026, 8, 17)),
+                Instant.parse("2026-08-17T01:00:00Z"));
+
+    assertThat(route)
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(local.identity(), "stable-least-loaded-v1", 3));
   }
 
   private static VerifiedMarketReferenceArtifact artifact() throws IOException {

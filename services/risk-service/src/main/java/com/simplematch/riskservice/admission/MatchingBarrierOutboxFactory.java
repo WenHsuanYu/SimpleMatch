@@ -5,6 +5,7 @@ import com.simplematch.contracts.matching.runtime.v1.CloseBarrier;
 import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.matching.runtime.v1.OpenBarrier;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import java.nio.charset.StandardCharsets;
@@ -14,43 +15,53 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Creates deterministic Open and Close Barrier commands for every partition of the fixed fleet. */
+/** Creates deterministic Open and Close Barrier commands for the explicitly selected fleet. */
 public final class MatchingBarrierOutboxFactory {
-  private static final int PARTITION_COUNT = 15;
   private final String topic;
   private final VerifiedMarketReferenceArtifact artifact;
+  private final int partitionCount;
   private final String matchingImageDigest;
   private final Clock clock;
 
-  /** Creates the daily barrier factory over one verified final artifact. */
+  /** Creates the Standard fleet's daily barriers for existing callers. */
   public MatchingBarrierOutboxFactory(
       String topic,
       VerifiedMarketReferenceArtifact artifact,
       String matchingImageDigest,
       Clock clock) {
-    this.topic = requireNonBlank(topic, "topic");
-    this.artifact = Objects.requireNonNull(artifact, "artifact");
-    this.matchingImageDigest = requireImageDigest(matchingImageDigest);
-    this.clock = Objects.requireNonNull(clock, "clock");
-    if (artifact.artifact().routingPolicy().partitionCount() != PARTITION_COUNT) {
-      throw new IllegalArgumentException("final artifact must declare exactly 15 partitions");
-    }
+    this(topic, artifact, MatchingTopologyProfile.STANDARD_15_150, matchingImageDigest, clock);
   }
 
-  /** Returns an Open Barrier record for partitions 0 through 14 in numeric order. */
+  /** Creates daily barriers only when the verified artifact matches the selected topology. */
+  public MatchingBarrierOutboxFactory(
+      String topic,
+      VerifiedMarketReferenceArtifact artifact,
+      MatchingTopologyProfile topologyProfile,
+      String matchingImageDigest,
+      Clock clock) {
+    this.topic = requireNonBlank(topic, "topic");
+    this.artifact = Objects.requireNonNull(artifact, "artifact");
+    Objects.requireNonNull(topologyProfile, "Matching topology profile is required")
+        .requireRoutingPolicy(artifact.artifact().routingPolicy());
+    this.partitionCount = topologyProfile.partitionCount();
+    this.matchingImageDigest = requireImageDigest(matchingImageDigest);
+    this.clock = Objects.requireNonNull(clock, "clock");
+  }
+
+  /** Returns one Open Barrier per selected owner, in numeric partition order. */
   public List<OutboxRecord> open(String tradingSessionId) {
     return barriers(requireSession(tradingSessionId), BarrierKind.OPEN);
   }
 
-  /** Returns a Close Barrier record for partitions 0 through 14 in numeric order. */
+  /** Returns one Close Barrier per selected owner, in numeric partition order. */
   public List<OutboxRecord> close(String tradingSessionId) {
     return barriers(requireSession(tradingSessionId), BarrierKind.CLOSE);
   }
 
   private List<OutboxRecord> barriers(String tradingSessionId, BarrierKind kind) {
-    final List<OutboxRecord> records = new ArrayList<>(PARTITION_COUNT);
+    final List<OutboxRecord> records = new ArrayList<>(partitionCount);
     final long createdAt = clock.millis();
-    for (int partition = 0; partition < PARTITION_COUNT; partition++) {
+    for (int partition = 0; partition < partitionCount; partition++) {
       final String commandId = commandId(tradingSessionId, partition, kind);
       final MatchingCommand command = command(commandId, tradingSessionId, partition, kind);
       records.add(
@@ -86,7 +97,7 @@ public final class MatchingBarrierOutboxFactory {
           .setHeader(header)
           .setOpenBarrier(
               OpenBarrier.newBuilder()
-                  .setExpectedPartitionCount(PARTITION_COUNT)
+                  .setExpectedPartitionCount(partitionCount)
                   .setEventSchemaVersion(1)
                   .setEventIdentityVersion(1)
                   .setMatchingImageDigest(matchingImageDigest))

@@ -4,7 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.simplematch.marketreference.MarketReferenceValidationException;
+import com.simplematch.marketreference.MatchingTopologyProfile;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
@@ -47,5 +52,46 @@ class DailyMarketReferenceArtifactLoaderTest {
                         MATCHING_IMAGE)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("market reference artifact");
+  }
+
+  @DisplayName("loads the approved Local artifact only for the selected five-owner profile")
+  @Test
+  void requiresExplicitMatchingProfileForApprovedLocalArtifact() {
+    final Path approved =
+        Path.of("..", "..", "config", "market-reference", "approved", "local", "2026-08-17");
+    Assumptions.assumeTrue(
+        Files.isRegularFile(approved.resolve("market_reference.json"))
+            && Files.isRegularFile(approved.resolve("market_reference.sha256"))
+            && Files.isRegularFile(approved.resolve("approval-report.json")),
+        "approved Local artifact is a separate untracked delivery input");
+    final MarketReferenceArtifactProperties properties =
+        new MarketReferenceArtifactProperties(
+            approved.resolve("market_reference.json").toUri().toString(),
+            approved.resolve("market_reference.sha256").toUri().toString(),
+            LocalDate.of(2026, 8, 17),
+            MATCHING_IMAGE);
+    final DailyMarketReferenceArtifactLoader loader =
+        new DailyMarketReferenceArtifactLoader(new DefaultResourceLoader(), new ObjectMapper());
+
+    assertThat(loader.load(properties, MatchingTopologyProfile.LOCAL_5_400).artifact().routingPolicy()
+            .partitionCount())
+        .isEqualTo(5);
+    assertThatThrownBy(() -> loader.load(properties, MatchingTopologyProfile.STANDARD_15_150))
+        .isInstanceOf(MarketReferenceValidationException.class)
+        .hasMessageContaining("incompatible topology");
+  }
+
+  @DisplayName("tracked Standard fixture rejects selection of the Local topology")
+  @Test
+  void rejectsLocalTopologyForStandardArtifact() {
+    final DailyMarketReferenceArtifactLoader loader =
+        new DailyMarketReferenceArtifactLoader(new DefaultResourceLoader(), new ObjectMapper());
+    final MarketReferenceArtifactProperties properties =
+        new MarketReferenceArtifactProperties(
+            ARTIFACT, CHECKSUM, LocalDate.of(2026, 8, 11), MATCHING_IMAGE);
+
+    assertThatThrownBy(() -> loader.load(properties, MatchingTopologyProfile.LOCAL_5_400))
+        .isInstanceOf(MarketReferenceValidationException.class)
+        .hasMessageContaining("incompatible topology");
   }
 }

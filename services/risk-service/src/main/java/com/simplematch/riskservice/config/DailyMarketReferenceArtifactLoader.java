@@ -2,6 +2,7 @@ package com.simplematch.riskservice.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,9 +26,16 @@ public final class DailyMarketReferenceArtifactLoader {
         new MarketReferenceArtifactStartupValidator(Objects.requireNonNull(objectMapper));
   }
 
-  /** Loads and verifies the configured final artifact, or rejects Risk startup. */
+  /** Loads the Standard final artifact for callers that use the original API. */
   public VerifiedMarketReferenceArtifact load(MarketReferenceArtifactProperties properties) {
+    return load(properties, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  /** Loads and verifies the artifact against the explicitly selected deployment profile. */
+  public VerifiedMarketReferenceArtifact load(
+      MarketReferenceArtifactProperties properties, MatchingTopologyProfile topologyProfile) {
     Objects.requireNonNull(properties, "properties");
+    Objects.requireNonNull(topologyProfile, "Matching topology profile is required");
     final Resource artifact = resourceLoader.getResource(properties.artifactLocation());
     final Resource checksum = resourceLoader.getResource(properties.checksumLocation());
     try {
@@ -35,7 +43,8 @@ public final class DailyMarketReferenceArtifactLoader {
           readRequired(artifact, "market reference artifact"),
           new String(readRequired(checksum, "market reference checksum"), StandardCharsets.US_ASCII)
               .trim(),
-          properties.tradingDay());
+          properties.tradingDay(),
+          topologyProfile);
     } catch (IOException failure) {
       throw new IllegalStateException(
           "unable to read the final market reference artifact", failure);
