@@ -62,7 +62,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Set up Java and Gradle
+      - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Validate Flyway service contracts
         run: ./gradlew --no-daemon --stacktrace :tools:dependency-tests:test

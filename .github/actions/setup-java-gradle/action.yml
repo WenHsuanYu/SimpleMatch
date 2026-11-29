@@ -15,13 +15,13 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Set up Temurin JDK
+    - name: Configure Temurin JDK
       uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
         distribution: temurin
         java-version: ${{ inputs.java-version }}
 
-    - name: Set up Gradle
+    - name: Configure Gradle
       id: gradle-setup
       uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
 

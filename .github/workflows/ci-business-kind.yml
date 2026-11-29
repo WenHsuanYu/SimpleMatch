@@ -60,7 +60,7 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Set up Java and Gradle
+      - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Install pinned kind and kubectl
         shell: bash
@@ -164,7 +164,7 @@ jobs:
             fi
           fi
           if [[ "$host_samples_status" != VALID ]]; then
-            printf '::warning::Host sampling evidence is %s; AC-10 capacity data is incomplete.\n' "$host_samples_status"
+            printf '::warning::Host sampling evidence has status %s. AC-10 capacity data is incomplete.\n' "$host_samples_status"
           fi
           # An awk read/runtime error may emit no count; keep advisory diagnostics alive.
           [[ "$host_sample_count" =~ ^[0-9]+$ ]] || host_sample_count=0

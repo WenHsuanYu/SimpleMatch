@@ -82,6 +82,6 @@ for image in "${spring_images[@]}"; do
     --build-arg "SOURCE_IMAGE=$boot_image" \
     --tag "$image" \
     "$repo_root"
-  printf 'Normalized %s for kind; bootBuildImage source retained as %s.\n' \
+  printf 'The tool normalized %s for kind. It retained the bootBuildImage source as %s.\n' \
     "$image" "$boot_image"
 done

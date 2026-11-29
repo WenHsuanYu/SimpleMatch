@@ -68,7 +68,7 @@ jobs:
           persist-credentials: false
       - name: Verify diff hygiene
         run: git diff --check HEAD^1 HEAD
-      - name: Set up Java and Gradle
+      - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Validate supported manifests
         run: ./gradlew manifestCheck --no-daemon

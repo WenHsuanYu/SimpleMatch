@@ -18,7 +18,7 @@ final class FlywayOwners {
   static Map<String, Map<String, String>> configurations() throws IOException {
     final String value = System.getProperty("dependencyFlywayOwners");
     if (value == null || value.isBlank()) {
-      throw new IllegalStateException("Configured Flyway owners were not supplied by Gradle");
+      throw new IllegalStateException("Gradle did not supply the configured Flyway owner list");
     }
     return new ObjectMapper().readValue(value, new TypeReference<>() {});
   }

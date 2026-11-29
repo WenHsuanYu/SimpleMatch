@@ -21,7 +21,7 @@ final class EvidenceFiles {
   static EvidenceFiles forReport(Path report) {
     final Path parent = safeFile(report).getParent();
     if (parent == null) {
-      throw new IllegalArgumentException("Report directory is missing.");
+      throw new IllegalArgumentException("The evidence report path must have a parent directory.");
     }
     return new EvidenceFiles(parent);
   }
@@ -61,7 +61,7 @@ final class EvidenceFiles {
     final Path safe = withoutSymlinks(path);
     final Path parent = safe.getParent();
     if (parent == null) {
-      throw new IllegalArgumentException("Missing evidence destination directory.");
+      throw new IllegalArgumentException("The evidence output path must have a parent directory.");
     }
     ReportFields.require(Files.isDirectory(parent), "Missing evidence destination directory.");
     ReportFields.require(

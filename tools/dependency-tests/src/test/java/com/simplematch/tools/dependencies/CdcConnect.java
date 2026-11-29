@@ -81,8 +81,8 @@ final class CdcConnect {
       }
       Thread.sleep(250);
     }
-    throw new IllegalStateException(
-        "Connector " + connector + " did not reach " + expected + "; last state=" + last);
+    throw new IllegalStateException("Connector " + connector + " did not reach " + expected
+        + " for the connector and all tasks. Last connector state: " + last + ".");
   }
 
   JsonNode offsets(CdcOwner owner) throws Exception {
@@ -131,7 +131,7 @@ final class CdcConnect {
         || (method.equals("GET")
             && (response.statusCode() == 404 || response.statusCode() == 409))) {
       throw new java.io.IOException(
-          "Connect temporarily unavailable (HTTP " + response.statusCode() + ")");
+          "Connect request failed with HTTP " + response.statusCode() + ".");
     }
     assertTrue(
         response.statusCode() >= 200 && response.statusCode() < 300,

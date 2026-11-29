@@ -51,7 +51,8 @@ record VerifierArguments(
       throw usage("--timeout-seconds must not exceed 300");
     }
     if (values.containsKey("--mode")) {
-      throw usage("--mode is retired; use the supported deployed command verification entry");
+      throw usage("The --mode option is retired. "
+          + "Use the supported deployed command verification entry point.");
     }
     final Side side = parseSide(values.getOrDefault("--side", "BUY"));
     final ExecutionOptions execution =

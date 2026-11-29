@@ -73,7 +73,8 @@ final class PostgresConnections {
           }
         }
       } catch (SQLException failure) {
-        throw new IllegalArgumentException("Invalid PostgreSQL JDBC settings", failure);
+        throw new IllegalArgumentException(
+            "The tool could not read the PostgreSQL JDBC connection properties", failure);
       }
     }
   }

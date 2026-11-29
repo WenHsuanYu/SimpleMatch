@@ -67,7 +67,7 @@ record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
         || !uid.equals(cluster.uid())
         || !java.util.Set.copyOf(nodes).equals(java.util.Set.copyOf(cluster.nodeIds()))) {
       throw new IllegalStateException(
-          "dedicated creation is incomplete; use its ownership.json cleanup");
+          "The tool cannot verify dedicated cluster creation. Use its ownership.json for cleanup");
     }
   }
 
@@ -76,7 +76,7 @@ record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
     if (!expectedRun.equals(runId) || mode != KindMode.DEDICATED
         || !cluster.created() || cluster.prepared()) {
       throw new IllegalStateException(
-          "dedicated creation is already prepared; refusing node deletion");
+          "The run does not meet the incomplete creation conditions. Node deletion is blocked");
     }
   }
 

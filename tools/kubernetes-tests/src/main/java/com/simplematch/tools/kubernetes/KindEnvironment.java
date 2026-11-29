@@ -63,7 +63,8 @@ final class KindEnvironment {
           "--wait", "300s"), "", Duration.ofMinutes(8)).checked();
     } else {
       if (settings.mode() == KindMode.DISPOSABLE) {
-        throw new IllegalStateException("disposable cluster already exists; refusing adoption");
+        throw new IllegalStateException(
+            "The disposable kind cluster already exists. The tool cannot adopt that cluster.");
       }
       Files.writeString(kubeconfig, commands.run(List.of("kind", "get", "kubeconfig",
           "--name", cluster), "", Duration.ofSeconds(30)).checked());
@@ -129,7 +130,7 @@ final class KindEnvironment {
   void diagnoseSetup() throws Exception {
     if (!created) {
       Files.writeString(run.evidence().resolve("diagnostics-setup.txt"),
-          "Existing dedicated cluster failed validation; no run-created nodes were claimed.\n");
+          "The existing dedicated cluster failed validation. The run claimed no new nodes.\n");
       return;
     }
     nodes = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);

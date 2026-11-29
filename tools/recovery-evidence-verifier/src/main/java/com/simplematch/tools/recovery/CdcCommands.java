@@ -87,7 +87,8 @@ final class CdcCommands {
   private static void write(Path destination, JsonNode value) throws IOException {
     final Path parent = destination.getParent();
     if (parent == null) {
-      throw new IllegalArgumentException("Missing evidence destination directory");
+      throw new IllegalArgumentException(
+          "The CDC evidence destination must have a parent directory");
     }
     final Path pending = Files.createTempFile(parent, ".cdc-", ".json");
     try {
