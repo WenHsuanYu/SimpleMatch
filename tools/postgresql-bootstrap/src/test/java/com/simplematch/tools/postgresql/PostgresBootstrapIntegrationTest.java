@@ -263,6 +263,29 @@ class PostgresBootstrapIntegrationTest {
   }
 
   @Test
+  void ordinarySchemasResemblingTemporaryNamespacesCannotBypassBootstrap() throws Exception {
+    try (var fixture = new Fixture(false); var admin = fixture.admin();
+        var statement = admin.createStatement()) {
+      statement.execute("CREATE SCHEMA pgxtempyevil");
+      assertThrows(IllegalStateException.class, () -> fixture.provision(admin));
+      assertEquals(0, count(admin,
+          "SELECT count(*) FROM pg_namespace WHERE nspname='simplematch_bootstrap'"));
+    }
+    try (var fixture = new Fixture(false); var admin = fixture.admin();
+        var statement = admin.createStatement()) {
+      fixture.provision(admin);
+      statement.execute("CREATE SCHEMA pgxtoastxtempzevil");
+      statement.execute("GRANT USAGE, CREATE ON SCHEMA pgxtoastxtempzevil "
+          + "TO risk_service_runtime");
+      try (var runtime = fixture.login(PostgresBootstrap.Principal.RISK_RUNTIME);
+          var runtimeSql = runtime.createStatement()) {
+        runtimeSql.execute("CREATE TABLE pgxtoastxtempzevil.unauthorized (id integer)");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.provision(admin));
+    }
+  }
+
+  @Test
   void databaseGrantToUnapprovedPredefinedRoleCannotPassReentry() throws Exception {
     try (var fixture = new Fixture(false); var admin = fixture.admin()) {
       fixture.provision(admin);

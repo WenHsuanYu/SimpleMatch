@@ -49,8 +49,10 @@ application-level query recorder outside the privileged provisioning channel.
 
 The bootstrap refuses a nonempty unmarked database, colliding role, incorrect
 run identity, elevated privilege, wrong schema owner, unexpected membership,
-unmatched password, grant-option escalation or PUBLIC privilege drift. It never drops existing roles,
-schemas, databases, publications or slots. The run marker is
+unmatched password, grant-option escalation or PUBLIC privilege drift. It also
+rejects unexpected ordinary schemas whose names resemble PostgreSQL temporary
+namespaces. It never drops existing roles, schemas, databases, publications or
+slots. The run marker is
 `simplematch_bootstrap.identity` and is not part of service Flyway history.
 Runtime logins have only CONNECT and owner-schema USAGE at this stage;
 post-Flyway authorization must grant exact object privileges before startup.

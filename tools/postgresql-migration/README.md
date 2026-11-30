@@ -11,8 +11,8 @@ authenticated owner-migrator `DataSource`, an authenticated Runtime connection,
 one of the six retained `Owner` values, a Flyway resource location, and an
 immutable `Policy`. Flyway uses only migrator connections; each connection is
 rechecked for its login, database, cluster `system_identifier`, and role/schema
-boundaries. The administrator connection never executes Flyway or Runtime grants. There is no
-shared/admin DSN fallback, baseline, repair, clean, or Runtime DDL permission.
+boundaries. The administrator connection never executes Flyway or Runtime grants.
+There is no shared/admin DSN fallback, baseline, repair, clean, or Runtime DDL permission.
 
 The **caller must independently attest the database/container lifecycle**:
 freshness, exclusive ownership, exact Testcontainers ID and labels, run ID, and
@@ -28,9 +28,10 @@ authenticated Runtime checks reject extra `PUBLIC` access, grant options,
 unlisted object permissions, Flyway history access, cross-service access and
 unexpected default privileges. The installer also rejects reserved `public` and
 `simplematch_bootstrap` schema privileges, requires database `CONNECT`, and
-rejects database `CREATE`/`TEMPORARY` for all bootstrap principals. PostgreSQL
-identity-backed table inserts are
-tested separately from direct sequence access: a permitted identity INSERT
+rejects database `CREATE`/`TEMPORARY` for all bootstrap principals. The
+installer also rejects unexpected database ACL grantees, database grant options,
+and non-owner grants on reserved schemas. PostgreSQL identity-backed table
+inserts are tested separately from direct sequence access: a permitted identity INSERT
 does **not** require granting `USAGE` on its internal sequence. An explicit
 `nextval()` consumer does require an appropriate sequence privilege.
 

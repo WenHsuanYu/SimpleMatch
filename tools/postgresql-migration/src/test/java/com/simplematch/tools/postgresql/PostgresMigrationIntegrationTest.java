@@ -680,6 +680,42 @@ class PostgresMigrationIntegrationTest {
   }
 
   @Test
+  void databaseConnectGrantOptionCannotPassMigrationReentry() throws Exception {
+    try (var fixture = new Fixture(); var admin = fixture.admin();
+        var runtime = fixture.login(Principal.RISK_RUNTIME);
+        var adminSql = admin.createStatement(); var runtimeSql = runtime.createStatement()) {
+      assertEquals(1, fixture.installRisk(admin, runtime));
+      adminSql.execute("GRANT CONNECT ON DATABASE " + fixture.database
+          + " TO risk_service_runtime WITH GRANT OPTION");
+      runtimeSql.execute("GRANT CONNECT ON DATABASE " + fixture.database + " TO pg_monitor");
+      runtimeSql.execute("REVOKE CONNECT ON DATABASE " + fixture.database + " FROM pg_monitor");
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime));
+    }
+  }
+
+  @Test
+  void unexpectedDatabaseAclGranteeBlocksMigrationReentry() throws Exception {
+    try (var fixture = new Fixture(); var admin = fixture.admin();
+        var runtime = fixture.login(Principal.RISK_RUNTIME);
+        var adminSql = admin.createStatement()) {
+      assertEquals(1, fixture.installRisk(admin, runtime));
+      adminSql.execute("GRANT CONNECT ON DATABASE " + fixture.database + " TO pg_monitor");
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime));
+    }
+  }
+
+  @Test
+  void unexpectedReservedSchemaAclGranteeBlocksMigrationReentry() throws Exception {
+    try (var fixture = new Fixture(); var admin = fixture.admin();
+        var runtime = fixture.login(Principal.RISK_RUNTIME);
+        var adminSql = admin.createStatement()) {
+      assertEquals(1, fixture.installRisk(admin, runtime));
+      adminSql.execute("GRANT USAGE ON SCHEMA public TO pg_monitor");
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime));
+    }
+  }
+
+  @Test
   void implicitPublicExecuteOnTransferredFunctionBlocksRerun() throws Exception {
     try (var fixture = new Fixture(); var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME);

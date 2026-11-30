@@ -17,8 +17,8 @@ final class BootstrapCatalog {
     if (BootstrapSql.count(admin,
         "SELECT count(*) FROM pg_namespace WHERE nspname NOT IN "
             + "('pg_catalog','pg_toast','information_schema','public') "
-            + "AND nspname NOT LIKE 'pg_temp_%' "
-            + "AND nspname NOT LIKE 'pg_toast_temp_%'") != 0
+            + "AND NOT starts_with(nspname, 'pg_temp_') "
+            + "AND NOT starts_with(nspname, 'pg_toast_temp_')") != 0
         || BootstrapSql.count(admin,
             "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace") != 0
         || BootstrapSql.count(admin,

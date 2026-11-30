@@ -14,8 +14,8 @@ final class BootstrapReservedSchemas {
             + "('pg_catalog','pg_toast','information_schema','public',"
             + "'simplematch_bootstrap','risk_service','account_service',"
             + "'persistence','query_service','quickfix_gateway','unified_market_data') "
-            + "AND nspname NOT LIKE 'pg_temp_%' "
-            + "AND nspname NOT LIKE 'pg_toast_temp_%'") != 0) {
+            + "AND NOT starts_with(nspname, 'pg_temp_') "
+            + "AND NOT starts_with(nspname, 'pg_toast_temp_')") != 0) {
       throw new IllegalStateException("Unexpected non-service schema");
     }
     verifyReservedSchema(admin, "public", "pg_database_owner");

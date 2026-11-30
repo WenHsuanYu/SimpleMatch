@@ -1,11 +1,12 @@
 package com.simplematch.tools.postgresql;
 
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import java.sql.Array;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Arrays;
 
-/** Rejects unexpected reserved-schema and database privileges on bootstrap principals. */
+/** Rejects unexpected reserved-schema and database privileges, including ACL grant options. */
 final class MigrationReservedBoundaryVerifier {
   private MigrationReservedBoundaryVerifier() {}
 
@@ -38,8 +39,31 @@ final class MigrationReservedBoundaryVerifier {
           throw new IllegalStateException("Reserved PostgreSQL privileges changed");
         }
       }
+      verifyExactAcl(connection, names);
     } finally {
       names.free();
+    }
+  }
+
+  private static void verifyExactAcl(Connection connection, Array principals)
+      throws SQLException {
+    final String query = "SELECT (SELECT count(*) FROM pg_database d "
+        + "CROSS JOIN LATERAL aclexplode(d.datacl) a "
+        + "LEFT JOIN pg_roles grantee ON grantee.oid=a.grantee "
+        + "WHERE d.datname=current_database() AND a.grantee<>d.datdba "
+        + "AND (a.privilege_type <> 'CONNECT' OR a.is_grantable "
+        + "OR grantee.rolname IS NULL OR grantee.rolname <> ALL (?))), "
+        + "(SELECT count(*) FROM pg_namespace n "
+        + "CROSS JOIN LATERAL aclexplode(n.nspacl) a "
+        + "WHERE n.nspname IN ('public','simplematch_bootstrap') "
+        + "AND a.grantee<>n.nspowner)";
+    try (var sql = connection.prepareStatement(query)) {
+      sql.setArray(1, principals);
+      try (var rows = sql.executeQuery()) {
+        if (!rows.next() || rows.getLong(1) != 0 || rows.getLong(2) != 0) {
+          throw new IllegalStateException("Reserved PostgreSQL ACL changed");
+        }
+      }
     }
   }
 }
