@@ -8,6 +8,7 @@ import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
 import com.github.dockerjava.api.model.RestartPolicy;
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.kafka.clients.admin.Admin;
@@ -31,6 +33,11 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Owns only one disposable PostgreSQL, Kafka and Connect environment and its fault targets. */
 final class CdcEnvironment implements AutoCloseable {
+  private static final String KAFKA_OPTS = "KAFKA_OPTS";
+  private static final String NMT_SUMMARY = "-XX:NativeMemoryTracking=summary";
+  private static final Pattern NMT_OPTION =
+      Pattern.compile("(?<!\\S)-XX:NativeMemoryTracking=(?:off|summary|detail)(?:\\s+|$)");
+
   final String runId = UUID.randomUUID().toString();
   final int replication;
   final Network network = Network.newNetwork();
@@ -56,8 +63,15 @@ final class CdcEnvironment implements AutoCloseable {
   }
 
   private CdcEnvironment(int replication, boolean marketData) throws IOException {
+    this(replication, marketData, System.getenv(KAFKA_OPTS));
+  }
+
+  /** Prepares the fixture with an explicit caller JVM option string. */
+  CdcEnvironment(int replication, boolean marketData, String inheritedKafkaOptions)
+      throws IOException {
     this.replication = replication;
     this.marketData = marketData;
+    final String kafkaOptions = summaryOptions(inheritedKafkaOptions);
     postgres =
         new PostgreSQLContainer("postgres:18.4")
             .withNetwork(network)
@@ -79,7 +93,7 @@ final class CdcEnvironment implements AutoCloseable {
       final int hostPort = availablePort();
       brokers.add(
           new KafkaContainer("apache/kafka:4.4.0")
-              .withEnv("KAFKA_OPTS", "-XX:NativeMemoryTracking=summary")
+              .withEnv(KAFKA_OPTS, kafkaOptions)
               .withNetwork(network)
               .withCreateContainerCmdModifier(
                   command -> {
@@ -112,16 +126,25 @@ final class CdcEnvironment implements AutoCloseable {
         IntStream.range(0, replication)
             .mapToObj(i -> "kafka-" + i + ":19092")
             .collect(Collectors.joining(","));
-    worker = newWorker(internalBootstrap, "connect");
-    workers = marketData ? List.of(worker, newWorker(internalBootstrap, "connect-peer")) : List.of(worker);
+    worker = newWorker(internalBootstrap, "connect", kafkaOptions);
+    workers = marketData
+        ? List.of(worker, newWorker(internalBootstrap, "connect-peer", kafkaOptions))
+        : List.of(worker);
   }
 
-  private GenericContainer<?> newWorker(String internalBootstrap, String hostname) throws IOException {
+  private static String summaryOptions(String inherited) {
+    final String otherOptions =
+        inherited == null ? "" : NMT_OPTION.matcher(inherited).replaceAll("").strip();
+    return otherOptions.isEmpty() ? NMT_SUMMARY : otherOptions + " " + NMT_SUMMARY;
+  }
+
+  private GenericContainer<?> newWorker(String internalBootstrap, String hostname,
+      String kafkaOptions) throws IOException {
     final int workerPort = availablePort();
     final String prefix = marketData ? "simplematch-market-data-connect" : "s2";
     final var container =
         new GenericContainer<>("quay.io/debezium/connect:3.6.0.Final")
-            .withEnv("KAFKA_OPTS", "-XX:NativeMemoryTracking=summary")
+            .withEnv(KAFKA_OPTS, kafkaOptions)
             .withNetwork(network)
             .withEnv("BOOTSTRAP_SERVERS", internalBootstrap)
             .withEnv("GROUP_ID", marketData ? prefix + "-local" : prefix + "-" + runId)
@@ -169,7 +192,7 @@ final class CdcEnvironment implements AutoCloseable {
 
   /** Selects a private ephemeral port; a competing bind makes container startup fail closed. */
   private static int availablePort() throws IOException {
-    try (ServerSocket socket = new ServerSocket(0, 0, java.net.InetAddress.getLoopbackAddress())) {
+    try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
       return socket.getLocalPort();
     }
   }
