@@ -8,9 +8,11 @@ import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.riskservice.cdc.CdcDeliveryEnvelope;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservation;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservationResult;
+import com.simplematch.riskservice.cdc.CdcDeliverySnapshot;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +20,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class JdbcCdcDeliveryProgressStoreTest {
   private static final UUID DELIVERED =
@@ -32,6 +36,7 @@ class JdbcCdcDeliveryProgressStoreTest {
 
   private JdbcTemplate jdbc;
   private JdbcCdcDeliveryProgressStore store;
+  private TransactionTemplate transactions;
 
   @BeforeEach
   void setUp() {
@@ -41,6 +46,7 @@ class JdbcCdcDeliveryProgressStoreTest {
         .load().migrate();
     jdbc = new JdbcTemplate(dataSource);
     store = new JdbcCdcDeliveryProgressStore(jdbc);
+    transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
   }
 
   @Test
@@ -52,7 +58,7 @@ class JdbcCdcDeliveryProgressStoreTest {
         DELIVERED, 2, 3_000_000_000L, 1_700_000_001_000L, 1_700_000_003_000L)))
         .isEqualTo(CdcDeliveryObservationResult.RECORDED);
 
-    final var snapshot = store.refresh("matching.commands", "matching.commands", 1_700_000_005_000L);
+    final var snapshot = refresh(1_700_000_005_000L);
 
     assertThat(snapshot.lagEvents()).isEqualTo(1);
     assertThat(snapshot.oldestUndeliveredAgeMillis()).isEqualTo(3_000);
@@ -67,13 +73,13 @@ class JdbcCdcDeliveryProgressStoreTest {
   @DisplayName("returns to zero after the pending outbox event is observed")
   void returnsToZeroAfterThePendingOutboxEventIsObserved() {
     insertOutbox(PENDING, 2_000L, 4);
-    assertThat(store.refresh("matching.commands", "matching.commands", 5_000L).lagEvents())
+    assertThat(refresh(5_000L).lagEvents())
         .isEqualTo(1);
 
     assertThat(store.observe(observation(PENDING, 4, 18, 2_000L, 5_500L)))
         .isEqualTo(CdcDeliveryObservationResult.RECORDED);
 
-    final var recovered = store.refresh("matching.commands", "matching.commands", 6_000L);
+    final var recovered = refresh(6_000L);
     assertThat(recovered.lagEvents()).isZero();
     assertThat(recovered.oldestUndeliveredAgeMillis()).isZero();
   }
@@ -83,8 +89,7 @@ class JdbcCdcDeliveryProgressStoreTest {
   void rejectsRefreshWhenTheConfiguredMetricRowIsMissing() {
     jdbc.update("DELETE FROM risk_service.cdc_delivery_lag WHERE metric_name = ?", "matching.commands");
 
-    org.assertj.core.api.Assertions.assertThatThrownBy(
-            () -> store.refresh("matching.commands", "matching.commands", 5_000L))
+    assertThatThrownBy(() -> refresh(5_000L))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("matching.commands");
   }
@@ -172,24 +177,23 @@ class JdbcCdcDeliveryProgressStoreTest {
             "SELECT kafka_offset FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
             Long.class, DELIVERED))
         .isEqualTo(14L);
-    assertThat(store.refresh("matching.commands", "matching.commands", 5_000L).lagEvents())
+    assertThat(refresh(5_000L).lagEvents())
         .isEqualTo(1);
   }
 
   @Test
-  @DisplayName("an altered source topic remains in its first observed topic backlog")
+  @DisplayName("a changed source topic remains attributed to its first observed topic")
   void changedOutboxTopicRemainsInFirstObservedBacklog() {
     insertOutbox(DELIVERED, 1_000L, 2);
     assertThat(store.observe(observation(DELIVERED, 2, 14L, 1_000L, 3_000L)))
         .isEqualTo(CdcDeliveryObservationResult.RECORDED);
-
     assertThat(jdbc.update(
             "UPDATE risk_service.outbox SET topic = ? WHERE event_id = ?",
             "other.commands", DELIVERED))
         .isEqualTo(1);
     assertThat(store.observe(observation(DELIVERED, 2, 19L, 1_000L, 4_000L)))
         .isEqualTo(CdcDeliveryObservationResult.CONFLICT);
-    assertThat(store.refresh("matching.commands", "matching.commands", 5_000L).lagEvents())
+    assertThat(refresh(5_000L).lagEvents())
         .isEqualTo(1);
   }
 
@@ -403,8 +407,13 @@ class JdbcCdcDeliveryProgressStoreTest {
     assertThat(jdbc.queryForObject(
             "SELECT COUNT(*) FROM risk_service.cdc_delivery_observation", Long.class))
         .isZero();
-    assertThat(store.refresh("matching.commands", "matching.commands", 5_000L).lagEvents())
+    assertThat(refresh(5_000L).lagEvents())
         .isEqualTo(1);
+  }
+
+  private CdcDeliverySnapshot refresh(long measuredAtUnixMs) {
+    return Objects.requireNonNull(transactions.execute(status ->
+        store.refresh("matching.commands", "matching.commands", measuredAtUnixMs)));
   }
 
   private CdcDeliveryObservation observation(

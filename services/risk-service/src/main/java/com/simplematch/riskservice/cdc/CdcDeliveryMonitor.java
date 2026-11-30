@@ -78,7 +78,7 @@ public final class CdcDeliveryMonitor {
                         context.metricName(), context.topic(), measuredAtUnixMs)));
     metrics.observe(CONNECTOR_LAG_EVENTS, COMPONENT, snapshot.lagEvents());
     metrics.observe(OUTBOX_AGE_MILLIS, COMPONENT, snapshot.oldestUndeliveredAgeMillis());
-    // Publish the timestamp last so a reader can correlate the value gauges with the durable row.
+    // Publish the timestamp after the values; separate gauges are not sampled atomically.
     metrics.observe(OBSERVATION_UPDATED_AT_UNIX_MS, COMPONENT, measuredAtUnixMs);
     LOGGER.atInfo()
         .addKeyValue("event.action", "cdc-delivery-refresh")

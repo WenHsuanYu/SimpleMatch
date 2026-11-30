@@ -120,6 +120,12 @@ Useful canonical keys include:
   budget is justified by measured environment latency.
 - `simplematch.risk-service.admission.maximum-metric-age` (defaults to `30s`; stale CDC evidence
   fails closed for new Risk admission)
+  Multiple Risk replicas serialize durable CDC lag refreshes with a PostgreSQL row lock held
+  through the backlog scan and update in one `READ COMMITTED` transaction. An equal or older
+  measurement timestamp is rejected without replacing the committed metric or extending its
+  freshness. Failed or deferred refreshes leave the previous metric to age out. This timestamp
+  ordering assumes synchronized replica clocks; clock skew can defer a healthy replica's
+  refresh until its clock catches up. Admission also rejects future-dated metric timestamps.
 - `simplematch.query-service.security.schema-version` (required for HTTP serving; only `1`)
 - `simplematch.query-service.security.policy-version` (required positive approved version)
 - `simplematch.query-service.security.principals` (nonempty immutable registration list; stable

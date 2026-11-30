@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** JDBC persistence adapter for Risk-owned CDC delivery evidence. */
 public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressStore {
@@ -119,6 +120,12 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
     if (measuredAtUnixMs < 0) {
       throw new IllegalArgumentException("measuredAtUnixMs must not be negative");
     }
+    requireRefreshTransaction(metricName);
+    final long previouslyMeasuredAt = lockPriorMeasurement(metricName);
+    if (measuredAtUnixMs <= previouslyMeasuredAt) {
+      throw new IllegalStateException("CDC delivery refresh timestamp is equal to or older "
+          + "than stored: " + metricName);
+    }
     final CdcDeliverySnapshot measured = measureBacklog(topic, measuredAtUnixMs);
     final int updatedRows =
         jdbc.update(
@@ -134,6 +141,39 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
       throw new IllegalStateException("CDC delivery metric row is missing: " + metricName);
     }
     return measured;
+  }
+
+  private void requireRefreshTransaction(String metricName) {
+    if (!TransactionSynchronizationManager.isActualTransactionActive()
+        || !TransactionSynchronizationManager.hasResource(jdbc.getDataSource())) {
+      throw new IllegalStateException(
+          "CDC delivery refresh requires a datasource-bound transaction: " + metricName);
+    }
+    // PostgreSQL READ COMMITTED takes a new snapshot after the row lock is granted.
+    // REPEATABLE READ and SERIALIZABLE may retain a snapshot from before the wait.
+    if (!"read committed".equals(jdbc.queryForObject(
+        "SELECT current_setting('transaction_isolation')", String.class))) {
+      throw new IllegalStateException("CDC delivery refresh requires READ COMMITTED: "
+          + metricName);
+    }
+  }
+
+  private long lockPriorMeasurement(String metricName) {
+    // Lock the durable row before measuring, so concurrent replicas cannot commit stale snapshots.
+    final Long previouslyMeasuredAt = jdbc.query(
+        "SELECT updated_at_unix_ms FROM risk_service.cdc_delivery_lag "
+            + "WHERE metric_name = ? FOR UPDATE",
+        (ResultSetExtractor<Long>) resultSet -> {
+          if (!resultSet.next()) {
+            return null;
+          }
+          return resultSet.getLong("updated_at_unix_ms");
+        },
+        metricName);
+    if (previouslyMeasuredAt == null) {
+      throw new IllegalStateException("CDC delivery metric row is missing: " + metricName);
+    }
+    return previouslyMeasuredAt;
   }
 
   private CdcDeliverySnapshot measureBacklog(String topic, long measuredAtUnixMs) {
