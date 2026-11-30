@@ -1,0 +1,168 @@
+# Local Unified Market Data — source-backed complete snapshots and best-effort gRPC
+
+Status: **accepted Local architecture/verification contract** (2026-11-29).
+Implementation: **not started or certified by this specification**.
+Authority: [ADR-0015](../adr/0015-local-portfolio-runtime-and-unified-market-data.md)
+and the Local-qualified terms in [GLOSSARY](../../GLOSSARY.md).
+Scope: Local five fixed Matching owners / up to 400 Order Books each.
+The Standard 15/150, Staging/Production, authoritative Matching and all critical
+consumer/admission contracts are outside this successor's scope.
+
+## 1. Ownership and flow
+
+```text
+matching.events (5 source partitions; authoritative and retained)
+  └─ Unified Market Data Service (one Local Recreate Pod, independent from Query)
+      ├─ Kafka Source Reader: complete contiguous offsets, identity validation
+      ├─ PostgreSQL transaction: source inbox + Book + last trade/top five
+      │  + latest complete Snapshot + internal generation + exact progress
+      └─ gRPC Broadcaster: bounded per-subscriber full-snapshot attempts
+           └─ bootstrap latest committed Snapshot on every new subscription
+```
+
+Query, Risk, Account and Persistence each run one Local `Recreate`
+application Pod; there are no Local application PDBs for those services or
+the retired Projection. Gateway is separately single and keeps its existing
+operator state machine. Critical Risk/Account Kafka Connect keeps two workers
+and its existing worker group/connector configuration and durability.
+
+No Local Market Data Connect group, CDC slot/publication/internal topics,
+Market Data publication Outbox, second `marketdata.events` topic, separate
+Projection/Streamer Deployments, Local Redis Service/Deployment, Kafka
+transaction or Market Data admission dependency is allowed in the final
+target. A live legacy generation is **not** silently migrated or co-run with
+the successor; use a fresh isolated generation and audit retained history.
+
+## 2. Acceptance criteria and independent oracles
+
+**UMD-01 — source completeness and initial boundary.**
+For all five assigned source partitions, verify `matching.events` contains
+a recoverable full initial-book/session boundary (including expected Open
+Barriers where applicable). Persist an exact expected-next Kafka offset,
+source identity and provenance. A missing PostgreSQL checkpoint may not
+adopt an arbitrary first observed source offset. Process every contiguous
+source record, including legitimate no-visible-change records; duplicates
+do not double-apply, conflicting identity/bytes or offset gaps fail closed
+for Market Data. Independently inspect the Kafka source and PG inbox/progress.
+
+**UMD-02 — PostgreSQL atomicity and ACK ordering.**
+One transaction commits inbox identity, per-record order-book transition,
+last trade/top five, latest complete snapshot, internal projection generation
+and exact per-partition progress. A Kafka Source ACK is allowed **only after
+that PG commit**. Test pre-commit failure, PG commit→Kafka ACK crash,
+duplicate replay, invalid identity and lost PG transaction. No durable
+progress without the corresponding book and latest view; no twice-applied
+business transition on replay. The public gRPC sink cannot hold the source
+ACK hostage.
+
+**UMD-03 — complete five-level public update attempts.**
+Every newly accepted **visible** Snapshot update triggers an immediate
+attempt to send an entire per-instrument protobuf Snapshot to eligible gRPC
+subscriptions, rather than periodic batching, only-last-event sampling,
+Delta or a separate Kafka publication. Snapshot sequence is ordered by
+Instrument Sequence within one internal history, never timestamps.
+Attempt does not guarantee client receipt or exactly-once network delivery.
+
+**UMD-04 — race-safe subscription bootstrap and live handoff.**
+Every new subscription bootstraps the latest PG-committed complete Snapshot.
+Registration, initial read and live fan-out must be version-fenced or
+rechecked so a commit concurrent with subscribing does not silently lose
+the latest value. Each new stream resets its per-instrument watermark;
+stale/duplicate versions and callbacks from older subscriptions are rejected.
+Retain bounded queues and terminate/refresh known failing/slow subscribers.
+
+**UMD-05 — failure isolation and non-atomic publish.**
+Inject PG commit→gRPC fan-out failure and service crash; clients may miss
+intermediate versions, but the latest PG state must survive and be present
+after reconnect. Fan-out failure never rewinds committed PG state, causes
+double replay effects or becomes a synchronous trading/admission dependency.
+No unbounded retry/queue; a known failed stream is not left silently stale.
+
+**UMD-06 — restart, replay, rebuild and generation.**
+Ordinary restart retains committed Book/latest/inbox/progress/generation.
+Same-history replay reproduces deterministic business state and monotonic
+sequence. Full rebuild is explicitly operator-controlled and permitted only
+after proving Kafka retention reconstructs the complete initial book.
+Quiesce the writer and close old streams, persist a new internal history
+identity, then expose the rebuilt latest full Snapshot. Incomplete retention,
+identity conflicts or gaps fail closed for Market Data alone; never fabricate
+a baseline or reset critical offsets. Public Proto remains unchanged; cross-
+subscription numerical sequence comparison after a generation reset is
+unsupported. `trading_session_id` is not a generation marker.
+
+**UMD-07 — Local topology and retirement.**
+Render exactly one Unified Market Data `Recreate` Deployment plus one each
+Query, Risk, Account and Persistence `Recreate` app Pod. Render no Local
+app PDB, Redis Deployment/Service, second Market Data Kafka publication
+topic, Market Data Connect/CDC/Outbox or orphan jobs/services/config/
+NetworkPolicy/connector callers; keep Standard resources unchanged. Preserve
+five fixed owner/Lease/RWOP PVC and partition identities, approved market
+reference routing, Kafka three brokers RF3/minISR2, the critical two-worker
+Connect group, existing critical source tasks and PG state authority.
+Use forward-only versioned Flyway migrations and no dual publisher.
+
+**UMD-08 — distinct critical failure envelopes.**
+(A) **Optional Market Data pressure:** in the *same run* verify baseline,
+pressure, protection and recovery; in each phase critical admission is
+eligible/**OPEN** and real public FIX IOC submission/receipt completes,
+with independently audited Risk/Account terminal facts, Matching event,
+Persistence effects, FIX Inbox/SENT, correct keys/IDs/progress and no
+forbidden quarantine. Market Data never becomes admission dependency.
+(B) **Sole critical application Pod fault:** Risk/Account/Persistence
+failure may trigger Gateway fail-closed; verify restart/replay/convergence,
+no duplicated effects and **only operator-controlled** safe reopen.
+Envelope (B) is not evidence that (A) passed. Preserve Query-zero-Pod R18
+and retained R19 security/replacement tests.
+
+**UMD-09 — real resource/throughput acceptance without a total GB cap.**
+The approved five-owner/400-book stress workload and all applicable
+functional/recovery tests must **finish normally**. No unexpected
+OOMKilled/cgroup OOM, node MemoryPressure, unschedulable required Pod,
+memory-induced restart or resource-instability failure. Record current-source
+workload, image/profile, Pod UID, node/phase, cgroup current/peak/OOM,
+RSS and concurrent helpers/Jobs/sidecars/rollouts. Keep meaningful **per
+container** Requests/Limits and measured headroom. Do **not** use an
+aggregate fixed declared-Memory-Limits threshold, including the retired
+30,000,000,000-byte condition, as a PASS/FAIL gate. Missing critical
+health evidence is UNVERIFIED, not PASS; real resource failure is NO-GO.
+
+**UMD-10 — reproducible evidence and unchanged critical gates.**
+Use current-source RED→GREEN tests at existing Kafka/PG/gRPC/application,
+Kubernetes and FIX public seams; independently review Standards and Spec,
+capture negative controls, source/dependency/image and route identities,
+exact cleanup and ticket/gate retros. Do not weaken CI/staticAnalysis,
+Native ACK/replay/fencing, critical CDC, Flyway, R18/R19, real FIX,
+clean-source guard or final unfiltered `verifyAll`. Retired CDC-only
+or hot-takeover tests are **RETIRED** for this Local design, not PASS;
+replace retained requirements with independently observable oracles.
+
+## 3. Workflow and dependencies
+
+1. This ADR and specification become **effective contracts before any new
+   implementation authorization**. GitHub successor tasks replace the
+   historically incomplete #245/#252–#254 Local CDC objective; #246–#251
+   closed evidence is preserved, not upgraded to successor evidence.
+2. Implement source/PG transaction and exact offset first; then latest-view/
+   gRPC subscription handoff and generation; then Local-only manifest and
+   forward-only schema cutover, preserving existing functionality until an
+   isolated new generation can be verified. A startup without complete
+   source history must fail closed.
+3. #267 Gate 4 verifies the rendered target and **actual** selected stress
+   and resource health, with no fixed global GB cap. #268 Gate 5 may execute
+   only after Gate 4 **PASS** and owns the four-phase real FIX oracle plus
+   Unified Market Data recovery and R18/R19. #269 Gate 6 owns current-source
+   complete `verifyAll` with its original guard. None of these can
+   inherit an automatic PASS from removing historical memory or CDC AC.
+4. Rollback is a fresh isolated generation with verified source retention,
+   schema and publication obligations. Never auto-dual-publish, bypass
+   forward-only Flyway, delete shared critical slots/volumes, reset
+   critical offsets, touch canonical cluster/registry or auto-open trading.
+
+## 4. Scope and status
+
+The old CDC [ADR-0013](../adr/0013-market-data-cdc-publication.md)
+and [Market Data CDC spec](market-data-cdc-publication-spec.md) remain
+historical records. Existing source/deployments need **separately authorized
+implementation**; current repository state is not represented as passing
+UMD-01–UMD-10, Gate 4, Gate 5 or Gate 6. Standard 15/150,
+Staging/Production and their legacy source adapters remain untouched.
