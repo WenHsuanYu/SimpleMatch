@@ -5,7 +5,7 @@ on:
     branches:
       - master
       - main
-    paths:
+    paths: &java_paths
       - '.github/workflows/**'
       - '.github/actions/setup-java-gradle/**'
       - '*'
@@ -14,46 +14,13 @@ on:
       - 'shared-java/**'
       - 'tools/**'
       - 'proto/**'
-      - 'services/account-service/**'
-      - 'services/market-data-projection/**'
-      - 'services/marketdata-streamer/**'
-      - 'services/persistence/**'
-      - 'services/query-service/**'
-      - 'services/quickfix-gateway/**'
-      - 'services/risk-service/**'
+      - 'services/**'
       - 'deploy/docker/**'
       - 'deploy/k8s/**'
       - 'scripts/**'
-      - 'config/checkstyle/**'
-      - 'config/pmd/**'
-      - 'config/spotbugs/**'
-      - 'config/quickfix/**'
-      - 'config/*'
+      - 'config/**'
   pull_request:
-    paths:
-      - '.github/workflows/**'
-      - '.github/actions/setup-java-gradle/**'
-      - '*'
-      - 'gradle/**'
-      - 'build-logic/**'
-      - 'shared-java/**'
-      - 'tools/**'
-      - 'proto/**'
-      - 'services/account-service/**'
-      - 'services/market-data-projection/**'
-      - 'services/marketdata-streamer/**'
-      - 'services/persistence/**'
-      - 'services/query-service/**'
-      - 'services/quickfix-gateway/**'
-      - 'services/risk-service/**'
-      - 'deploy/docker/**'
-      - 'deploy/k8s/**'
-      - 'scripts/**'
-      - 'config/checkstyle/**'
-      - 'config/pmd/**'
-      - 'config/spotbugs/**'
-      - 'config/quickfix/**'
-      - 'config/*'
+    paths: *java_paths
   workflow_dispatch:
 
 concurrency:
@@ -66,7 +33,7 @@ permissions:
 jobs:
   java:
     name: Java / Gradle
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -81,8 +48,8 @@ jobs:
         run: ./gradlew manifestCheck --no-daemon --stacktrace
       - name: Run repo-wide Java static analysis
         run: ./gradlew --no-daemon --stacktrace staticAnalysis
-      - name: Verify included-build PMD policy structure
-        run: ./gradlew --no-daemon --stacktrace :build-logic:test --tests 'com.simplematch.gradle.PmdPolicyTest'
+      - name: Verify included-build PMD and CI workflow contracts
+        run: ./gradlew --no-daemon --stacktrace :build-logic:test --tests 'com.simplematch.gradle.PmdPolicyTest' --tests 'com.simplematch.gradle.GithubCiWorkflowContractTest'
       - name: Run Java test suite
         run: ./gradlew --no-daemon --stacktrace test :services:quickfix-gateway:certificationTest
       - name: Run Query Redis TLS and ACL tests

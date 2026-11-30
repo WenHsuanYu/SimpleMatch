@@ -12,14 +12,17 @@ on:
       - '.clang-tidy'
       - '.clang-format'
       - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
       - 'triplets/**'
       - 'third_party/**'
       - 'matching-engine/**'
+      - 'tools/native/**'
       - 'src/**'
       - 'include/**'
       - 'tests/**'
       - 'proto/**'
       - 'shared-java/simplematch-contracts/src/test/resources/native-routing-fixtures/**'
+      - 'shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/**'
   pull_request:
     paths:
       - '.github/workflows/ci-native.yml'
@@ -28,18 +31,22 @@ on:
       - '.clang-tidy'
       - '.clang-format'
       - 'vcpkg.json'
+      - 'vcpkg-configuration.json'
       - 'triplets/**'
       - 'third_party/**'
       - 'matching-engine/**'
+      - 'tools/native/**'
       - 'src/**'
       - 'include/**'
       - 'tests/**'
       - 'proto/**'
       - 'shared-java/simplematch-contracts/src/test/resources/native-routing-fixtures/**'
+      - 'shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/**'
   workflow_dispatch:
 
 env:
   VCPKG_VERSION: 2026.07.29
+  VCPKG_COMMIT_SHA: 9e593bb18ea69cc5095e012465dcd675a822ed0d
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -69,21 +76,21 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ env.VCPKG_VERSION }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json', 'triplets/**/*.cmake') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ env.VCPKG_VERSION }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'triplets/**/*.cmake') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ env.VCPKG_VERSION }}-
       - name: Cache vcpkg source downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VCPKG_DOWNLOADS }}
-          key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-downloads-${{ env.VCPKG_VERSION }}-${{ hashFiles('vcpkg.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-downloads-${{ env.VCPKG_VERSION }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-vcpkg-downloads-${{ env.VCPKG_VERSION }}-
       - name: Bootstrap pinned vcpkg
         run: |
           git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
           git -C "$VCPKG_ROOT" checkout --detach "$VCPKG_VERSION"
-          test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$(git -C "$VCPKG_ROOT" rev-parse "$VCPKG_VERSION^{commit}")"
+          test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$VCPKG_COMMIT_SHA"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
       - name: Configure native preset
         run: cmake --preset "$NATIVE_PRESET"

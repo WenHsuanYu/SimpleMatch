@@ -1,8 +1,9 @@
 name: Local Resource Lifecycle CI
 
 on:
-  pull_request:
-    paths:
+  push:
+    branches: [master, main]
+    paths: &resource_paths
       - '*'
       - 'gradle/**'
       - 'build-logic/**'
@@ -24,7 +25,10 @@ on:
       - 'tools/query-evidence-verifier/src/test/resources/**'
       - 'tools/recovery-evidence-verifier/**'
       - 'tools/kubernetes-tests/**'
+      - 'tools/ci/**'
       - 'config/manifest-check.json'
+  pull_request:
+    paths: *resource_paths
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +41,7 @@ permissions:
 jobs:
   contracts:
     name: Local resource and registry contracts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -51,3 +55,5 @@ jobs:
           bash scripts/test-local-image-rendering.sh
           bash scripts/test-local-resource-report.sh
           bash scripts/test-local-resilience-dependencies.sh
+      - name: Validate hosted capacity sampling and evidence
+        run: python3 -m unittest discover -s tools/ci -p 'test_*.py'
