@@ -13,10 +13,13 @@ import java.sql.Statement;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -25,6 +28,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Real PostgreSQL 18.4 authentication, catalog, privilege and secret-log contract tests. */
 class PostgresBootstrapIntegrationTest {
+  private static final String REJECTED_TEST_PASSWORD = "intentionally-incorrect-login-secret";
+
   @Test
   void freshOwnedClusterCreatesIsolatedSchemaAndRuntimeLogins() throws Exception {
     try (var fixture = new Fixture(false); var admin = fixture.admin()) {
@@ -335,6 +340,30 @@ class PostgresBootstrapIntegrationTest {
   }
 
   @Test
+  void preexistingPublicCollationPreventsFreshBootstrap() throws Exception {
+    try (var fixture = new Fixture(false); var admin = fixture.admin()) {
+      try (var statement = admin.createStatement()) {
+        statement.execute("CREATE COLLATION public.unexpected_collation "
+            + "(provider = libc, locale = 'C')");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.provision(admin));
+      assertEquals(0, count(admin,
+          "SELECT count(*) FROM pg_namespace WHERE nspname='simplematch_bootstrap'"));
+    }
+  }
+
+  @Test
+  void publicRelationAddedAfterBootstrapPreventsReentry() throws Exception {
+    try (var fixture = new Fixture(false); var admin = fixture.admin()) {
+      fixture.provision(admin);
+      try (var statement = admin.createStatement()) {
+        statement.execute("CREATE TABLE public.unexpected_table (id integer)");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.provision(admin));
+    }
+  }
+
+  @Test
   void unownedBootstrapViewIsRejectedBeforeItsQueryCanExecute() throws Exception {
     try (var fixture = new Fixture(false); var admin = fixture.admin()) {
       try (var statement = admin.createStatement()) {
@@ -460,6 +489,18 @@ class PostgresBootstrapIntegrationTest {
   }
 
   @Test
+  void bootstrapMetadataCollationCannotPassReentry() throws Exception {
+    try (var fixture = new Fixture(false); var admin = fixture.admin()) {
+      fixture.provision(admin);
+      try (var statement = admin.createStatement()) {
+        statement.execute("CREATE COLLATION simplematch_bootstrap.unexpected_collation "
+            + "(provider = libc, locale = 'C')");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.provision(admin));
+    }
+  }
+
+  @Test
   void missingOrAlteredBootstrapIdentityPrimaryKeyCannotPassReentry() throws Exception {
     try (var fixture = new Fixture(false); var admin = fixture.admin()) {
       fixture.provision(admin);
@@ -493,7 +534,7 @@ class PostgresBootstrapIntegrationTest {
   }
 
   @Test
-  void encryptedPasswordProvisioningDoesNotEnterStatementLogsOrProcessArguments()
+  void encryptedPasswordProvisioningDoesNotEnterServerStatementLogs()
       throws Exception {
     try (var fixture = new Fixture(true); var admin = fixture.admin()) {
       fixture.provision(admin);
@@ -506,20 +547,33 @@ class PostgresBootstrapIntegrationTest {
         assertFalse(logs.contains(verifier(admin, principal)),
             "SCRAM verifier in server logs");
       }
-      final String[] processArgs = ProcessHandle.current().info().arguments()
-          .orElse(new String[0]);
-      for (var principal : PostgresBootstrap.Principal.values()) {
-        assertTrue(Arrays.stream(processArgs).noneMatch(
-            arg -> arg.contains(new String(fixture.passwords.get(principal)))),
-            "Plaintext password in process arguments");
-      }
     }
   }
 
   @Test
   void actualBootstrapExecutableUsesOnlyEnvironmentCredentialsAndRedactsFailures()
       throws Exception {
-    try (var fixture = new Fixture(false); var admin = fixture.admin()) {
+    try (var fixture = new Fixture(true); var admin = fixture.admin()) {
+      try (var statement = admin.createStatement();
+          var settings = statement.executeQuery("SELECT current_setting('log_statement'), "
+              + "current_setting('log_min_duration_statement'), "
+              + "current_setting('log_parameter_max_length'), "
+              + "current_setting('logging_collector'), current_setting('log_destination'), "
+              + "current_setting('shared_preload_libraries'), "
+              + "current_setting('session_preload_libraries'), "
+              + "current_setting('local_preload_libraries'), "
+              + "(SELECT count(*) FROM pg_extension WHERE extname='pgaudit')")) {
+        assertTrue(settings.next());
+        assertEquals("all", settings.getString(1));
+        assertEquals("0", settings.getString(2));
+        assertEquals("-1", settings.getString(3));
+        assertEquals("off", settings.getString(4));
+        assertEquals("stderr", settings.getString(5));
+        assertTrue(settings.getString(6).isBlank());
+        assertTrue(settings.getString(7).isBlank());
+        assertTrue(settings.getString(8).isBlank());
+        assertEquals(0, settings.getInt(9));
+      }
       final var successful = runExecutable(fixture, false);
       assertEquals(0, successful.exitCode());
       assertEquals("PostgreSQL role and schema inventory verified", successful.output().trim());
@@ -531,6 +585,20 @@ class PostgresBootstrapIntegrationTest {
       assertEquals(1, rejected.exitCode());
       assertEquals("PostgreSQL bootstrap rejected; no credential details emitted",
           rejected.output().trim());
+      final String serverLogs = fixture.postgres.getLogs();
+      assertTrue(serverLogs.contains("SELECT current_database(), system_identifier::text"),
+          "Bootstrap child cluster validation query was not logged");
+      assertFalse(serverLogs.contains("ALTER ROLE"), "Password-changing SQL reached server logs");
+      assertFalse(serverLogs.contains(fixture.postgres.getPassword()),
+          "Administrator password reached server logs");
+      assertFalse(serverLogs.contains(REJECTED_TEST_PASSWORD),
+          "Rejected test password reached server logs");
+      for (var principal : PostgresBootstrap.Principal.values()) {
+        assertFalse(serverLogs.contains(new String(fixture.passwords.get(principal))),
+            "Injected role password reached server logs");
+        assertFalse(serverLogs.contains(verifier(admin, principal)),
+            "Injected SCRAM verifier reached server logs");
+      }
     }
   }
 
@@ -541,6 +609,7 @@ class PostgresBootstrapIntegrationTest {
     assertNotNull(classpath, "Bootstrap CLI test requires production runtimeClasspath");
     final var launch = new ProcessBuilder(List.of(java, "-cp", classpath,
         "com.simplematch.tools.postgresql.PostgresBootstrapMain"));
+    assertEquals(4, launch.command().size(), "Bootstrap must not take application arguments");
     launch.redirectErrorStream(true);
     final var environment = launch.environment();
     environment.put("SIMPLEMATCH_BOOTSTRAP_RUN_ID", fixture.runId.toString());
@@ -549,24 +618,82 @@ class PostgresBootstrapIntegrationTest {
     environment.put("SIMPLEMATCH_BOOTSTRAP_JDBC_URL", fixture.postgres.getJdbcUrl());
     environment.put("SIMPLEMATCH_BOOTSTRAP_ADMIN_USER", fixture.postgres.getUsername());
     environment.put("SIMPLEMATCH_BOOTSTRAP_ADMIN_PASSWORD", fixture.postgres.getPassword());
+    assertTrue(launch.command().stream().noneMatch(
+        argument -> argument.contains(fixture.postgres.getPassword())));
     for (var principal : PostgresBootstrap.Principal.values()) {
       environment.put("SIMPLEMATCH_PG_" + principal.name() + "_PASSWORD",
           wrongPassword && principal == PostgresBootstrap.Principal.RISK_RUNTIME
-              ? "intentionally-incorrect-login-secret" : new String(fixture.passwords.get(principal)));
+              ? REJECTED_TEST_PASSWORD : new String(fixture.passwords.get(principal)));
       assertTrue(launch.command().stream().noneMatch(
           argument -> argument.contains(new String(fixture.passwords.get(principal)))));
     }
+    // The exact launch command is deterministic; OS argv observation can race child exit.
     final Process process = launch.start();
-    if (!process.waitFor(30, TimeUnit.SECONDS)) {
+    final var outputTask = new FutureTask<byte[]>(
+        () -> process.getInputStream().readAllBytes());
+    Thread.ofVirtual().start(outputTask);
+    try {
+      assertTrue(process.pid() > 0);
+      observeBootstrapArguments(process).ifPresent(observed ->
+          assertTrue(Arrays.equals(launch.command().subList(1, 4).toArray(String[]::new),
+              observed), "Child OS arguments differ from the checked launch command"));
+      if (!process.waitFor(30, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("Bootstrap CLI exceeded test execution deadline");
+      }
+      final String output = new String(outputTask.get(5, TimeUnit.SECONDS),
+          StandardCharsets.UTF_8);
+      for (var principal : PostgresBootstrap.Principal.values()) {
+        assertFalse(output.contains(new String(fixture.passwords.get(principal))));
+      }
+      assertFalse(output.contains(REJECTED_TEST_PASSWORD));
+      assertFalse(output.contains(fixture.postgres.getPassword()));
+      return new CliOutcome(process.exitValue(), output);
+    } finally {
+      try {
+        stopAndReap(process);
+      } finally {
+        outputTask.cancel(true);
+      }
+    }
+  }
+
+  private static void stopAndReap(Process process) throws InterruptedException {
+    if (process.isAlive()) {
       process.destroyForcibly();
-      throw new IllegalStateException("Bootstrap CLI exceeded test execution deadline");
     }
-    final String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    for (var principal : PostgresBootstrap.Principal.values()) {
-      assertFalse(output.contains(new String(fixture.passwords.get(principal))));
+    try {
+      assertTrue(process.waitFor(5, TimeUnit.SECONDS),
+          "Spawned bootstrap process could not be reaped");
+    } catch (InterruptedException interrupted) {
+      process.destroyForcibly();
+      try {
+        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+          interrupted.addSuppressed(
+              new IllegalStateException("Interrupted bootstrap process was not reaped"));
+        }
+      } catch (InterruptedException secondInterrupt) {
+        interrupted.addSuppressed(secondInterrupt);
+      } finally {
+        Thread.currentThread().interrupt();
+      }
+      throw interrupted;
     }
-    assertFalse(output.contains(fixture.postgres.getPassword()));
-    return new CliOutcome(process.exitValue(), output);
+  }
+
+  private static Optional<String[]> observeBootstrapArguments(Process process)
+      throws InterruptedException {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+    while (System.nanoTime() < deadline) {
+      final var observed = process.info().arguments();
+      if (observed.isPresent() && observed.get().length > 0) {
+        return observed;
+      }
+      if (!process.isAlive()) {
+        break;
+      }
+      Thread.sleep(10);
+    }
+    return Optional.empty();
   }
 
   private record CliOutcome(int exitCode, String output) {}
@@ -635,6 +762,14 @@ class PostgresBootstrapIntegrationTest {
       }
       for (var principal : PostgresBootstrap.Principal.values()) {
         passwords.put(principal, ("test-only-" + UUID.randomUUID()).toCharArray());
+      }
+      final char[] adminPassword = postgres.getPassword().toCharArray();
+      try {
+        final var injected = new ArrayList<char[]>(passwords.values());
+        injected.add(adminPassword);
+        ScramVerifier.requireDistinct(injected);
+      } finally {
+        Arrays.fill(adminPassword, '\0');
       }
       try (var admin = admin(); var statement = admin.createStatement();
           var rows = statement.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {

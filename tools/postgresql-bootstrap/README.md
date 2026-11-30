@@ -33,9 +33,11 @@ file, or any `.env`/secret file in this repository**:
 The fourteen principal credentials must be pairwise distinct after PostgreSQL
 SASLprep normalization. The bootstrap validates this before starting SQL
 transactions, so reusing a Runtime password for a Migrator or CDC login is a
-hard failure. The external secret manager must also ensure that **the privileged
-administrator password is distinct from every service password**, because a
-JDBC connection cannot recover its authenticated password for comparison.
+hard failure. The Local fixture additionally checks that its administrator
+credential differs from the fourteen injected credentials. An operator using a
+different credential source must establish that separation independently:
+the bootstrap cannot recover the administrator password from an existing JDBC
+connection.
 
 Run the installed Java application with **no arguments**. Do not enable SQL
 trace or JDBC driver tracing for the bootstrap process. The application
@@ -67,3 +69,41 @@ For isolated verification run
 dispose only their own PostgreSQL 18.4 containers. They validate real logins,
 SQL privilege rejection, initial ownership, rerun/rejection, and log redaction
 with `log_statement=all`. The ordinary module `test` task is Docker-free.
+
+## Local T01 credential-channel acceptance
+
+Issue #274 accepts an **isolated Local PostgreSQL 18.4 bootstrap**, not a
+Staging/Production deployment. The integration suite starts the real CLI with
+`ProcessBuilder.environment()` and synthetic, independent credentials against
+its run-owned PostgreSQL container. This is the Local credential-injection
+mechanism under test; an external secret-management product is **not required**.
+
+Retain source-aligned, redacted evidence for the actual Local test run:
+
+1. **Ownership:** Source revision and effective source hashes, PostgreSQL 18.4
+   image identity, run-owned container ID/labels, database identity and observed
+   `pg_control_system()` system identifier. Confirm `cluster_name` originated
+   from the server command line. Dispose only the test's owned resources.
+2. **Credential separation:** Fourteen pairwise-distinct principal passwords
+   after SASLprep, a different synthetic administrator password, and environment
+   injection into the launched CLI. Do not expose passwords, verifiers or
+   password hashes in arguments, Gradle properties, SQL files or receipts.
+3. **Actual Local SQL path:** The test starts `PostgresBootstrapMain` through
+   pgJDBC and targets the owned Testcontainer. Verify that the tested server has
+   no preloaded libraries or `pgaudit` extension and record its logging settings.
+   The bootstrap code rejects such instrumentation, but this test does not inject
+   every prohibited server configuration or attest routes outside its topology.
+4. **Redaction:** Check the actual child launch command, child stdout/stderr,
+   and the test server's statement/error logs for password or verifier leakage;
+   verify rejected input is redacted. Child OS argument sampling is best-effort
+   because a short-lived process may exit before its arguments can be read.
+5. **Lifecycle:** Record test outcomes and the owned resource cleanup result.
+   Do not clean up unknown or unrelated resources.
+
+If a **future deployed environment actually introduces** an external injector,
+SQL proxy, query recorder, audit interceptor, log forwarding or a connection
+pool on the privileged path, verify that concrete integration before using it
+for a privileged bootstrap. Do not claim it is present, absent or certified
+from this Local test. These unplanned external integrations do **not** block
+#274's Local T01 module acceptance. The module PASS does not by itself certify
+the subsequent Flyway/CDC stages or the complete Local `verifyAll` run.

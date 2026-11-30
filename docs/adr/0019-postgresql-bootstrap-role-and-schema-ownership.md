@@ -50,8 +50,11 @@ credentials, but avoids every ordinary service migrator needing the power to
 create cluster-global roles. The cluster bootstrap itself is privileged and
 must be owned, audited, idempotent and strictly limited. Passwords must not
 appear in versioned SQL, process arguments, client/server statement/audit logs,
-error traces or publicly shared artifacts; the operational secret injection
-mechanism needs independent real-world verification.
+error traces or publicly shared artifacts. For Local T01, test the actual
+environment-injected bootstrap CLI against its run-owned PostgreSQL 18.4
+instance. External secret managers, SQL proxies and audit integrations are not
+prerequisites unless they are part of the actual selected deployment topology;
+an introduced external privileged path requires separate verification.
 
 The owner accepted PostgreSQL 18's shared-database replication limitation:
 `REPLICATION` is not scoped per table, and PostgreSQL publications do not

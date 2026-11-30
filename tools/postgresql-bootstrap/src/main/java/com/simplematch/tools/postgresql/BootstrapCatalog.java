@@ -18,15 +18,10 @@ final class BootstrapCatalog {
         "SELECT count(*) FROM pg_namespace WHERE nspname NOT IN "
             + "('pg_catalog','pg_toast','information_schema','public') "
             + "AND NOT starts_with(nspname, 'pg_temp_') "
-            + "AND NOT starts_with(nspname, 'pg_toast_temp_')") != 0
-        || BootstrapSql.count(admin,
-            "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace") != 0
-        || BootstrapSql.count(admin,
-            "SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace") != 0
-        || BootstrapSql.count(admin,
-            "SELECT count(*) FROM pg_type WHERE typnamespace = 'public'::regnamespace") != 0) {
+            + "AND NOT starts_with(nspname, 'pg_toast_temp_')") != 0) {
       throw new IllegalStateException("Database is not empty");
     }
+    verifyPublicSchemaEmpty(admin);
     for (var principal : Principal.values()) {
       if (BootstrapSql.roleExists(admin, principal.role())) {
         throw new IllegalStateException("Existing unowned PostgreSQL role");
@@ -59,6 +54,7 @@ final class BootstrapCatalog {
   static void verifyExisting(Connection admin, RunOwnership ownership,
       EnumMap<Principal, char[]> passwords) throws SQLException {
     verifyMetadataTable(admin);
+    verifyPublicSchemaEmpty(admin);
     try (var statement = admin.createStatement();
         var rows = statement.executeQuery("SELECT run_id::text, database_name, "
             + "system_identifier FROM " + METADATA_SCHEMA + ".identity")) {
@@ -73,6 +69,25 @@ final class BootstrapCatalog {
     }
     BootstrapRoleInventory.verify(admin, ownership, passwords);
     BootstrapSchemaInventory.verify(admin);
+  }
+
+  /**
+   * Rejects public-schema objects on fresh bootstrap and on owned reentry.
+   *
+   * <p>The class, routine, and type catalogs do not cover every namespace object.
+   * Namespace dependencies also detect objects such as collations without
+   * evaluating potentially untrusted user-defined SQL.
+   */
+  private static void verifyPublicSchemaEmpty(Connection admin) throws SQLException {
+    final String sql = "SELECT "
+        + "(SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace) + "
+        + "(SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace) + "
+        + "(SELECT count(*) FROM pg_type WHERE typnamespace='public'::regnamespace) + "
+        + "(SELECT count(*) FROM pg_depend WHERE refclassid='pg_namespace'::regclass "
+        + "AND refobjid='public'::regnamespace AND refobjsubid=0)";
+    if (BootstrapSql.count(admin, sql) != 0) {
+      throw new IllegalStateException("Unexpected public schema object");
+    }
   }
 
   private static void verifyMetadataTable(Connection admin) throws SQLException {
@@ -132,7 +147,14 @@ final class BootstrapCatalog {
         || BootstrapSql.count(admin,
             "SELECT count(*) FROM pg_type WHERE typnamespace="
                 + "'simplematch_bootstrap'::regnamespace "
-                + "AND typname NOT IN ('identity', '_identity')") != 0) {
+                + "AND typname NOT IN ('identity', '_identity')") != 0
+        // Collations and other schema-dependent objects have no pg_class/pg_type inventory.
+        || BootstrapSql.count(admin,
+            "SELECT count(*) FROM pg_depend WHERE "
+                + "refclassid='pg_namespace'::regclass "
+                + "AND refobjid='simplematch_bootstrap'::regnamespace "
+                + "AND refobjsubid=0 "
+                + "AND classid NOT IN ('pg_class'::regclass, 'pg_type'::regclass)") != 0) {
       throw new IllegalStateException("Unexpected bootstrap metadata object");
     }
   }
