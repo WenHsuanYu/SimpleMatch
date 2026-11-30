@@ -59,6 +59,10 @@ The final command requires exactly one source mode, a trading day, an approved-a
 
 ## Local 5/400 derivation and approval
 
+This is the retained dual-profile builder procedure. ADR-0018 selects a single
+five-owner target; source/configuration migration and current certification are pending.
+Do not infer that Standard is an accepted final deployment topology.
+
 Derive Local routing from the approved Standard FINAL without re-fetching official market data.
 Follow the [Local builder review and approval procedure](../../config/market-reference/README.md#local-5400-derivation-and-independent-approval).
 The derivation emits review-only FINAL-shaped bytes, a checksum and parent identity. A separate

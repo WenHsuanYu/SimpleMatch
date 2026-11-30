@@ -64,9 +64,14 @@ preferred. Removed fields, changed field meanings, or a changed response outcome
 versioned RPC or a documented migration period; callers must not depend on unknown fields being
 present.
 
-The legacy `MarketDataService.SubscribeMarketData` stream remains the `MarketDataEvent` contract.
-The complete public snapshot stream is additive as
-`SubscribeMarketDataSnapshots`; it does not change the response type of the legacy RPC.
+The public [`marketdata_service.proto`](../../../proto/marketdata_service.proto)
+defines `MarketDataService.SubscribeMarketDataSnapshots` and returns a stream
+of `MarketDataSnapshot` values. It defines no `SubscribeMarketData` RPC or
+`MarketDataEvent` response. The Local Unified Market Data implementation
+retains the existing `SubscribeMarketDataSnapshots` wire contract while
+replacing the legacy Projection/Streamer runtime path. ADR-0018 accepts
+Unified Market Data as the sole target runtime. Global source retirement and
+complete Local certification remain separate work.
 
 The contract does not prescribe gRPC load-balancing or Kubernetes discovery configuration. Those are
 platform deployment decisions.

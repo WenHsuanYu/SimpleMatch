@@ -1,8 +1,9 @@
 # FIX Gateway Contract
 
-This is the canonical target contract for SimpleMatch's external FIX 4.4 boundary. Current
-implementation and migration status are tracked in the
-[Phase 1 Trading Release remaining-work inventory](../../../docs/status/phase-1-capability-inventory.md).
+This is the target contract for SimpleMatch's external FIX 4.4 boundary.
+The [Phase 1 inventory](../../../docs/status/archive/phase-1-capability-inventory.md) records its
+historical release baseline. Check current source, verification evidence, and owning
+GitHub Issues for implementation and migration status.
 
 ## Boundary and command flow
 
@@ -69,12 +70,14 @@ automatically reopens.
 
 ## Operational readiness
 
-Gateway infrastructure adapters collect Risk, all 15 Matching owners, Kafka, and critical-consumer
+The ADR-0018 target requires five Matching owners. Deployment and current-source
+retirement of the legacy 15-owner configuration remain separate acceptance work.
+Gateway infrastructure adapters collect Risk, all five Matching owners, Kafka, and critical-consumer
 status. Domain logic receives `RiskStatus`, `MatchingFleetStatus`, `CriticalConsumerStatus`, and
 `KafkaStatus`, then derives `TradingSystemStatus` without importing Kubernetes or Kafka types.
 
 Opening requires the exact trading session, artifact, command/event schema, Matching algorithm,
-image identities, 15 partition owners, successful recovery, no quarantine, and acceptable lag.
+image identities, five partition owners, successful recovery, no quarantine, and acceptable lag.
 Status silence over five seconds pauses new orders. A critical consumer's oldest pending record
 warns at 30 seconds and pauses at 120 seconds. No market activity means no pending record and does
 not degrade readiness. Artifact, session, schema, algorithm, or same-event/different-payload conflict
@@ -82,7 +85,7 @@ interrupts the market.
 
 ## Durable Matching Event delivery
 
-The Gateway consumes all 15 `matching.events` partitions in its own critical consumer group. It
+In the accepted topology, the Gateway consumes all five `matching.events` partitions in its own critical consumer group. It
 stores the raw-value hash in a durable inbox and creates one delivery intent for each affected order
 leg.
 

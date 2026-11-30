@@ -2,11 +2,15 @@
 
 Status: **accepted Local architecture/verification contract** (2026-11-29).
 Implementation: **not started or certified by this specification**.
+Successor authority: [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
+extends the target topology and Unified Market Data to all source and environment configurations.
+This document retains its Local verification scope. It does not authorize other deployments.
 Authority: [ADR-0015](../adr/0015-local-portfolio-runtime-and-unified-market-data.md)
 and the Local-qualified terms in [GLOSSARY](../../GLOSSARY.md).
 Scope: Local five fixed Matching owners / up to 400 Order Books each.
-The Standard 15/150, Staging/Production, authoritative Matching and all critical
-consumer/admission contracts are outside this successor's scope.
+The Standard 15/150 and Staging/Production remain outside this Local verification contract.
+ADR-0018 separately retires Standard from the accepted project-wide target.
+Authoritative Matching and all critical consumer/admission contracts remain unchanged.
 
 ## 1. Ownership and flow
 
@@ -161,7 +165,7 @@ replace retained requirements with independently observable oracles.
 ## 4. Scope and status
 
 The old CDC [ADR-0013](../adr/0013-market-data-cdc-publication.md)
-and [Market Data CDC spec](market-data-cdc-publication-spec.md) remain
+and [Market Data CDC spec](archive/market-data-cdc-publication-spec.md) remain
 historical records. Existing source/deployments need **separately authorized
 implementation**; current repository state is not represented as passing
 UMD-01–UMD-10, Gate 4, Gate 5 or Gate 6. Standard 15/150,

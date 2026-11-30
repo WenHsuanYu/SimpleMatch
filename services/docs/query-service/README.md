@@ -9,15 +9,22 @@ The [Query security and cache specification](security-external-access-spec.md) r
 conditionally approved target architecture, with a [decision register](security-decision-register.md),
 [Account semantics review](account-summary-semantics-review.md), and
 [phased implementation plan](../../../docs/plans/query-security-cache-implementation.md).
-The [opaque authentication slice](opaque-authentication.md) implements Operations Freshness
-security; the [Account Summary slice](account-read-authorization.md) adds explicit account grants,
-minimal business diagnostics and a PostgreSQL-only consistent read. The
-[Order slice](order-read-authorization.md) extends the same module with trusted durable ownership
-and the corresponding Account Grant. The [Executions slice](execution-read-authorization.md)
-adds existing-parent authorization and whole-collection integrity. The
-[Market slice](market-read-authorization.md) enables authenticated artifact reads without Account
-Grants. The [Lab policy lifecycle](lab-policy-lifecycle.md) verifies controlled multi-replica
-revocation, credential replacement and recovery. Production maintenance, later transport/cache
+**CURRENT — implemented Phase 1 routes:** QS1-01 establishes opaque bearer
+authentication and operations-only Freshness; QS1-02 grants access to Account
+Summary; QS1-03 enforces durable Order ownership; QS1-04 requires an authorized
+parent and a complete consistent Execution collection; QS1-05 makes approved
+Market Reference GET available to every enabled Query Principal without an
+Account Grant. The completed slice records are retained as historical
+[QS1-01](archive/opaque-authentication.md),
+[QS1-02](archive/account-read-authorization.md),
+[QS1-03](archive/order-read-authorization.md),
+[QS1-04](archive/execution-read-authorization.md) and
+[QS1-05](archive/market-read-authorization.md) evidence; their combined
+current contract and executable checks are maintained below.
+The selected [Kubernetes Query policy replacement test](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
+owns current Local credential replacement and recovery evidence; its
+[pre-Jupiter Lab history](archive/lab-policy-lifecycle.md) is retained for
+traceability. Production maintenance, later transport/cache
 phases and the aggregate Phase 1 certification retain their independent gates.
 The [certification integration slice](certification-integration.md) connects private route-specific
 fixture credentials to existing collectors and the placement observer. Its tool/PostgreSQL
@@ -39,8 +46,11 @@ compatibility mode exists. This Local Lab policy does not approve external publi
 
 Every HTTP-serving process requires a complete validated startup policy under
 simplematch.query-service.security; it never generates credentials or reloads policy dynamically.
-Provision synthetic Local Lab credentials using the private fixture CLI and supply its verifier
-properties through Spring Environment. See the [configuration and test runbook](opaque-authentication.md).
+The selected Local Jupiter test provisions disposable private policy credentials;
+historical standalone fixture CLIs are retired. Supply approved verifier
+properties through Spring Environment, never through public source or logs.
+See [runtime configuration](../../../docs/reference/runtime-configuration.md)
+and the source-owned Query security and Kubernetes policy tests below.
 Local HTTP/PostgreSQL account-read acceptance and focused deployed Lab lifecycle evidence are
 separate from production transport and final Phase 1 certification.
 
@@ -70,6 +80,48 @@ or fills Redis responses. Historical keys cannot hide a PostgreSQL failure or re
 Market's snapshot-associated Kafka diagnostics do not establish artifact currency or catch-up.
 Selective cache reintroduction and performance claims require the separately approved Phase 2 gates.
 
+## CURRENT — HTTP authorization, consistency and test oracle
+
+The enabled principal's immutable startup policy carries explicit Account
+Grants and an independent operations-read permission. It does not inherit
+identity from FIX, caller headers, an Account UUID, or a rebuild credential.
+An absent, malformed, expired, disabled or unknown bearer credential returns
+401 with the expected challenge. Authenticated but unapproved routes or
+methods fail closed; an ungranted or missing resource is a concealed empty
+404, and a malformed canonical Account/Order UUID returns empty 400 only
+after authentication. Broken PostgreSQL/transaction access, mismatched
+durable identities, or any inconsistent Execution collection return empty
+503. Sensitive success returns 200 with `Cache-Control: no-store`.
+
+Account Summary checks its explicit grant before acquiring a PostgreSQL
+connection and verifies returned Account identity. It represents the latest
+applied **reservation-related** lifecycle projection, not account-wide
+cash, available trading capacity, a comparable per-account revision, or
+monotonic cross-request reads. Order authorization reads durable ownership
+and details from the same row before checking the Account Grant. Execution
+authorization reuses that parent, verifies every child belongs to the same
+Order and Account, rejects the whole collection if even one child conflicts,
+and permits an authorized empty collection. The Market route validates
+trading day, venue, symbol and returned artifact identity without an
+Account Grant. All four business routes use short read-only `REQUIRES_NEW`
+`REPEATABLE READ` snapshots for response data and recorded freshness;
+none reads or writes the optional Redis response cache.
+
+The source-owned regression suite is
+[`QueryHttpSecurityIntegrationTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryHttpSecurityIntegrationTest.java),
+[`QueryAccountSummaryHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryAccountSummaryHttpTest.java),
+[`QueryOrderHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryOrderHttpTest.java),
+[`QueryExecutionsHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryExecutionsHttpTest.java),
+[`QueryMarketHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryMarketHttpTest.java),
+[`QueryDirectHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryDirectHttpTest.java),
+and their snapshot/startup/negative-policy tests. These verify authorization
+before selection, policy immutability and credential rejection, unknown
+methods, operator separation, mixed-owner results, snapshot interleavings,
+Redis cache non-use and database failures. The independently selected
+[Kubernetes policy-replacement owner](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
+verifies stop/fence, fresh policy, per-Pod matrices and Account-source catch-up.
+Test existence is not a new execution result or aggregate `verifyAll` PASS.
+
 ## Projection and rebuild contract
 
 `V1__create_query_read_models.sql` creates the inbox, per-source checkpoints, order, execution,
@@ -83,3 +135,49 @@ source offsets.
 The mounted market-reference artifact is checksum- and trading-day-verified through the shared
 artifact contract before `QueryProjectionRebuildService.installMarketReference` replaces the active
 day. Production opts into that install after migrations; local and test profiles keep it explicit.
+
+## 現況與尚未完成的 accepted ADR 義務
+
+**CURRENT — source boundary:** Query 提供已授權 PostgreSQL read API，
+擁有獨立 inbox/checkpoint 與 rebuildable projection。Local overlay 為
+單一 `Recreate` Pod、Redis 停用；舊雙副本/Redis outage PASS
+是 **HISTORICAL**，不是現行 Local 整體認證。Query 不得成為
+Risk admission 或 Matching 的同步前置依賴。
+
+**TARGET — ADR-0018/0019：**fresh `query_service` Flyway V1、
+獨立 owner/migrator 與非 owner Runtime 的最小 grants，實際
+PostgreSQL negative authorization tests；完成 Standard 15-owner
+profile 清退但不能削弱各 source group 的 offset/inbox/rebuild 契約。
+Query security plan 的外部 transport、授權生命週期、cache 與
+整合驗收仍各自 gated，Local Lab 不自動證明 Production ready。
+權威來源：`services/query-service/src/main/`、ADR-0018/0019、
+`docs/plans/query-security-cache-implementation.md`。
+
+## Verification and historical topology
+
+The currently selected deployed Query checks belong to
+`RestingBuyKubernetesTest` and its source-owned Query HTTP/JDBC tests.
+The selected R19 owner requires one Local `Recreate` Query Pod,
+observes the serving Pod and container identity, confirms direct/keep-alive
+HTTP before policy replacement, scales Query to zero, and fences the old
+containerd task/Linux PID within a 20-second stop budget. The fresh Pod
+must serve the expected V2/V3 policy and full authorized/denied matrix;
+retired bearer credentials must not regain access. While Query is stopped,
+synthetic Kafka Account lifecycle records provide separately observed
+acknowledgements, partition/offset, EventID and raw SHA-256 provenance;
+post-restart inbox/projection/checkpoint catch-up must agree with those
+records. That synthetic publication is **not** proof of an Account outbox
+or Debezium delivery. The approved source and selected run's evidence own
+the actual verdict; the previous Python Local Lab's two-namespace result
+is **HISTORICAL**, not current acceptance.
+For a focused Local deployed check, use
+`./gradlew verifyKubernetes -PkubernetesScenario=resting-buy --no-daemon`
+only after completing the [deployment preflight](../../../docs/development/development-workflow.md#deployment-tests)
+and confirming the selected test's actual source and disposable resource
+ownership. A focused run is not a substitute for the
+[complete Local gate](../../../docs/verification/local-production-like-certification.md).
+The [archived Query S5 evidence](../../../docs/verification/archive/query-service-certification.md)
+includes fifteen-partition, two-Query-replica and Redis-outage assertions that
+the current five-owner Local `Recreate` Pod and Redis-disabled topology do
+not automatically reproduce. Historic PASS does not certify the present
+source or the ADR-0018/0019 target.

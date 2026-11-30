@@ -2,8 +2,10 @@
 
 This page records the v2 Protobuf contracts that define the current typed admission
 vocabulary. QuickFIX Gateway and Risk now use the v2 order-admission contracts on the production
-synchronous path. Independently versioned Matching/market-data runtime v1 contracts and Gateway
-WAL v1 encoding remain current contracts; their version names do not imply legacy admission support.
+synchronous path. Independently versioned Matching and market-data runtime v1
+wire contracts remain in source. The Gateway's current durable WAL encoding
+is v2, not v1 (`WalMetadata.CURRENT_SCHEMA_VERSION`). The independent version
+names do not imply that the retired Risk admission v1 interface is supported.
 
 ## Contract shape
 
@@ -79,8 +81,10 @@ Gateway-owned durable `WalRecord`, then maps that record directly to a validated
 resubmission use the same mapper so command identity, typed values, and internal order identity
 cannot drift between paths.
 
-The Gateway WAL has its own local persistence schema. A WAL record whose JSON `schemaVersion` is
-`v1` therefore does not imply a v1 Risk service contract; it identifies the stable WAL encoding.
+The Gateway WAL has its own local persistence schema. A WAL record with JSON
+`schemaVersion` set to `v2` identifies its current stable WAL encoding. It
+does not define or select the Risk service wire version. WAL v1 is rejected
+by the current reader, as documented by the Gateway's runtime contract.
 
 ## Compatibility
 

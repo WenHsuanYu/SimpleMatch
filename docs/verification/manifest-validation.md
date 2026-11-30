@@ -51,7 +51,7 @@ These assertions do not measure memory or transaction throughput.
 
 The owner narrowed S4 on 2026-11-02 to reduce maintenance responsibilities.
 The check does not reproduce historical configuration snapshots or completed compatibility transitions.
-The [S4 disposition](../plans/shell-test-reduction-s4.md) records the retired tests and reduced coverage.
+The [S4 disposition](../plans/archive/shell-test-reduction-s4.md) records the retired tests and reduced coverage.
 
 Schema acceptance does not establish admission, storage, scheduling, networking, image execution, TLS enforcement, or business behavior.
 Those properties require their actual runtime interfaces and current evidence.
@@ -66,5 +66,5 @@ The local certification phase `static-kubernetes-overlays` calls it before resou
 The typed Kubernetes build preflight and scenario task also require it before live operations.
 
 Kustomize remains the rendering owner.
-The [Helm assessment](../research/helm-adoption-assessment.md) identifies responsibilities a later approved chart slice could remove.
+The [Helm assessment](../research/archive/helm-adoption-assessment.md) identifies responsibilities a later approved chart slice could remove.
 Such a slice requires strict lint, rendered-profile validation, runtime installation evidence, and removal of its old rendering path.

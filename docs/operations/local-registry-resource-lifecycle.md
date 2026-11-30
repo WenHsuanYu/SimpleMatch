@@ -6,6 +6,25 @@ This document describes the staged local-lab design implemented by the repositor
 
 ## 1. Cleanup ownership and ordering
 
+### Exact resource cleanup
+
+Before image cleanup, inventory host Docker images, node containerd content, and registry manifests, tags, and digests.
+Check references from containers, Pods, Jobs, deployed image identities, image locks, rollback versions, and retained evidence.
+Review each image candidate as described in [registry digest retention](#9-registry-digest-retention-and-dry-run).
+Keep running containers, the canonical kind cluster, referenced images, persistent named volumes, and unrelated resources.
+For manual cleanup, remove only verified RETIRE images, exact stopped run-owned containers, or run-owned disposable volumes.
+Recheck each identity and its references immediately before removal.
+Verify the remaining inventory and record removed identities.
+
+### Routine cleanup with cluster-wide CRI pruning
+
+Agents may run the default cleanup path of [`scripts/simplematch-clean-local-disk.sh`](../../scripts/simplematch-clean-local-disk.sh)
+when the authorized cleanup scope includes the selected Compose project, disposable namespaces, and unused CRI images on the target cluster.
+Verify the Docker daemon and kind cluster identity before using the script.
+Check that the selected Compose project and all matching namespaces belong to the cleanup scope.
+Confirm that affected runs have ended. Use exact resource cleanup if the script would affect resources outside the authorized scope.
+Use exact resource cleanup if a protected image must remain in the node cache.
+
 Every certification or resilience namespace that routine cleanup may remove must carry:
 
 ```text
@@ -16,7 +35,7 @@ simplematch.io/run-id=<id>
 
 `simplematch.io/lifecycle=disposable` is the only automatic namespace-deletion authority. Namespace prefixes are not ownership evidence. Historical unlabeled namespaces remain untouched unless a human explicitly labels them or rebuilds the whole local lab.
 
-Routine cleanup is intentionally ordered:
+The default path removes the selected Compose project and its volumes before the kind cleanup sequence:
 
 ```text
 delete lifecycle-labeled namespaces
@@ -27,6 +46,9 @@ delete lifecycle-labeled namespaces
 ```
 
 Kubernetes observation failure is not interpreted as resource absence. If namespace or PV state cannot be confirmed, cleanup fails before CRI image pruning. Normal cleanup never deletes containerd snapshot files directly.
+Use this script's checked sequence for cluster-wide CRI pruning. Check the final inventory for results.
+The script can report a failed node prune as a warning and continue to the next node.
+Reserve daemon-wide Docker prune options for workstation operators.
 
 ## 2. Read-only resource baseline
 
@@ -40,6 +62,14 @@ Kubernetes observation failure is not interpreted as resource absence. If namesp
 - Exited CRI container count;
 - NotReady CRI sandbox count;
 - disposable namespaces, non-baseline Pods, and PV count.
+
+After a deployment test, inventory Docker builder caches, generated build caches, and duplicate image tags.
+Remove only verified stale run-owned caches or unused image aliases in the authorized cleanup scope.
+Keep caches that active or planned workflows need. Use ownership and references to assess older tags and shared layers.
+Compare host Docker, node containerd, and registry storage before and after image cleanup.
+Use the same daemon and nodes for both measurements.
+Report Docker, BuildKit, kind containerd, registry, VM filesystem, and host filesystem measurements separately where applicable.
+Use the host filesystem measurement to report reclaimed host space. Keep overlapping measurements separate.
 
 `manage-simplematch-live.sh create` waits for a clean cluster after its storage probe and writes the baseline. A baseline is accepted only when there are no disposable namespaces, no non-baseline Pods, and no PVs. It is tied to the exact kind generation using the Docker container IDs of the kind nodes, so a baseline from a deleted/recreated cluster is not reusable merely because the node names match.
 
@@ -94,6 +124,31 @@ bash scripts/render-local-kubernetes-manifest.sh \
 These commands prepare images or render manifests; neither starts a certification run.
 Build tools retain their ordinary caches. Registry publication still supplies immutable
 runtime image references through the existing image adapters.
+
+### Kind worker image execution and recovery
+
+Before the dependent workload starts, verify that each pinned node-local helper image runs on every eligible worker.
+Use image inspection to verify identity. Use a successful execution probe to verify that the node can start the image.
+Use the existing probe in the Kubernetes Jupiter verifier for its selected workers and images.
+The verifier imports images, verifies each identity on the node, and starts a probe Pod on that worker.
+The probe uses `imagePullPolicy: Never` to exercise existing node content.
+It uses the CNB launcher for Paketo Java images. Use a supported command when you probe an image manually.
+Use workload verification to establish application readiness and behavior.
+For images pulled on demand, follow the selected workload's registry transport and runtime procedures.
+
+If a Pod reports `exec format error`, a missing layer digest, a snapshot error, or an image startup failure:
+
+1. Identify the Pod, its node, and the exact pinned image. Verify the host and node architectures and the image platform.
+2. Verify that the same image runs on a compatible runtime outside the affected node.
+3. If the evidence identifies stale content on that node, remove only the affected image through supported runtime commands.
+   Leave snapshot management to containerd. Pull the exact pinned image again.
+4. After the targeted repair, repeat the execution probe on that worker. Preserve the original and new observations.
+5. If containerd state remains inconsistent, preserve the diagnostics and propose a canonical cluster rebuild.
+   Follow the [hard-reset authorization rules](#7-hard-reset-ownership) before deleting or rebuilding the cluster.
+
+If a PVC remains `Pending`, inspect the consumer Pod's scheduling and the PVC events.
+With `WaitForFirstConsumer`, volume binding depends on the consumer's scheduling.
+Verify the local-path provisioner, its helper Pod, and the target node's container runtime before attributing the failure to configuration.
 
 ## 4. Publication and digest lock
 
@@ -160,7 +215,7 @@ Issue #202 S5 P5b removed the standalone Shell certification and its phase graph
 `./gradlew --no-daemon verifyAll` is the complete-local verification entry.
 Its `verifyAllScope` gate checks committed source, selected profiles and Shell limits.
 The selected Kubernetes owner prepares its required images and disposable resources.
-See the [retirement contract](../verification/local-certification-phase-dag.md).
+See the [retirement contract](../verification/archive/local-certification-phase-dag.md).
 The old aggregate's Compose phases and transport matrix are no longer a completion gate.
 Legacy focused CDC diagnostics may inspect compatible retained evidence, but cannot
 upgrade it to complete-local PASS.
@@ -182,6 +237,8 @@ The live registry smoke is the reliability gate for this ordering. It creates th
 
 ## 7. Hard-reset ownership
 
+Get explicit workstation-owner authorization before deleting or rebuilding the canonical cluster or purging registry data.
+
 Hard reset centralizes destructive ownership rather than reimplementing resource managers:
 
 ```text
@@ -202,7 +259,7 @@ cluster is absent: hard reset stops. A manager refusal likewise stops subsequent
 cleanup. This is not an atomic reset; selected Compose cleanup may already have
 completed before the kind gate is reached.
 
-Project-scoped cleanup can remove selected SimpleMatch Compose state, unreferenced SimpleMatch-tagged host images, and repository-generated build/evidence state. Daemon-global operations remain behind explicit aggressive opt-in:
+Project-scoped cleanup can remove selected SimpleMatch Compose state, unreferenced SimpleMatch-tagged host images, and repository-generated build/evidence state. Workstation operators can opt in to daemon-global operations with the aggressive options:
 
 ```text
 docker container prune

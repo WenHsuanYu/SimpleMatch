@@ -7,17 +7,20 @@ repository-owned local production-like certification required before those
 capabilities can be marked complete.
 
 The current tests use PostgreSQL or mocks according to scenario ownership after the #202 cutover.
-Earlier recorded H2 results remain historical. See the [cutover record](../plans/h2-removal.md)
+Earlier recorded H2 results remain historical. See the [cutover record](../plans/archive/h2-removal.md)
 for the completed P2 PostgreSQL/component suites and separately recorded local FIX certification rerun.
 This does not complete the deployed or aggregate #202 acceptance.
 
-Issue #202 also selects a bounded **Persistence Pod restart** within the
-existing `RestingBuyKubernetesTest` after its first Matching recovery.
-The new Pod's reported in-memory Kafka next offsets must match the run-owned
-PostgreSQL durable progress plus one. The service restart unit test separately
-proves initialization from stored offsets. One other Persistence replica must keep the
-same Pod UID. The test does not restore the retired three-consumer idle
-restart matrix and has not yet passed a fresh source-aligned live run.
+The historical Issue #202 plan selected a bounded **Persistence Pod restart**
+after the first Matching recovery. It required a new Pod's Kafka next offsets
+to match run-owned PostgreSQL durable progress plus one; a separate unit test
+covered startup from stored offsets. Its requirement that another Persistence
+replica retain the same Pod UID describes the earlier multi-replica topology.
+ADR-0018's current Local overlay declares exactly one Persistence replica with
+`Recreate`, so that second-replica predicate cannot be used for Local acceptance.
+Current Local restart verification requires source-pinned evidence for the
+singleton's replacement, durable offset recovery and critical readiness.
+This historical record does not establish that such a live scenario has passed.
 
 ## Verification scope
 
@@ -149,7 +152,7 @@ source-order checks have no current caller. `KubernetesCriticalDelivery`
 and the shared verifier provenance checks own the retained behavior.
 Those checks do not independently prove that the rendered ConfigMap enables each critical consumer.
 Review current configuration and use actual deployed behavior for that requirement.
-See the [S5 disposition](../plans/shell-test-reduction-s5.md) for retained owners and intentional verification losses.
+See the [S5 disposition](../plans/archive/shell-test-reduction-s5.md) for retained owners and intentional verification losses.
 
 The TDD tracer first failed in Local Resource Lifecycle CI #141 because
 `quickfix-gateway-config` did not contain
@@ -195,9 +198,9 @@ head must execute its applicable CI workflows again before review; final-head ru
 identifiers belong in the pull request description so recording them does not
 create another documentation-only commit after CI completes.
 
-## Remaining completion gate
+## Remaining completion gate (historical 2026-08-24 status)
 
-Issues #130, #131, and #132 remain open until the repository-owned local
+At the time of this historical record, Issues #130, #131, and #132 remained open until the repository-owned local
 production-like environment executes the required PostgreSQL/Kafka failure and
 restart scenarios. That gate must use the retained production-shaped dependency
 and deployment path rather than treating H2, mocked remote dependencies, or
@@ -218,6 +221,6 @@ and Matching; Kafka/consumer observations do not carry or copy that identity.
 Event validation and conflict handling remain required. That aggregation does
 not belong inside the Account or Persistence Modules.
 
-Until the local failure/restart and FIX-session certification is executed and
-retained as evidence, the capabilities remain `PARTIAL` even though their
-repository implementation, deployment configuration, and CI checks pass.
+The three issues were subsequently closed on 2026-08-27. Their historical `PARTIAL`
+assessment and outstanding acceptance criteria describe the earlier evidence boundary;
+issue closure alone is not proof of current-source Local `verifyAll` certification.

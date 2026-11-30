@@ -59,7 +59,8 @@ account client, policy-aware outbox, runtime, and datasource. The completed #126
 approved startup Market Reference Artifact, persists its identity and explicit partition with the
 Admission, and removes production Risk fallback to runtime Market Reference topics or hashing.
 QuickFIX Gateway consumes `EnvironmentProperties` for its runtime identity, `GrpcProperties` for the
-risk-service channel, and `KafkaProperties` for the compatibility topic; gateway-local paths,
+risk-service channel, and `KafkaProperties` for final Matching Event consumption. The former
+`orders.commands` compatibility publisher is retired. Gateway-local paths,
 features, and retry policy remain owned by its service-specific property modules. Its live admission
 collector uses the same Spring Kafka security properties as the service consumer, so SASL/TLS is
 not bypassed by a second Kafka configuration path.
@@ -135,7 +136,7 @@ Useful canonical keys include:
   The complete security policy belongs to the existing Query Secret/import source in the Lab;
   do not split competing mappings across ConfigMap and Secret. Spring Environment remains the
   resolution authority. HTTP startup rejects missing/invalid policy; updates require restart.
-  See [Query opaque authentication](../../services/docs/query-service/opaque-authentication.md)
+  See [the current Query security contract](../../services/docs/query-service/README.md#current--http-authorization-consistency-and-test-oracle)
   for private fixture provisioning, stateless route rules and verification boundaries.
 - `simplematch.query-service.rebuild.http-enabled` (defaults to `false`; enables only the
   authenticated operator reset seam)
@@ -180,6 +181,30 @@ public FIX IOC order while query-service is scaled to zero and requires correlat
 Matching, Persistence, Account, QuickFIX, and market-data evidence before it reports active
 processing liveness.
 
+## Java Matching topology selection
+
+The following selectors describe source that still supports both topology profiles.
+[ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
+accepts one five-owner target and retires Standard after implementation.
+Do not infer completed source retirement or current Local certification from the accepted decision.
+
+The Gate 3 Java Risk, Gateway, and final Matching-event consumer boundaries select one of
+`STANDARD_15_150` or `LOCAL_5_400` using the common Spring property
+`simplematch.matching.topology-profile` (`SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE`). The existing
+Standard service defaults remain explicit in their application configuration. A disposable Local
+five-owner session must select `LOCAL_5_400` consistently in each participating process and use
+the separately approved Local Market Reference Artifact; selecting one topology while mounting
+the other topology's artifact fails startup validation. This is a startup-only choice.
+
+The selected profile defines the expected Matching owner and Kafka partition set (0 through 4
+for Local; 0 through 14 for Standard). The verified Artifact determines each instrument's command
+route and the matching trading-session barrier identity. Downstream transport checks enforce the
+selected physical partition range while preserving the common 0-through-14 wire contract,
+Event IDs, Kafka record keys, and existing consumer acknowledgment/progress semantics. Gateway
+admission continues to depend on Matching, Persistence, Account, and QuickFIX progress, not
+Query or Market Data. The five-owner Kafka/Kubernetes composition and live public FIX AC4 are
+separate later-gate certifications; no deployment result is implied by this Java contract.
+
 ## Native Matching capacity
 
 The C++ Matching executable uses `MATCHING_*` environment variables at startup. These variables
@@ -213,7 +238,7 @@ values are checked for consistency, not subjected to full trading-day workloads.
 An optional offline Core-only test has already processed all 3,686,401 high-template commands
 without a memory-limit failure. Constructor and fingerprint-map proxy observations are recorded
 as additional measurements in the
-[`Issue #217 capacity evidence`](../verification/matching-capacity-issue-217.md), not as
+[`Issue #217 capacity evidence`](../verification/archive/matching-capacity-issue-217.md), not as
 staging/production acceptance requirements.
 
 These capacities do not expire fingerprints automatically. Changes to retention or memory policy
@@ -249,7 +274,12 @@ from Kafka Connect environment variables. Those environment variables must be in
 Kubernetes Secret, and the local production-like certification registers both owner-scoped
 connectors before declaring the Java workloads ready.
 
-Local Market Data publication follows ADR-0013. The projection's
+The following ADR-0013 Market Data publication and Streamer settings describe the
+retained legacy path. The Local #270 Unified Market Data implementation instead
+consumes `matching.events` directly and publishes committed gRPC snapshots.
+ADR-0018 retires the legacy path from the accepted project-wide target, without
+claiming that all source and configuration retirement is complete.
+The legacy projection's
 `simplematch.market-data-projection.marketdata-events.topic` selects the durable intent's
 destination (default `marketdata.events`); the dedicated Debezium connector routes the original
 binary payload by that field. Application polling settings `marketdata-events.enabled`,
@@ -294,13 +324,13 @@ Risk or Account services:
   The Testcontainers CDC test owns its own worker configuration and verifies a source checkpoint
   before publication, then confirms it remains unchanged before the controlled crash.
   S2 removes `SIMPLEMATCH_CDC_COMPOSE_PROJECT` with the former Compose test harness.
-- `SIMPLEMATCH_CDC_OBSERVER_TIMEOUT_SECONDS` is the single end-to-end deadline for the Kubernetes
-  Risk CDC outage/recovery observer, including rollout, port-forward, polling, and bounded cleanup.
-  The observer reserves 30 seconds of that budget for connector recovery and diagnostics (default
-  `180`, minimum `31`, maximum `600`).
-The Kubernetes CDC observer reads the effective `maximum-metric-age` from the deployed
-`risk-service-config` ConfigMap rather than accepting a second age setting. A baseline older than
-that runtime bound, or updated in the future, fails closed before the connector is paused.
+- `SIMPLEMATCH_CDC_OBSERVER_TIMEOUT_SECONDS` was the deadline for the
+  **retired** Kubernetes Risk CDC outage/recovery observer. Issue #202 removed
+  that standalone observer, so this variable and its former `180`-second
+  default do not select an active `verifyCdc` test.
+The historical Kubernetes observer read `maximum-metric-age` from the
+deployed `risk-service-config` ConfigMap and rejected stale or future-dated
+evidence. The present Java/Testcontainers CDC tests have their own time budgets.
 
 ## Local dependency resilience harness
 
@@ -341,7 +371,7 @@ The offline builder retains approved output under `config/market-reference/appro
 generates either an immutable ConfigMap or a digest-pinned OCI data-image delivery fragment. Risk
 and Matching load and validate the same mounted file at startup through their owned artifact
 loaders. See the [artifact contract](market-reference-artifact-contract.md) for the shared input
-and the [capability inventory](../status/phase-1-capability-inventory.md) for implementation evidence.
+and the [capability inventory](../status/archive/phase-1-capability-inventory.md) for implementation evidence.
 Runtime startup properties select the mounted input; the artifact remains the immutable daily data
 authority. The offline capability has no runtime publication topic, outbox, or lookup API.
 

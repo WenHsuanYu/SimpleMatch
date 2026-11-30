@@ -5,14 +5,18 @@ a claim that every component is already implemented.
 
 - [System boundaries](system-boundaries.md) — topology, ownership, service responsibilities, and the
   end-to-end data flow.
-- [Ordering and latency](ordering-and-latency.md) — the deterministic matching boundary and the
-  trade-offs around the hot path.
+- [Matching service contract](../../../matching-engine/README.md) — maintained
+  deterministic ordering, hot-path latency posture, and unverified benchmark
+  obligations; the [former cross-service latency note](archive/ordering-and-latency.md)
+  remains historical.
 - [Eventing and CQRS](eventing-and-cqrs.md) — command, event, projection, and event-sourcing
   posture.
-- [Daily routing artifact loading](routing-policy-projection.md) — offline artifact authority,
-  validation, delivery, and Risk/Matching startup boundaries.
-- [Historical Routing Policy migration certification](routing-policy-certification.md) — evidence
-  for the superseded runtime publication/projection design, retained only as migration history.
+- [Offline Market Reference authority](../../../config/market-reference/README.md)
+  and [canonical artifact contract](../../../docs/reference/market-reference-artifact-contract.md)
+  — reviewed routing, validation, delivery and startup safety. The
+  [former architecture note](archive/routing-policy-projection.md) is historical.
+- [Historical Routing Policy migration certification](archive/routing-policy-certification.md)
+  — superseded runtime publication/projection design; never use as a live gate.
 - [Matching ingress and recovery](matching-ingress.md) — fixed partition ownership, LMAX-style
   runtime boundary, replay, publication, and the current partial seam.
 - [Reliability and consistency](reliability-and-consistency.md) — durable acknowledgement,

@@ -3,6 +3,12 @@
 Status: implemented for the two-ring Native transport; full local certification
 and generic feature parity remain separate acceptance gates. Supplements ADR 0009.
 
+Identifier notice: the repository also retains
+[`0011-local-production-like-certification-boundary.md`](0011-local-production-like-certification-boundary.md).
+Both historical files use ADR number 0011. Refer to this Native sequencing
+decision by its full filename or title, not the ambiguous bare identifier.
+Do not renumber historical links without a separately reviewed migration.
+
 ## Problem and scope
 
 ADR 0009 correctly requires a single owner of each mutable order book and two
@@ -97,7 +103,7 @@ command slot for the local template and 328 MiB per slot for the high
 template, before input and other ring overhead. These are type-size
 calculations, not measured RSS. The existing Core event reserve alone
 represents about 291 MiB of virtual storage for the high template, as recorded in
-[Issue 217 capacity measurements](../verification/matching-capacity-issue-217.md).
+[Issue 217 capacity measurements](../verification/archive/matching-capacity-issue-217.md).
 Keeping only a reference to `Core::events()` is unsafe: processing the next
 command clears that storage. A production one-ring design would therefore
 need a separately owned bounded output-batch pool or would block the Core
@@ -167,8 +173,12 @@ stress with ThreadSanitizer evidence where the toolchain supports it.
 - Native and sanitizer CTest; bounded concurrency stress and ThreadSanitizer
   when a compatible build is available. Do not infer absence of data races
   from ASan/UBSan alone.
-- Preserve local capacity (150 books x 2 sides x 1024 orders), event byte
-  digests, deterministic replay and published-before-commit behavior.
+- Preserve the original 150-book, two-side, 1024-order workload as historical
+  migration evidence. It does not verify ADR-0018's five-owner, 400-book target.
+- Verify the current Local 400-book capacity independently. Preserve event-byte
+  digests, deterministic replay and the retained output-ACK-before-input-commit
+  implementation until the separately accepted ADR-0012 atomic Kafka publication
+  contract has current-source verification.
 - The two production rings use Disruptor SPSC sequencing. Do not claim
   performance parity or complete-local certification until benchmarks and
   a source-aligned `verifyAll` pass exist.
@@ -204,13 +214,13 @@ or `publish()` concurrently from unrelated threads without a new ownership
 model. Kafka delivery ACKs remain separate from ring consumer sequences.
 
 Local verification: [Native Disruptor sequencing, 2026-11-19]
-(../verification/native-disruptor-sequencing-20261119.md).
+(../verification/archive/native-disruptor-sequencing-20261119.md).
 
 Single-ring feasibility verification: [Native Disruptor one-ring pipeline,
-2026-11-19](../verification/native-disruptor-one-ring-20261119.md).
+2026-11-19](../verification/archive/native-disruptor-one-ring-20261119.md).
 
 Two-ring production transport migration: [Native Disruptor two-ring migration,
-2026-11-19](../verification/native-disruptor-two-ring-migration-20261119.md).
+2026-11-19](../verification/archive/native-disruptor-two-ring-migration-20261119.md).
 
 Java 4.0.0 scope comparison: [Native Disruptor feature parity audit,
-2026-11-19](../verification/native-disruptor-java4-feature-parity-20261119.md).
+2026-11-19](../verification/archive/native-disruptor-java4-feature-parity-20261119.md).

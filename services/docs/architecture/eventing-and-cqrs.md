@@ -1,21 +1,25 @@
 # Eventing and CQRS
 
-This is the canonical target specification for SimpleMatch's event-driven, CQRS, and event-sourcing
-posture.
+This is the target specification for SimpleMatch's event-driven, CQRS, and event-sourcing
+posture. ADR-0018 supersedes the legacy Market Data runtime described in older evidence.
+The accepted target is not yet fully implemented or certified.
 
 ## CQRS posture
 
 SimpleMatch uses lightweight CQRS: commands and business state transitions use the write path, while
-PostgreSQL and Redis projections serve reads. It does not require every domain to have separate
-databases or independently deployed read and write models.
+service-owned PostgreSQL projections serve reads. Current Query business HTTP reads
+use PostgreSQL only; an optional response cache is a separately gated later
+target, not a currently serving Redis-first path. This posture does not require
+every domain to have separate databases or independently deployed read and
+write models.
 
 - The write path begins with a normalized FIX command submitted to `risk-service`; durable
   admission publishes a command to the artifact-assigned `matching.commands` partition.
 - `matching-engine` replays that authoritative command journal, owns in-memory order-book state,
   and produces deterministic `matching.events`.
-- `persistence`, the required Phase 1 `query-service`, and the market-data projection build
-  read-oriented views from those events. `marketdata-streamer` serves the resulting market-data
-  views; it does not become a second Matching consumer.
+- `persistence`, `query-service`, and Unified Market Data build independent read-oriented views
+  from the authoritative events. Unified Market Data consumes `matching.events` directly,
+  commits its own PostgreSQL projection, and streams committed snapshots over gRPC.
 - Read models are rebuildable and may be eventually consistent. They do not decide whether an order
   is admitted or matched.
 
@@ -58,10 +62,12 @@ retry in partition order, persist inbox/quarantine evidence, and cannot skip an 
 same-ID/different-payload violation. The affected component blocks until the exact record is
 resolved; an invariant violation can interrupt the market and is never rerouted.
 
-The public Market Data projection is rebuildable and non-critical. It may use delayed retry and a
-dead-letter topic, and its failure does not block Persistence, Account, QuickFIX, or trading
-admission. Delivery metrics expose connector lag, outbox age, consumer lag, oldest unprocessed age,
-duplicates, retries, quarantine, and dead-letter counts.
+Unified Market Data is rebuildable and non-critical for trading admission. It must fail closed
+on missing source history, offset gaps, or payload-identity conflicts. Its failure does not
+block Persistence, Account, QuickFIX, or trading admission. Critical Risk/Account CDC metrics
+expose connector lag and outbox age. Each independent event consumer reports its own progress
+and recovery state. Legacy Market Data outbox, connector, and dead-letter procedures remain
+historical evidence, not the accepted Unified Market Data delivery policy.
 
 Outbox cleanup is a separate operational action. It is authorized only after a durable CDC
 watermark has passed the configured safety window, and the deletion boundary is narrowed by the

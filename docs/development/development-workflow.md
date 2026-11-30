@@ -6,7 +6,7 @@ implementation, documentation, and verification stay aligned.
 
 ## 1. Start With The Request
 
-Before writing code, identify the smallest concrete change that satisfies the request.
+Before you edit, identify the smallest concrete change that satisfies the request.
 
 - Read the owning GitHub Issue, relevant remaining-work inventory entry, README, and service docs.
 - Identify the exact services, modules, and files affected.
@@ -14,6 +14,9 @@ Before writing code, identify the smallest concrete change that satisfies the re
 - Separate must-have behavior from nice-to-have follow-ups.
 - If the change crosses service boundaries, data flow boundaries, or failure domains, treat it as a
   distributed-systems design problem, not just a code change.
+
+If the user requests diagnosis, establish the cause or the remaining uncertainty first.
+Implement a fix when the requested scope includes it.
 
 ## 2. Design The Smallest Safe Slice
 
@@ -77,12 +80,15 @@ Use patterns deliberately. Do not force a pattern just because it exists.
 
 ## 3. Write Tests Before Production Code
 
-Follow test-first thinking for every non-trivial change.
+Follow this sequence for every non-trivial behavior change.
 
 1. Define the failing behavior first.
-2. Write the smallest test that proves the behavior is missing.
+2. Write or update the smallest test that fails because of the problem.
 3. Implement the minimum code required to make the test pass.
 4. Refactor only after the test passes.
+
+For documentation, formatting, and other changes without behavior impact, use the applicable
+[focused checks](#5-validate-in-the-right-order). These changes do not require a new regression test.
 
 ### Testing guidance for this repository
 
@@ -91,6 +97,17 @@ Follow test-first thinking for every non-trivial change.
 - Write smoke or certification tests when a service has an external entry point.
 - Keep each test focused on one behavior.
 - Use descriptive test names that state the scenario and outcome.
+
+### Test lifecycle
+
+- **Temporary verification.** Use one-off commands or scripts to verify changes. For example, verify workflow syntax or find remaining callers.
+  Remove temporary scripts after verification. Keep these scripts out of commits and permanent test infrastructure.
+- **Regression tests.** Add or keep a test only if it provides independent regression coverage for a current requirement.
+  Keep the test only if that coverage justifies its maintenance cost.
+- **Test retirement.** Before you retire a test, identify what you will remove. Record which verification you will lose.
+  Verify which tests or tasks will provide basic regression coverage for requirements that still apply.
+  Add coverage only if a current requirement would otherwise lack basic regression coverage.
+  Remove the callers and fixtures that serve only the retired test.
 
 ### JUnit 5 best practices
 
@@ -106,12 +123,17 @@ Follow test-first thinking for every non-trivial change.
 
 Implement the smallest production change that makes the tests pass.
 
+### Java conventions
+
+- Use the [configured Java toolchain](dependencies.md#java-and-gradle) for implementation and tests.
+- Follow Effective Java API design principles and idiomatic Java practices. Prefer records for simple immutable carriers.
+- Use sealed interfaces, exhaustive pattern matching, and virtual threads when they improve correctness or clarity.
+
 ### Spring Boot conventions
 
 - Organize Java code by feature or domain, not by technical layer.
 - Use constructor injection for required dependencies.
 - Keep dependency fields `private final`.
-- Prefer Java `record` for simple immutable carriers before reaching for Lombok.
 - In `services/*`, Lombok may be used narrowly for Spring boilerplate such as required-args
   constructors or logging. Avoid broad annotations such as `@Data`, and keep domain, configuration,
   mutable, validation-heavy, normalization-heavy, custom-equality, or defensive-copy types
@@ -120,31 +142,22 @@ Implement the smallest production change that makes the tests pass.
 - Use profiles for environment-specific behavior.
 - Use DTOs for boundary contracts instead of exposing persistence entities.
 - Use Bean Validation for request validation.
-- Prefer `@Transactional` on public concrete application or service methods that own a business
-  transaction.
+- Follow the [transaction ownership policy](../reference/transaction-and-consistency-policy.md)
+  when choosing an application-service boundary and Spring transaction mechanism.
 - Keep `JdbcTemplate` confined to thin repository adapters.
-- If only a smaller section of a method should hold the transaction, keep expensive pre-work and
-  external calls outside the transaction and use `TransactionTemplate` or another narrow
-  programmatic boundary for the minimal transactional region.
 - Use SLF4J with parameterized logging.
 
 ### PostgreSQL migration conventions
 
 - Treat schema changes as first-class code changes, not operational afterthoughts.
 - Use versioned Flyway migrations for PostgreSQL schema evolution.
-- Follow the shared `simplematch.flyway-service` convention where the service already uses it.
+- Use the shared `simplematch.flyway-service` convention for PostgreSQL migration owners, including new owners.
 - Keep migration SQL, repository code, service code, tests, and docs in the same change set.
 - Do not reintroduce runtime migration code paths or one-off schema initialization logic when Flyway
   is the intended owner.
 - Review SQL safety, compatibility, and maintainability before merging.
 - Review query plans, indexing, and write/read amplification when a change affects
   performance-sensitive SQL.
-
-### PostgreSQL skill routing
-
-Follow the PostgreSQL migration conventions above and the validation sequence below for every SQL
-change. Use a matching PostgreSQL review or optimization skill when it is available in the current
-skill inventory; the repository workflow remains applicable when no such skill is installed.
 
 ### Java documentation conventions
 
@@ -183,6 +196,9 @@ Historical verification records retain the results of checks that ran before ret
 
 ### PostgreSQL changes
 
+For every SQL change, follow the [migration conventions](#postgresql-migration-conventions).
+Complete the applicable validation steps below.
+
 1. Run migration-focused tests and any affected repository or service tests.
 2. Run the relevant Flyway info, validate, or migrate task for the touched service.
 3. Review the final SQL for PostgreSQL safety, compatibility, and maintainability.
@@ -195,6 +211,38 @@ Historical verification records retain the results of checks that ran before ret
 1. Run the narrowest native build or test target first.
 2. Use `dev-debug` for normal local native validation.
 3. Use `ci-fast` when reproducing the pull-request native gate, or `ci-sanitize` for ASan/UBSan.
+
+### Deployment tests
+
+Before you apply deployment resources or inject a deployment fault, verify the prerequisites for the selected runtime and operation.
+
+- **Docker.** Verify that the selected Docker daemon and context are usable.
+- **Compose.** Verify the Docker prerequisites. Identify the Compose project and configuration you will apply.
+- **kind.** Verify the cluster and Kubernetes context.
+  Verify Docker availability when the operation creates a cluster, loads images, or manages node containers.
+- **Kubernetes.** Verify API access, context, and namespace. Apply requirements for local Docker and node topology only when the operation needs them.
+
+Before a live change, fault injection, or cleanup, verify the exact target and who owns it.
+For cleanup, follow the [resource lifecycle rules](../operations/local-registry-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
+For certification, follow the selected runbook for source and image identity, topology, evidence, and cleanup.
+Reuse an environment only for a documented focused diagnostic after you verify current ownership and inputs.
+Apply scenario-specific prerequisites only when the scenario depends on them.
+These can include trading day, delivery manifest, barrier, or control-plane stability.
+When a scenario depends on node-local kind helper images, follow the
+[worker image execution checks](../operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
+When creating kind on Docker Desktop, share only `/tmp/simplematch-kubernetes-coordination` for this operation.
+Verify its private permissions and ownership before sharing it with the VM.
+The Kubernetes Jupiter preflight verifies required inputs, identities, and runtime prerequisites.
+Keep memory, CPU, Docker storage, and worker filesystem capacity out of this preflight.
+If a required preflight fails, stop before the affected operation. Record the precondition failure.
+
+#### Deployment test failures
+
+Record first and repeated failures in the owning Issue or run evidence before you close the run.
+Record the symptom, the established cause or remaining uncertainty, the safe fix if established, and the applicable prevention step.
+Use redacted evidence. Remove credentials, bearer tokens, Secret values, raw FIX or account payloads, and unredacted environment values.
+Preserve authoritative data and Kafka offsets. Use the required assertions and timeouts to verify a fix.
+When a failure establishes a new prevention requirement, implement it in the relevant verifier or document it in the scenario runbook.
 
 ### Repository-wide validation commands
 
@@ -235,14 +283,23 @@ Historical verification records retain the results of checks that ran before ret
 
 If the change spans both Java and native code, validate both sides before closing the task.
 
+### Complete local verification
+
+When the change requires complete local acceptance, run `./gradlew verifyAll`.
+Follow the [certification runbook](../verification/local-production-like-certification.md#complete-local-verification)
+for prerequisites, evidence, and cleanup.
+
 ## 6. Keep Documentation In Sync
 
 Whenever paths, behavior, or boundaries change, update the documentation in the same change set.
 
 - Update README when the structure or build entry points change.
 - Update the owning GitHub Issue for executable status, blockers, and completion evidence.
-- Update `docs/status/phase-1-capability-inventory.md` only when a listed capability's repository status,
-  evidence, dependency, or acceptance mapping changes.
+- Keep `docs/status/archive/phase-1-capability-inventory.md` as the
+  source-pinned historical Phase 1 acceptance record. Update the owning
+  GitHub Issue and the current service contract for later implementation,
+  evidence, dependencies, or acceptance; do not rewrite that retired
+  baseline into a live status board.
 - Keep `tasks.md` as historical navigation; add new work through a GitHub Issue rather than a live
   checkbox.
 - Update docs/reference/runtime-configuration.md when configuration keys or defaults change.
@@ -254,28 +311,23 @@ Whenever paths, behavior, or boundaries change, update the documentation in the 
 Before you consider a task done, confirm all of the following:
 
 - The acceptance criteria are met.
-- The relevant tests pass.
+- The applicable focused checks and complete test suites pass.
 - Static analysis passes for Java changes.
 - Documentation matches the actual implementation.
 - Any new file or folder names are reflected in docs and build files.
 - Follow-up work is explicitly recorded if it was intentionally deferred.
+- The handoff records any limits the user set on diagnosis, validation, staging, or committing.
+- The final diff is consistent with the requested change. For code changes, check for unexplained
+  literals, shared mutable state, overgrown adapters, and unresolved design risks.
 
 ## 8. Practical Default Sequence
 
-For most changes in this repository, use this order:
+Use the linked sections in order. Apply the steps for the type of change.
 
-1. Analyze the request and identify affected modules.
-2. Design the smallest safe slice.
-3. Write tests or a test plan first.
-4. Implement the change.
-5. Add Javadocs where Java types are public, protected, or non-trivial.
-6. Run targeted tests.
-7. Run static analysis.
-8. Run service or smoke tests.
-9. Update relevant docs and the owning GitHub Issue; update the capability inventory only when its
-   status, evidence, dependencies, or acceptance mapping changes. Keep `tasks.md` as historical
-   navigation.
-10. Review the diff for consistency.
+1. [Start with the request](#1-start-with-the-request) and [design the smallest safe slice](#2-design-the-smallest-safe-slice).
+2. [Write tests before production code](#3-write-tests-before-production-code) and [implement using repo conventions](#4-implement-using-repo-conventions).
+3. [Validate in the right order](#5-validate-in-the-right-order).
+4. [Keep documentation in sync](#6-keep-documentation-in-sync) and [complete the delivery checklist](#7-delivery-checklist).
 
 ## 9. When To Escalate Design Work
 

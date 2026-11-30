@@ -67,6 +67,6 @@ ctest --preset dev-debug
 
 ## 何時需要完整環境
 
-當驗收條件涉及服務之間的連線、database migration、Kafka delivery、restart/replay 或 deployment behavior，再讀 [操作手冊](../operations/operation-manual.zh-TW.md) 和對應的 [驗證文件入口](../README.md)。套用 Docker、Compose、kind 或 Kubernetes resources 前，完成 [deployment-test lessons](../agents/deployment-test-lessons.md) 的適用 preflight；昂貴的本機認證依 [Phase DAG 與 reuse contract](../verification/local-certification-phase-dag.md) 分類 inputs。
+當驗收條件涉及服務之間的連線、database migration、Kafka delivery、restart/replay 或 deployment behavior，再讀 [操作手冊](../operations/operation-manual.zh-TW.md) 和對應的 [驗證文件入口](../README.md)。套用 Docker、Compose、kind 或 Kubernetes resources 前，完成適用的[部署測試預檢](../development/development-workflow.md#deployment-tests)。完整本機認證須依 [目前 Local certification runbook](../verification/local-production-like-certification.md#complete-local-verification) 執行 `verifyAllScope` 與 `verifyAll`；[已退役 Phase DAG](../verification/archive/local-certification-phase-dag.md) 只保留歷史證據與流程沿革，不再提供可復用的舊 Shell aggregate。
 
 最小 contract test 和 native unit tests 只證明各自覆蓋的行為。完整系統是否可部署、是否符合某個 release gate，仍需看對應版本、環境與範圍的證據。完成本頁適用的路徑後，前往 [第一次修改](first-change.md)。

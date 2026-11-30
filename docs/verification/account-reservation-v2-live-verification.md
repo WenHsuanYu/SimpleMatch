@@ -40,7 +40,7 @@ GRADLE_USER_HOME=/tmp/simplematch-gradle-home ./gradlew --no-daemon -q staticAna
 ```
 
 S5 retired the completed Account v1/v2 source cutover guard.
-The [disposition](../plans/shell-test-reduction-s5.md) records the loss of source-pattern enforcement.
+The [disposition](../plans/archive/shell-test-reduction-s5.md) records the loss of source-pattern enforcement.
 The first focused test uses the real Account v2 gRPC adapter and independent Account/Risk database
 transactions; it forces Risk's local terminal transaction to fail after Account succeeds, then
 verifies pending recovery replays the same typed request without a second reservation.

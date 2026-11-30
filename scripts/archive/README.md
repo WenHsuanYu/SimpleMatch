@@ -2,7 +2,7 @@
 
 S5 retired the completed Phase 5 and Phase 6/7 source and checklist checks.
 Their source remains in Git history.
-The [S5 disposition](../../docs/plans/shell-test-reduction-s5.md) records remaining owners and intentional verification losses.
+The [S5 disposition](../../docs/plans/archive/shell-test-reduction-s5.md) records remaining owners and intentional verification losses.
 
 The functional transport, rendering, resource-report, live kind, resilience,
 and cluster-manager tests remain under `scripts/` because they validate

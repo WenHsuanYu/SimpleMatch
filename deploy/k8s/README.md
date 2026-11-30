@@ -72,7 +72,7 @@ Check rendered manifest schemas and basic probe policy with:
 
 The result cannot establish runtime recovery.
 S5 retires the separate resilience snapshot validator and its exact-setting assertions.
-See the [disposition](../../docs/plans/shell-test-reduction-s5.md) for intentional verification losses.
+See the [disposition](../../docs/plans/archive/shell-test-reduction-s5.md) for intentional verification losses.
 The project also retired the extra static collection and its custom result envelope.
 
 Runtime recovery uses focused diagnostics for a specific property.

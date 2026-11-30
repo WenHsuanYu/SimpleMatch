@@ -141,7 +141,7 @@ The validator and provisioner remain available for actual operator and runtime u
 The earlier fixture outcomes above are historical, not a current matrix execution claim.
 Use `./gradlew manifestCheck` for current rendered schemas and basic workload probes.
 It does not certify RF/ISR, producer safety, capacity, or broker-loss behavior.
-See the [S4 disposition](../plans/shell-test-reduction-s4.md) and the actual runtime verification entry points.
+See the [S4 disposition](../plans/archive/shell-test-reduction-s4.md) and the actual runtime verification entry points.
 
 External cluster ownership, external credentials, and external production measurements remain
 promotion-template inputs; they are not required to close this local issue.

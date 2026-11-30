@@ -14,8 +14,10 @@ event-derived projection; they do not write the owner's database tables.
 | Canonical account identity                  | `account-service` | UUID-backed `AccountId`                           | Validated and propagated unchanged across boundaries       |
 | Account limits, positions, and reservations | `account-service` | Account state                                     | gRPC decision or a purpose-built projection                |
 | Order-book state and matching sequence      | `matching-engine` | Deterministic per-instrument matching state       | Execution events and rebuildable views                     |
-| Execution                                   | `matching-engine` | Execution result event                            | Persistence, client reporting, and market-data projections |
-| Query and audit views                       | `persistence`     | Rebuildable projections                           | Query APIs, reporting, and recovery                        |
+| Execution                                   | `matching-engine` | Execution result event                            | Persistence, client reporting, and Unified Market Data     |
+| Persistence audit/order projections         | `persistence`     | Service-owned rebuildable projections             | Audit and recovery                                        |
+| Query API projections                       | `query-service`   | Query-owned rebuildable PostgreSQL read models    | Query API responses and replay                            |
+| Unified Market Data public snapshots        | Unified Market Data | Source-backed PostgreSQL Book and latest snapshots | Bounded gRPC streams                                     |
 
 `quickfix-gateway` owns FIX session context, client-message normalization, the ingress command WAL,
 and its local recovery-state sidecar. It does not become the authority for Risk outcomes, Account

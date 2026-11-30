@@ -6,7 +6,7 @@ Complete local automation remains required.
 
 ## Staging assessment
 
-The [S0 resource assessment](shell-test-reduction-s0/resources.md) records a 41.7421875 GiB full-profile request envelope.
+The [S0 resource assessment](archive/shell-test-reduction-s0/resources.md) records a 41.7421875 GiB full-profile request envelope.
 Compose and Kubernetes already execute in separate stages.
 Splitting their jobs therefore cannot remove that Kubernetes request envelope.
 Fifteen concurrent Matching main containers alone request 30 GiB.

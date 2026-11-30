@@ -28,11 +28,13 @@ The intended publication pattern is:
 3. Consumers apply their own idempotent local transaction.
 
 Matching uses a different durability path. `matching.commands` is its authoritative input journal.
-The single-writer core sends deterministic outputs through a preallocated ring to an idempotent
-Kafka producer using `acks=all`. An input offset is committed only after every output is
-acknowledged and every earlier input offset is also complete. A crash can therefore replay and
-republish the same event, which critical consumers deduplicate with `eventId` plus a hash of the
-exact Kafka record value bytes.
+ADR-0012 requires atomic Kafka publication of each command's complete output
+set and its source next-offset. This accepted target is not implemented or
+certified by the Phase 1 non-transactional publisher. That publisher sends
+deterministic outputs through a preallocated ring, with idempotence and
+`acks=all`. It commits only the highest contiguous fully acknowledged input
+offset. A crash can replay and republish the same event. Critical consumers
+deduplicate by `eventId` and a hash of the exact Kafka record value bytes.
 
 Persistence consumes `matching.events` in its own group and permanently stores the inbox row,
 immutable trade, both maker/taker fills, and projections in one PostgreSQL transaction. That store

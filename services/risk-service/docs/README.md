@@ -46,3 +46,47 @@ routing reference:
 `Admission` owns the state transition after normalization. JDBC and gRPC adapters translate the
 aggregate to storage and protobuf fields; they do not define the business meaning. A business
 rejection remains a durable domain outcome rather than an infrastructure exception.
+
+## CURRENT — durable admission and reconciliation
+
+Gateway submits through `OrderAdmissionService` v2. Risk validates the
+canonical Account UUID and explicit business session, persists the
+`admission_journal` `PENDING` state **before** an Account RPC, and
+performs the RPC outside its local database transaction. A pending row
+means durable Risk ownership, not permission for Gateway to submit a
+new command. Risk passes the same `command_id` to Account as the
+reservation request identity.
+
+`AdmissionLifecycleTransactions` commits the terminal
+`ACCEPTED`/`REJECTED` state and its complete binary outbox event
+atomically before returning the terminal result. `PendingAdmissionRecovery`
+owns bounded stale-PENDING retries; Gateway does not race that recovery.
+`GetAdmissionOutcome(command_id)` returns `NOT_FOUND`, `PENDING`,
+`ACCEPTED`, or `REJECTED`. Missing transport replies stay
+`UNKNOWN` until durable reconciliation; only a proven
+`UNKNOWN + NOT_FOUND` condition permits safe resubmission of the
+original identity. `CdcLagBackpressurePolicy` can stop new admissions
+when its authoritative lag bound is exceeded; this is not a substitute
+for proving exact CDC first observation under ADR-0016.
+
+## 現況與尚未完成的 accepted ADR 義務
+
+**CURRENT — source boundary:** `OrderAdmissionApplicationService` 負責 admission、
+Account RPC（不跨服務持有資料庫交易）與恢復；`AdmissionLifecycleTransactions`
+將 PENDING journal 與終結 journal/outbox 的兩個本地交易分開。Risk CDC 首次觀察
+的 fingerprint 及實際 Kafka EventID、topic、partition 驗證不能由一次 consumer
+offset 提交取代。程式存在不等於目前部署或 `verifyCdc` 已 PASS。
+
+**TARGET — ADR-0017/0019 尚待 source-bound 驗收：**建立 fresh `risk_service`
+業務 Flyway V1、獨立 schema owner/migrator、非 owner Runtime 與獨立 CDC login；
+在 CDC 初次觀察前，Runtime 對 Outbox 只能 `SELECT, INSERT`，
+不得 `UPDATE, DELETE, TRUNCATE`；後續保留不可變首次觀察證據及
+PostgreSQL commit-before-Kafka-ACK。Publication 必須在 Connect 之前
+由授權角色建立。ADR-0019 已取代 ADR-0017 以 V17 建立 cluster role 的程序。
+`#274/#275` 的通用 Bootstrap/Flyway 工具完成不代表 Risk 業務 schema、
+publication、啟動串接及完整 Local 驗收完成。
+
+**TARGET — ADR-0018：**完成全專案五分區/每 owner 400 books 的
+Matching 路由收斂；不能把 Local `LOCAL_5_400` 等同舊 Standard 清退完成。
+權威來源：`services/risk-service/src/main/`、ADR-0016–0019、
+`tools/postgresql-bootstrap/`、`tools/postgresql-migration/`。

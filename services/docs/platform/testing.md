@@ -9,8 +9,8 @@ This is the canonical target specification for SimpleMatch's verification layers
   compatibility where real dependencies are needed for confidence.
 - Certification and smoke tests exercise externally visible service entry points, including the FIX
   gateway when it is in scope.
-- Documentation navigation checks verify the reader-visible target-document paths independently of
-  Java, native, database, or service runtime checks.
+- Documentation changes require `git diff --check` and factual comparison with
+  current source and evidence. Automated Markdown link checking was retired.
 
 ## Recovery and boundary verification
 
@@ -34,13 +34,14 @@ for the canonical invariants.
 
 Each change runs the narrowest relevant check first, followed by the affected module or service
 suite. Java, native, and Flyway validation remain required when those respective implementation
-surfaces change; documentation-only work uses its Markdown navigation and formatting seams instead.
+surfaces change. For documentation-only changes, follow the current workflow's
+`git diff --check` and manual claim verification. Do not revive the retired link-check gate.
 
 Current commands, CI execution records, phase gates, and certification evidence are execution-state
 material. They intentionally remain outside this target specification so the target verification
 model does not claim a particular run has happened.
 
-The execution-state runbook for the complete deployment-environment gate is
-[Production Live Certification](../../../docs/verification/local-production-like-certification.md). It records the
-repository checks, the non-certifying kind smoke, and the required Kafka, Matching, PostgreSQL,
-and external QuickFIX inputs.
+The execution-state runbook for the complete Local gate is
+[Local production-like certification](../../../docs/verification/local-production-like-certification.md#complete-local-verification).
+The full gate requires current-source evidence and an owned disposable Kubernetes environment.
+Historical external deployment targets do not establish Local certification.

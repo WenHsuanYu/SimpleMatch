@@ -1,6 +1,8 @@
 # Matching ingress and recovery boundary
 
-The target Matching runtime has 15 fixed instances. StatefulSet ordinal N owns
+ADR-0018 accepts five fixed Matching owners, each with up to 400 Order Books.
+This describes the target, not evidence of completed global retirement or certification.
+StatefulSet ordinal N owns
 `matching.commands` partition N and publishes to `matching.events` partition N. Kubernetes
 configuration supplies the ordinal/partition, but the native domain boundary accepts only a valid
 `PartitionOwnershipPermit`; it does not depend on Kubernetes API types.
@@ -40,8 +42,25 @@ observations; the core remains unaware of Kubernetes API types. Once Lease renew
 five seconds, the permit self-fences and the runtime leaves queued input and pending output intact
 for a replacement replay.
 
-The matching Kubernetes manifests declare the 15 ordinal/PVC/Lease deployment contract and the
-standard artifact mount. Production packaging still has to provide the native process's
-`readiness` and `liveness` commands, Kubernetes Lease client, and Kafka client adapters around this
-tested library seam. Their operational evidence remains tracked in the
-[remaining-work inventory](../../../docs/status/phase-1-capability-inventory.md).
+Older manifests and retained source may still declare the 15-ordinal deployment contract.
+Those declarations are legacy implementation state, not the accepted five-owner target.
+Require current-source runtime, readiness, Lease, replay, Kafka, and run-owned cleanup
+evidence before claiming complete Local certification. The
+[Phase 1 inventory](../../../docs/status/archive/phase-1-capability-inventory.md) is historical.
+
+## 現況與尚未完成的 accepted ADR 義務
+
+**CURRENT — source boundary:** 每個 ordinal 只處理其固定
+`matching.commands` partition；Lease permit、Open Barrier、
+兩條 SPSC、單 writer、確定性輸出及連續 input completion 是核心契約。
+Matching 的「輸出 ACK 完成後才能提交 input offset」，與 downstream
+「PostgreSQL commit 先於來源 Kafka ACK」是不同的持久化順序，不可混用。
+
+**TARGET — ADR-0018：**將 `STANDARD_15_150` 從 C++、Java caller、
+每日 Artifact 生成、測試與所有 environment 的最終 topology 清退，
+統一 5 owners × 400 books；不能以 Local overlay 或舊 15-owner
+歷史 PASS 推論全域 cutover 已完成。Lease fencing、Kafka 重播、
+source identity、故障恢復、cleanup 仍須現行來源的 Local run 證據。
+ADR-0019 的 PG fresh install 不取代 Kafka Matching command journal。
+權威來源：`matching-engine/src/`、`deploy/k8s/overlays/local/`、
+`gradle/complete-verification.gradle.kts`、ADR-0018/0019。

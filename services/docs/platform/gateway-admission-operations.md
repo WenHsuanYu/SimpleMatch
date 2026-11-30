@@ -87,14 +87,19 @@ be provisioned through the normal deployment workflow, not a temporary local ove
 The following plaintext HTTP example is for the local lab overlay only. For a secure deployment,
 use HTTPS with the deployment's approved CA/trust configuration and a hostname covered by the
 server certificate, including when forwarding the port; never bypass verification with
-`--insecure`. First establish the local kind port-forward in a separate terminal:
+`--insecure`. Before port-forwarding, select an explicitly run-owned, disposable
+Local Kubernetes context and namespace. Confirm their identities against the
+test run receipt. Never use the canonical `kind-simplematch-live` context for
+this diagnostic. Establish the port-forward in a separate terminal:
 
 ```bash
-kubectl --context kind-simplematch-live -n "$GATEWAY_NAMESPACE" \
+kubectl --context "$GATEWAY_KUBE_CONTEXT" -n "$GATEWAY_NAMESPACE" \
   port-forward statefulset/quickfix-gateway 18080:8080
 ```
 
-`GATEWAY_NAMESPACE` must identify the intended running deployment. The generated permission-0600
+`GATEWAY_KUBE_CONTEXT` and `GATEWAY_NAMESPACE` must identify the same
+disposable, explicitly owned run. Do not infer ownership from a namespace name.
+The generated permission-0600
 header file contains `X-SimpleMatch-Operator-Token: <the exact provisioned token>`;
 `GATEWAY_OPERATOR_HEADER_FILE` below is its path, not the token value. Do not print that file or
 commit it; delete the private header file after the operation. Query status, then send the explicit
@@ -141,7 +146,10 @@ The evaluator accepts only `RiskStatus`, `MatchingFleetStatus`, `CriticalConsume
 offsets, and service-owned status endpoints into these values. Kubernetes and Kafka classes do not
 enter the domain controller.
 
-The production collector now reads Risk's verified trading identity, all fifteen Matching runtime
+The following 15-owner collector behavior describes retained implementation, not
+the accepted final topology. ADR-0018 requires five fixed Matching owners after
+the source and environment configuration cutover. No five-owner certification is implied.
+The legacy collector reads Risk's verified trading identity, all fifteen Matching runtime
 documents, Kafka topology/end offsets/acknowledged group commits, and critical-consumer pending
 ages and quarantine state. The 15 owners are the configured one-owner-per-partition Matching
 fleet, not another group of 15 processes. Full trading identity comparison is limited to Risk
@@ -162,4 +170,4 @@ The source-aligned local deployed smoke verifies `PRE_OPEN`, healthy production 
 and authenticated explicit open without posting synthetic observations. Its evidence and limits
 are recorded in the [completion specification](../../../docs/verification/gateway-admission-verification.md#deployed-admission-smoke)
 and the
-[Phase 1 remaining-work inventory](../../../docs/status/phase-1-capability-inventory.md#go-1-operate-one-gateway-admission-authority).
+[Phase 1 remaining-work inventory](../../../docs/status/archive/phase-1-capability-inventory.md#go-1-operate-one-gateway-admission-authority).

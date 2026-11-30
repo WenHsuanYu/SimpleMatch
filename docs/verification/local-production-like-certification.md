@@ -13,12 +13,12 @@ own scope and cannot substitute for an aggregate `full-local` PASS.
 
 For the 2026-10-20 historical development baseline, aggregate manifest, and
 public-interface/recovery results, read
-[Current development verification](current-local-certification.md). The
-[final S5 P6 record](../plans/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)
+[Current development verification](archive/current-local-certification.md). The
+[final S5 P6 record](../plans/archive/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)
 owns the latest complete-local result. This runbook owns the procedure.
 
 For availability and consistency of retained historical records, read the
-[2026-10-18 evidence audit](local-certification-evidence-audit.md). It distinguishes a complete
+[2026-10-18 evidence audit](archive/local-certification-evidence-audit.md). It distinguishes a complete
 historical aggregate record from an unconfirmed run summary and does not certify the current runtime.
 
 Issue #202 retired the separate Matching capacity/CPU-affinity wrapper and
@@ -30,9 +30,11 @@ CTest through `./gradlew nativeTest`; deployed runtime assertions remain in
 the Kubernetes verification owner. Neither replacement claims pinned-CPU
 performance or comprehensive deployed latency measurement.
 
-## Target and hard boundaries
+## Historical external target and hard boundaries
 
-The production target is:
+The following 15-owner external template records the previous architecture.
+ADR-0018 accepts a five-owner Unified Market Data successor but does not authorize deployment.
+Do not use this historical template to certify the successor or deploy externally.
 
 - one externally managed Kafka cluster with three brokers;
 - matching.commands and matching.events with 15 partitions, replication factor 3, minimum
@@ -71,8 +73,20 @@ This task selects the Java, static analysis, native CTest, Flyway/dependency,
 QuickFIX and run-owned Kubernetes `resting-buy` owners. Its `verifyAllScope`
 preflight requires an unchanged committed source tree, native
 `full-native-dev`, Kubernetes `resting-buy` and the S5 Shell limits.
-Local verification defaults to a run-owned `disposable` kind cluster.
-Select `-PkubernetesMode=dedicated` explicitly when its use is authorized.
+The Local Kubernetes verifier defaults to a run-owned `disposable` kind cluster
+regardless of the selected topology profile. `dedicated` requires an explicit
+`-PkubernetesMode=dedicated`; the Local 5/400 profile rejects that mode.
+Before the full run, review the selected Gradle tasks, source revision, and image inputs.
+Use the normal Gradle and image-builder caches.
+Before complete-local certification, export an absolute `VCPKG_ROOT` pointing to a
+bootstrapped checkout and ensure `kind` is on `PATH`. Run
+`./gradlew --no-daemon verifyAllScope -PkubernetesMode=disposable` to check those
+prerequisites, the reachable Docker `default` context with a local Unix socket,
+and committed source before
+the full invocation. The complete `verifyAll` task requires `disposable` even
+when standalone Kubernetes verification explicitly selects `dedicated`. Query
+JUnit and static analysis must pass before Kubernetes image acquisition begins;
+all other complete-local test owners and cleanup assertions remain required.
 The 2026-11-06 R11–R22 selected Live PASS remains historical and cannot
 substitute for final-source P6. A fresh complete-local `verifyAll` on
 `1a3fa704f37873acacab54415ce794171fd4456a` passed on 2026-11-08:
@@ -89,8 +103,8 @@ profile/capacity report, 15-owner phase report, resource-budget report,
 registry/kind-load publication matrix, partial profiles, or per-phase
 completion inventory. Existing native, Java, dependency and Kubernetes
 owners retain their specific checks only. See the
-[retirement contract](local-certification-phase-dag.md) and
-[S5 disposition](../plans/shell-test-reduction-s5.md) for explicit coverage.
+[retirement contract](archive/local-certification-phase-dag.md) and
+[S5 disposition](../plans/archive/shell-test-reduction-s5.md) for explicit coverage.
 
 Legacy aggregate evidence remains historical and keeps the run/source/image
 identity recorded at execution. The CDC focused diagnostic requires identical
@@ -98,8 +112,21 @@ runtime provenance. P5b changed its hashed inputs and retired the aggregate
 producer. Consequently pre-P5b retained runs fail closed and cannot continue
 under current source. Historical or partial evidence never upgrades to S5.
 
-The production target, external environment template, and dated baseline
+The historical external template and dated baseline
 records below remain separate from this local verification entry.
+
+### Evidence and reruns
+
+Use a new run-owned Kubernetes evidence directory for each complete-local run.
+Report a complete-local PASS only after `verifyAll` succeeds for the required source with current evidence and successful cleanup.
+Report focused, interrupted, and retained-environment runs within their observed scope.
+For a retained-environment diagnostic, verify current state, input identity, and ownership as specified by its procedure.
+
+Review the affected contracts and fixtures when execution or acceptance semantics change.
+Integrate related scenario changes into one source revision before the final `verifyAll` run.
+After a failure or evidence invalidation, rerun `verifyAll` before reporting complete local acceptance.
+For documentation or Issue metadata changes, use focused validation when executable inputs, task selection, and acceptance semantics stay the same.
+Keep prior certification evidence tied to its recorded revision and scope.
 
 ### Normal resting-buy integration baseline (#162)
 
@@ -151,8 +178,8 @@ trading day and trading session:
 ## Verification already completed or reconfirmed
 
 The following table preserves historical verification dates and sources. The
-[2026-10-20 development record](current-local-certification.md) also remains
-historical. See the [final S5 P6 record](../plans/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)
+[2026-10-20 development record](archive/current-local-certification.md) also remains
+historical. See the [final S5 P6 record](../plans/archive/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)
 for the latest complete-local result. These older rows do not imply that
 every command was rerun for its tested source.
 
@@ -191,16 +218,24 @@ Run these in order from the repository root. GRADLE_USER_HOME is only needed whe
 Gradle cache is read-only or unsuitable; it is not a production setting.
 
 Before applying Compose or Kubernetes resources, or injecting a deployment fault, perform the
-minimal runtime-specific preflight in [Deployment Test Lessons](../agents/deployment-test-lessons.md).
+minimal [deployment preflight](../development/development-workflow.md#deployment-tests).
 Docker and Compose checks do not require kind or Kubernetes. Complete-local certification
 separately enforces its required source/image identity, topology, namespace and evidence isolation,
 ownership, and cleanup checks. Do not impose those certification gates on unrelated workflows.
 Stop before the affected operation if its required preflight fails.
 
+On Native Docker, a BuildKit build can fail to resolve `services.gradle.org` during Gradle Wrapper setup.
+For this failure, compare DNS resolution in a disposable default-network BuildKit build,
+a host-network BuildKit build, and an ordinary container.
+If the default BuildKit network reproduces the failure and host networking resolves it, use
+`-PkubernetesBuildNetwork=host` for a fresh local `verifyAll` run.
+Keep the default build network in hosted CI. Preserve Gradle Wrapper integrity checks and daemon DNS settings.
+See the [original DNS incident](../agents/deployment-test-lessons.md#dt-045--native-docker-buildkit-dns-isolation) for evidence.
+
 Use `./gradlew manifestCheck` for rendered schemas and basic workload probes.
 S4 retires the former Phase 1 Shell collection and its static phase.
 Existing dependency and runtime entry points retain their own scope.
-See the [owner-amended S4 disposition](../plans/shell-test-reduction-s4.md).
+See the [owner-amended S4 disposition](../plans/archive/shell-test-reduction-s4.md).
 
 ~~~bash
 cmake --build --preset full-native-dev --parallel
@@ -245,7 +280,7 @@ Kubernetes CPU pinning or production performance.
 S5 retires the separate ten-cycle local-depth loop and its aggregate report.
 The existing CTest suite retains bounded 10,000-command replay and the native integrity benchmark.
 `nativeTest` configures, builds, and executes that suite with a fresh JUnit report.
-The [S5 disposition](../plans/shell-test-reduction-s5.md) records the intentional loss of repeated calibration.
+The [S5 disposition](../plans/archive/shell-test-reduction-s5.md) records the intentional loss of repeated calibration.
 Historical ten-cycle results remain evidence for their original source and date.
 This native task does not establish Kafka latency, deployed recovery, or production endurance.
 

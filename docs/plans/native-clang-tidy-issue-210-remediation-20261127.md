@@ -32,7 +32,7 @@ from **323 to 101**; the other check counts did not increase. Normalized
 `(source, check tag, warning message)` multisets found zero new sites.
 The complete 34-check risk dispositions and representative final locations
 are in
-[`native-clang-tidy-issue-210-remaining-20261127-checks.csv`](../verification/native-clang-tidy-issue-210-remaining-20261127-checks.csv).
+[`native-clang-tidy-issue-210-remaining-20261127-checks.csv`](../verification/archive/native-clang-tidy-issue-210-remaining-20261127-checks.csv).
 The exact 922-site local ledger is retained under
 `out/verification/clang-tidy-210-bulk-20261127/after-sites.csv`.
 
@@ -44,7 +44,7 @@ additions and six unused include removals, and confirmed a fresh
 combined check labels**, with zero introduced warning identities.
 `misc-include-cleaner` fell from 101 to **34**. The analysis and 101-row
 decisions are in
-[`native-clang-tidy-issue-210-direct-includes-20261127.md`](../verification/native-clang-tidy-issue-210-direct-includes-20261127.md)
+[`native-clang-tidy-issue-210-direct-includes-20261127.md`](../verification/archive/native-clang-tidy-issue-210-direct-includes-20261127.md)
 and its linked CSV ledgers. These are different source states; do not
 calculate the second batch's reduction from the original 1,144 baseline.
 
@@ -58,7 +58,7 @@ normalized warnings. An all-TU Magic-only `--export-fixes` produced
 639 emissions but **zero proposed replacements**; the scoped `-fix`
 attempt also applied zero edits. Reviewed manual `constexpr` changes
 and the provisional classification of all 459 initial sites are in
-[`native-clang-tidy-issue-210-magic-numbers-20261127.md`](../verification/native-clang-tidy-issue-210-magic-numbers-20261127.md).
+[`native-clang-tidy-issue-210-magic-numbers-20261127.md`](../verification/archive/native-clang-tidy-issue-210-magic-numbers-20261127.md).
 Each reduction is calculated only from that batch's own current-source
 baseline.
 
@@ -74,7 +74,7 @@ findings were introduced. The Magic-only 33-TU export produced **608 warning
 emissions, zero fix-it replacements**, and the scoped real `-fix` was a no-op.
 The site ledger, source hashes, both complete Debug/Sanitizer test reports,
 dual independent reviews and retrospective are recorded in
-[`native-clang-tidy-issue-210-magic-b2-20261127.md`](../verification/native-clang-tidy-issue-210-magic-b2-20261127.md).
+[`native-clang-tidy-issue-210-magic-b2-20261127.md`](../verification/archive/native-clang-tidy-issue-210-magic-b2-20261127.md).
 
 The subsequent **B3 test/benchmark Magic Numbers** wave starts at local
 HEAD `3997b4da96dec6c6b68e4007de53f67dad3efa62`. The source-aligned
@@ -88,7 +88,7 @@ in three `matching-engine/tests/` sources; the independent GTest assertions,
 Kafka fixture validator and legacy replay checksum seeds remain unchanged.
 The full 365-site ledger, deterministic benchmark/CLI comparisons, zero
 fix-it evidence, two-axis review and retrospective are in
-[`native-clang-tidy-issue-210-magic-b3-20261128.md`](../verification/native-clang-tidy-issue-210-magic-b3-20261128.md).
+[`native-clang-tidy-issue-210-magic-b3-20261128.md`](../verification/archive/native-clang-tidy-issue-210-magic-b3-20261128.md).
 
 The **B3 deferred test Magic Numbers** follow-up starts at local HEAD
 `4e62d89004b08169f0a4c55766ace1bdbd18c49d`. All **299/299**
@@ -106,7 +106,7 @@ positions. Both complete Debug/ASan-UBSan CTest suites had 213 PASS and
 two Broker-only SKIP; excluded memory-envelope test binaries separately
 ran five PASS and one opt-in SKIP each. The new 299-row ledger,
 verification and retro are recorded in
-[`native-clang-tidy-issue-210-magic-b3-deferred-20261128.md`](../verification/native-clang-tidy-issue-210-magic-b3-deferred-20261128.md).
+[`native-clang-tidy-issue-210-magic-b3-deferred-20261128.md`](../verification/archive/native-clang-tidy-issue-210-magic-b3-deferred-20261128.md).
 The previous 55-site B3 wave and this 129-site follow-up are distinct
 source-aligned batches and their reductions must not be double-counted.
 
@@ -129,7 +129,7 @@ normalized warnings**, **zero parser errors**, and **34 combined check
 tags** across 33/33 handwritten Native TUs. The caller/ABI comparison,
 two-axis review, RED/GREEN checks, complete Debug/Sanitizer tests and
 retrospective are in
-[`native-clang-tidy-issue-210-public-members-c1-20261128.md`](../verification/native-clang-tidy-issue-210-public-members-c1-20261128.md)
+[`native-clang-tidy-issue-210-public-members-c1-20261128.md`](../verification/archive/native-clang-tidy-issue-210-public-members-c1-20261128.md)
 and its 134-row site decision CSV.
 
 | Current remaining diagnostic group | Unique sites | Main action |

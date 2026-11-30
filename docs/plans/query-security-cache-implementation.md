@@ -606,7 +606,7 @@ suite and `./gradlew staticAnalysis` for Java changes. Use the existing Query `p
 runner with its supported PostgreSQL environment; do not assume a bare task invocation provisions
 it. Reuse the existing Redis security runner only for approved Redis changes. Any deployment
 test requires [preflight](../agents/deployment-test-lessons.md), source-aligned inputs and
-[phase planner/reuse review](../verification/local-certification-phase-dag.md). Align executable
+[phase planner/reuse review](../verification/archive/local-certification-phase-dag.md). Align executable
 acceptance definitions/input fingerprints when semantics change, including sensitive key removal.
 
 Primary risks are false balance semantics, unproven event ordering, failed revocation isolation,

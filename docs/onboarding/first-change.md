@@ -4,7 +4,7 @@
 
 ## 1. 從 Issue 寫出驗收條件
 
-先閱讀 owning GitHub Issue 的需求、comments、dependencies 與目前狀態，再對照 [Phase 1 能力清單](../status/phase-1-capability-inventory.md) 的實作與證據。Issue 擁有工作狀態，能力清單負責 repository capability/evidence；兩者的分工見 [Issue tracker](../agents/issue-tracker.md#authority-model)。
+先閱讀 owning GitHub Issue 的需求、comments、dependencies 與目前狀態，再對照當前 source、tests 和來源一致的 evidence。[Phase 1 能力清單](../status/archive/phase-1-capability-inventory.md) 保留當時版本的實作與證據，不能代表 ADR-0018／0019 後續狀態。權威分工見 [Issue tracker](../agents/issue-tracker.md#authority-model)。
 
 動手前，用幾句話寫下觸發情境、預期行為、要保留的不變量與可觀察的成功條件，並列出受影響的 services、modules、files。將本次必須完成的行為和後續可選工作分開。若需求尚無 owner 或明確驗收條件，先釐清這些缺口，保留已有的獨立查核結果。
 
@@ -48,7 +48,7 @@ git diff --check
 
 ## 5. 同步文件並準備 review
 
-完成實作後，更新行為、設定或入口所屬的文件，並同步 owning Issue 的驗收與證據；只有 capability、evidence、dependency 或 acceptance mapping 有變時，才更新 [能力清單](../status/phase-1-capability-inventory.md)。`tasks.md` 保持歷史導覽的角色。新增重要決策或改變 domain terminology 時，依 [domain 文件規則](../agents/domain.md) 維持 CONTEXT 和 ADR 的分工。
+完成實作後，更新行為、設定或入口所屬的文件，並同步 owning Issue 的驗收與證據。保留 [Phase 1 能力清單](../status/archive/phase-1-capability-inventory.md) 的歷史版本，不把後續 target 當成該階段的已實作狀態。`tasks.md` 保持歷史導覽的角色。新增重要決策或改變 domain terminology 時，依 [domain 文件規則](../agents/domain.md) 維持 CONTEXT 和 ADR 的分工。
 
 最後對照驗收條件檢查 diff，確認程式、測試、文件與設定一致，並檢查剩餘設計風險。
 若適用且可用，使用 `code-review` skill。交付說明應讓 reviewer 看懂修改解決的行為、測試涵蓋的範圍，

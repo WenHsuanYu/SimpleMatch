@@ -35,8 +35,10 @@ inspecting multiple competing defaults.
   behaviour follows the relevant contract or release process; it is not an ad-hoc runtime toggle.
 - Dependency endpoints, retry limits, and timeouts have bounded values and fail validation at
   startup when absent or invalid.
-- Routing snapshots are versioned input to admission. A reload is atomic and observable; an accepted
-  command keeps the routing decision made for it.
+- The approved Market Reference routing artifact is immutable within one
+  trading session. Risk and Matching load and validate it at startup.
+  There is no runtime routing hot reload. A later trading day requires a
+  separately approved artifact and matching startup identity checks.
 - Database schema evolution is managed by Flyway, not a runtime configuration flag.
 
 ## Change propagation

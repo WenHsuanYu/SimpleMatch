@@ -41,17 +41,17 @@ An approved direction is not approval of a candidate mechanism, production SLO o
 Use the repository development workflow, Spring Environment configuration authority, existing
 Gradle conventions, Flyway migrations, Kustomize overlays and certification planner.
 
-The Query Redis TLS/ACL/namespace, FIX and deployment changes discussed in the original review
-are now committed in the refreshed source baseline. They do not establish Query HTTP identity,
-incoming transport security or deployed acceptance. The Query controller still has no general
-client authentication or account authorization. Its PostgreSQL arguments are
-evaluated before Redis lookup. Query has a ClusterIP Service on 8086 and two replicas in the
+**HISTORICAL — the 2026-10-23 inspected baseline, not current Query source:** The
+Query Redis TLS/ACL/namespace, FIX and deployment changes discussed in the original review
+were committed in that source baseline. At that time they did not establish Query HTTP identity
+or account authorization, incoming transport security or deployed acceptance. Its PostgreSQL arguments
+were evaluated before Redis lookup. Query had a ClusterIP Service on 8086 and two replicas in the
 reviewed overlays. No Gateway resources were found in the preceding four-overlay static
-review. Spring Boot is 4.1.0; Query has no explicit Resource Server dependency. These baseline
+review. Spring Boot was 4.1.0; Query had no explicit Resource Server dependency. These baseline
 facts were rechecked against the refreshed source; they do not establish live deployment state.
 No Query issuer/JWKS, principal or account-grants configuration was found in the inspected runtime
 and manifests; availability of an approved IdP outside this repository remains unresolved.
-Known HTTP consumers include certification collectors and the Java placement freshness observer;
+Known HTTP consumers at that time included certification collectors and the Java placement freshness observer;
 their unauthenticated loopback requests require an explicit Phase 1 compatibility decision.
 The [decision register](security-decision-register.md#phase-0-decision-round-1) records the current
 question frontier and source pointers. The user approved round 1 M2M clients, Local Lab delivery

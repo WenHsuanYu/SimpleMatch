@@ -1,9 +1,9 @@
 # Deployment Test Lessons
 
-This is the runtime-scoped preflight and prevention catalog for Compose, Docker, kind, and
-Kubernetes tests. It retains only platform/environment risks and distributed-system transients
-with lasting, evidence-backed prevention value. Track individual failures and deterministic
-product, verifier, fixture, or workflow defects in their owning Issue or run evidence.
+**Historical record.** The deployment-test lessons catalog is retired. The entries below preserve
+the preflight guidance, incident findings, and retention policy in effect at the time.
+Use the development workflow for current [deployment preflight](../development/development-workflow.md#deployment-tests)
+and [failure reporting](../development/development-workflow.md#deployment-test-failures).
 
 ## Run preflight
 

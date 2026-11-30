@@ -28,8 +28,9 @@ artifact, Lease permit, replay state, and acceptable Kafka catch-up position.
 5. The replacement replays from the retained Open Barrier through the committed boundary, then
    catches up normally. Its readiness command succeeds only after the permit and recovery gate are
    valid.
-6. Verify all fifteen Matching statuses again. Recovery never reopens the market automatically; the
-   operator performs the Gateway `open` command only after its complete readiness check succeeds.
+6. Verify every owner in the actual selected topology. ADR-0018 accepts five owners as the target,
+   but does not prove the legacy fleet was retired. Recovery never reopens the market automatically.
+   The operator performs the Gateway `open` command only after all owners pass readiness checks.
 
 ## Lease uncertainty
 
@@ -46,3 +47,16 @@ Do not delete the ordinal PVC or its Lease to accelerate replacement. Those acti
 process to continue while a replacement begins, defeating cooperative fencing. If a node is
 unreachable, use the cluster provider's node-isolation and control-plane recovery procedure, keep
 new orders paused, and let the documented Lease expiry and replacement sequence complete.
+
+## Worker loss and local storage limitation
+
+A same-ordinal Pod restart is **not** cross-worker storage failover.
+Kind's `local-path` PV is bound to its original worker through
+`nodeAffinity`; Kubernetes does not replicate its bytes or reassign that
+affinity when the worker disappears. The accepted target's CSI/RWOP
+preconditions are not established merely by a successful local-path smoke
+run. A future isolated worker-drain, restart or permanent-removal acceptance
+must observe the actual Pod/Lease, PV/PVC affinity and durable Kafka source
+before any replacement or trading reopen. No cross-node durable failover PASS
+is claimed. The dated [worker-loss research](../../../docs/research/archive/kind-storage-worker-loss.md)
+is historical reasoning, not an executed failure experiment.

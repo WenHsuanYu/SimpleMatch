@@ -44,7 +44,7 @@ ownership, replay, zero-loss, or no-duplicate-business-effect requirements.
   rejects *new* admission after its deadline, but already queued librdkafka
   records and already admitted offset commits may arrive later. This leaves
   an inter-owner Kafka ordering/offset-regression race reproduced on a real
-  Kafka 4.3.1 broker. See [the verification report](../verification/matching-lease-clock-and-fencing-20261124.md).
+  Kafka 4.3.1 broker. See [the verification report](../verification/archive/matching-lease-clock-and-fencing-20261124.md).
   Added Coordinator late-ACK guard and fixed Market Data's duplicate-ID-at-new-
   offset checkpoint handling with RED→GREEN tests, but that is **not** a
   complete broker/sink fencing proof. Do not certify overlapping owners.
@@ -55,7 +55,7 @@ ownership, replay, zero-loss, or no-duplicate-business-effect requirements.
   still regress offsets 4 -> 2. Actual group generation rejects stale commits,
   but the current manual assignment has no joined generation. See
   [L2 design](matching-kafka-transactions-l2-20261124.md) and
-  [L2 broker verification](../verification/matching-kafka-transactions-l2-20261124.md).
+  [L2 broker verification](../verification/archive/matching-kafka-transactions-l2-20261124.md).
   No production L2 implementation is authorized until the safety gap is closed.
 - **E — selected:** Keep conditional PATCH (now JSON Patch, rather than the
   old merge PATCH) pending real API-server tests; derive and validate

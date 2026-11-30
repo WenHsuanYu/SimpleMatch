@@ -152,14 +152,19 @@ dispatches only by FIX message type to `NewOrderFixMessageHandler` or
 `CancelOrderFixMessageHandler`. In that migration, `NewOrderFixMessageHandler` received four
 modules: `NewOrderCommandPreparer` validates and normalizes the message,
 `NewOrderDurableAdmission` appends the WAL before invoking Risk Admission,
-`AcceptedNewOrderResponder` registers the session and performs the accepted FIX and compatibility
-responses, and `NewOrderRejectionResponder` renders malformed-input rejection reports.
+`AcceptedNewOrderResponder` registers the session and performs the accepted FIX response,
+and `NewOrderRejectionResponder` renders malformed-input rejection reports. The
+compatibility response publication described in the original migration is historical;
+ADR-0007 retired that pre-release path.
 
 `QuickFixGatewayIngressConfiguration` composes those concrete modules and the cancel path. The
 dispatcher no longer knows about WAL, risk, session registry, compatibility publication, mapper, or
-clock dependencies. Existing FIX fields, v1 WAL JSON, risk response text, session correlation, and
-compatibility publication remain unchanged; tests continue to exercise them through the ingress and
-QuickFIX certification seams.
+clock dependencies. At the time of this refactor, FIX fields, v1 WAL JSON, risk response text,
+session correlation, and compatibility publication were preserved by its regression tests. This
+historical compatibility claim is not a current runtime contract: ADR-0007 subsequently retired
+v1 WAL and the compatibility publisher. Current Gateway WAL readers and writers use v2, and
+`AcceptedNewOrderResponder` sends the accepted FIX PendingNew response without compatibility
+publication.
 
 ## QuickFIX configuration and Admission transaction slices
 

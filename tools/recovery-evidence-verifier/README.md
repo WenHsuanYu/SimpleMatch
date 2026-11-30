@@ -72,4 +72,4 @@ The evaluator does not independently prove current source, image, namespace iden
 
 Fixture tests establish local regression coverage.
 They do not establish a new deployed recovery, aggregate certification, or production HA result.
-The [E assessment](../../docs/plans/category-e-reassessment.md) records each migration, deletion, and retained responsibility.
+The [E assessment](../../docs/plans/archive/category-e-reassessment.md) records each migration, deletion, and retained responsibility.

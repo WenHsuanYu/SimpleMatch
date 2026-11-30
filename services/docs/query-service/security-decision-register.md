@@ -250,7 +250,7 @@ or publication approval does not waive the separate implementation start gate. S
 
 Implementation start update: the user subsequently authorized #188 / QS1-01 using implement +
 tdd as a single slice. The implementation and its evidence are tracked in that issue and the
-[opaque authentication note](opaque-authentication.md). #189–#194 and later phases are not started
+[historical opaque authentication note](archive/opaque-authentication.md). #189–#194 and later phases are not started
 by this authorization. Publication-time state above remains historical; GitHub owns current state.
 
 The user's subsequent five-point simplification selects the following bounded refinements.
@@ -353,11 +353,15 @@ PKI, generation or certificate-propagation candidate becomes approved by this am
 
 ### Repository compatibility and interpretation
 
-No conflict was found with the documented Query downstream ownership, Spring Environment,
-Flyway or phase-based verification rules. There are implementation gaps, not permission to
-weaken the amendments: current sensitive routes lack security, use eager PostgreSQL plus Redis,
-and have controller-focused tests; certification expects sensitive Redis keys. Account events
-lack a proven account revision. These are future scoped changes, not delivered capabilities.
+**HISTORICAL — original planning-baseline assessment, not current route state:**
+No conflict was found with documented Query downstream ownership, Spring Environment,
+Flyway or phase-based verification rules. The source at that time had unsecured sensitive
+routes, eager PostgreSQL-plus-Redis paths, controller-focused tests, and certification
+expectations for sensitive Redis keys. The subsequently delivered QS1-01–05 slices
+replace that HTTP/cache baseline; the [current Query contract](README.md) and
+executable tests own those facts. Account events still lack a demonstrated
+account-wide business revision; unapproved later external transport and
+account-capacity semantics remain separate implementation requirements.
 
 Account Summary's account selector is checked against grants independently of cached content;
 it does not require an invented Account Authority lookup. Existing-resource visibility remains

@@ -31,7 +31,7 @@ An interrupted invocation provides no PASS and requires a new evidence path.
 The existing CTest capacity benchmark checks actual native command/event integrity and deterministic replay.
 The runtime-driver suite also includes bounded 10,000-command local-day replay.
 S5 retires the separate ten-cycle Shell loop and its aggregate schema.
-See the [disposition](../plans/shell-test-reduction-s5.md) for the intentional verification loss.
+See the [disposition](../plans/archive/shell-test-reduction-s5.md) for the intentional verification loss.
 Native results do not prove Kafka delivery, Kubernetes recovery, a wall-clock soak, or production capacity.
 
 ## Isolated Kafka Broker tests
@@ -154,7 +154,7 @@ and `--gtest_also_run_disabled_tests`. It also applies a 2 GiB process virtual-m
 The proxy has the same key/value shape as the private Coordinator map, but it is not the actual
 Kafka command ingestion path. Both profiles should run under an external elapsed-time bound.
 
-See [`matching-capacity-issue-217.md`](matching-capacity-issue-217.md) for the
+See [`matching-capacity-issue-217.md`](archive/matching-capacity-issue-217.md) for the
 independent memory measurements and their resource bounds. These profiles are
 optional diagnostic tools, not additional staging/production acceptance workloads.
 

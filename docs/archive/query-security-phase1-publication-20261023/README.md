@@ -24,5 +24,5 @@ issues for their accepted requirements and completion evidence:
 [#194](https://github.com/WenHsuanYu/SimpleMatch/issues/194).
 
 This archive does not contain credentials or runtime certification
-artifacts. See the [current Query certification documentation](../../verification/query-service-certification.md)
+artifacts. See the [current Query certification documentation](../../verification/archive/query-service-certification.md)
 for active evidence requirements.

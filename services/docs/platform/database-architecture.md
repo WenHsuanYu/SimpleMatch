@@ -1,8 +1,7 @@
 # Database Architecture
 
-This is the canonical target specification for SimpleMatch PostgreSQL topology and schema
-boundaries. It describes the intended steady state rather than the current migration completion of
-any particular service.
+This is the target specification for SimpleMatch PostgreSQL topology and schema
+boundaries under ADR-0018 and ADR-0019. It does not certify current migrations or deployment.
 
 ## Topology
 
@@ -17,9 +16,11 @@ data merely because both schemas are hosted by the same PostgreSQL deployment.
 | `account-service`  | `account_service`  | Limits, positions, and reservations                                    |
 | `persistence`      | `persistence`      | Execution, order, and audit projections                                |
 | `query-service`    | `query_service`    | Rebuildable order, execution, Account summary, and active-reference reads |
+| Unified Market Data | `unified_market_data` | Committed source-backed order books, inbox, partition checkpoints, generations, and snapshots |
 | `matching-engine`  | `matching_engine`  | Reserved for a PostgreSQL-owned journal or outbox if one is introduced |
 | `quickfix-gateway` | `quickfix_gateway` | Reserved for PostgreSQL-owned FIX continuity metadata if introduced    |
 
+The Matching and QuickFIX reserved entries do not require active business tables in those schemas.
 Other services receive a schema only when they have a clear persistent ownership need. A shared
 `public` schema is not an integration boundary.
 
@@ -43,9 +44,18 @@ through the shared
 convention. The owner keeps its Flyway history in its own schema, may evolve versions independently,
 and validates the migration before deployment.
 
-When a state transition publishes an integration event, its outbox is in the same owner schema and
-transaction as that state. Debezium or another connector reads a schema-qualified outbox table;
-connector configuration never treats a schema name as aggregate metadata.
+For fresh environments, ADR-0019 requires a separate privileged Database Bootstrap phase.
+It provisions cluster roles and empty owner schemas before each service's fresh Flyway V1.
+The service migrator has no cluster-role creation authority. After migration, an independent
+authorization phase applies scoped grants and creates named critical CDC publications.
+Authenticated negative permission tests must pass before Connect or workloads start.
+T01/T02 tooling is partial progress, not evidence of complete service V1 conversion.
+
+When Risk or Account publishes a critical integration event, its outbox is in the same owner schema
+and transaction as the business state. A separately authenticated Debezium connector uses a
+pre-created named publication. Runtime principals must not own tables or modify past Outbox rows.
+Unified Market Data is different: it consumes `matching.events` directly and persists the
+committed snapshot without a second Market Data outbox or connector.
 
 ## Operational implications
 

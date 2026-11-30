@@ -127,6 +127,14 @@ business responsibility.
 
 ## Phase-Specific Transaction Acceptance Criteria
 
+The numbered phase criteria below preserve their original program scope.
+ADR-0018 later retires the legacy Market Data Projection/Outbox/Streamer
+pipeline from the accepted target. Unified Market Data directly consumes
+`matching.events` and commits its PostgreSQL source-backed projection before
+the Kafka acknowledgment. Do not apply the former Phase 5 Market Snapshot
+Outbox requirement to that new source path. Existing Risk/Account critical
+transaction and outbox invariants remain unchanged.
+
 ### Phase 5 — Market Snapshot and Outbox
 
 The public snapshot-publication operation owns one transaction for version allocation, metadata,
@@ -216,4 +224,4 @@ A phase cannot begin implementation until its transaction criteria are complete.
 complete until its mapped PostgreSQL-backed integration tests pass.
 Review and integration tests remain authoritative for mechanism selection and behavior.
 S5 retired the documentation-structure checker and its dedicated CI workflow.
-See the [retirement disposition](../plans/shell-test-reduction-s5.md) for remaining owners and coverage limits.
+See the [retirement disposition](../plans/archive/shell-test-reduction-s5.md) for remaining owners and coverage limits.

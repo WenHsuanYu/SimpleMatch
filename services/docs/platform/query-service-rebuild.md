@@ -34,8 +34,8 @@ reset, source retention, replay boundaries, deterministic responses, Redis conve
 lag remain operator-owned evidence. Use the repository production-like certification workflow to
 retain that evidence; never treat the HTTP response alone as a completed replay.
 
-The repository-owned deployed verification gate is
-[`docs/verification/query-service-certification.md`](../../../docs/verification/query-service-certification.md).
+The original fifteen-partition, two-Query-Pod/Redis verification evidence is
+[archived](../../../docs/verification/archive/query-service-certification.md).
 Issue #202 retired the standalone Shell replay certification. The selected
 Jupiter scenario now owns the source-bound, run-owned reset and replay:
 

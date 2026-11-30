@@ -10,8 +10,10 @@ Gateway/OAuth/mTLS, Redis optimization or production readiness.
 `./gradlew verifyKubernetes -PkubernetesScenario=resting-buy --no-daemon`.
 Issue #202 retired the historical standalone Query Shell runner, the Python R19
 Local Lab, and their dedicated contracts. The commands and legacy evidence
-formats described below apply only to the original #194 source. See
-[current Query deployed verification](../../../docs/verification/query-service-certification.md).
+formats described below apply only to the original #194 source. The
+[archived Query S5 report](../../../docs/verification/archive/query-service-certification.md)
+preserves historical source-specific verdicts; current R18/R19/R21 selection
+and execution are owned by `RestingBuyKubernetesTest`.
 
 The separately approved [Client/Account onboarding targets](../../../docs/plans/client-account-onboarding.md)
 remain later work. Their two-Client/four-Account preset does not replace this slice's existing

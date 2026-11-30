@@ -1,9 +1,7 @@
 # Risk and Account CDC verification
 
-This document maps Issue #92 to retained automated evidence and records the reusable observation
-Interface intended for Issue #156. The two issues keep different fault orchestration: #92 owns local
-connector/Kafka interruption, while #156 owns distributed Kafka Connect worker loss and task
-reassignment. They share how the CDC data path is observed and verified.
+This guide maps Issue #92 to retained automated evidence for local connector and Kafka interruption.
+It also records the observation interface and historical worker-loss evidence from Issue #156.
 
 ## Evidence layers
 
@@ -26,7 +24,16 @@ application-to-Kafka E2E.
   RF3, connector pause/resume, broker stop/start, and actual Connect crash-induced redelivery.
 
 Issue #202 retired the standalone Kubernetes Risk CDC observer and its Shell-only fixture
-contract. `verifyCdc` does not replace the observer's deployed lag, Actuator, or cleanup checks.
+contract. Report `verifyCdc` results at the component scope described above. Claims about deployed Risk CDC lag,
+Actuator freshness, or cleanup require current deployment evidence for those checks.
+Claims about Kubernetes Connect Pod or task reassignment also require their own deployment evidence.
+The [Issue #156 record](#issue-156-reuse-contract) preserves the historical worker-loss scope.
+
+The following Market Data CDC cases verify the retained ADR-0013 implementation.
+ADR-0018 supersedes this architecture as the final target. It selects source-backed
+Unified Market Data and retires the legacy Market Data outbox path after implementation.
+The existing CDC cases remain valid for their recorded scope. They do not certify
+Unified Market Data or the current complete Local gate.
 
 Local Market Data under ADR-0013 is an additional outbox owner with a different binary
 snapshot contract. Its dedicated two-worker Connect group reads only
@@ -48,7 +55,7 @@ checkpoint advance and independent exact-record coverage of the entire committed
 allow identical recovery duplicates without counting them as new logical events. Do not use
 an initial snapshot, a recreated slot, reset offsets or projection replay as evidence of resume.
 Use the existing `verifyCdc` owner and retain phase observations and exact resource cleanup.
-The separately controlled lost-slot/WAL procedure remains #251; deployed Kubernetes recovery,
+The separately controlled lost-slot/WAL procedure is #251; deployed Kubernetes recovery,
 resource protection and complete Local certification remain distinct gates.
 
 The RF3 case verifies eventual delivery, not continuous publication with a broker absent.
@@ -60,6 +67,131 @@ it does not claim new Kafka ingress while all brokers are down. Preserve failed 
 and distinguish a physical Kafka position from a logical identity in the final bounded scan.
 Fixture-specific one-second offset flush and zero scheduled rebalance delay do not establish
 the deployed recovery-time objective.
+
+The recovery probe uses `cdc-recovery-probe` partition 0, not the key-selected output partition.
+Publish the `ATTEMPTING` observation before the send. Record the ACK offset on success.
+On failure, record an `UNKNOWN` ACK outcome. Record the failure origin at the actual
+send or Future wait stage. Distinguish synchronous send failure and asynchronous delivery timeout.
+Distinguish other completion failures, wait timeout, and interrupted wait.
+Preserve the primary exception if diagnostics or evidence publication fail.
+Attempt to publish the `FAILED` observation before rethrowing the primary exception.
+If storage rejects that write, retain `ATTEMPTING` as the last published observation.
+That observation does not prove that the send remains in progress.
+The terminal run failure and suppressed write error establish the reporting failure.
+They do not establish the ACK outcome.
+Verify RF3 and minimum ISR 2 for both topics from the running brokers before fault injection.
+
+Write the candidate report to an owned temporary file in the report directory.
+Force the file, then replace the report atomically.
+Accept the candidate in memory only after replacement succeeds.
+Preserve the previous complete report if publication fails before replacement.
+Preserve cleanup errors as suppressed exceptions.
+These checks establish atomic visibility and protect reports against ordinary publication failures.
+They do not certify power-loss durability.
+
+For shared working-tree diagnostics, retain the revision and input fingerprints before and after
+the test and at independent review. Treat changed inputs as unverified source alignment. A
+focused recovery PASS does not replace a failed or incomplete `verifyCdc` or Local certification.
+Injected timeout and storage failures verify evidence behavior, not the historical Kafka timeout
+root cause.
+
+Keep the RF3 fixture's broker internal endpoints stable across container stop/start. Docker
+can reassign a stopped broker's dynamic IPv4 address to a different broker when all three
+restart, while existing Connect clients still hold earlier addresses. The repeated 6/8 intent
+failure also occurred on the pre-#251 fixture; logs showed changing broker address mappings
+and failed Connect task shutdown. The fixture now pins addresses within its own
+daemon-assigned network and verifies the before/after mapping as well as host ports. The
+focused original fault sequence recovered all nine logical intents with the same slot and
+checkpoint stream, without a Connect restart or timeout extension. This isolates broker
+availability from endpoint reassignment; it does not certify recovery from deployed DNS
+changes or establish a Kafka Connect vendor bug fix.
+
+The #251 lost-slot case establishes a baseline and two additional undelivered projection intents
+before deliberately removing the inactive, run-owned original slot. A distinct recovery connector
+retains the old offsets, uses the same publication and EventRouter mapping, and snapshots the
+immutable outbox with `snapshot.mode=initial`. The `no_data` negative control reaches streaming
+without recovering any retained intent. Verify a PostgreSQL outbox writer fence, every retained
+identity after the old Kafka boundary, exact replay overlap, snapshot completion and streaming.
+Release the fence, commit two additional intents and require the new durable checkpoint. The
+focused RF3 run observes six logical identities and eight physical records, including two exact
+retries; an independent bounded scan compares all 15 partitions. The separate consumer seam
+owns monotonic visible state. See the [controlled recovery procedure](../../services/docs/platform/archive/marketdata-projection-rebuild.md#controlled-local-recovery-after-slot-or-wal-loss)
+for operator boundaries. No deployed writer-fencing, concurrent critical-load isolation, physical
+WAL invalidation (as distinct from actual slot loss), or automatic cleanup is certified here.
+
+The #252 shared-pressure component scenario uses the existing `verifyCdc` owner and a
+separate RF3 profile: one PostgreSQL, three Kafka brokers, two Market Data workers and
+one worker for the existing Risk/Account group. Assert the actual replication factor of
+all six Connect internal topics. The pinned Debezium image translates `CONNECT_*`
+properties; the old unprefixed replication-factor variables do not establish RF3.
+This correction is scoped to the new fixture, not a change to deployed critical connectors.
+
+Observe healthy critical publication and the actual Projection application service, then
+stop only the Market Data connector. Measure two bounded batches of eight new intents,
+derive warning/action thresholds from measured increments, and verify that a healthy
+baseline does not spuriously warn when allocated outbox bytes remain unchanged.
+Record every slot's restart/confirmed LSN, WAL file inventory, actual allocated WAL bytes,
+filesystem headroom, outbox rows and total relation bytes, publication lag, cgroup CPU and
+memory, and summed process RSS. The prospective diagnostic gate checks remaining growth
+allowance and reserved headroom before each bounded action and aborts after an excessive
+observed delta. Its initial ceiling is sixteen measured WAL segments, not a production
+quota; sampling cannot rule out transient or concurrent growth between observations.
+
+Keep the noncritical writer fence while observing actual critical publication. Preserve the
+critical group's existing offset flush interval; confirm both critical restart LSNs move past
+the old segment, not merely their confirmed flush positions. Only then inject explicit loss
+of the exact stopped run-owned Market Data slot and verify the old segment disappears.
+Retain the immutable outbox, complete the T06 distinct-generation recovery and compare
+the complete output across all fifteen partitions. A synthetic Risk/Account outbox pulse
+proves transport progress, not the actual FIX/Matching/Persistence/Account business flow.
+The isolated Local public-interface protection scenario remains a separate #252 acceptance
+requirement. See the [resource pressure procedure](../../services/docs/platform/archive/marketdata-projection-rebuild.md#shared-resource-pressure-252).
+
+The #252 disposable `RestingBuyKubernetesTest` path now owns an additional four-stage
+public FIX pressure experiment after the R18 active-order checks and before the delayed BUY.
+It uses phase-specific seller IOC identities, exact Matching/Persistence/Account/FIX evidence,
+run-owned PostgreSQL slot/WAL/outbox observations, and CRI per-container cumulative CPU
+nanoseconds plus point-in-time RSS bytes. Its warning/action thresholds are calibrated from
+committed projection work during an actual stopped-capture interval. The recovery helper
+now compares Market Data and critical Connect Deployment and active Pod `GROUP_ID`,
+three internal topic identities and RF=3 settings before destructive fault phases;
+an independent Deployment name alone cannot certify worker-group isolation.
+It rejects non-Running, non-Ready or terminating worker Pods instead of
+accepting declared Deployment settings as live proof.
+The current scoped test validates the separation predicate but the deployed
+Pod and broker observations are still pending a disposable run.
+The recovery helper
+requires a complete writer-process fence before explicit fixture-only slot retirement;
+it preserves immutable outbox intents and audits all fifteen Kafka partitions without
+consumer offset reset. The orchestration samples admission at each interval boundary and
+before/after each public IOC; these observations are not a continuous availability trace.
+It also freezes the Gateway's durable operational audit at the start of the fault
+envelope and requires the same complete ordered audit at every interval boundary.
+This detects a recorded PAUSE, INTERRUPT, CLOSE or subsequent OPEN that could
+otherwise occur between endpoint samples. It is not proof of transitions that
+never reached the durable audit or of availability between all observations.
+Each phase now also makes an authenticated, read-only Query request for the
+previously observed public FIX BUY execution, nonempty fills and buyer account
+summary. It compares those business results against the post-cross R18 Query
+baseline before and after fault actions, rather than comparing to the older
+pre-cross Query baseline or substituting Query Pod readiness for business state.
+This source path is **not** a verified deployed AC4 PASS until an isolated run produces
+source-bound, independently reviewed evidence and run-owned cleanup succeeds.
+The public IOC verification now independently compares each persisted Market Data
+outbox source payload SHA-256 with the original Matching Kafka event payload
+SHA-256, not merely its event identifier. The binary Kafka audit decodes the
+default console formatter's raw 32-byte `id` header without splitting on an
+embedded tab or newline; focused regression tests include non-UTF-8, NUL,
+newline and tab bytes. These are source-level and focused-test results, not
+evidence that the full deployed recovery has passed. The 2026-11-27 serialized
+`verifyCdc` rerun failed one of six tests because Docker could not bind a
+Testcontainers port (`127.0.0.1:35017` already allocated). Do not upgrade this
+failed component run to a green CDC, Kubernetes, or AC4 acceptance result.
+The subsequently serialized `verifyCdc` invocation (2026-11-28) completed
+successfully in 11m 3s; its Testcontainers JUnit report records six tests,
+zero failed, zero skipped. This replaces the earlier port-collision failure
+as the current component status, but it does **not** constitute a deployed
+public-path AC4 verification or justify closing Issue #252.
 
 ## Shared CDC verification Module
 
@@ -173,6 +305,74 @@ mismatches report event identity, topic, partition/offset, SHA-256 values, and b
 The former live transport checks used the retired `cdc_assert_probe_publication` Shell function.
 The current Java `verifyCdc` owner checks real transport failures and redelivery:
 
+Risk's JDBC observation seam separately verifies that a second publication at a new Kafka
+offset can confirm the same immutable EventID and envelope while retaining the first observed
+position. Flyway V16 stores a SHA-256 fingerprint of the first correlated Outbox row. The
+PostgreSQL regression exercises a controlled Outbox UPDATE after the first observation and
+requires `CONFLICT` instead of `ALREADY_RECORDED`; a V15-to-V16 migration regression verifies
+backfill and a new-offset replay. The migration cannot establish a pre-V16 historical envelope.
+An Outbox update before the first observation remains outside this detection guarantee.
+Risk's pre-observation runtime Outbox append-only hardening is tracked separately in #271;
+it is not certified by the first-observation fingerprint regression.
+The retained #271 Local source-hardening **test fixture** installs Flyway V17's restricted
+`risk_service_runtime` login and per-table grants, then authenticates a **new**
+PostgreSQL connection as that role (rather than issuing `SET ROLE` from the owner).
+With no prior CDC observation, the committed Outbox event rejects UPDATE,
+DELETE and TRUNCATE CASCADE with SQLSTATE `42501`; a different owner session
+confirms its source envelope remains unchanged. Restricted INSERT and a
+same-database Journal/Outbox transaction (including a failed transaction's
+complete rollback) remain supported. A legacy V1 Outbox row survives V8's
+timestamp migration and V17's new grants. These rights prohibit ordinary
+Runtime writes but **not** the schema owner/superuser, who can still perform
+explicitly authorized operational maintenance. This describes the legacy V17 fixture and
+its bounded pre-observation permission evidence, **not** the accepted target provisioning
+sequence. ADR-0019 supersedes V17 role creation with privileged Database Bootstrap,
+fresh owner Flyway V1, scoped grants and named publications, authenticated negative tests,
+then connector/workload startup. That end-to-end sequence is not yet certified.
+ADR-0017's append-only protection remains required; its V17 role-provisioning mechanism
+is historical/WIP under ADR-0019.
+The historical migration fixture also starts with a populated V15 CDC
+observation: V16 backfills its fingerprint, V17 grants the restricted role,
+and actual Runtime replay at a new Kafka offset returns `ALREADY_RECORDED`
+without overwriting the first stored Kafka position.
+
+The retained #271 dedicated `OutboxCdcIntegrationTest.riskRuntimeAppendOnlyRolePreservesRealDebeziumPublication`
+reuses the existing disposable PostgreSQL 18.4/Kafka 4.4.0/Debezium 3.6
+fixture. It pauses Risk Connect, commits an event as the restricted login,
+verifies the three forbidden SQL operations before any observation, checks
+the retained event probe, resumes capture and requires exact matching Kafka
+record topic, partition, EventID, key, payload bytes, type, timestamp and
+headers. The dedicated #271 Local psql provisioner SQL is also executed in
+that disposable PostgreSQL container, not merely inspected as a manifest. These
+source-level fixture results do not certify ADR-0019's production-shaped bootstrap ordering.
+Existing observer-before-ACK/replay/poison and lag-concurrency tests remain
+separate verification owners. The Risk observer transport test now authenticates
+its production JDBC observation store as the restricted Runtime role and
+verifies durable/ACK/replay/poison through that principal. Neither local
+container test proves a
+running canonical cluster has rotated away from its former owner credentials;
+Kubernetes Gate 4/5/6 remain independently blocked by their Issue contracts.
+Broker consumer-group offset commits and live Risk observer restart require separate evidence;
+publication-level Kafka redelivery alone does not certify them.
+The focused `OutboxCdcIntegrationTest.riskObserverDurablyRecordsBeforeKafkaAckAndReplaysWithoutSkippingConflicts`
+case now supplies a **separate** real PostgreSQL/Kafka/Connect/Spring Risk Listener result in the
+existing `:tools:dependency-tests:cdcTest` owner. Its 2026-11-30 Local run passed one test with
+zero failures: a committed Observation precedes manual ACK, independent Kafka group committed-next
+advances afterward, a controlled DB-committed/pre-ACK callback failure leaves the offset uncommitted,
+the same group then replays without another Observation row, and a different physical Kafka offset
+for the same EventID preserves the first position. A conflicting payload stops the production
+listener's container with the group offset still at the failed record. This **does not** simulate
+Risk JVM `SIGKILL`, Kafka broker loss, multiple Risk replicas or the full `verifyCdc`/Kubernetes Gate.
+The Risk listener also selects a dedicated stopping error handler; a default Spring Kafka
+recover-and-skip policy is not acceptable when the store rejects a conflicting Debezium event.
+Real broker validation must check both the listener's stopped state and the independent
+consumer-group committed-next offset, not merely the thrown exception.
+The Risk JDBC concurrency regressions also exercise two simultaneous EventID observations and
+interleaved lag refreshes. A single PostgreSQL metric-row lock encloses the backlog measurement
+and update inside the caller-owned transaction, while an older measured-at timestamp is rejected.
+These focused PostgreSQL tests do not by themselves certify the Kafka consumer group's offset
+commit order or multi-Pod deployed telemetry freshness.
+
 - Baseline publication preserves exact key, complete known Debezium 3.6 header shape, timestamp,
   topic, payload bytes, event identity, and explicit partition only where the outbox supplies one.
   A NULL Account partition is never converted into an invented expected partition.
@@ -187,10 +387,11 @@ The current Java `verifyCdc` owner checks real transport failures and redelivery
   source-offset flush, and requires the same probe event to appear again after restart. One Kafka
   record therefore cannot satisfy both delivery assertions.
 
-The Kubernetes Risk observer reads lag, age, and the refresh timestamp from one pinned Risk Pod.
-It accepts a gauge only when the exported timestamp is at least as new as the corresponding durable
-`cdc_delivery_lag.updated_at_unix_ms` row, so a stale zero from another replica cannot satisfy
-recovery.
+The retired Kubernetes Risk observer checked lag, age and refresh timestamps on one pinned Risk
+Pod. Its historical recovery criterion accepted a gauge only when the exported timestamp was at
+least as new as the corresponding durable `cdc_delivery_lag.updated_at_unix_ms` row, preventing
+a stale zero from another replica from satisfying that former recovery assertion. Issue #202
+retired the observer and its Shell fixture; current `verifyCdc` does not run this telemetry check.
 
 Connector `RUNNING` is only prerequisite/diagnostic evidence. A scenario succeeds only when the
 expected durable change passes the Kafka record verification.
@@ -363,7 +564,7 @@ Then run the live transport fault test with Docker and Java 25:
 ./gradlew verifyCdc
 ```
 
-Follow `docs/agents/deployment-test-lessons.md` before starting the containers.
+Follow the [Docker preflight](../development/development-workflow.md#deployment-tests) before starting the containers.
 Each profile creates a new run-owned network and containers. Kafka and Connect use dynamically
 selected loopback ports that remain bound to their containers across real stop/start faults.
 The live task always executes again. Normal build and dependency caches remain available.

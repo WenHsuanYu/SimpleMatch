@@ -89,8 +89,9 @@
 - 補齊文件與測試，作為後續 StatefulSet / endpoint / recovery 實作的骨架
 - 新增 StatefulSet / owner Service / PVC / continuity config map 的 K8s scaffolding
 - 新增 startup recovery lifecycle 與 `/readyz` readiness gating
-- local resilience overlay 將 QuickFIX owner 固定在 worker slot 1，並讓單一 market-data streamer
-  只在 local-resilience worker pool 內以 `Recreate`、portable-workload toleration 替換
+- 歷史 local-resilience overlay 曾將 QuickFIX owner 固定在 worker slot 1，並讓單一
+  market-data streamer 在該 worker pool 內以 `Recreate` 與 portable-workload toleration 替換。
+  此 Streamer 條件已由 ADR-0018 的 Local UMD 拓撲取代，不代表目前 Local manifest 仍部署 Streamer。
 
 這些配置固定 deployment ownership contract。現行 `WalReplayService` 在 startup reconciliation
 時恢復 accepted new-order session context；`OrderSessionRegistry` 是 ingress cache，durable FIX
@@ -102,8 +103,10 @@ manifest 渲染結果不等於 runtime recovery 證據，也不重複驗證 Kube
 同一 owner 的 FIX reconnect/resend 已由 `RestingBuyKubernetesTest` 與
 `KubernetesGatewayRecovery` 的部署情境驗證。舊的 `run-failure-certification.sh` 已依 Issue #202
 退役，其混合故障矩陣不再是 S5 要求。Streamer replacement/reconnect/resubscribe 仍由
-`KubernetesMarketDataStreamer` 已在 `RestingBuyKubernetesTest` 中透過
-公開 gRPC subscription、Kafka replay 和 Pod identity 驗證 streamer replacement。
+`KubernetesMarketDataStreamer` 在舊版測試中透過公開 gRPC subscription、Kafka replay
+和 Pod identity 驗證 streamer replacement。當前 `RestingBuyKubernetesTest` 改由
+`KubernetesUnifiedMarketData` 執行選定的 Local UMD 情境；不可把已退休的 Streamer
+測試視為目前仍由該 Jupiter owner 執行。ADR-0018 的全域退役仍待獨立驗收。
 舊的獨立 Shell operator 與 fixture contract 已依 Issue #202 退役。
 現行 Jupiter 驗證只檢查 issue 所需的 recovery boundary；它不把每個 protobuf 欄位或平台已保證的
 基本 scheduler 語意重新複製成第二套 verifier。

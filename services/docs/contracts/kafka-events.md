@@ -1,8 +1,10 @@
 # Kafka Event Contracts
 
-This is the canonical target contract for cross-service Kafka records. Current implementation and
-legacy-removal status are tracked in the
-[Phase 1 Trading Release remaining-work inventory](../../../docs/status/phase-1-capability-inventory.md).
+This is the target contract for cross-service Kafka records under ADR-0018.
+The one five-owner topology and Unified Market Data replacement are accepted but
+not yet fully implemented or certified. The
+[Phase 1 inventory](../../../docs/status/archive/phase-1-capability-inventory.md) retains historical evidence.
+Use the owning GitHub Issues and current source to determine live implementation state.
 
 ## Delivery model
 
@@ -19,10 +21,9 @@ same approved file rather than consume runtime Market Reference topics.
 
 | Topic | Partition/key rule | Producer | Consumers | Purpose |
 | --- | --- | --- | --- | --- |
-| `matching.commands` | 15 fixed partitions; explicit artifact route; key=`commandId` | `risk-service` outbox | exactly one `matching-N` per partition | New order, cancel, Open Barrier, and Close Barrier inputs |
-| `matching.events` | 15 fixed partitions aligned to input; raw 32-byte key=`eventId` | `matching-N` | Persistence, Account, QuickFIX, market-data projection | Deterministic order and trade lifecycle facts |
+| `matching.commands` | Five fixed partitions; explicit artifact route; key=`commandId` | `risk-service` outbox | exactly one `matching-N` per partition | New order, cancel, Open Barrier, and Close Barrier inputs |
+| `matching.events` | Five fixed partitions aligned to input; raw 32-byte key=`eventId` | `matching-N` | Persistence, Account, QuickFIX, Unified Market Data | Deterministic order and trade lifecycle facts |
 | `account.lifecycle` | key=`accountId` | `account-service` outbox | account/audit projections | Reservation authority outcomes |
-| `marketdata.events` | key=`venueMic:symbol` | market-data projection | `marketdata-streamer` | Rebuildable complete last-trade and top-five snapshots |
 | `audit.events` | owner-defined aggregate identity | owning service outbox | audit consumers | Optional append-only audit integration |
 
 The record key supports tracing and producer behavior; it does not choose Matching ownership.
@@ -31,11 +32,11 @@ pod ordinal. A `matching.events` consumer must verify that the actual Kafka reco
 the `partitionId` carried by the event before it applies a downstream state transition. Consumers
 must not infer total order across partitions.
 
-`marketdata.events` contains an independently usable `MarketDataSnapshot` Protobuf value. Each value
-has the source Matching Event identity and Kafka provenance, the last trade when present, and the
-complete top five bid and ask levels. Phase 1 deliberately publishes complete snapshots rather than
-independent deltas, so a slow downstream subscriber can replace its view without first fetching a
-missing earlier record.
+The historical ADR-0013 `marketdata.events` topic used a `venueMic:symbol` key.
+Its Projection producer sent complete `MarketDataSnapshot` Protobuf values to Streamer.
+This retained legacy contract is not part of the ADR-0018 target topic catalogue.
+Unified Market Data consumes `matching.events` directly and serves PostgreSQL-committed
+last-trade and top-five snapshots over bounded gRPC streams.
 
 ## Matching Command envelope
 
@@ -200,6 +201,12 @@ The repository pins these native raw records and their exact value hashes:
 
 ## Matching publication and input commit
 
+ADR-0012 requires the complete output set of one command and the source
+next-offset to commit atomically within Kafka. This target is not implemented
+or certified by the non-transactional Phase 1 publisher described below.
+Its event ACK and independent input offset commit are retained implementation
+semantics, not proof of the accepted atomic publication requirement.
+
 The Matching core writes events to the output ring followed by an internal
 `CommandOutputCompleted` marker containing the command, input offset, and output count. The marker
 is not published to Kafka and has no event identity.
@@ -212,8 +219,9 @@ for ACKs, and performs a final synchronous commit.
 
 A crash before input commit may repeat events. Producer idempotence handles retry inside one
 producer session; deterministic event identity and downstream inboxes handle replay across process
-sessions. Phase 1 does not claim Kafka record-level exactly once and does not require Kafka
-transactions.
+sessions. The retained Phase 1 implementation does not claim Kafka record-level
+exactly-once publication and does not use Kafka transactions. This remains
+insufficient for ADR-0012 until source-aligned atomic publication evidence passes.
 
 For deterministic replay, the same original Matching Commands, original source offsets, pinned
 trading session, Artifact identity, schema version, identity version, Matching algorithm, and image
@@ -228,7 +236,7 @@ record and its original offset.
 | Persistence | Critical. Inbox/hash, immutable trade, two fills, and projections commit in one PostgreSQL transaction before offset commit. |
 | Account | Critical. Inbox/hash, reservation/account transition, and lifecycle outbox commit atomically before offset commit. |
 | QuickFIX | Critical. Inbox/hash and per-order delivery intents are durable before offset commit; delivery uses stable FIX identity and retry/quarantine. |
-| Market-data projection | Non-critical and rebuildable. Delayed retry/DLQ is allowed without blocking critical consumers. |
+| Unified Market Data | Non-critical for trading admission. PG commit precedes Kafka ACK. Gaps, incomplete history, and identity conflicts fail closed in the Market Data consumer. |
 
 A critical consumer validates schema, deterministic identity, raw Kafka key, and Kafka partition
 before applying the local transaction. It never skips a failed earlier record to process a later
@@ -236,7 +244,11 @@ record in the same partition. Unknown schema, identity conflict, key mismatch, p
 or same-ID/different-payload evidence is quarantined. Ordinary PostgreSQL or consumer lag produces
 backpressure rather than a business rejection or DLQ.
 
-## Production topic profile
+## Retained legacy production-shaped topic profile
+
+The following 15-partition profile records the older production-shaped configuration.
+ADR-0018 selects five fixed partitions across all environment configuration instead.
+Do not use the legacy 15-partition block to certify the new topology.
 
 Both Matching topics use:
 
@@ -250,16 +262,19 @@ unclean leader election=false
 automatic topic creation=false
 ```
 
-Producers use `acks=all` and idempotence. Neither topic is compacted. Production readiness validates
-these values and certified disk headroom. A local one-broker profile may reduce replication for
-development but cannot pass production readiness. The executable provisioning, validation, sizing,
-and alert contract is in the
+Producers retain `acks=all` and idempotence. Neither topic is compacted.
+The current five-owner target retains RF3 and minISR2 for certification.
+The executable provisioning, validation, sizing, and alert contract is in the
 [Matching Kafka durability profile](../../../docs/reference/kafka-matching-durability-profile.md).
 
 ## Evolution and compatibility
 
-SimpleMatch has no external consumer or production history, so the coordinated repository cutover
-does not preserve the legacy Matching topics or v1 payloads. Within one trading session, however,
-schema, identity algorithm, Matching algorithm, and image digest are immutable. A new version starts
-only with a later Open Barrier after every producer and critical consumer supports it. Historical
-re-execution uses the original image; stored events remain the permanent integration facts.
+SimpleMatch has no external production history, but ADR-0018 preserves the existing
+Matching command/event wire values, topic identities, artifact routing and replay
+invariants unless a separate requirement explicitly authorizes a change.
+The retired second `marketdata.events` topic belongs to the legacy Market Data
+pipeline, not the authoritative Matching journals. Within one trading session,
+schema, identity algorithm, Matching algorithm and image digest remain immutable.
+Any authorized new version starts only with a later Open Barrier after all
+producers and critical consumers support it. Historical replay uses the
+original image and retained source records.

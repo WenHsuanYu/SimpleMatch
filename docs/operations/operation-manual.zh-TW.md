@@ -558,7 +558,7 @@ Issue #202 已移除原本獨立的 62-phase Shell certification runner。
 及 per-phase PASSED 已退役，沒有一對一的 Gradle 替代。
 單獨的 Compose Kafka／CDC、Kafka topic capacity 與本機資源預算報告
 也不再構成完整驗收要求。詳見
-[退役後的證據界線](../verification/local-certification-phase-dag.md)。
+[退役後的證據界線](../verification/archive/local-certification-phase-dag.md)。
 2026-11-06 的 selected Live PASS 不能宣告 P6 `verifyAll` PASS。
 
 ### 12.1 已退役 aggregate 的歷史 CDC 診斷
@@ -593,7 +593,7 @@ S5 已退役該命令及其專屬測試，不再提供獨立的 phase-budget 與
 ./gradlew manifestCheck
 ```
 
-此命令檢查渲染清單的 schema 與基本 probe policy。S5 已退役獨立的 resilience snapshot validator，不再逐項比對 replica、placement、PDB、toleration 與 probe timing 的固定值。這是刻意移除的靜態驗證責任，不代表已執行 runtime resilience 測試。詳見 [S5 disposition](../plans/shell-test-reduction-s5.md)。
+此命令檢查渲染清單的 schema 與基本 probe policy。S5 已退役獨立的 resilience snapshot validator，不再逐項比對 replica、placement、PDB、toleration 與 probe timing 的固定值。這是刻意移除的靜態驗證責任，不代表已執行 runtime resilience 測試。詳見 [S5 disposition](../plans/archive/shell-test-reduction-s5.md)。
 
 部署前的渲染清單檢查使用 `./gradlew manifestCheck`，CI 使用相同的 Gradle 任務。
 S4 已退役原 Phase 1 Shell 回歸集合。部署、故障與業務行為由各自的 runtime 入口驗證。
@@ -618,7 +618,7 @@ runner 會先透過既有 Gradle application task 準備程式，再建立 marke
 既有 schema version 1 報告保留為歷史紀錄。
 目前判定器只接受新產生的 version 2 報告，不可直接更改舊報告的版本。
 
-必要規則及本輪 E 尚待分開評估的責任，見 [E 重審](../plans/category-e-reassessment.md)。
+必要規則及本輪 E 尚待分開評估的責任，見 [E 重審](../plans/archive/category-e-reassessment.md)。
 
 當只需要驗證 PostgreSQL/Redis/Kafka 的 worker-loss 或 Pod restart 行為時，不需要先執行已退休的 aggregate runner。對一個已存在、具 `disposable` ownership label 的 namespace 執行下列
 其中一個 focused diagnostic；state-changing 執行必須同時提供與 namespace label 完全相符的
@@ -1087,7 +1087,7 @@ test -w "$VCPKG_ROOT" && echo writable || echo read-only
 - `docs/plans/shell-test-reduction-s5.md`：舊 Risk／Kafka Connect restart / equivalent replay operator 的退役決策、仍由哪些驗證負責，以及未保留的聯合證明。
 - `docs/verification/cdc-publication-verification.md`：transactional outbox 與 CDC publication verification。
 
-新增的 query-service certification 入口：[query-service certification](../verification/query-service-certification.md)。
+新增的 query-service certification 入口：[query-service certification](../verification/archive/query-service-certification.md)。
 它涵蓋 replay、Redis fallback、quiescent critical-path isolation，以及 query-service 為零副本
 期間的一筆公開 FIX IOC active-processing liveness；`PASS` 必須同時具備各階段的結構化證據。
 

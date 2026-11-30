@@ -92,7 +92,7 @@ This repo's Java dependencies use an explicit ownership model.
 - Database-backed service tests use isolated PostgreSQL databases through Testcontainers.
   Pure validation and dependency-error cases use mocks; configuration-only tests open no connection.
   H2 dependencies and runtime compatibility are removed. Historical migration SQL remains versioned.
-  The [cutover record](../plans/h2-removal.md) distinguishes source changes from completed execution.
+  The [cutover record](../plans/archive/h2-removal.md) distinguishes source changes from completed execution.
 
 
 The former `QueryCollectorPostgresContractTest` and its Python/SQL selection script were
@@ -187,4 +187,4 @@ The current P5a entry fails at `verifyAllScope` because retained P3/P4 deployed 
 It is not a complete-local PASS command yet. Use existing focused tasks for current component work.
 Task exclusions are rejected; `--continue` cannot run root-build work that depends on failed scope validation.
 Normal Gradle included-build preparation can still execute. No scenario assertions or legacy phase dispatcher move into this entry.
-See the [S5 disposition](../plans/shell-test-reduction-s5.md) for the unresolved requirements.
+See the [S5 disposition](../plans/archive/shell-test-reduction-s5.md) for the unresolved requirements.

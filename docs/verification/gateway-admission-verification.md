@@ -5,6 +5,10 @@ dated local evidence for #135 and its live-observation follow-up #160. The imple
 sections describe owned behavior; the deployed-smoke section preserves the source/environment of
 that run, and the later certification sections describe how to verify close coordination. The
 completion gate records acceptance criteria, while the owning Issues retain live workflow state.
+ADR-0018 subsequently accepts five Matching owners. Any fifteen-owner
+collector or dated deployed-smoke claims below describe the retained source
+and its historical verification scope. They are not current five-owner
+trading-admission or complete Local certification evidence.
 Issue #202 retired the old terminal-close Shell runner. The current selected
 close verification belongs to `KubernetesTradingClose` in Java/Jupiter.
 The older runner instructions below are historical and cannot be executed.
@@ -16,8 +20,8 @@ not inherit an earlier deployment's PASS.
 
 For the historical 2026-10-20 development baseline and its separately recorded
 normal FIX and Gateway recovery results, read
-[Current development verification](current-local-certification.md).
-The [final S5 P6 result](../plans/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)
+[Current development verification](archive/current-local-certification.md).
+The [final S5 P6 result](../plans/archive/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)
 records the latest complete-local verification. The dated smoke results below
 retain their original source and scenario boundaries.
 

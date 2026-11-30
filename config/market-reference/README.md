@@ -5,6 +5,11 @@ independently approved Local 5/400 final directories under `approved/local/YYYY-
 contains canonical JSON, an external checksum, approval evidence, and a delivery manifest. Do not
 place preliminary candidates or unapproved Local derivations in either approval tree.
 
+These are the current dual-profile builder interfaces, not the final architecture.
+ADR-0018 accepts one five-owner / 400-book target across deployment environments.
+Retirement of the Standard selection and its separate approval path remains unverified.
+Preserve previously approved artifact bytes and their exact identities as historical evidence.
+
 No sample final artifact is committed here. A checked-in sample could be mistaken for an approved trading-day authority; tests instead use the shared fixture under `shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/`.
 
 ## Run the builder
@@ -55,6 +60,15 @@ Use `--previous-artifact /secure/market-reference/approved/YYYY-MM-DD/market_ref
 the route-diff review should compare against the previous approved artifact.
 
 ### Final artifact from official live sources
+
+The following 2026-08-11 invocation is retained to illustrate the original live-source
+workflow, **not** as a command to rerun for that historical trading day. For a current
+live build, substitute the actual trading day that matches the source retrieval date;
+FINAL rejects a TWSE daily source retrieved on a different day. To reproduce
+2026-08-11, replace `--fetch-live` with
+`--source-dir /secure/captures/2026-08-11` only when that complete captured source
+set and its original provenance are available. A historical approved directory is
+immutable; do not overwrite an earlier approval.
 
 ```bash
 ./gradlew :tools:market-reference-builder:run \

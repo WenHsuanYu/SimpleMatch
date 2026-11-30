@@ -6,8 +6,12 @@ adapter creates real kind nodes in the selected Docker engine and deploys real P
 Account, Risk, Connect and verifier workloads. This is local deployed evidence; its scope ends at
 the command topic. Matching execution and aggregate `full-local` certification
 have separate scope and entry points; this command-topic check establishes no HA proof.
+The fifteen-partition assertions below belong to the retained command-topic
+fixture. ADR-0018 accepts five fixed owners and Unified Market Data as the
+project-wide target. Neither this historical profile nor a command-topic
+smoke run proves the final topology or complete Local certification.
 The former separate Risk/Kafka Connect restart-and-equivalent-replay gate is retired
-under [S5](../plans/shell-test-reduction-s5.md), not an additional current gate.
+under [S5](../plans/archive/shell-test-reduction-s5.md), not an additional current gate.
 
 ## Ownership and design
 
@@ -51,14 +55,13 @@ old partial receipt cannot later delete a completed dedicated cluster. Each new 
 UUID marker as a read-only bind mount. Keep this directory and the original ownership receipt until
 retained resources have been cleaned. Native Docker does not require Docker Desktop file sharing.
 
-The resource budget is rendered from the selected workload profile at each run. Preflight
-includes verifier requirements and the 4 GiB kind/control-plane reserve, and requires at least
-eight Docker CPUs. Native Docker requires the complete memory budget in the host's current
-available memory. The preflight checks that the native Docker data root is on a supported Linux
-filesystem. Worker image filesystems must remain below 75% use before and after image import,
-before builds against existing workers, and after bootstrap. The control plane must pass its
-stability observation after bootstrap and before namespace deletion. Requests describe declared
-scheduling requirements; they are not measurements of peak RSS.
+The selected workload profile supplies a declared resource inventory and, for
+`LOCAL_5_400`, a planned memory budget. Current preflight checks the selected topology,
+owned-resource constraints, required tools and native Docker filesystem, but does **not**
+enforce the historical eight-CPU, 4 GiB reserve, available-host-memory or worker-disk
+75% capacity gates. The scenario still requires observable scheduling, startup,
+memory and cleanup evidence. Requests describe declared scheduling requirements;
+they are not measurements of peak RSS.
 
 Run the offline suite and static analysis before a deployment:
 
@@ -79,12 +82,15 @@ image builds on this workstation. Select it with `docker context use default`; u
 The Kubernetes context `kind-simplematch-live` is separate from the Docker context.
 Verify that all kind node `/var` filesystems are disk-backed and not tmpfs.
 
-The default `dedicated` mode validates and reuses `simplematch-live`, or creates it when missing.
+The historical `dedicated` mode validates and reuses `simplematch-live`, or creates it when missing.
 It requires one Ready control-plane node and three Ready workers with the canonical pool and unique
 slots `0`, `1`, `2`, bound to the original kind Docker containers. Each invocation still creates a
 fresh namespace and data. Successful preparation preserves the dedicated cluster after namespace
 and PVC/PV cleanup. A partial cluster created by this run can be removed only with its exact owner
 proof; an existing dedicated cluster is never deleted by this harness.
+Gate 4's default `LOCAL_5_400` run requires `disposable`; its preflight rejects
+`LOCAL_5_400` with `dedicated` before any cluster mutation. Use no dedicated
+cluster for the current five-owner certification.
 
 Use a new evidence path on every invocation:
 
@@ -93,16 +99,28 @@ JAVA_TOOL_OPTIONS='-Xms32m -Xmx512m -XX:+UseSerialGC' \
 ./gradlew verifyKubernetes --no-daemon --max-workers=2 \
   -Dorg.gradle.jvmargs='-Xmx512m -Xms32m -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC -Dfile.encoding=UTF-8' \
   -PkubernetesDockerContext=default \
-  -PkubernetesMode=dedicated \
+  -PkubernetesMode=disposable \
+  -PkubernetesTopologyProfile=LOCAL_5_400 \
   -PkubernetesTradingDay=2026-08-17 \
-  -PkubernetesEvidence=out/verification/rm1-dedicated-01
+  -PkubernetesDeliveryManifest=config/market-reference/approved/local/2026-08-17/delivery/manifest.yaml \
+  -PkubernetesEvidence=out/verification/rm1-local5-disposable-01
 ```
 
 The bounded Gradle heap and host-side child JVM options avoid reserving the workstation's larger
 default heaps during capacity-sensitive work. These options do not enter the deployed application
-Pods. It does not lower any workload request. The approved historical delivery
-keeps its original trading day. `kubernetesDeliveryManifest` may select another readable approved
-manifest for the explicitly matching `kubernetesTradingDay`.
+Pods. They do not lower any workload request. The selected Local FINAL Artifact must
+match the explicitly chosen trading day and topology. The Local preflight inventories
+declared resources but does not enforce a fixed aggregate memory cap. A passing
+verification requires real workload and applicable test completion without OOMKilled,
+node memory pressure or unexplained resource failures. This documented invocation is
+a certification target, not a claim that the current source has passed live verification.
+
+**Current RM-1 Local blocker:** the deployed verifier Job supplies no topology-profile
+option, and `RiskMatchingE2eVerifierMain` constructs the Kafka probe using the
+`STANDARD_15_150` default. The `LOCAL_5_400` topic has five partitions; the verifier's
+fifteen-partition metadata requirement prevents reliable Local RM-1 execution.
+The Local invocation above is not a complete certification path until the verifier and
+Job propagate and validate the selected profile. Do not claim a Local RM-1 PASS from it.
 
 Set `-PkubernetesMode=disposable` to create a unique four-node `simplematch-s3-<run-prefix>` cluster.
 Normal teardown removes its namespace/PVs and its exact owned node containers and volumes.
@@ -161,7 +179,9 @@ registers the Risk outbox connector and requires its connector/tasks to be `RUNN
 a fresh Account daily cash limit for the explicit trading day, then starts the verifier Job.
 
 The verifier validates the mounted artifact and checksum, selects an eligible instrument using
-`RiskMatchingScenario`, and snapshots all 15 command-partition end offsets before submission. It
+`RiskMatchingScenario`, and is intended to snapshot every selected-profile command-partition end
+offset before submission. The current verifier defaults to 15 partitions and must be fixed for
+the five-partition Local profile before this assertion can run. It then
 submits one real BUY/LIMIT/ROD board-lot order through
 `simplematch.risk.v2.OrderAdmissionService/SubmitNewOrder`. One timeout budget covers submission,
 reconciliation and Kafka observation.
@@ -210,9 +230,9 @@ original business/setup failure.
 ## Certification boundary
 
 The former separate retained-environment Risk/Kafka Connect restart/equivalent-replay gate
-was retired under the [S5 scope decision](../plans/shell-test-reduction-s5.md).
+was retired under the [S5 scope decision](../plans/archive/shell-test-reduction-s5.md).
 This Jupiter entry does not reproduce the combined Pod replacement, stable offsets during
 restart, and terminal equivalent replay proof; a command-topic PASS must not inherit it.
-The [capability inventory](../status/phase-1-capability-inventory.md#rm-1-load-the-artifact-in-risk-and-publish-matching-commands)
+The [capability inventory](../status/archive/phase-1-capability-inventory.md#rm-1-load-the-artifact-in-risk-and-publish-matching-commands)
 records source-specific RM-1 status. An executable entry or a passing adapter fixture does not
 establish deployed, aggregate or production acceptance for a new source revision.

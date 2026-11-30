@@ -14,9 +14,9 @@ Use the repository documents for these distinct questions:
 | Question | Authority |
 | --- | --- |
 | What work is open, assigned, blocked, or complete? | GitHub Issues |
-| What exactly is included in the Phase 1 Trading Release? | [System boundaries](services/docs/architecture/system-boundaries.md#phase-1-trading-release-boundary) |
-| What Phase 1 capability exists or remains, and what evidence supports that status? | [Phase 1 Trading Release remaining work](docs/status/phase-1-capability-inventory.md) |
-| What architecture was accepted? | [Accepted Phase 1 ADRs](docs/adr/0008-offline-market-reference-artifact.md), [domain language](CONTEXT.md), and [target specifications](services/docs/README.md) |
+| What was included in the Phase 1 Trading Release? | [Historical Phase 1 inventory](docs/status/archive/phase-1-capability-inventory.md) |
+| What Phase 1 capability evidence existed at its acceptance date? | [Retained Phase 1 capability baseline](docs/status/archive/phase-1-capability-inventory.md) |
+| What architecture is currently accepted? | [ADR-0018](docs/adr/0018-single-five-owner-topology-and-unified-market-data.md), [ADR-0019](docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md), [domain language](CONTEXT.md), and [target specifications](services/docs/README.md); inspect supersession for earlier ADRs |
 | What is the historical phase, transaction, rollback, and final-gate plan? | [Archived Taiwan event-driven refactor plan](docs/archive/taiwan-event-driven-refactor-plan.md) |
 | What was implemented historically? | This file and Git history |
 
@@ -24,6 +24,10 @@ An accepted design or checked historical milestone is not evidence that a curren
 complete. Close an issue only with its required implementation and verification evidence.
 
 ## Current executable frontier
+
+The items below record their original task-index state. They are historical
+navigation, not a current backlog or evidence of remaining work. Check owning
+GitHub Issues, current source and current-source verification before taking action.
 
 ### Market Reference Artifact
 
@@ -108,9 +112,9 @@ Closed [#87](https://github.com/WenHsuanYu/SimpleMatch/issues/87) and #93–#99 
 ## Canonical specifications
 
 - [System boundaries](services/docs/architecture/system-boundaries.md)
-- [Daily routing artifact loading](services/docs/architecture/routing-policy-projection.md)
+- [Daily Market Reference artifact contract](docs/reference/market-reference-artifact-contract.md)
 - [Matching ingress and recovery](services/docs/architecture/matching-ingress.md)
-- [Ordering and latency](services/docs/architecture/ordering-and-latency.md)
+- [Matching ordering and latency](matching-engine/README.md#ordering-critical-path-latency-and-acceptance-boundary)
 - [Kafka event contracts](services/docs/contracts/kafka-events.md)
 - [FIX Gateway contract](services/docs/contracts/fix-gateway.md)
 - [ADR 0008: Offline Market Reference Artifact](docs/adr/0008-offline-market-reference-artifact.md)

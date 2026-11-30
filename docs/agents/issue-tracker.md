@@ -1,17 +1,18 @@
 # Issue tracker: GitHub
 
 Issues and PRDs for this repo live as GitHub issues. Use an available, authorized GitHub interface.
-Prefer the `gh` CLI when it is suitable; a connected GitHub tool with equivalent capabilities is also valid.
+Prefer the `gh` CLI when suitable. A connected GitHub tool with equivalent capabilities is also valid.
 Changing interfaces does not grant permission to create, update, close, publish, or merge anything.
 
 ## Authority model
 
 - GitHub Issue state, assignee, native parent/sub-issue relationship, and dependency edges are the
   executable source of truth.
-- `docs/status/phase-1-capability-inventory.md` owns current phase capability status and evidence; it maps
-  repository status to issues but does not replace issue workflow state.
-- `docs/reference/transaction-and-consistency-policy.md` owns transaction and consistency
-  rules; `docs/verification/local-production-like-certification.md` owns the current local final-gate runbook.
+- `docs/status/archive/phase-1-capability-inventory.md` retains the original Phase 1 capability
+  baseline and source-scoped evidence. It does not report the current status of
+  ADR-0018 or ADR-0019 implementation. Check the owning Issues and current-source evidence.
+- `docs/reference/transaction-and-consistency-policy.md` owns transaction and consistency rules.
+- `docs/verification/local-production-like-certification.md` owns the current Local final-gate runbook.
 - `docs/archive/taiwan-event-driven-refactor-plan.md` preserves the historical phase, transaction,
   rollback, and decision plan. S5 retired the acceptance-section structure checker and its CI workflow.
   The archive is not a current task, status, or release-evidence authority.

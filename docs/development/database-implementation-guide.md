@@ -6,6 +6,11 @@ service identity, recovery, and retry semantics are in
 [Consistency, Recovery, Identity, and Error Boundaries](../../services/docs/platform/consistency-recovery-identity-and-errors.md).
 This guide preserves rollout, migration, connector, and verification evidence for the existing
 repository; it is not a second target-architecture source.
+ADR-0019 supersedes the historical service-migration ordering with cluster-role Database
+Bootstrap, fresh owner-scoped Flyway V1, scoped grants and named publications, and
+authenticated negative tests before Connect and workloads. The V2–V17 references below
+describe retained implementation evidence. They do not prove completion of the new
+fresh-install target, and do not authorize database cleanup or migration repair.
 
 ## Implementation touchpoints
 
@@ -52,7 +57,7 @@ not rely on implicit `public`.
 
 ## Current schema contract cleanup
 
-The [completed schema cleanup record](../verification/schema-contract-cleanup-record.md) records the no-legacy-data
+The [completed schema cleanup record](../verification/archive/schema-contract-cleanup-record.md) records the no-legacy-data
 assumption, service ownership, current symbol/venue rule and validation boundaries. The current
 schema uses native UUIDs for Account and Query canonical identities, whole-share quantities and exact TWD
 amounts. Account requires an explicit venue and trading day; neither LEGACY venue nor wall-clock
@@ -69,7 +74,7 @@ shared instrument contract.
 `./gradlew verifyPostgres` also executes `check-service-schema-contracts.sql` against PostgreSQL.
 These probes first insert valid rows, reject individual invalid values with specific SQLSTATEs,
 and roll back every fixture. They complement service JDBC tests; they do not certify a live deployment.
-The [completed follow-up record](../verification/schema-contract-followup-record.md) documents the existing Query JDBC
+The [completed follow-up record](../verification/archive/schema-contract-followup-record.md) documents the existing Query JDBC
 contract suite on PostgreSQL, exercising the production ON CONFLICT branch and actual transaction
 rollback.
 Query's ordinary and focused JDBC tasks use the same Testcontainers PostgreSQL fixture and
@@ -77,16 +82,18 @@ canonical Flyway migrations. The fixture records database ownership before migra
 Migration and reset tests use separate databases inside the owned container. Spring's managed-pool
 context supplies its canonical DSN dynamically; HTTP fixtures use their narrower DataSource
 wrappers. No Query test switches to H2, and concurrent snapshot assertions run in both tasks.
-Testcontainers removes the container and its databases at test JVM exit. The ordinary Query task
-requires Docker; the focused task also needs Python 3 and `psql` for the collector contract.
+Testcontainers removes the container and its databases at test JVM exit. Both the ordinary
+Query task and the focused `postgresJdbcTest` alias require Docker. The former Python/`psql`
+collector contract was retired in Issue #202 and is not executed by this focused task;
+other `verifyPostgres` owners may have separate `psql` prerequisites.
 
-The [canonical reason revision](../verification/schema-contract-followup-record.md#canonical-reason-storage-revision)
+The [canonical reason revision](../verification/archive/schema-contract-followup-record.md#canonical-reason-storage-revision)
 supersedes the Unicode whitespace CHECKs with Account V12 and Risk V15. Rejection codes have a
 simple ASCII token grammar, absent Account reasons are exact empty strings, and SQL requires
 nonempty rejected detail. Application constructors retain nonblank detail validation. RELEASED
 semantics and existing NOT NULL columns remain unchanged.
 
-The [completed hardening record](../verification/schema-contract-hardening-record.md) documents complete
+The [completed hardening record](../verification/archive/schema-contract-hardening-record.md) documents complete
 active-reference facts with the verified artifact's strict price band and routing bounds. Query validates
 canonical Account UUID event identities before claiming its inbox while retaining Matching SHA-256 text IDs.
 Gateway stores a complete serialized FIX SessionID as TEXT and checks configured components against

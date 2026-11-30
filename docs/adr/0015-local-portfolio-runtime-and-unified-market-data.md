@@ -2,6 +2,10 @@
 
 Status: **accepted** (owner approval: 2026-11-29, Asia/Taipei).
 Scope: **Local 5 Matching owners / 400 books per owner only**.
+Supersession: [ADR-0018](0018-single-five-owner-topology-and-unified-market-data.md)
+replaces this decision's Local-only topology boundary and Standard/legacy retention rules.
+Other correctness and memory acceptance rules remain applicable.
+The original scope below records the decision made on 2026-11-29.
 Implementation and deployment: **not authorized by this ADR**.
 Successor specification: [Local Unified Market Data](../plans/local-unified-market-data-spec.md).
 Design and reasoning record: the non-normative Local portfolio simplification
@@ -80,7 +84,7 @@ requirement to deliver every committed Outbox intent into `marketdata.events`
 with **complete, source-backed PostgreSQL projection** plus **best-effort gRPC
 visibility**. It does **not** authorize skipping source Matching records.
 The predecessor [ADR-0013](0013-market-data-cdc-publication.md) and its
-[CDC spec](../plans/market-data-cdc-publication-spec.md) remain discoverable
+[CDC spec](../plans/archive/market-data-cdc-publication-spec.md) remain discoverable
 as historical records; their Local CDC/outbox publication mechanics are
 superseded **prospectively**, not retroactively certified PASS.
 

@@ -6,6 +6,10 @@ downstream views. The codebase is a single repository, but each service owns a d
 capability and language. This document describes those responsibilities, their shared business
 language, and the rules that must remain true across requests, retries, and recovery.
 
+The context map follows the accepted ADR-0018 five-owner Unified Market Data target.
+This is an intended business architecture, not evidence that the global cutover or Local
+certification has completed. ADR-0019 separately controls fresh PostgreSQL provisioning.
+
 ## Context map
 
 ```mermaid
@@ -19,7 +23,8 @@ flowchart LR
     Matching -->|Matching Events| Account
     Matching -->|Matching Events| Projection[Projection and Audit context]
     Matching -->|Matching Events| Gateway
-    Projection -->|market-data deltas| Streaming[Market-data Streaming context]
+    Matching -->|Matching Events| MarketData[Unified Market Data context]
+    MarketData -->|committed snapshots over gRPC| Clients[Market-data clients]
 ```
 
 | Upstream context | Downstream context             | Relationship and translation rule                                                                                         |
@@ -30,7 +35,7 @@ flowchart LR
 | Market Reference | Risk Admission / Matching      | Conformist startup boundary. Both consumers load the same approved daily artifact bytes and do not reinterpret official source rows independently. |
 | Risk Admission   | Matching                       | Published Matching Command language on one explicitly assigned partition. Admission success precedes asynchronous matching. |
 | Matching         | Account Authority / Projection / FIX Gateway | Published Matching Event language. Every critical consumer owns durable idempotency and its local state transition. |
-| Projection and Audit | Market-data Streaming       | Rebuildable per-instrument snapshots and deltas; streaming never becomes a command path.                                  |
+| Matching | Unified Market Data | Direct source-backed consumption and committed snapshots; market-data delivery never becomes a command path. |
 
 ## Bounded contexts and ownership
 
@@ -62,7 +67,7 @@ depend on the current account and reservation state.
 ### Matching
 
 Owns deterministic per-instrument order books, time/price priority, fill generation, cancellation,
-and expiry. Fifteen fixed Matching owners, one per partition, each own at most 150 instrument
+and expiry. Five fixed Matching owners, one per partition, each own at most 400 instrument
 order books. The ordered Matching Command journal is the authoritative input for
 processing and replay. Matching does not synchronously depend on projections, market-data clients,
 or account persistence after an order has been admitted.
@@ -83,20 +88,22 @@ this boundary.
 ### Operational Coordination
 
 Owns the trading readiness and admission decision by composing independently owned facts: the
-approved artifact identity, Risk status, all 15 Matching ownership/recovery statuses, the required
+approved artifact identity, Risk status, all five Matching ownership/recovery statuses, the required
 partition topology, and critical-consumer progress. In Phase 1 this capability lives inside the
 single FIX Gateway application boundary. If a required dependency fails after open, the Gateway
 pauses new admission or interrupts the market according to severity without
 mutating the artifact or reassigning a partition. Recovery never reopens admission automatically.
 
-### Market-data Streaming
+### Unified Market Data
 
-Owns rebuildable runtime market views derived from Matching execution and book-change facts, the
-latest snapshot with sequence metadata, and client stream delivery. Its planned baseline is
-the last trade and top-five book for each instrument, including snapshot-before-delta delivery,
-gap detection, resynchronization, and slow-consumer handling. Historical analytics and broader
+Consumes contiguous `matching.events` records directly. Its own PostgreSQL state retains
+source identities, partition checkpoints, Book state, generations and committed snapshots.
+Subscribers first receive a committed snapshot, then bounded live gRPC updates.
+Missing source history, offset gaps and identity conflicts fail closed within Market Data.
+The planned public view includes the last trade and top-five book for each instrument.
+Historical analytics and broader
 per-instrument metrics such as OHLCV, turnover, and VWAP require a separate specification and are
-outside this baseline. Market-data Streaming does not own instrument reference facts,
+outside this baseline. Unified Market Data does not own instrument reference facts,
 Routing Policies, order books, executions, or durable audit history.
 
 ### Query
@@ -127,7 +134,7 @@ authoritative lifecycle events and must not become a second command path.
 | Resting order          | An order's unfilled remainder waiting in the order book for a compatible opposing order; prior partial fills are possible. | Matching                                    |
 | Release                | Terminal removal of remaining reserved authority.                                                     | Account Authority                            |
 | Market snapshot        | Versioned set of instrument eligibility and trading rules.                                            | Market Reference                             |
-| Routing policy         | Complete stable assignment of every eligible instrument to one of 15 fixed Matching partitions for one trading day. | Market Reference                             |
+| Routing policy         | Complete stable assignment of every eligible instrument to one of five fixed Matching partitions for one trading day. | Market Reference                             |
 | Market Reference Artifact | Immutable canonical JSON containing metadata, market rules, instrument facts, eligibility, and the Routing Policy; Risk and Matching load the exact same bytes. | Market Reference                             |
 | Artifact identity      | One trading day plus the SHA-256 of the exact final artifact UTF-8 bytes; it is supplied outside the JSON. | Market Reference                             |
 | Trading session        | One coordinated Phase 1 regular-board lifecycle from Open Barrier through Close Barrier for one Asia/Taipei trading day. | Operational Coordination                    |
@@ -147,15 +154,15 @@ authoritative lifecycle events and must not become a second command path.
 | Critical consumer      | Consumer whose failed record cannot be skipped because it owns permanent trade, account, or FIX-delivery effects. | Consuming context                            |
 | Quarantine             | Durable evidence that a critical consumer stopped before a record whose identity, payload, sequence, or schema cannot be applied safely. | Consuming context                            |
 | Partition Ownership Permit | Permission for one Matching owner to process only its assigned partition. | Matching infrastructure                     |
-| Matching Fleet Status  | Operational status of all 15 Matching owners, including identity, permit, artifact, recovery, lag, and quarantine. | Matching infrastructure                     |
+| Matching Fleet Status  | Operational status of all five Matching owners, including identity, permit, artifact, recovery, lag, and quarantine. | Matching infrastructure                     |
 | Trading System Status  | Gateway-owned decision value combining Risk, Matching Fleet, partition topology, and critical-consumer readiness into open, pause, or interrupt eligibility. | Operational Coordination                    |
-| Trading readiness barrier | Operational boundary that opens only when the daily artifact identity, trading session, schemas, 15-partition topology, Matching ownership, and critical-consumer health all agree. | Operational Coordination                    |
+| Trading readiness barrier | Operational boundary that opens only when the daily artifact identity, trading session, schemas, five-partition topology, Matching ownership, and critical-consumer health all agree. | Operational Coordination                    |
 | Regular trading session | Single continuous cash-equity trading period from market open to market close; it is not divided into morning and afternoon sessions. | Market Reference                             |
 | Market instrument      | Instrument known to a market snapshot, with complete trading rules and explicit eligibility. It may be known but ineligible. | Market Reference                             |
 | Eligibility reason     | Market Reference explanation of whether a known instrument is tradable. Unsupported is valid snapshot data; malformed is not. | Market Reference                             |
 | Instrument order book capacity | Maximum number of eligible market instruments whose order books one Matching route may own.     | Matching                                    |
-| Last-trade view        | Rebuildable per-instrument view of the latest published execution, with sequence metadata for consistent delivery. | Market-data Streaming                        |
-| Top-five book view     | Rebuildable per-instrument view of the five best price levels on each side, derived from Matching book-change facts. | Market-data Streaming                        |
+| Last-trade view        | Rebuildable per-instrument view of the latest published execution, with sequence metadata for consistent delivery. | Unified Market Data                         |
+| Top-five book view     | Rebuildable per-instrument view of the five best price levels on each side, derived from Matching book-change facts. | Unified Market Data                         |
 | WAL record             | Replay-safe gateway persistence representation of inbound FIX intent; not an aggregate.                | FIX Gateway                                  |
 | Journal row            | Persistence representation of the Admission aggregate; not a transport-facing contract.              | Risk Admission                               |
 | Outbox record          | Infrastructure representation used to publish a domain/integration event atomically with local state. | Producing context                            |

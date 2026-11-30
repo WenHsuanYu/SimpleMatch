@@ -31,6 +31,9 @@ The selected, environment-bound `STANDARD_15_150` profile requires 15 partitions
 150 instruments per owner; `LOCAL_5_400` requires 5 partitions and at most 400 per owner.
 Incompatible artifact routing dimensions fail startup validation. The Standard approval and
 its exact bytes remain unchanged.
+This paragraph describes the present dual-profile validation and retained approvals.
+ADR-0018 supersedes the Standard target with one five-owner / 400-book architecture.
+Removal of the legacy profile is separate implementation work, not accomplished by this specification.
 
 ## Stable routing
 
@@ -38,8 +41,8 @@ The algorithm version is `stable-least-loaded-v1`. On a baseline build, eligible
 by `(venueMic, symbol)` and go to the least-loaded partition; equal loads choose the lower partition
 ID. With a prior approved artifact, still-eligible instruments retain their original partition,
 removed instruments disappear, and only new eligible instruments use the least-loaded rule. More
-than 2,250 eligible instruments fails the Standard build rather than moving routes or growing
-partitions. The Local profile has its own capacity envelope and independent approval process.
+than 2,250 eligible instruments fails the retained Standard build rather than moving routes or growing
+partitions. The currently implemented Local profile has its own capacity envelope and independent approval process.
 
 The builder writes a bounded review summary containing partition loads and route changes. The
 canonical artifact itself keeps instrument facts and routing assignments in separate sections so a
@@ -59,7 +62,7 @@ The [Matching process](../../matching-engine/src/matching_main.cpp) also loads a
 mounted artifact before starting its runtime. This contract supplies their shared input and
 fail-closed validation rules; the builder's successful output alone does not prove workload
 readiness. Source-specific implementation and verification evidence is indexed in the
-[capability inventory](../status/phase-1-capability-inventory.md).
+[capability inventory](../status/archive/phase-1-capability-inventory.md).
 
 ## Retention and delivery
 

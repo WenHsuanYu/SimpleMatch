@@ -7,14 +7,14 @@ competing with the active documentation entry points.
 
 Use the current documents for implementation and verification:
 
-- [Phase 1 remaining-work inventory](../status/phase-1-capability-inventory.md) is the current capability,
-  dependency, and evidence authority.
-- [Target documentation index](../../services/docs/README.md) is the current architecture and
-  contract entry point.
+- [Service contract index](../../services/docs/README.md) is the current
+  service-owned behavior and unfinished-ADR obligation entry point.
+- [Phase 1 inventory](../status/archive/phase-1-capability-inventory.md) is a
+  retained historical release baseline; current source and owning Issues determine status.
 - [Production-like certification runbook](../verification/local-production-like-certification.md) is the current
   local certification procedure.
-- [Deployment-test lessons](../agents/deployment-test-lessons.md) is the current prevention
-  checklist for deployment failures.
+- [Development workflow](../development/development-workflow.md#deployment-tests) defines deployment
+  preflight and failure reporting.
 
 ## Archive inventory
 
@@ -29,10 +29,62 @@ Use the current documents for implementation and verification:
 | [readme-documentation-refactor-audit.md](readme-documentation-refactor-audit.md) | Completed documentation-navigation audit. | [Target documentation index](../../services/docs/README.md), root README, and the Markdown link checks. |
 | [readme-documentation-refactor-spec.md](readme-documentation-refactor-spec.md) | Completed documentation reorganization specification. | The current documentation indexes and repository workflow rules. |
 | [taiwan-event-driven-refactor-plan.md](taiwan-event-driven-refactor-plan.md) | Historical master plan whose status and phase checklist no longer describe the completed Phase 1 release. | Remaining-work inventory, cross-cutting transaction policy, ADRs, and certification runbook. |
-| [local-production-like-kubernetes-workload-startup.md](local-production-like-kubernetes-workload-startup.md) | Historical startup investigation; prevention checks and executable runbooks now own the workflow. | [Production-like certification runbook](../verification/local-production-like-certification.md), [deployment lessons](../agents/deployment-test-lessons.md), and [registry lifecycle](../operations/local-registry-resource-lifecycle.md). |
+| [local-production-like-kubernetes-workload-startup.md](local-production-like-kubernetes-workload-startup.md) | Historical startup investigation; prevention checks and executable runbooks now own the workflow. | [Production-like certification runbook](../verification/local-production-like-certification.md), [deployment preflight](../development/development-workflow.md#deployment-tests), and [registry lifecycle](../operations/local-registry-resource-lifecycle.md). |
+| [Deployment Test Lessons](../agents/deployment-test-lessons.md) | Historical incident findings and preflight guidance from the retired catalog. | [Deployment preflight and failure reporting](../development/development-workflow.md#deployment-tests). |
 | [research-pmd-static-analysis.md](research-pmd-static-analysis.md) | Completed PMD adoption research; its proposed rollout is now implemented by the blocking PMD policy. | [PMD quality policy](../reference/pmd-quality-policy.md) and [development workflow](../development/development-workflow.md). |
 | [field-typing-phase2-gates.md](field-typing-phase2-gates.md) | Historical profiling results, SQL, and conditional gates for superseded schema shapes. | [Current database implementation guide](../development/database-implementation-guide.md#current-schema-contract-cleanup), service contracts, and versioned migrations. |
-| [Query Security Phase 1 publication](query-security-phase1-publication-20261023/README.md) | Original 2026-10-23 ticket publication and read-back snapshots, preserved without the obsolete scratch ticket copies. | [QS1-01 #188](https://github.com/WenHsuanYu/SimpleMatch/issues/188) through [QS1-07 #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194) own completion status; [Query certification](../verification/query-service-certification.md) owns current verification. |
+| [Query Security Phase 1 publication](query-security-phase1-publication-20261023/README.md) | Original 2026-10-23 ticket publication and read-back snapshots, preserved without the obsolete scratch ticket copies. | [QS1-01 #188](https://github.com/WenHsuanYu/SimpleMatch/issues/188) through [QS1-07 #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194) own completion status; the [Query service contract](../../services/docs/query-service/README.md) and executable tests own current verification, while [S5 evidence](../verification/archive/query-service-certification.md) is historical. |
+
+## Category-local archives — 2026-12-01 reconciliation
+
+This update uses category-owned `archive/` directories instead of moving all
+retired material into this one root. It preserves source-pinned verdicts and
+original dates. Relative links changed where necessary because the file path
+changed; such a link fix does not create new execution evidence.
+
+| Category | Archived records | Retained authority / reason |
+| --- | --- | --- |
+| ADR | [0005 superseded runtime routing policy](../adr/archive/0005-market-reference-routing-policy.md), [0006 superseded one-policy-per-day design](../adr/archive/0006-one-routing-policy-per-trading-day.md) | Explicitly superseded by offline Market Reference/ADR-0008. ADR-0003/0004 remain active pending independent completion confirmation; **unfinished or uncertain ADRs stay in `docs/adr/`.** |
+| Plans | [S4](../plans/archive/shell-test-reduction-s4.md), [S5](../plans/archive/shell-test-reduction-s5.md), [S6](../plans/archive/shell-test-reduction-s6.md), [parent final acceptance](../plans/archive/shell-test-reduction-final-acceptance.md), [H2 removal](../plans/archive/h2-removal.md), [category E](../plans/archive/category-e-reassessment.md), [certification-tool simplification](../plans/archive/certification-tool-simplification.md), [evidence-reuse alternatives](../plans/archive/certification-reuse-alternatives.md), [portfolio architecture review](../plans/archive/portfolio-market-data-simplification-review-20261128.md) | Finished or superseded execution/research decisions; live task selection is the Gradle source and [Local runbook](../verification/local-production-like-certification.md), target topology is ADR-0018, and the Unified service owns current Market Data behavior. |
+| Verification | [Retired phase graph](../verification/archive/local-certification-phase-dag.md), [retired Shell implementation](../verification/archive/local-certification-phase-dag-implementation.md), [cache-reuse measurement](../verification/archive/local-certification-reuse-measurement.md), [four Disruptor design/migration evidence records](../verification/archive/native-disruptor-sequencing-20261119.md), [2026-10-20 development certification](../verification/archive/current-local-certification.md), [2026-10-18 evidence audit](../verification/archive/local-certification-evidence-audit.md), [legacy Market Data certification](../verification/archive/runtime-market-data-projection-certification.md), [schema cleanup/follow-up/hardening](../verification/archive/schema-contract-cleanup-record.md), [QuickFIX integration evidence](../verification/archive/quickfixj-integration-evidence.md) | Source-pinned historical results, experiments or retired implementations; their PASS/FAIL scope remains unchanged. Current verification authority stays with executable test owners and [the Local runbook](../verification/local-production-like-certification.md). |
+| Research | [Shell framework feasibility](../research/archive/shell-test-framework-feasibility.md), [S4 Helm assessment](../research/archive/helm-adoption-assessment.md), [Kafka/Debezium 2026-08 topology research](../research/archive/kafka-debezium-multinode-kind.md) | Completed dated evaluations, not the active tool/version or deployment contract. |
+| Plans — completed follow-ups | [S0 closed inventory and JSON ledgers](../plans/archive/shell-test-reduction-s0/README.md), [Shell migration specification](../plans/archive/shell-test-framework-migration-spec.md), [contributor workflow comparison](../plans/archive/certification-user-workflow-options.md), [#270 closure/traceability](../plans/archive/local-unified-market-data-270-traceability.md), [#270 ticket retro](../plans/archive/local-unified-market-data-270-retro.md), [superseded Market Data CDC specification](../plans/archive/market-data-cdc-publication-spec.md), [Native clang-tidy pilot](../plans/archive/native-clang-tidy-google-spec.md), [completed Native FFI slice](../plans/archive/native-ffi-resource-safety-modernization-20261120.md) | #196 and #270 completed their **specified scope**, not the later ADR-0018/0019 and #267–269 gates. The active [#210 remediation plan](../plans/native-clang-tidy-issue-210-remediation-20261127.md) and [Native policy](../reference/native-static-analysis.md) retain pending site-level triage; experimental FFI/ABI decisions remain explicitly deferred. |
+| Verification — dated implementation evidence | [#210 Native source review](../verification/archive/native-clang-tidy-issue-210-current-20261120.md) and [per-site CSV evidence](../verification/archive/native-clang-tidy-issue-210-hosted-20261117-sites.csv), [Matching Kafka Transactions broker evidence](../verification/archive/matching-kafka-transactions-l2-20261124.md), [Lease clock/fencing evidence](../verification/archive/matching-lease-clock-and-fencing-20261124.md), [Matching capacity measurements](../verification/archive/matching-capacity-issue-217.md), [TV2 prototype evidence](../verification/archive/librdkafka-tv2-g1-issue-220-20261126.md), [retired mixed-outage runner](../verification/archive/critical-consumer-failure-certification.md), [Query S5 topology](../verification/archive/query-service-certification.md), [ASD diagnostic slice](../verification/archive/asd-ste100-native-diagnostics-20261130.md) | Source-pinned PASS/FAIL, site decisions and **UNVERIFIED** gates remain exactly scoped. Current executable tests and the active [Matching L2 plan](../plans/matching-l2-execution-gates-20261124.md), [Lease plan](../plans/matching-lease-deadline-and-clock-safety-20261120.md), [#210 plan](../plans/native-clang-tidy-issue-210-remediation-20261127.md) retain incomplete obligations; this move claims no new certification. |
+| Research — storage failure | [Kind worker-loss assessment](../research/archive/kind-storage-worker-loss.md) | #144 research question resolved; the current [Matching fleet recovery contract](../../services/docs/platform/matching-fleet-recovery.md) retains the untested worker-loss and local-path PV limitations. |
+| Status — completed release baseline | [Phase 1 capability inventory](../status/archive/phase-1-capability-inventory.md) | #10/#119 original Phase 1 work was closed. Current accepted ADR-0018/0019 implementation status instead comes from source and owning Issues. |
+| Platform — legacy operation | [Market Data Projection/Streamer rebuild](../../services/docs/platform/archive/marketdata-projection-rebuild.md) | Retired CDC/Redis/offset-reset procedure. The current [Unified Market Data runbook](../../services/docs/platform/unified-market-data-local.md) explicitly forbids applying the old reset to Unified state. |
+| Reference — absorbed into service contracts | [Account Phase 6 implementation reference](../reference/archive/account-reservation-authority.md), [Risk Phase 7 durable admission reference](../reference/archive/durable-risk-admission.md) | Durable local transaction, idempotency and reconciliation obligations are now maintained in the [Account](../../services/account-service/docs/README.md) and [Risk](../../services/risk-service/docs/README.md) service contracts; source-aligned tests remain the behavioral oracle. |
+| Architecture — absorbed or superseded | [Ordering and latency](../../services/docs/architecture/archive/ordering-and-latency.md), [offline routing architecture note](../../services/docs/architecture/archive/routing-policy-projection.md), [retired Routing Policy migration certification](../../services/docs/architecture/archive/routing-policy-certification.md) | The [Matching owner contract](../../matching-engine/README.md#ordering-critical-path-latency-and-acceptance-boundary) maintains ordering and the unverified latency goal; the [artifact contract](../reference/market-reference-artifact-contract.md) and [offline builder](../../config/market-reference/README.md) maintain routing and delivery. Former runtime Market Reference publication is historical only. |
+| Contracts — completed implementation record | [#129 Matching Events V1 implementation](../../services/docs/contracts/archive/matching-events-v1-implementation.md) | Original module and fixture evidence remains traceable; the [active Kafka wire contract](../../services/docs/contracts/kafka-events.md) owns V1 binary identity, exact fixture hashes, consumer invariants and outstanding ADR-0012 atomicity. |
+| Platform — duplicate toolchain overview | [Development environment](../../services/docs/platform/archive/development-environment.md) | Monorepo toolchain and workflow are maintained in the [development workflow](../development/development-workflow.md), [dependency guide](../development/dependencies.md), and [local onboarding](../onboarding/local-development.md), rather than as another target-platform authority. |
+| Query — completed Phase 1 security slices | [QS1-01 opaque authentication](../../services/docs/query-service/archive/opaque-authentication.md), [QS1-02 Account](../../services/docs/query-service/archive/account-read-authorization.md), [QS1-03 Order](../../services/docs/query-service/archive/order-read-authorization.md), [QS1-04 Executions](../../services/docs/query-service/archive/execution-read-authorization.md), [QS1-05 Market](../../services/docs/query-service/archive/market-read-authorization.md) | These source-pinned implementations and narrow Lab results are retained intact. The [Query owner contract](../../services/docs/query-service/README.md#current--http-authorization-consistency-and-test-oracle) now holds their shared CURRENT HTTP/auth/transaction invariants. The active [security target specification](../../services/docs/query-service/security-external-access-spec.md), [decision register](../../services/docs/query-service/security-decision-register.md), and [phase plan](../plans/query-security-cache-implementation.md) still own unfinished external transport, capacity semantics, cache and certification gates. |
+| Query — policy lifecycle and accepted Lab evidence | [Original R19 Lab and selected-Jupiter transition record](../../services/docs/query-service/archive/lab-policy-lifecycle.md) | Current [Query policy-replacement acceptance](../../services/docs/query-service/README.md#verification-and-historical-topology) specifies the singleton stop/fence, full authorization matrix and synthetic Kafka catch-up contract with executable Jupiter test ownership. The archived two-namespace Lab and #202 source-pinned results are not current `verifyAll` or production claims. |
+
+Documents with accepted but **unfinished** requirements, unique unresolved
+acceptance obligations, or uncertain replacement authority are not archived
+merely because they are old. An accepted ADR is not equivalent to implemented
+or certified source. The older review below is intentionally preserved as a
+dated history of the then-current layout and does not override this update.
+
+**2026-12-01 link and byte-integrity check:** across 226 first-party
+Markdown files (excluding generated/build/private directories), no active
+document has a missing relative-link target. The 136 known unresolved links
+are contained entirely in the archived S0 ledger and refer to intentionally
+retired Shell programs; an additional archived S0 memory-budget heading is
+historical and no longer present at its old anchor. All 17 moved
+Native CSV ledgers and both S0 JSON ledgers match their Git baseline
+byte-for-byte (SHA-256). These checks prove file preservation and link
+navigation, **not** source behavior, current CI or `verifyAll`.
+
+Remaining active plans contain unfinished or unverified authorization,
+implementation or acceptance gates, notably #210 Native analyzer triage,
+Matching producer fencing/Lease recovery, Query external security and cache,
+service-owned Flyway/schema/role provisioning, and ADR-0018 global topology
+retirement. Current `docs/verification/` runbooks describe reusable
+execution responsibilities. They stay active until the same live contracts
+are source-backed and merged into their owning service or operator entry
+point; archive consolidation cannot weaken required assertions or confer
+acceptance.
 
 The field-typing record is now archived because its own historical boundary and current database
 guide supersede the old schema instructions. Its original failed/blocked findings remain intact.
@@ -57,7 +109,7 @@ and already-archived documents preserve historical links.
 The archive is not a second source of truth for implementation status or release evidence.
 S5 retired the transaction-criteria structure checker and its dedicated CI workflow.
 The historical acceptance sections remain available for review.
-See the [retirement disposition](../plans/shell-test-reduction-s5.md) for current owners and coverage limits.
+See the [retirement disposition](../plans/archive/shell-test-reduction-s5.md) for current owners and coverage limits.
 New implementation, deployment, or
 certification links must target the active documents above; the forwarding pages at the two formerly
 referenced paths exist only to preserve older links.
