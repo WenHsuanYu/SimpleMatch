@@ -63,6 +63,7 @@ public final class KafkaCdcDeliveryListener {
   @KafkaListener(
       topics = "${simplematch.kafka.topics.matching-commands:matching.commands}",
       groupId = "${simplematch.risk-service.cdc-delivery.consumer-group:risk-cdc-delivery}",
+      containerFactory = "riskCdcDeliveryListenerContainerFactory",
       autoStartup = "${simplematch.risk-service.cdc-delivery.enabled:false}")
   public void onDelivery(
       ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {

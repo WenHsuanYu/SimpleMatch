@@ -17,6 +17,13 @@ dependencies {
     testImplementation("org.apache.kafka:kafka-clients")
     testImplementation(project(":tools:recovery-evidence-verifier"))
     testImplementation(project(":services:market-data-projection")) { isTransitive = false }
+    testImplementation(project(":services:risk-service")) { isTransitive = false }
+    testImplementation(project(":shared-java:simplematch-config")) { isTransitive = false }
+    testImplementation("org.springframework.boot:spring-boot-test")
+    testImplementation("org.springframework.boot:spring-boot-autoconfigure")
+    testImplementation("org.springframework.boot:spring-boot-kafka")
+    testImplementation("org.springframework.kafka:spring-kafka")
+    testImplementation("org.assertj:assertj-core")
     testImplementation(project(":shared-java:simplematch-contracts")) { isTransitive = false }
     testImplementation(libs.protobuf.java)
     testRuntimeOnly("org.postgresql:postgresql")

@@ -2,9 +2,12 @@ package com.simplematch.riskservice.cdc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.simplematch.config.delivery.DeliveryPosition;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +23,7 @@ import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.kafka.support.Acknowledgment;
 
 class KafkaCdcDeliveryListenerTest {
@@ -52,6 +56,37 @@ class KafkaCdcDeliveryListenerTest {
                 new DeliveryPosition("matching.commands", 3, 41L),
                 1788307205000L));
     verify(acknowledgment).acknowledge();
+  }
+
+  @Test
+  @DisplayName("acknowledges only after the delivery store confirms the observation")
+  void acknowledgesOnlyAfterTheDeliveryStoreConfirmsTheObservation() {
+    final CdcDeliveryProgressStore store = mock(CdcDeliveryProgressStore.class);
+    when(store.observe(any(CdcDeliveryObservation.class)))
+        .thenReturn(CdcDeliveryObservationResult.ALREADY_RECORDED);
+    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
+
+    new KafkaCdcDeliveryListener(store, CLOCK).onDelivery(validRecord(), acknowledgment);
+
+    final InOrder order = inOrder(store, acknowledgment);
+    order.verify(store).observe(any(CdcDeliveryObservation.class));
+    order.verify(acknowledgment).acknowledge();
+  }
+
+  @Test
+  @DisplayName("does not acknowledge when durable observation fails")
+  void doesNotAcknowledgeWhenDurableObservationFails() {
+    final CdcDeliveryProgressStore store = mock(CdcDeliveryProgressStore.class);
+    when(store.observe(any(CdcDeliveryObservation.class)))
+        .thenThrow(new IllegalStateException("durable observation failed"));
+    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
+
+    assertThatThrownBy(
+            () -> new KafkaCdcDeliveryListener(store, CLOCK)
+                .onDelivery(validRecord(), acknowledgment))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("durable observation failed");
+    verify(acknowledgment, never()).acknowledge();
   }
 
   @Test

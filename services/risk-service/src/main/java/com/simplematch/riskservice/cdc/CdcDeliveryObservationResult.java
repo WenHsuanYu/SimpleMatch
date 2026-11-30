@@ -6,7 +6,7 @@ public enum CdcDeliveryObservationResult {
   RECORDED,
   /** The exact event was already persisted by an earlier delivery attempt. */
   ALREADY_RECORDED,
-  /** The event identity was already persisted, but the incoming envelope or position conflicts. */
+  /** The event identity was already persisted, but its envelope, topic, or partition conflicts. */
   CONFLICT,
   /** No Risk outbox row matched the event's complete metadata. */
   NOT_CORRELATED

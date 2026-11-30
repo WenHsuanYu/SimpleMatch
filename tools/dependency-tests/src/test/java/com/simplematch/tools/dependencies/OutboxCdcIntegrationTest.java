@@ -27,6 +27,13 @@ class OutboxCdcIntegrationTest {
     new MarketDataCdcRecovery().verify();
   }
 
+  @Test
+  @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void riskObserverDurablyRecordsBeforeKafkaAckAndReplaysWithoutSkippingConflicts()
+      throws Exception {
+    new RiskCdcObserverTransport().verify();
+  }
+
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
   @ValueSource(ints = {1, 3})
   @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)

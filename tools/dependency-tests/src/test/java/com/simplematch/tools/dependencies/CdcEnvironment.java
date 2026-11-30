@@ -79,6 +79,7 @@ final class CdcEnvironment implements AutoCloseable {
       final int hostPort = availablePort();
       brokers.add(
           new KafkaContainer("apache/kafka:4.4.0")
+              .withEnv("KAFKA_OPTS", "-XX:NativeMemoryTracking=summary")
               .withNetwork(network)
               .withCreateContainerCmdModifier(
                   command -> {
@@ -120,6 +121,7 @@ final class CdcEnvironment implements AutoCloseable {
     final String prefix = marketData ? "simplematch-market-data-connect" : "s2";
     final var container =
         new GenericContainer<>("quay.io/debezium/connect:3.6.0.Final")
+            .withEnv("KAFKA_OPTS", "-XX:NativeMemoryTracking=summary")
             .withNetwork(network)
             .withEnv("BOOTSTRAP_SERVERS", internalBootstrap)
             .withEnv("GROUP_ID", marketData ? prefix + "-local" : prefix + "-" + runId)

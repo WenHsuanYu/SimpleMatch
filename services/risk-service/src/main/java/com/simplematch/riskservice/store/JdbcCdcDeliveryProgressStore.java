@@ -32,9 +32,9 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
         jdbc.update(
             """
             INSERT INTO risk_service.cdc_delivery_observation
-              (event_id, topic, partition_id, kafka_offset, observed_at_unix_ms)
-            SELECT event_id, ?, ?, ?, ?
-            FROM risk_service.outbox
+              (event_id, topic, partition_id, kafka_offset, observed_at_unix_ms, envelope_sha256)
+            SELECT event_id, ?, ?, ?, ?, risk_service.cdc_outbox_envelope_sha256(o)
+            FROM risk_service.outbox o
             WHERE event_id = ? AND topic = ?
               AND message_key = ?
               AND payload = ?
@@ -65,7 +65,7 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
     if (!observationExists(observation.eventId())) {
       return CdcDeliveryObservationResult.NOT_CORRELATED;
     }
-    return exactObservationExists(observation)
+    return matchesRecordedEventAndOutbox(observation)
         ? CdcDeliveryObservationResult.ALREADY_RECORDED
         : CdcDeliveryObservationResult.CONFLICT;
   }
@@ -78,7 +78,8 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
             eventId));
   }
 
-  private boolean exactObservationExists(CdcDeliveryObservation observation) {
+  /** Matches event content and topic/partition; a retry may have a different Kafka offset. */
+  private boolean matchesRecordedEventAndOutbox(CdcDeliveryObservation observation) {
     final DeliveryPosition position = observation.position();
     return Boolean.TRUE.equals(
         jdbc.query(
@@ -89,7 +90,7 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
             WHERE d.event_id = ?
               AND d.topic = ?
               AND d.partition_id = ?
-              AND d.kafka_offset = ?
+              AND d.envelope_sha256 = risk_service.cdc_outbox_envelope_sha256(o)
               AND o.topic = ?
               AND o.message_key = ?
               AND o.payload = ?
@@ -102,7 +103,6 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
             observation.eventId(),
             position.topic(),
             position.partition(),
-            position.offset(),
             position.topic(),
             observation.messageKey(),
             observation.payload(),
@@ -142,7 +142,9 @@ public final class JdbcCdcDeliveryProgressStore implements CdcDeliveryProgressSt
         SELECT COUNT(*) AS lag_events, MIN(o.created_at_unix_ms) AS oldest_created_at
         FROM risk_service.outbox o
         LEFT JOIN risk_service.cdc_delivery_observation d ON d.event_id = o.event_id
-        WHERE o.topic = ? AND d.event_id IS NULL
+        WHERE COALESCE(d.topic, o.topic) = ?
+          AND (d.event_id IS NULL
+            OR d.envelope_sha256 IS DISTINCT FROM risk_service.cdc_outbox_envelope_sha256(o))
         """,
         (resultSet, rowNumber) -> {
           final long lagEvents = resultSet.getLong("lag_events");
