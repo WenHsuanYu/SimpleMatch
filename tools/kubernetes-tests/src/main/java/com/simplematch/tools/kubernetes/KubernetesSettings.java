@@ -21,7 +21,7 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
     if (evidence == null || evidence.isBlank()) {
       throw new IllegalArgumentException("kubernetesEvidence must name a new evidence directory");
     }
-    final KindMode mode = KindMode.parse(System.getProperty("kubernetesMode", "dedicated"));
+    final KindMode mode = KindMode.parse(System.getProperty("kubernetesMode", "disposable"));
     final String tag = System.getProperty("kubernetesImageTag", "local");
     if (!tag.matches("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,100}")) {
       throw new IllegalArgumentException("invalid Kubernetes image tag");

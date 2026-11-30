@@ -71,6 +71,8 @@ This task selects the Java, static analysis, native CTest, Flyway/dependency,
 QuickFIX and run-owned Kubernetes `resting-buy` owners. Its `verifyAllScope`
 preflight requires an unchanged committed source tree, native
 `full-native-dev`, Kubernetes `resting-buy` and the S5 Shell limits.
+Local verification defaults to a run-owned `disposable` kind cluster.
+Select `-PkubernetesMode=dedicated` explicitly when its use is authorized.
 The 2026-11-06 R11–R22 selected Live PASS remains historical and cannot
 substitute for final-source P6. A fresh complete-local `verifyAll` on
 `1a3fa704f37873acacab54415ce794171fd4456a` passed on 2026-11-08:
