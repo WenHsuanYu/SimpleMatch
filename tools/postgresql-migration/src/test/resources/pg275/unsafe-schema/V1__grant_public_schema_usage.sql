@@ -1,0 +1,1 @@
+GRANT USAGE ON SCHEMA risk_service TO PUBLIC;
