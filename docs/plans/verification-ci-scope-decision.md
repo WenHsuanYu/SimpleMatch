@@ -124,30 +124,64 @@ concurrency semantics, failure propagation and diagnostic retention when changin
 The approved Local five-owner/400-book complete certification remains owned by its runbook
 and #286; focused Hosted success is not its replacement.
 
+Existing regression seams in `GithubCiWorkflowContractTest` (baseline, not a new test
+inventory requirement):
+
+| Requirement | Coverage and failure evidence to preserve |
+| --- | --- |
+| Trigger and task ownership | Service/Native path selection on push and PR, lifecycle selection on direct push, and selected required task assertions. Actual task execution and missing-task failures remain in the owning workflows. |
+| Token authority and immutable Actions | External reference pin shape and bounded permissions; negative fixtures reject a job-level contents: write override and an extra actions: write permission in Dependency Submission. Release provenance and composite dependencies still require #292 verification. |
+| Toolchain and image preparation | Java setup before lifecycle tests, disabled unused Paketo bindings, and the immutable builder digest assertion. Actual toolchain compatibility, verified image identity and Kubernetes execution remain the independent acceptance seams; #291 may replace incidental string assertions. |
+| Native input/cache and analyzer evidence | Both Native workflows watch the builder/extraction inputs and include prospective registry configuration in cache keys; advisory upload runs on failure. Native builds and the analyzer must retain their real exit status and diagnostics. |
+| NMT, failure artifacts and cleanup | NMT configuration, JUnit upload on failure, host capacity sampling/finalisation and the selected-run verdict are covered by workflow assertions; lifecycle and Python evidence tests provide behavioral checks. NMT presence alone does not establish observed memory evidence. |
+
 ### Baseline risks and follow-up ownership
 
 - #290: CDC uses full history only for its explicit hygiene gate in YAML; CDC evidence also uses
   Git HEAD and dirty status. Verify the remaining task closure with shallow history before
   changing checkout depth. Two historical CDC push failures (46657333915, 46673893782)
-  reported a missing Git commit before any CDC assertions.
+  reported a missing Git commit before any CDC assertions. Reuse the existing
+  `.githooks/pre-commit` entry point for staged hygiene if an installed hook is used;
+  retain its Java and Flyway checks. The documented native Git check also applies without
+  installed hooks. No additional hook framework.
 - #291: the Gradle workflow contract suite checks triggers, privileges, required verification,
   NMT, artifact retention and specific implementation details (including exactly eight workflows
-  and a literal Paketo digest). Preserve effective coverage, not those incidental literals.
+  and a literal Paketo digest). Review each assertion, including fixed command spelling;
+  preserve effective coverage, not those incidental literals. Record retirement or replacement
+  and independent behavioral coverage.
   Independent lifecycle Python tests cover tool extraction and capacity evidence.
-- #292: external Action references and the shared Java/Gradle composite action are SHA-pinned
-  at the baseline; no Dependabot configuration was present. Verify release provenance and
-  updater discovery rather than assuming that a pin format proves either.
+- #292: remote Action references, including the external Actions called by the shared
+  Java/Gradle composite action, are SHA-pinned at the baseline. The local composite
+  reference follows the project checkout, not a separate SHA. No Dependabot configuration
+  was present. Verify release provenance and updater discovery rather than assuming
+  that a pin format proves either.
 - #293: verify actual task closures before deduplication; verifyPostgres already depends on
-  dependency-tests:test and verifyCdc also selects that suite. Java and CDC both invoke
-  manifestCheck. These are candidates, not authorization to remove independent checks.
+  dependency-tests:test and verifyCdc also selects that suite. In particular, compare
+  the two separate Flyway Gradle invocations with the aggregate task graph and observe
+  repeated execution or up-to-date behavior and timing before removing the standalone
+  invocation. Java and CDC both invoke manifestCheck; do not assume jobs share evidence.
+  These are candidates, not authorization to remove independent checks.
   Verify shared trigger inputs and required-check compatibility on the current source.
 - #294: both Native workflows and both Matching/vcpkg Docker recipes repeat the vcpkg checkout
-  revision; the Native workflows still acquire the CLI online. The baseline tracks vcpkg.json
+  revision; evaluate the smallest common authority that supports all consumers without
+  a custom SHA manager. The Native workflows still acquire the CLI online. The baseline tracks vcpkg.json
   but not vcpkg-configuration.json, despite watching the latter in relevant paths/cache keys.
-  Preserve the verified checkout and tool checksum policy; measure cache and reuse behavior.
+  Preserve those prospective triggers and invalidation inputs; do not describe the absent
+  file as an existing registry lock. Preserve the verified checkout and tool checksum policy;
+  measure cache and reuse behavior.
 - #295: preserve source-bound receipts and the actual image/import/business/cleanup evidence
   already selected by verifyKubernetes. Separate phase failures without weakening the verdict.
   #287 owns HTTPS APT acceptance: Hosted run
   [46689345967](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/46689345967)
   succeeded on this exact baseline, but #287 was still open at inspection. Do not infer
   independent review or every remaining acceptance criterion from that run.
+
+At the baseline inspection, shared master had uncommitted changes in the workflow contract
+test, Matching Dockerfile, dependency guidance and Kubernetes build script. They were excluded
+from the clean integration branch. #290 owns the checker, CDC workflow, hook and its exclusive
+test retirement; #291 owns remaining structural tests; #292 owns updater configuration and
+Action references; #293 owns workflow task/trigger changes; #294 owns Native tool acquisition,
+builder inputs and dependency guidance; #295 owns Kubernetes image preparation and source-bound
+execution. Coordinate shared workflow/test/build files before editing, especially #294's
+overlap with #287 and #295. Recheck working-tree and branch ownership before each slice;
+do not copy or overwrite unrelated master WIP.
