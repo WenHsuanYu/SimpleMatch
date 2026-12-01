@@ -75,6 +75,13 @@ class GithubCiWorkflowContractTest {
         assertTrue(runsAllLifecycleContractsFrom(source), "All lifecycle fixtures require Java setup first")
         val disabled = source.replace("bash scripts/test-local-image-rendering.sh", "echo fixture-skipped")
         assertFalse(runsAllLifecycleContractsFrom(disabled), "Dropping one lifecycle fixture must fail")
+        val separateStep = source.replace("          bash scripts/test-local-image-rendering.sh\n", "")
+            .replace("      - name: Validate hosted capacity sampling and evidence\n",
+                "      - name: Validate rendering separately\n" +
+                    "        run: bash scripts/test-local-image-rendering.sh\n" +
+                    "      - name: Validate hosted capacity sampling and evidence\n")
+        assertTrue(runsAllLifecycleContractsFrom(separateStep),
+            "Moving a required fixture into another enabled step must remain valid")
         val action = document(Files.readString(repositoryRoot.resolve(".github/actions/setup-java-gradle/action.yml")))
         val java = mapping(mapping(action?.get("inputs"))?.get("java-version"))
         assertEquals("25", java?.get("default")?.toString(), "The shared setup must install Java 25")
@@ -228,6 +235,11 @@ class GithubCiWorkflowContractTest {
         val command = commands("ci-business-kind.yml").first { it.contains("jq --exit-status") }
         assertFalse(requiresSelectedRunVerdict(command.replace("\"PASS\" and", "\"PASS\" or")))
         assertFalse(requiresSelectedRunVerdict(command.replace("jq --exit-status", "echo jq --exit-status")))
+        val source = Files.readString(workflows.resolve("ci-business-kind.yml"))
+        val disabled = source.replace("      - name: Require complete selected-run verdict\n",
+            "      - name: Require complete selected-run verdict\n        if: false\n")
+        assertFalse(stepsFrom(disabled).mapNotNull { it["run"] as? String }
+            .any(::requiresSelectedRunVerdict), "A disabled cleanup verdict cannot satisfy the gate")
     }
 
     @Test
@@ -238,6 +250,14 @@ class GithubCiWorkflowContractTest {
             val incorrect = source.replace("KAFKA_OPTS: -XX:NativeMemoryTracking=summary",
                 "KAFKA_OPTS: disabled")
             assertFalse(hasEffectiveKafkaNmt(incorrect, owner), "An owning job override cannot be ignored")
+            val verificationStep = if (owner == "cdc") {
+                "      - name: Run live CDC contract check\n"
+            } else {
+                "      - name: Verify focused risk command in run-owned kind\n"
+            }
+            val overridden = source.replace(verificationStep,
+                verificationStep + "        env:\n          KAFKA_OPTS: disabled\n")
+            assertFalse(hasEffectiveKafkaNmt(overridden, owner), "Step env overrides owning job NMT")
         }
     }
 
@@ -430,7 +450,9 @@ class GithubCiWorkflowContractTest {
     }
 
     private fun stepsFrom(source: String): List<Map<String, Any?>> =
-        activeJobsFrom(source).flatMap { it.steps }
+        activeJobsFrom(source).flatMap { it.steps }.filter { step ->
+            isUnconditionallyEnabled(step["if"]) && !failureIgnored(step["continue-on-error"])
+        }
 
     private fun isUnconditionallyEnabled(condition: Any?): Boolean = condition == null ||
         condition == true || condition == "true" || condition == "success()" ||
@@ -454,14 +476,14 @@ class GithubCiWorkflowContractTest {
                 "scripts/test-local-resource-report.sh",
                 "scripts/test-local-resilience-dependencies.sh"
             )
-            job.steps.drop(setup + 1).any { step ->
-                setup >= 0 && isUnconditionallyEnabled(step["if"]) &&
-                    !failureIgnored(step["continue-on-error"]) &&
-                    fixtures.all { fixture ->
+            setup >= 0 && fixtures.all { fixture ->
+                job.steps.drop(setup + 1).any { step ->
+                    isUnconditionallyEnabled(step["if"]) &&
+                        !failureIgnored(step["continue-on-error"]) &&
                         (step["run"] as? String)?.lineSequence()?.any { line ->
                             line.trim() == "bash $fixture"
                         } == true
-                    }
+                }
             }
         }
 
@@ -469,13 +491,28 @@ class GithubCiWorkflowContractTest {
         val root = document(source) ?: return false
         val job = mapping(mapping(root["jobs"])?.get(owningJob)) ?: return false
         if (!isUnconditionallyEnabled(job["if"])) return false
+        val expected = "-XX:NativeMemoryTracking=summary"
         val jobEnvironment = mapping(job["env"])
-        val setting = if (jobEnvironment?.containsKey("KAFKA_OPTS") == true) {
+        val defaultSetting = if (jobEnvironment?.containsKey("KAFKA_OPTS") == true) {
             jobEnvironment["KAFKA_OPTS"]
         } else {
             mapping(root["env"])?.get("KAFKA_OPTS")
         }
-        return setting == "-XX:NativeMemoryTracking=summary"
+        val requiredTask = if (owningJob == "cdc") "verifyCdc" else "verifyKubernetes"
+        val steps = job["steps"] as? List<*> ?: return false
+        val verificationSteps = steps.mapNotNull(::mapping).filter { step ->
+            isUnconditionallyEnabled(step["if"]) && !failureIgnored(step["continue-on-error"]) &&
+                invokedGradleTasks(step["run"] as? String).contains(requiredTask)
+        }
+        return verificationSteps.isNotEmpty() && verificationSteps.all { step ->
+            val environment = mapping(step["env"])
+            val effective = if (environment?.containsKey("KAFKA_OPTS") == true) {
+                environment["KAFKA_OPTS"]
+            } else {
+                defaultSetting
+            }
+            effective == expected
+        }
     }
 
     private fun invokesGradleTask(filename: String, task: String): Boolean {

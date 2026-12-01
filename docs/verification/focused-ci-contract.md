@@ -147,7 +147,10 @@ inherited dependency-publication authority. Corrections use the parsed jobs and
 effective permissions, keep limited direct Gradle/timeout command recognition,
 and require all four selected-run `PASS` comparisons joined by `and`.
 Negative fixtures also cover all four lifecycle scripts, the owning Kafka job's
-effective NMT environment, and explicitly restrictive empty job permissions.
+effective NMT environment (including verification-step overrides), and
+explicitly restrictive empty job permissions. The checks accept each lifecycle
+fixture in a distinct enabled step after Java setup; disabling the cleanup
+verdict step is rejected even when its shell body remains in the file.
 These are local contract tests of the currently used YAML subset. GitHub's
 expression evaluator, workflow scheduling, and real upload/publication outcomes
 still require Hosted verification; no claim of general shell or glob parsing is
