@@ -1,8 +1,15 @@
 # Matching P0 practical risk and architecture decision tree
 
-Status: **design interview in progress; no P0 acceptance**. Date: 2026-11-25.
+Status: **historical design interview and conditional research; strict P0 not accepted**. Date: 2026-11-25.
 This record captures the owner's interview answers, source-aligned evidence,
-and unresolved questions. It does not change deployment or production code.
+and unresolved questions. The owner selected L2-S feasibility assessment first,
+without Apache Kafka source changes; no strict-P0 implementation or acceptance
+is established by this interview. It does not change deployment or production code.
+Current Local applicability (2026-12-01): examples referring to 15 Matching
+replicas/partitions document the original research baseline, not the accepted
+five-owner `LOCAL_5_400` topology in ADR-0018. Strict owner-authority
+and its evidence gaps still matter for Local; an unapproved L2 alternative
+or illustrative counterexample is not itself an executable Local gate.
 
 ## Settled root decisions (round 1)
 

@@ -1,3 +1,10 @@
+> **Historical record (2026-08-20).** This page preserves an earlier Draft PR
+> handoff, not a current runbook or current Git/CI status. The former Shell
+> certification/resume entry is retired under Issue #202. For current Local
+> acceptance use `docs/verification/local-production-like-certification.md`
+> and its `verifyAllScope`/`verifyAll` source and ownership checks. Do not
+> execute historical commands in this record against shared resources.
+
 已依你要求的順序完成：**先定修改規格 → 再實作 → 最後建立 Draft PR**。
 
 這次修正的核心規格是：不改 Kafka Connect topology、replica 數、connector config 或既有 timeout，只改善 certification 的 REST orchestration、fail-fast 與 evidence。原本 `/status` polling 使用 `curl -fsS`，connector 剛註冊後短暫 404 會印出 `curl: (22)`，即使後續其實成功；同時 `risk-service-outbox-status.json` 只存了 `jq` 的 `true`，導致 evidence 很難判斷真正狀態。

@@ -1,5 +1,12 @@
 # Rendered manifest validation
 
+Scope note: This page describes the currently retained manifest validator and
+its historical profile-specific assertions. ADR-0018 accepts a single five-owner
+Matching topology with up to 400 books per owner. Any retained 150-book or
+15-owner checks below are source implementation evidence, not certification
+that the accepted target is deployed across all environment overlays.
+`manifestCheck` is static validation, not the complete Local runtime gate.
+
 Run the shared local and CI check before deployment:
 
 ```shell
@@ -41,8 +48,9 @@ Kubernetes schemas permit these probes to be absent, so the project checks this 
 Basic rejection examples cover invalid schema, an unknown resource schema, empty input, and missing workload probes.
 
 The Matching manifest test also checks rendered capacity values and their cross-field bounds.
-It requires an output ring large enough for a 150-book event burst plus its marker, a pending
-publication limit that covers the burst, and a deduplication cap for each profile's command goal.
+It requires an output ring large enough for the selected profile's book-event burst
+(400 books for Local, 150 for Standard) plus its marker, a pending publication limit that
+covers the burst, and a deduplication cap for each profile's command goal.
 It checks the CPU and memory requests and limits of every regular and init container to determine
 Matching Pod Guaranteed or Burstable QoS, including the optional OCI artifact-data-image fallback.
 The promotion-template test also checks three integer Matching CPUs and the static CPU Manager
@@ -61,10 +69,12 @@ Staging and production remain promotion templates with placeholders.
 
 ## Callers and Helm
 
-Java, CDC, and lifecycle CI call this same Gradle task.
-The local certification phase `static-kubernetes-overlays` calls it before resource preparation.
-The typed Kubernetes build preflight and scenario task also require it before live operations.
+Java, CDC, and lifecycle CI can select this Gradle validation task.
+The former Shell phase `static-kubernetes-overlays` was retired in Issue #202.
+The current Gradle `verifyAll` task selects manifest validation through its
+typed verification graph. A standalone `manifestCheck` is not a complete
+Local deployment, readiness, or cleanup certification.
 
 Kustomize remains the rendering owner.
-The [Helm assessment](../research/archive/helm-adoption-assessment.md) identifies responsibilities a later approved chart slice could remove.
+The [archived Helm assessment](../research/archive/helm-adoption-assessment.md) identifies responsibilities a later approved chart slice could remove.
 Such a slice requires strict lint, rendered-profile validation, runtime installation evidence, and removal of its old rendering path.

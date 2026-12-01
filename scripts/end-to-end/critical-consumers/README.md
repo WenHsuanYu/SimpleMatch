@@ -6,7 +6,7 @@ consumers: Persistence, Account, and QuickFIX Gateway.
 
 The current S5 Java/Jupiter `resting-buy` scenario passed its deployed
 business and recovery checks on 2026-11-04.
-See `docs/plans/shell-test-reduction-s5.md` for the run identity and scope.
+See `docs/plans/archive/shell-test-reduction-s5.md` for the run identity and scope.
 The #162, #164, and #168 Shell/Ruby entry points are retired after
 their last-caller review. The contracts and older PASS reports below record
 historical behavior; they are not current execution instructions or proof of
@@ -15,9 +15,11 @@ are also retired under the reduced S5 requirements. Java/Jupiter now owns
 the selected R11–R15 integration. The shared Query/Market Shell observation
 adapters were retired after their final deployed consumers moved to Jupiter.
 
-The scripts exercise real Kubernetes workloads, Kafka, PostgreSQL, Kafka
-Connect, and an external FIX session. They are not unit-test helpers and do not
-call consumer implementation methods directly.
+The **retired** scripts exercised real Kubernetes workloads, Kafka, PostgreSQL,
+Kafka Connect, and an external FIX session; they were not unit-test helpers.
+The directory now retains `lib/`, `sql/`, `tests/` and this historical
+contract, **not** a runnable Shell certification entry point. Use the
+Java/Jupiter `resting-buy` owner for current deployed verification.
 
 ## Normal resting-buy acceptance contract (#162)
 
@@ -268,7 +270,12 @@ This is one observed same-owner Gateway recovery, not Matching fault injection,
 cross-node HA, a filled trade, or `full-local` certification. GitHub owns remote
 delivery status; this local report does not establish remote CI success.
 
-Use a clean committed tree, an empty result directory, and the canonical context.
+**Historical Shell-runner preconditions only; not current Jupiter instructions.**
+The former procedure required a clean committed tree, an empty result directory,
+and the then-selected canonical context. Current `verifyAll` requires a disposable,
+run-owned kind cluster under `-PkubernetesMode=disposable`, not the reusable
+`kind-simplematch-live` context. Do not attempt the retired runner below or use
+historical certification prerequisites as permission to alter the canonical lab.
 Select an approved artifact for the explicit trading day before an expensive
 build: this example intentionally uses the historical `2026-08-27` artifact,
 not today's date. Keep that date consistent in deployment and observation; do
@@ -289,7 +296,7 @@ and logs live only in a private temporary directory and are removed on exit.
 The deployment namespace remains owned by the deployment runner: the normal test
 removes only its helper Pod, port-forwards, FIX process and Gateway overrides.
 
-## Observation rules
+## Historical Shell observation rules (retired)
 
 A Gateway readiness observation is accepted only when its evidence has clear
 sources:
@@ -310,7 +317,7 @@ the attempt is discarded and retried. Matching Pods are sampled in parallel,
 and their Pod UID is checked before and after reading runtime metrics so a Pod
 replacement cannot combine evidence from two processes.
 
-## Failure-scenario FIX submission boundary
+## Historical Shell failure-scenario FIX submission boundary (retired)
 
 In the failure scenario, the prepared FIX client logs on before the
 freshness-sensitive admission window and waits for a release file. The runner
@@ -323,7 +330,7 @@ This is a test barrier, not a health claim: it keeps the accepted Risk command
 durable without allowing `matching.commands` to advance before Matching is
 stopped.
 
-## Failure evidence
+## Historical Shell failure evidence (retired)
 
 Both PASS and FAIL runs write `verdict.json` after the evidence directory has
 been initialized. A failure verdict records the stage and reason; cleanup also

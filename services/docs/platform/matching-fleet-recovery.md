@@ -32,10 +32,25 @@ artifact, Lease permit, replay state, and acceptable Kafka catch-up position.
    but does not prove the legacy fleet was retired. Recovery never reopens the market automatically.
    The operator performs the Gateway `open` command only after all owners pass readiness checks.
 
+**Current availability limitation:** Step 4 is a required condition, not a
+guarantee of automatic takeover. The checked-in Kubernetes workload does not
+configure `MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS`; its Native default
+is unset. On first acquisition, the Lease adapter conservatively waits for
+**any** nonempty `holderIdentity` (even one equal to the replacement's
+expected identity), unless a separately certified takeover margin and
+observation window are available. An expired Lease can retain that field,
+so the replacement may remain `NOT_READY` indefinitely rather than replay.
+Keep Gateway admission fail-closed; preserve Lease, Pod UID and clock evidence
+and obtain independent process-incarnation/takeover-safety verification before
+enabling a margin. Do not force-delete the old Pod, Lease or PVC to bypass it.
+
 ## Lease uncertainty
 
-The Lease adapter renews every two seconds. If it cannot confirm renewal, it reports uncertainty
-immediately. After five continuous seconds it self-fences the local runtime: direct Kafka polling,
+The Lease adapter uses `MATCHING_LEASE_RENEW_INTERVAL_SECONDS` (two seconds in
+the checked-in StatefulSet and as the Native default). If it cannot confirm
+renewal, it reports uncertainty immediately. Once five seconds have elapsed
+since its last successful Lease confirmation on the monotonic clock, it
+self-fences the local runtime: direct Kafka polling,
 replay, the single-writer core, publication, and readiness stop. Pending commands and cancellations
 remain retained in Kafka. A late renewal cannot resume a self-fenced process; it must be restarted
 and acquire a fresh permit.

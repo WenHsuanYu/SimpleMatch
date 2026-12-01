@@ -12,12 +12,13 @@ cohesive modules while its external protocol behavior remains stable.
   implementations share `FixWireValues` for FIX 4.4 normalization.
 - `OrderSessionState` holds immutable session correlation, while `OrderSessionLifecycle` owns the
   mutable order status and outstanding cancel correlation.
-- `WalOrderCommandMapper` converts durable WAL records to the v1 compatibility command and
-  centralizes null normalization.
 - The gateway configuration is separated into runtime, integration, lifecycle, and ingress wiring
   modules. `QuickFixGatewayIngressConfiguration` owns concrete FIX path composition so the
   dispatcher does not carry transport, persistence, or risk dependencies.
 
-These seams preserve the existing v1 command payload, FIX field values, session ownership, and
-compatibility publishing semantics. Golden-message tests and QuickFIX certification remain the
-behavioral contract for future refactoring.
+These seams preserve FIX 4.4 field values, Gateway session ownership, the current v2 durable
+Gateway WAL encoding, and the production Risk v2 admission contract. The retired Risk v1
+command adapter and its compatibility publication path are not current Gateway boundaries.
+Matching's separately versioned runtime command and event wire contracts remain unchanged.
+Golden-message tests and QuickFIX certification remain the behavioral test owners for future
+refactoring; historical results do not certify an unreviewed source revision.

@@ -2,9 +2,14 @@
 
 Status: **APPROVED DESIGN / PARTIAL IMPLEMENTATION** — owner approved
 database-role separation, Q1–Q3 and retirement of the second topology on
-2026-11-30. Scope includes source/configuration contracts for **all**
-environments, with **execution and certification Local-only**. No actual
-Staging/Production deployment is authorized.
+2026-11-30. The original decision envisioned source/configuration convergence
+across all environments, but **the current deployment and acceptance scope is Local-only**.
+Staging/Production deployment, promotion and environment-specific security
+certification are deferred rather than automatic prerequisites of Local acceptance.
+This does **not** remove the already selected `manifestCheck` static renders
+of all three overlays or the accepted ADR-0018 global-source/configuration
+target; changing the selected static test scope requires separate source-backed
+review and verification, not skipped tests or an assumed PASS.
 T01 PostgreSQL bootstrap source is committed in `4d7a1ecf`; T02 isolated
 Flyway and runtime grants tooling is committed in `d5b9cab6`, with follow-up
 ACL hardening in `030137a2`. The T02 V1 migrations are **test fixtures only**;
@@ -205,8 +210,8 @@ allocating the required positive and negative regression coverage.
 This inventory read source and configuration; **no PostgreSQL, Kafka, or
 Kubernetes deployment has been executed in this design phase**. An observed
 configuration is not evidence that its role privileges are correctly enforced.
-`#272` and `#271` remain open; their scope must be reconciled with the new
-baseline design rather than silently declaring them complete.
+At this 2026-11-30 design baseline, `#272` and `#271` were open; their scope
+must be reconciled with the new baseline design rather than silently declaring them complete.
 
 ## Implementation Decisions — approved target architecture, staged implementation
 
@@ -434,11 +439,32 @@ been closed or treated as accepted.
 | T12 | [#285](https://github.com/WenHsuanYu/SimpleMatch/issues/285) | Local/Staging/Production source-level manifest alignment; Local bootstrap, grants, negative startup gates and security assertions | T03, T04–T11 |
 | T13 | [#286](https://github.com/WenHsuanYu/SimpleMatch/issues/286) | Source-aligned complete Local `verifyAll`, resource/cleanup evidence, Standards/Spec and retrospective | T12 |
 
+**Current Local-only acceptance boundary:** the T11/T12 rows above preserve the
+original global-source retirement design. Only Local application manifests, actual
+bootstrap/grant/publication startup behavior, scoped negative tests and Local
+recovery/certification are under current execution review. Stage/Production
+promotion/template convergence is separately deferred, not a Local blocker.
+The current `manifestCheck` implementation still includes non-Local static tests;
+a documented scope change alone does not make those tests disappear or pass.
+Do not weaken, skip, or label existing failed tests PASS to enforce this boundary.
+
 T01/T02 source milestones have been committed (`4d7a1ecf`, `d5b9cab6` and
 `030137a2` for follow-up ACL guards). Their issue acceptance and downstream
 integration remain independently governed; these commits do not certify T03–T13
 or complete Local verification. T02's V1 files are fixture migrations under
 `tools/postgresql-migration/src/test/resources/pg275/`, not business schemas.
+Issue-state check (2026-12-01): [#274](https://github.com/WenHsuanYu/SimpleMatch/issues/274)
+and [#272](https://github.com/WenHsuanYu/SimpleMatch/issues/272) are CLOSED;
+[#275](https://github.com/WenHsuanYu/SimpleMatch/issues/275) and
+[#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271) remain OPEN.
+The two closed Issue bodies still have unchecked AC boxes, but their acceptance
+comments contain independent, scope-limited evidence: #274 documents a source-identical
+PostgreSQL 18.4 bootstrap run (**32/32 integration PASS**, Standards/Spec P0/P1=0),
+while #272 documents isolated source-aligned V16 first-observation/Risk CDC
+acceptance, 235/235 Risk and 5/5 CDC tests, plus a separate dirty-worktree
+`verifyCdc` supplemental run (**8/8** CDC tests) with its own provenance limits.
+Those scoped acceptances do **not** prove #271 V17, #275 grants, T03–T13,
+production transport or a clean-source complete Local `verifyAll`.
 
 ### Per-ticket acceptance boundaries
 
@@ -535,7 +561,8 @@ documentation, design interview, spec and dependency graph were prepared in
 one context before the first implementation slices. The owner approved the ticket
 direction and separately expanded scope to single topology. The owning GitHub
 specification and all thirteen agent-ready tickets have now been published;
-the native blocking edges have been verified. Existing #271/#272 remain OPEN.
+the native blocking edges have been verified. The original #271/#272 open
+status is historical; as of 2026-12-01 #271 remains OPEN and #272 is CLOSED.
 At the original design baseline these three files were uncommitted; subsequent
 source commits implement only the T01/T02 foundation. Full architecture delivery
 and Local certification remain independently gated.

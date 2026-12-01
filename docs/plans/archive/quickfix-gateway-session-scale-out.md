@@ -1,7 +1,21 @@
 # QuickFIX Gateway Session-Aware Scale-Out Plan
 
+Archived applicability (2026-12-01): **OPTIONAL / NOT_SELECTED for Local**.
+Local retains one Gateway owner, same-owner WAL/session recovery and durable
+FIX delivery in the [service-owned contract](../../../services/quickfix-gateway/docs/README.md)
+and [current verification owner](../../verification/gateway-admission-verification.md).
+Multi-owner routing and standby takeover have no authorized active Local gate;
+the original checklist below is historical project planning, not a list of
+unmet present-day `verifyAll` prerequisites. Reauthorization and a fresh owner
+design are required before implementation.
+
 這份文件保留分階段 scale-out 計畫與原始工作清單。現行 same-owner 基礎實作和 runner 覆蓋
 不代表 multi-owner 或 standby failover 已完成；清單不是 GitHub Issue 即時狀態或本次部署證據。
+
+**Local 適用性（2026-12-01）：**現行 Local 基線是一個 QuickFIX Gateway owner，
+其 durable session/FIX recovery 與安全 admission 仍須成立；本文件的多 owner、
+standby 接手和跨 owner 擴容屬另行選擇的後續功能，**不是現行 Local `verifyAll`
+的自動前置要求**。保留設計供未來評估，不把未完成清單視為 Local 驗收失敗。
 
 ## 目標
 

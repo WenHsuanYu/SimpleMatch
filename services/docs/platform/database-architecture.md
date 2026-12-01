@@ -18,9 +18,13 @@ data merely because both schemas are hosted by the same PostgreSQL deployment.
 | `query-service`    | `query_service`    | Rebuildable order, execution, Account summary, and active-reference reads |
 | Unified Market Data | `unified_market_data` | Committed source-backed order books, inbox, partition checkpoints, generations, and snapshots |
 | `matching-engine`  | `matching_engine`  | Reserved for a PostgreSQL-owned journal or outbox if one is introduced |
-| `quickfix-gateway` | `quickfix_gateway` | Reserved for PostgreSQL-owned FIX continuity metadata if introduced    |
+| `quickfix-gateway` | `quickfix_gateway` | Durable FIX sessions, MessageStore, final-event delivery state, and operator audit |
 
-The Matching and QuickFIX reserved entries do not require active business tables in those schemas.
+The Matching reserved entry does not require active business tables.
+QuickFIX already owns PostgreSQL state: the existing Gateway Flyway V1 creates the
+durable FIX/session and final-event delivery tables, and V2 adds operator audit.
+Those source migrations do not establish that ADR-0019's fresh Flyway V1
+restructure or least-privilege bootstrap has been completed.
 Other services receive a schema only when they have a clear persistent ownership need. A shared
 `public` schema is not an integration boundary.
 

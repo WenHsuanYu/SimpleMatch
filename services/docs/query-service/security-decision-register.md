@@ -8,6 +8,9 @@ See the [revised specification](security-external-access-spec.md) and
 
 Phase 1 authorization and ticket-state statements below describe their recorded planning rounds.
 For current delivery status and evidence, see [QS1-07 / #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194).
+That issue closed on 2026-10-26 for its recorded synthetic Local Lab scope.
+Original unpublished/not-started ticket statements below are historical planning snapshots,
+not a claim that the #194 Local scope remains open or that it certifies current-source `verifyAll`.
 Issue [#202](https://github.com/WenHsuanYu/SimpleMatch/issues/202) later retired
 the synthetic Local Lab approval DB, transition timeline and credential-export
 protocol. The earlier R19 proposals below remain historical decisions, not a

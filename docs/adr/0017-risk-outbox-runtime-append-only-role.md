@@ -45,7 +45,16 @@ Outbox authority. The V16 fingerprint function remains callable by Runtime.
 No Outbox UPDATE, DELETE or TRUNCATE privilege is granted. Runtime cannot
 ALTER the table, disable triggers or grant itself more privileges.
 
-## Migration and Local bootstrap
+## Historical V17 migration and Local bootstrap sequence (superseded)
+
+The following records the earlier #271 implementation and its transition
+configuration; it is **not** the approved installation procedure for new Local
+databases. [ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md)
+and the [PostgreSQL bootstrap](../../tools/postgresql-bootstrap/README.md) /
+[migration](../../tools/postgresql-migration/README.md) contracts govern the
+fresh bootstrap → per-owner Flyway V1 → grants/publications → runtime start
+target. Retained V17 SQL and older Kubernetes credential-job references
+do not establish that final target or its Local verification passed.
 
 Flyway V17 is strictly after V8's committed-Outbox timestamp repair and V16's
 observation fingerprint backfill. It creates and validates the nonprivileged

@@ -14,10 +14,12 @@ Successor specification:
 
 PostgreSQL roles are **cluster-wide identities**, while business tables,
 constraints, functions, indexes and per-service Flyway history are
-database/schema objects. Existing Java and Debezium deployments share
-high-privilege PostgreSQL credentials. Uncommitted ADR-0017 V17 currently
-creates a Risk runtime role from within a service schema migration, requiring
-a privileged migrator.
+database/schema objects. **At the 2026-11-30 decision baseline**, the existing
+Java and Debezium deployment configuration shared high-privilege PostgreSQL
+credentials; the then-proposed, uncommitted ADR-0017 V17 would have created a
+Risk runtime role from a service schema migration and required a privileged
+migrator. This is the historical rationale for the ADR-0019 supersession,
+**not** a current Git/index or completed Local cutover assertion.
 
 Since SimpleMatch has no production data or historical migration upgrade
 obligation, establish the final state with fresh-service Flyway V1 migrations,

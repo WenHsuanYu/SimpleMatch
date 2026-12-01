@@ -19,5 +19,10 @@ a claim that every component is already implemented.
   — superseded runtime publication/projection design; never use as a live gate.
 - [Matching ingress and recovery](matching-ingress.md) — fixed partition ownership, LMAX-style
   runtime boundary, replay, publication, and the current partial seam.
-- [Reliability and consistency](reliability-and-consistency.md) — durable acknowledgement,
-  idempotency, retry, and compensation rules.
+- [Kafka protocol](../contracts/kafka-events.md),
+  [gRPC calls](../contracts/grpc-apis.md) and
+  [consistency/recovery policy](../platform/consistency-recovery-identity-and-errors.md)
+  maintain acknowledgement, idempotency and retries without a second architecture
+  authority. [Eventing and CQRS](eventing-and-cqrs.md#state-progression-and-compensation)
+  retains the compensation boundary; the
+  [old overview](archive/reliability-and-consistency.md) is historical.

@@ -1,7 +1,9 @@
 # Native C++ Disruptor sequencing for Matching
 
-Status: implemented for the two-ring Native transport; full local certification
-and generic feature parity remain separate acceptance gates. Supplements ADR 0009.
+Status: implemented for the two-ring Native transport; full Local
+certification remains a separate acceptance gate. Generic Disruptor
+feature parity is optional research, **not** a Local acceptance gate.
+Supplements ADR 0009.
 
 Identifier notice: the repository also retains
 [`0011-local-production-like-certification-boundary.md`](0011-local-production-like-certification-boundary.md).
@@ -161,9 +163,14 @@ The transport migration retains `RuntimeEndOfInput`, pre-mutation burst
 admission, and one producer per direction in the current driver topology.
 Verify Kafka publication-before-commit, deterministic event bytes, replay,
 ownership fencing, and failure recovery again under complete-local acceptance.
-The remaining generic parity work includes batch claims, explicit dependency
-graph lifecycle, stronger consumer-access guarantees, and bounded concurrency
-stress with ThreadSanitizer evidence where the toolchain supports it.
+The remaining **generic Disruptor parity research**, distinct from the selected
+production two-SPSC-ring transport and its current Local correctness obligations,
+includes batch claims, explicit dependency graph lifecycle, stronger
+consumer-access guarantees, and bounded concurrency stress with ThreadSanitizer
+evidence where the toolchain supports it. Do not turn optional generic
+feature-parity research into a prerequisite for five-owner Local certification;
+the production ring correctness, replay, fencing and publication gates remain
+mandatory.
 
 ## Verification and adoption gates
 

@@ -46,6 +46,13 @@ Each run has a new namespace, account UUID, evidence directory and ownership rec
 artifact before Risk is started. See the [RM-1 runbook](../../../docs/verification/risk-matching-command-e2e.md)
 for supported cluster modes and exact retained-run cleanup.
 
+**Local RM-1 implementation blocker:** the current verifier Job supplies no
+topology-profile argument. Its Java Kafka probe defaults to `STANDARD_15_150`
+and expects 15 partitions. The `LOCAL_5_400` topic has five partitions.
+Therefore the current Job cannot establish Local RM-1 acceptance. The selected
+profile must reach the Job, CLI and physical partition observer before this
+scenario can be certified. See the RM-1 runbook for the source-specific finding.
+
 Validate the manifest contract with:
 
 ```bash

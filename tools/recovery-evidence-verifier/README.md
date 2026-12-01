@@ -1,6 +1,9 @@
 # Recovery evidence verifier
 
-This executable owns the data rules for dependency recovery and Market Data rebuild evidence.
+This executable retains data checks for dependency recovery and **legacy**
+Market Data Projection/Streamer rebuild evidence. ADR-0018 selects Unified
+Market Data instead. The legacy evaluator cannot certify the Unified source,
+PostgreSQL generation or bounded gRPC publication contract.
 It uses the project's existing Jackson and JUnit libraries.
 The existing diagnostic commands collect live observations, enforce resource ownership, and restore their resources.
 
@@ -11,8 +14,11 @@ The existing diagnostic commands collect live observations, enforce resource own
 ```
 
 The Java conventions select the JDK and quality checks.
-Java CI includes this module in its normal test and static-analysis tasks.
-The Lifecycle CI collection runs its tests once.
+Java CI runs the repository-wide `test` and `staticAnalysis` tasks, which
+include this module's Java tests and applicable production-source analysis.
+The separate Local Resource Lifecycle CI workflow runs its four selected
+Shell lifecycle contracts and `tools/ci` Python tests; it does **not**
+independently execute `:tools:recovery-evidence-verifier:test`.
 
 ## Check evidence
 
@@ -21,8 +27,17 @@ verifier=tools/recovery-evidence-verifier/build/install/recovery-evidence-verifi
 "$verifier" dependency postgresql REPORT_FILE
 "$verifier" dependency redis REPORT_FILE
 "$verifier" dependency kafka REPORT_FILE
+"$verifier" cdc probe PROBE_FILE
+"$verifier" cdc same-probe BEFORE_PROBE_FILE AFTER_PROBE_FILE
+"$verifier" cdc evidence EVIDENCE_FILE
+"$verifier" cdc baseline OUTBOX_FILE SCHEMA AGGREGATE_TYPE AGGREGATE_ID
+"$verifier" cdc outbox-probe OUTBOX_FILE OUTPUT_FILE
 "$verifier" market-data EVIDENCE_DIRECTORY VERDICT_FILE
 ```
+
+The CDC subcommands validate or publish focused CDC evidence; the dispatcher
+also supports `cdc record` and `cdc console-record` with their own input
+contracts. Evidence validation does not establish a live Local end-to-end CDC PASS.
 
 Successful commands print their checked local scope and exit with zero.
 Rejected evidence and invalid arguments exit with one.
@@ -37,7 +52,7 @@ Keep earlier reports as historical records. Create new evidence for the current 
 | Operation | Necessary rules | Runtime owner |
 | --- | --- | --- |
 | Dependency | Pod or worker fault identity, PostgreSQL durable storage and marker, Redis disposable state, Kafka storage, ISR and catch-up | `run-local-resilience-dependencies.sh` |
-| Market Data | Seven named isolation, deterministic-rebuild, repair, and restoration checks from five retained JSON files | `KubernetesMarketDataRebuild` via `verifyKubernetes` |
+| Legacy Market Data | Seven named isolation, deterministic-rebuild, repair, and restoration checks from five retained JSON files | `KubernetesMarketDataRebuild` is retained source. The current Local `RestingBuyKubernetesTest` selects the Unified Market Data owner, not this legacy scenario. |
 
 Exact claim sentences, copied summary fields, and unused report readers are absent.
 The focused Kubernetes Connect worker-loss verifier and its exclusive commands
@@ -45,8 +60,11 @@ were retired by Issue #202. Their original reports remain historical
 evidence, not inputs supported by this executable.
 
 The standalone Query placement verifier and its report-shape fixtures were
-retired under Issue #202. The Query deployment runner now observes Pod health,
-identity and authenticated serving during the existing Redis outage.
+retired under Issue #202. The earlier Query deployment runner observed Pod
+health, identity and authenticated serving during a Redis-outage scenario.
+**That scenario is historical:** selected Local Query has Redis disabled, and
+the current `RestingBuyKubernetesTest` observes PostgreSQL-backed serving,
+replay and authorization behavior instead.
 
 ## Market Data verdict
 
@@ -64,8 +82,9 @@ Required snapshot fields and consumer progress arrays must exist. Equal missing 
 Numeric JSON representations compare by value. Array order and business values remain significant.
 Snapshot observation fields outside the ten business fields do not affect deterministic equality.
 
-The Jupiter Kubernetes scenario executes the existing verifier against current-run evidence.
-It completes only after successful environment restoration.
+The historical Projection/Streamer Jupiter path used this evaluator against
+run-owned evidence and required successful environment restoration. The
+current Local Unified path needs its own source-history and recovery proof.
 The evaluator does not independently prove current source, image, namespace identity, or live recovery.
 
 ## Scope

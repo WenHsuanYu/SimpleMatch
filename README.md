@@ -51,7 +51,7 @@ ordering, eventing, and reliability decisions are in the
 | `matching-engine` | Native C++; five fixed owners | Deterministic partition-owned order books, replay, and Matching-event publication |
 | `persistence` | Java, Spring Cloud | Permanent trades, fills, projections, and critical inbox |
 | Unified Market Data | Java, Spring Cloud | Source-backed committed snapshots, bounded public gRPC streams, and independent recovery |
-| `query-service` | Java, Spring Cloud | Required Phase 1 PostgreSQL/Redis read API for order, execution, account-summary, and active-artifact views |
+| `query-service` | Java, Spring Cloud | Required Phase 1 PostgreSQL-backed read API for order, execution, account-summary, and active-artifact views; current Local business reads do not depend on Redis |
 
 The former `marketdata-publisher` implementation is retired. Reusable pure Market Reference logic
 lives in the offline builder; its runtime database/outbox/Kafka stack is absent from the target

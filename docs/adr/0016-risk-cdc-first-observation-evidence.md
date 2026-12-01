@@ -11,8 +11,11 @@ envelope must remain unchanged. The first observation previously retained only
 the Kafka position. A later SQL UPDATE to the referenced Outbox row could make
 a changed envelope appear to match and incorrectly return `ALREADY_RECORDED`.
 
-The current Risk runtime and Flyway setup use the same database credentials in
-Local, and existing test fixtures delete Outbox rows between cases. A privilege
+At the time of this ADR's initial Risk CDC decision, the Local Risk runtime
+and Flyway setup used the same database credentials, and test fixtures deleted
+Outbox rows between cases. This is historical context, **not** a claim that the
+subsequent ADR-0017/0019 restricted-runtime cutover has passed Local deployment
+verification. A privilege
 `REVOKE` alone cannot guarantee append-only writes when the runtime role owns
 its tables. Blocking all UPDATE/DELETE/TRUNCATE operations with triggers would
 require a separate operational and test-cleanup migration.
@@ -30,10 +33,13 @@ require a separate operational and test-cleanup migration.
 | Operations | Needs separate credentials and replacement for valid test-owned DELETE/maintenance paths | No source-role migration; a source mismatch requires operator diagnosis instead of silent recomputation |
 | Recovery | Invalid source mutation fails immediately | Replayed event can use a new offset when content matches; changed source fails closed and requires reconciliation |
 
-Select B for the reproduced post-observation misclassification without
-changing the currently shared Local database role or existing append-only
-application writer. Candidate A remains Issue #271 and must not be inferred
-from B's acceptance.
+The original ADR selected B for the reproduced post-observation
+misclassification **without changing the then-shared Local database role**
+or append-only application writer. At that decision point, A was separately
+tracked as Issue #271; the later ADR-0017 adopted a runtime authorization
+boundary, while ADR-0019 superseded its privileged V17 provisioning order
+with a fresh bootstrap/migrator/grants target. Neither decision is proof of
+a completed current Local deployment cutover.
 
 ## Decision
 
@@ -48,16 +54,19 @@ correlation does not acknowledge Kafka or mark the Outbox event as delivered.
 Ordinary `UPDATE`, `DELETE` and `TRUNCATE` DML on the observation table are
 rejected by V16 triggers, installed after migration backfill. A privileged
 database operator can still alter schema or disable triggers.
-The lag query uses the first observed topic for already observed EventIDs and
-rechecks the stored fingerprint; a changed source topic or envelope remains
-undelivered under its original topic rather than silently clearing backlog.
+The lag query uses the same fingerprint match before treating an Outbox EventID
+as delivered, so a changed source row does not silently clear backlog.
 
 The fingerprint prevents a *post-observation* source change from redefining a
 previously confirmed event. It does **not** make the Outbox table physically
 append-only or prevent a mutation before the first observation. Risk's
-production Outbox writer remains insert-only. Database-role separation and
-append-only DML enforcement require a separately scoped design and migration
-(follow-up [#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271)).
+production Outbox writer remains insert-only. The original follow-up
+[#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271) selected
+runtime-role separation in [ADR-0017](0017-risk-outbox-runtime-append-only-role.md),
+with V17 migration and credential-job source retained for the original
+transition. [ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md)
+supersedes that migration ordering for fresh Local schemas; its end-to-end
+bootstrap, permissions and runtime identity still require separate proof.
 
 ## Migration and limits
 
@@ -73,3 +82,12 @@ The accepted contract is Risk-only, not a change to Matching authority, Kafka
 transactions, consumer offset semantics, Market Data, or admission decisions.
 The observer's actual Kafka commit and failure recovery remain independent
 integration verification obligations.
+
+The intended subsequent Local runtime source-Outbox authority is separately
+governed by [ADR-0017](0017-risk-outbox-runtime-append-only-role.md),
+[ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md) and Issue #271.
+A properly provisioned and **authenticated restricted Runtime login** blocks
+pre-observation ordinary runtime DML; a decision or migration alone does not
+prove that the selected Local workload actually uses that identity.
+The V16 fingerprint remains necessary for durable first-observation evidence
+and does not retroactively establish historical source integrity.

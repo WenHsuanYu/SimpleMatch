@@ -15,12 +15,14 @@ The system has three configuration scopes:
 
 | Scope                   | Owner                                           | Examples                                                                                 |
 |-------------------------|-------------------------------------------------|------------------------------------------------------------------------------------------|
-| Shared platform         | Capability property modules and deployment environment | Kafka, PostgreSQL, Redis, gRPC, routing, observability, currency, and time-zone settings |
+| Shared platform         | Capability property modules and deployment environment | Kafka, PostgreSQL, gRPC, approved routing artifact, observability, currency, and time-zone settings |
 | Service-owned runtime   | The owning service                              | Listener addresses, dependency deadlines, concurrency, and feature policy                |
 | External infrastructure | Deployment and platform tooling                 | Kafka Connect, database credentials, Kubernetes resources, and secrets                   |
 
 Each setting has one documented owner and one clear application point. A shared setting is not a
 licence for a service to mutate another service's policy.
+Redis remains a legacy or explicitly gated Query response-cache adapter, not a mandatory
+ADR-0018 target platform dependency; current Local Query business reads bypass it.
 
 ## Resolution and safety rules
 

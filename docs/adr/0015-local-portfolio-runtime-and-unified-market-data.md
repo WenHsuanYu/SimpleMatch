@@ -83,7 +83,7 @@ This deliberately replaces the Local **Market Data Publication Completeness**
 requirement to deliver every committed Outbox intent into `marketdata.events`
 with **complete, source-backed PostgreSQL projection** plus **best-effort gRPC
 visibility**. It does **not** authorize skipping source Matching records.
-The predecessor [ADR-0013](0013-market-data-cdc-publication.md) and its
+The predecessor [ADR-0013](archive/0013-market-data-cdc-publication.md) and its
 [CDC spec](../plans/archive/market-data-cdc-publication-spec.md) remain discoverable
 as historical records; their Local CDC/outbox publication mechanics are
 superseded **prospectively**, not retroactively certified PASS.
@@ -142,9 +142,12 @@ version delivery guarantee.
 
 ## Acceptance and activation
 
-This decision is **normative for future Local contracts**, not evidence that
-the new implementation is present. The successor specification and revised
-GitHub acceptance criteria own implementation slices. Preserve historical
+This accepted decision governs the Local design. It is **not by itself** evidence
+of implementation or complete Local certification: the current repository
+contains a Unified Market Data source implementation and a selected Local
+deployment path, but the successor specification, current source-aligned
+tests and owning GitHub acceptance criteria must establish each implementation
+and deployment claim separately. Preserve historical
 CLOSED CDC issues/evidence and explicitly classify obsolete Local CDC tests
 as **RETIRED**, never PASS. Use forward-only Flyway and fresh, isolated,
 run-owned Local generations; do not automatically dual-publish, delete

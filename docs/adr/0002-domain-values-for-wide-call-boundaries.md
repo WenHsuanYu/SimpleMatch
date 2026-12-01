@@ -140,25 +140,33 @@ transaction ownership remain explicit.
 These carriers add stable CDC vocabulary and validation. They are not generic parameter bags or
 exceptions to PMD's existing rule.
 
-## Market Reference publication representation
+## Historical Market Reference publication representation (superseded by ADR-0008)
 
-`PublishedMarketSnapshot` remains a durable publication representation rather than a domain
-aggregate. It composes snapshot identity, source provenance, canonical content, and publication
-state. Canonical content remains a scalar because a one-field payload wrapper would be artificial.
-The JDBC repository alone flattens and rehydrates the unchanged snapshot row.
+The retired runtime publisher used `PublishedMarketSnapshot` as a durable
+publication representation rather than a domain aggregate. It composed snapshot
+identity, source provenance, canonical content, and publication state. Canonical
+content remained a scalar rather than introducing a one-field payload wrapper;
+its historical JDBC repository flattened and rehydrated the snapshot row.
+These types and the runtime publication path are **not current Java interfaces**:
+[ADR-0008](0008-offline-market-reference-artifact.md) replaced the runtime
+publisher with an approved, immutable offline artifact.
 
-The market snapshot source remains flat JSON. A source codec owns that external shape and
-rehydrates a semantically grouped `SourceInstrument` before normalization produces a
-`MarketInstrument`. JSON field names and nesting do not dictate the handwritten Java interface.
+The original market snapshot source was flat JSON. Its former codec rehydrated
+`SourceInstrument` before normalization produced `MarketInstrument`. Those
+historic type names illustrate the parameter-safety migration; they do **not**
+specify the present offline-builder model. JSON field names and nesting still
+must not dictate handwritten Java interfaces.
 
-`MarketInstrument` combines instrument identity, trading rules, and an eligibility reason.
-Trading rules combine board lot, tick table, and a reference-price band. The band requires the
-reference price to lie between the lower and upper limits.
+The historical `MarketInstrument` combined instrument identity, trading rules,
+and an eligibility reason. Its rules combined board lot, tick table, and
+reference-price band, with a reference price bounded by the lower and upper limits.
 
-A well-formed source instrument remains in the snapshot even if its venue or security type is
-unsupported. It has an explicit ineligibility reason. The model does not omit it or treat it as
-malformed. Instrument identity retains a normalized venue value even when the system does not support
-trading on that venue.
+The original model kept well-formed but ineligible source instruments with an
+explicit reason, rather than treating an unsupported venue or security type as
+malformed; it retained normalized venue identity. The current authority for
+artifact fields, eligibility and routing is the
+[Market Reference artifact contract](../reference/market-reference-artifact-contract.md)
+and its source-owned offline builder, not this historical migration slice.
 
 ## SubmissionResult slice
 
@@ -247,6 +255,17 @@ The Java route type checks two local invariants:
 The type still permits routes without an assigned partition or artifact provenance. `unassigned()`,
 `assigned(int)`, and the single-partition constructor support isolated lifecycle and failure tests.
 These routes are not valid for production delivery.
+
+The following Local/Standard split describes the retained startup-selected
+source implementation. ADR-0018 accepts one five-owner target, but global
+source retirement and certification are separately gated.
+Before inserting a new admission journal row, `AdmissionLifecycleTransactions` requires the resolved
+route to have complete artifact provenance, a partition within the startup-selected and verified
+Matching topology (Local 0–4, Standard 0–14), and an artifact
+trading day matching the validated command. An incomplete or inconsistent resolver result fails
+before the Account reservation call or journal insertion. The database constraints and Matching
+outbox validation remain independent fail-closed safeguards; this check does not itself prove
+that the artifact was approved or that its partition contains the requested instrument.
 
 `DailyArtifactAdmissionRoutingResolver` supplies complete routes for new admissions.
 `AdmissionJournalRowMapper` rejects persisted rows without routing provenance.
@@ -397,14 +416,16 @@ routing, idempotency, and reservation policy.
 
 `InboundFixMessageHandler` is the public message-type dispatcher. It depends only on the new-order
 and cancel handlers. Those handlers remain separate because their required data and failure
-behavior differ. `NewOrderFixMessageHandler` coordinates these steps in order:
+behavior differ. The current `NewOrderFixMessageHandler` delegates these steps in order:
 
 1. Validate the command.
 2. Append the WAL record.
 3. Submit the command to Risk.
-4. Register the session.
-5. Respond to the session.
-6. Publish compatibility output.
+4. Register accepted-order correlation in `AcceptedNewOrderResponder`.
+5. Send the FIX PendingNew response from that responder.
+
+The retired Risk v1 compatibility publisher is not part of the current
+production admission path. Risk submission uses the validated v2 contract.
 
 Its collaborators are `NewOrderCommandPreparer`, `NewOrderDurableAdmission`,
 `AcceptedNewOrderResponder`, and `NewOrderRejectionResponder`. They encapsulate those path
@@ -439,9 +460,12 @@ these invariants. It reports the physical line number and preserves the WAL byte
 investigation. The gateway never skips, silently repairs, or continues past a durable inbound
 command.
 
-`WalRecordJsonCodec` is a package-private FIX Gateway adapter. Only this codec flattens and
-rehydrates the `v2` JSON shape and applies WAL invariants. It does not know files, channels, locking,
-or replay orchestration.
+`WalRecordJsonCodec` is the package-private FIX Gateway adapter facade for
+`v2` WAL JSON. It delegates actual flattening to `WalRecordJsonEncoder`
+and strict rehydration/validation to `WalRecordJsonDecoder` and
+`WalJsonDocument`. Together these focused package-local codecs own the
+stable external WAL shape and its input invariants; none owns files, channels,
+locking, or replay orchestration.
 
 `WalAppender` owns line-oriented file I/O, complete record writes, and file-content synchronization.
 It does not know JSON field names. `appendAndFlush` drains the record buffer, including the final

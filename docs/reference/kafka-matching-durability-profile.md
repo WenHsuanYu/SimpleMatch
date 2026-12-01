@@ -1,30 +1,37 @@
 # Matching Kafka durability profile
 
-The repository owns two explicit profiles for the Kafka-backed Matching journals:
-`config/kafka/matching-production.properties` and `config/kafka/matching-local.properties`. The
-production profile is the production-shaped contract used by the repository-local gate. It is not
-an external production certification. Here, journal means the ordered Kafka topics
+The repository retains `config/kafka/matching-production.properties` for the older
+Standard 15-partition, production-shaped Kafka profile. ADR-0018 accepts one five-owner
+Matching target for all environments. The legacy profile and commands below are not
+certification evidence for that target. The Local five-partition Kubernetes topology
+uses its own manifest topic provisioning. Here, journal means the ordered Kafka topics
 `matching.commands` and `matching.events`; it does not mean a local file or PVC fsync journal inside
 the Matching hot path.
+The retained 15-partition workload/capacity calculations and `--certify-production`
+invocations later in this page are historical evidence contracts, **not** a
+required certification path for current Local 5/400. The Local RF3/minISR2,
+retention, resource-health and replay requirements still require evidence from
+the current Local topology; do not infer PASS from the retained profile.
 
-| Setting | Production-shaped local gate | Local single broker |
-| --- | ---: | ---: |
-| Partitions per topic | 15 | 15 |
-| Replication factor | 3 | 1 |
-| Minimum ISR | 2 | 1 |
-| Cleanup policy | `delete` | `delete` |
-| Retention | 2,592,000,000 ms (30 calendar days) | same |
-| Automatic topic creation | disabled | disabled |
-| Unclean leader election | disabled | disabled |
-| Producer acknowledgement | `acks=all` + idempotence | same |
-| Local RF3 durability gate | allowed | rejected |
+| Setting | Retained 15-partition profile |
+| --- | ---: |
+| Partitions per topic | 15 |
+| Replication factor | 3 |
+| Minimum ISR | 2 |
+| Cleanup policy | `delete` |
+| Retention | 2,592,000,000 ms (30 calendar days) |
+| Automatic topic creation | disabled |
+| Unclean leader election | disabled |
+| Producer acknowledgement | `acks=all` + idempotence |
+| Local RF3 durability gate | allowed |
 
 The profile applies independently and exactly to `matching.commands` and `matching.events`. Neither topic is compacted. The record key is not an ownership mechanism: the artifact declares the numeric partition explicitly, and Matching ordinal N owns partition N.
 
-## Provision and verify
+## Retained legacy provisioning and verification
 
-For the repository-local three-broker production-like cluster, provision the two topics with the
-production-shaped profile and then validate their effective state. The `--certify-production` flag
+The commands in this section describe the former three-broker production-shaped profile.
+Do not use them to configure or certify the accepted five-partition topology.
+The `--certify-production` flag
 is retained as a fail-closed assertion that the RF3 profile is selected; it does not claim that an
 external production certification occurred.
 
@@ -79,9 +86,10 @@ bash scripts/provision-matching-topics.sh \
   --certify-production --dry-run
 ```
 
-The one-broker Compose service intentionally uses the local profile and disables implicit topic
-creation and unclean election. It is useful for developer checks, but cannot satisfy the local RF3
-durability gate.
+The separate one-broker Compose and dependency-test fixtures retain RF1 configurations for
+development and CDC fault tests. They do not load a Matching deployment profile and cannot
+satisfy the RF3 durability gate. The retired RF1 Matching deployment profile is unavailable
+through either provisioning or validation script.
 
 ## Workload-based retention and disk evidence
 

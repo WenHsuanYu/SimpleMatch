@@ -28,34 +28,7 @@ This repo's Java dependencies use an explicit ownership model.
 - `simplematch.flyway-service` owns service identity, derived migration locations, owner schema
   wiring, and stable root Flyway task aliases.
 - Shared modules under `shared-java/*` are not opted into Lombok by default.
-- Prefer Java `record` for simple immutable carriers before Lombok.
-- Use Lombok sparingly in `services/*` to remove Spring boilerplate such as required-args
-  constructors or logging.
-- Do not treat Lombok as a blanket style: avoid broad annotations such as `@Data`, and keep domain,
-  configuration, mutable, validation-heavy, normalization-heavy, custom-equality, or defensive-copy
-  types handwritten.
-- Gradle dependency locks are checked in as each Java module's `gradle.lockfile`, plus the root and
-  included-build
-  `settings-gradle.lockfile` catalog locks. Update them intentionally with:
-
-  ```bash
-  ./gradlew -q \
-    :shared-java:simplematch-config:dependencies \
-    :shared-java:simplematch-contracts:dependencies \
-    :services:account-service:dependencies \
-    :services:marketdata-streamer:dependencies \
-    :services:persistence:dependencies \
-    :services:quickfix-gateway:dependencies \
-    :services:query-service:dependencies \
-    :services:risk-service:dependencies \
-    --write-locks
-  ./gradlew -q -p build-logic dependencies --write-locks \
-    --update-locks 'org.jetbrains.kotlin:*'
-  ```
-
-  When upgrading the Gradle wrapper, update Gradle's embedded Kotlin resolution with
-  `--update-locks` rather than editing the included-build lockfile by hand. Review every lockfile
-  diff before committing.
+  Follow the [Spring Boot conventions](development-workflow.md#spring-boot-conventions) for Lombok usage.
 - For local validation, prefer `./gradlew -q <task>` to keep routine Gradle lifecycle output out of
   the console. `-q`
   does not hide failures, compiler diagnostics, test failures, or tool warnings. CI retains
@@ -85,10 +58,12 @@ This repo's Java dependencies use an explicit ownership model.
   not manage the compiler artifact. The Flyway Gradle plugin remains an explicit build-tool
   artifact, aligned with Spring Boot 4.1's Flyway line, because the BOM has no constraint for that
   plugin artifact.
-- `services/marketdata-streamer` uses the shared PostgreSQL datasource, Spring JDBC, and the
+- The retained legacy `services/marketdata-streamer` module uses the shared PostgreSQL datasource, Spring JDBC, and the
   service-owned Flyway plugin. Its existing `test` task includes a disposable PostgreSQL 18.4
   and Kafka 4.4.0 fixture for durable acceptance and listener retry. Docker is required for
-  that integration test; it does not substitute H2 or a mock broker.
+  that integration test; it does not substitute H2 or a mock broker. ADR-0018
+  retires this separate Streamer from the accepted runtime target. The module's
+  continued presence and historical tests are not global cutover evidence.
 - Database-backed service tests use isolated PostgreSQL databases through Testcontainers.
   Pure validation and dependency-error cases use mocks; configuration-only tests open no connection.
   H2 dependencies and runtime compatibility are removed. Historical migration SQL remains versioned.
@@ -99,6 +74,34 @@ The former `QueryCollectorPostgresContractTest` and its Python/SQL selection scr
 retired under Issue #202. The selected Jupiter Query scenario observes actual FIX-backed
 orders and executions. The service HTTP/JDBC tests retain cross-account authorization
 and parent identity checks. The old independent scratch-fixture SQL selection is not repeated.
+
+### Updating dependency locks
+
+The repository tracks each Java module's `gradle.lockfile` and the root and included-build
+`settings-gradle.lockfile` catalog locks.
+
+For a lock issue, resolve the affected module with `--update-locks`.
+For example, update the PostgreSQL driver lock for Query Service with:
+
+```bash
+./gradlew -q :services:query-service:dependencies --update-locks org.postgresql:postgresql
+```
+
+Review the lockfile diff for changes to the selected dependency and any required transitive dependencies.
+Treat version catalog or BOM changes as separate dependency changes.
+
+For an intentional full refresh, run `--write-locks` on the projects whose configurations need new lock state.
+For example, refresh all resolved locks for Query Service with:
+
+```bash
+./gradlew -q :services:query-service:dependencies --write-locks
+```
+
+When upgrading the Gradle wrapper, update the included build's embedded Kotlin resolution through Gradle:
+
+```bash
+./gradlew -q -p build-logic dependencies --update-locks 'org.jetbrains.kotlin:*'
+```
 
 ## Native Dependencies
 
@@ -179,12 +182,17 @@ All presets inherit the common Ninja and vcpkg toolchain configuration from the 
 - Protobuf transitive dependencies such as Abseil and utf8-range are carried by the vcpkg-provided
   `protobuf::libprotobuf` target instead of a repository-owned pkg-config fallback.
 
-## Complete local entry under construction
+## Complete Local verification entry
 
-`./gradlew verifyAll` connects existing Java suites, local FIX certification, Native CTest,
-manifest, dependency/Flyway, and Kubernetes tasks. Complete invocation selects `full-native-dev`.
-The current P5a entry fails at `verifyAllScope` because retained P3/P4 deployed owners are missing.
-It is not a complete-local PASS command yet. Use existing focused tasks for current component work.
-Task exclusions are rejected; `--continue` cannot run root-build work that depends on failed scope validation.
-Normal Gradle included-build preparation can still execute. No scenario assertions or legacy phase dispatcher move into this entry.
-See the [S5 disposition](../plans/archive/shell-test-reduction-s5.md) for the unresolved requirements.
+`./gradlew --no-daemon verifyAll` is the complete Local verification entry.
+It selects Java suites, local FIX certification, Native CTest, static analysis,
+manifest, dependency/Flyway and run-owned Kubernetes checks. The required
+native preset is `full-native-dev`. The historical P5a scope failure described
+the implementation before S5 P6, not the current task's permanent behavior.
+The [2026-11-08 S5 P6 result](../plans/archive/shell-test-reduction-s5.md) records a
+successful complete-local run against its pinned source, not a current PASS.
+Current-source certification requires the preflight, committed clean build
+inputs, disposable run ownership, actual `verifyAllScope` and full `verifyAll`,
+with source-aligned evidence and successful cleanup. Do not replace this gate
+with focused tasks, exclusions, `--continue` or the retired Shell phase runner.
+See the [complete Local runbook](../verification/local-production-like-certification.md#complete-local-verification).

@@ -1,6 +1,13 @@
 # L2 Kafka Transactions + Broker Fencing: ordered implementation gates
 
 Status: **P0 BLOCKED / no production Kafka transaction integration**.
+Local-only interpretation (2026-12-01): *production integration* in this dated
+plan means enabling Kafka transactions in the authoritative Matching path, not
+running a Staging/Production deployment. Strict P0, atomic Matching publication
+and replay/convergence invariants remain relevant to Local, while the L2-S/L2-F
+candidate sequence is not automatically a required Local execution scenario.
+The original Broker experiments and their Kafka versions are dated evidence,
+not a new current-source acceptance result.
 Date: 2026-11-24. Source base `master` `0693ba51` and pre-existing
 uncommitted Lease / Market Data / C++ Kafka API migration work.
 
@@ -365,6 +372,14 @@ obligations are satisfied; otherwise retain L2-F/L2-S as strict options.
 
 ## P4 known cross-service compatibility blockers
 
+The following is a dated 2026-11-24 implementation and experiment inventory,
+not a current Local UMD acceptance receipt. Legacy Market Data Projection
+references describe the superseded consumer; the accepted Local design uses
+Unified Market Data (ADR-0015/0018). The `read_committed` configurations and
+the `KafkaTransactionalFencingL2Test`/`txFenceTest` fixture are present in the
+current shared source, but their presence does not prove broker E2E, strict P0
+or the full current Local `verifyAll`.
+
 Independent source inspection, not yet reproduced end to end:
 
 - Query already specifies `read_committed`; Account,
@@ -379,6 +394,21 @@ Independent source inspection, not yet reproduced end to end:
   offsets to increase by exactly one. Transaction control records
   and aborted transactions make `read_committed` positions jump;
   redesign checkpoint progression without masking real loss.
+- **Current Local Unified Market Data is a separate P4 blocker, not the
+  legacy Projection above.** `UnifiedRawKafkaConsumers` already selects
+  `read_committed`, while `JdbcUnifiedMarketDataProjectionStore` requires
+  each visible `matching.events` offset to equal PostgreSQL
+  `expectedNext` exactly and fingerprints the observed physical prefix.
+  A future transactional Matching publisher can create aborted/control
+  positions invisible to this consumer. Before enabling L2, define and
+  verify a visibility-aware physical-position, retained-history and
+  checkpoint/provenance contract for **Unified** that distinguishes legitimate
+  Kafka transaction gaps from missing committed business records. Prove
+  restart, reassignment and rebuild against actual broker commit/abort/control
+  records while preserving EventID/payload checks, PostgreSQL
+  commit-before-ACK and fail-closed truncated-history behavior. Do **not**
+  permit arbitrary offset jumps or weaken today's strict UMD source proof
+  merely to make an unproven L2 experiment pass.
 - QuickFIX `FinalFixDeliveryProgressStore` and Persistence
   `MatchingConsumerProgressStore` now refuse to overwrite progress N
   with replay M<N, with independent PostgreSQL RED→GREEN regression
@@ -403,8 +433,11 @@ Focused implementation evidence (2026-11-24):
 
 ### P4 candidate: complete a command without another nonzero-output record
 
-**DESIGN ONLY.** This is a candidate for canonical logical output, not a
-replacement proof for strict P0. Do not enable it in the production path yet.
+**DESIGN ONLY / NOT SELECTED for current Local.** This candidate for canonical
+logical output and its subsequent two-pass consumer variant are not requirements
+to deploy an application-level completion protocol. ADR-0012 instead selects
+atomic publication of Matching output plus source offsets inside Kafka, with
+durable downstream convergence. Neither proposal replaces strict P0 proof.
 The current InputOffsetLedger enforces consecutive `matching.commands` offsets
 within a trusted topic/partition lineage and recovery baseline. Reuse
 `MatchingEvent.source_input_offset`, `output_index`, and the runtime's

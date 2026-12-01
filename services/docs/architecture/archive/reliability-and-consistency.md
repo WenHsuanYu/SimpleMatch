@@ -1,5 +1,14 @@
 # Reliability and Consistency
 
+**HISTORICAL — consolidated overview.** This former architecture summary
+duplicates rules now owned by the cross-service
+[Kafka contract](../../contracts/kafka-events.md),
+[gRPC contract](../../contracts/grpc-apis.md), and
+[consistency/recovery policy](../../platform/consistency-recovery-identity-and-errors.md).
+Its compensation and state-progression principles are maintained in
+[Eventing and CQRS](../eventing-and-cqrs.md). Keep this copy as a historical
+navigation record, not as an independent live source or ADR-0012 completion claim.
+
 This is the canonical target specification for reliability, consistency, and failure handling in
 SimpleMatch's target architecture.
 

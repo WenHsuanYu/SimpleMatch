@@ -2,6 +2,13 @@
 
 Status: accepted.
 
+Later publication requirement: ADR-0012 supersedes the Phase 1 decision
+below to defer Kafka transactions. The accepted target atomically publishes
+each command's complete output set and its source next-offset within Kafka.
+The existing ACK-before-input-commit publisher remains a non-transactional
+implementation, not proof of ADR-0012 acceptance. Single-writer Matching,
+dual SPSC, original source offsets and deterministic replay remain required.
+
 ## Context
 
 Before this decision, the repository had a small native foundation for routing and quarantine

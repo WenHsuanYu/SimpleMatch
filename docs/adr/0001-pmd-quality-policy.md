@@ -2,6 +2,11 @@
 
 Status: accepted. Amended 2026-08-03 and 2026-11-16 (rule addition and developer-approval governance).
 
+Historical toolchain note: the Gradle 9.6.1 statement below records the
+original PMD adoption decision. The current repository wrapper uses Gradle
+9.7.0. Keep the approved PMD ruleset and developer-approval policy separate
+from this historical version rationale.
+
 Adopt PMD 7.24.0. The Gradle 9.6.1 wrapper officially supports no higher PMD version.
 Analyze production Java only. Use the explicit ruleset in `config/pmd/simplematch-design.xml`.
 Disable the default PMD rulesets. Each module's `pmdMain` task and the repository's `staticAnalysis`

@@ -34,6 +34,11 @@ ADR-0018 supersedes this architecture as the final target. It selects source-bac
 Unified Market Data and retires the legacy Market Data outbox path after implementation.
 The existing CDC cases remain valid for their recorded scope. They do not certify
 Unified Market Data or the current complete Local gate.
+The #245/#252–#254 CDC objectives are historical and replaced by the Unified
+[Local verification contract](../plans/local-unified-market-data-spec.md) and its
+Gate 4/5/6 owners. References to #252 acceptance and present-tense recovery
+procedures below describe the former CDC design, not executable Unified recovery
+or outstanding acceptance gates for that retired publication architecture.
 
 Local Market Data under ADR-0013 is an additional outbox owner with a different binary
 snapshot contract. Its dedicated two-worker Connect group reads only
@@ -144,11 +149,12 @@ of the exact stopped run-owned Market Data slot and verify the old segment disap
 Retain the immutable outbox, complete the T06 distinct-generation recovery and compare
 the complete output across all fifteen partitions. A synthetic Risk/Account outbox pulse
 proves transport progress, not the actual FIX/Matching/Persistence/Account business flow.
-The isolated Local public-interface protection scenario remains a separate #252 acceptance
-requirement. See the [resource pressure procedure](../../services/docs/platform/archive/marketdata-projection-rebuild.md#shared-resource-pressure-252).
+The original isolated Local public-interface protection scenario was a separate
+#252 CDC-design acceptance requirement. It is historical, not a current Unified
+acceptance gate. See the [archived resource pressure procedure](../../services/docs/platform/archive/marketdata-projection-rebuild.md#shared-resource-pressure-252).
 
-The #252 disposable `RestingBuyKubernetesTest` path now owns an additional four-stage
-public FIX pressure experiment after the R18 active-order checks and before the delayed BUY.
+The historical #252 disposable `RestingBuyKubernetesTest` path selected an additional
+four-stage public FIX pressure experiment after the R18 active-order checks and before the delayed BUY.
 It uses phase-specific seller IOC identities, exact Matching/Persistence/Account/FIX evidence,
 run-owned PostgreSQL slot/WAL/outbox observations, and CRI per-container cumulative CPU
 nanoseconds plus point-in-time RSS bytes. Its warning/action thresholds are calibrated from
@@ -158,8 +164,8 @@ three internal topic identities and RF=3 settings before destructive fault phase
 an independent Deployment name alone cannot certify worker-group isolation.
 It rejects non-Running, non-Ready or terminating worker Pods instead of
 accepting declared Deployment settings as live proof.
-The current scoped test validates the separation predicate but the deployed
-Pod and broker observations are still pending a disposable run.
+The scoped test covered the separation predicate, but its deployed
+Pod and broker observations had not been established by a disposable run at supersession.
 The recovery helper
 requires a complete writer-process fence before explicit fixture-only slot retirement;
 it preserves immutable outbox intents and audits all fifteen Kafka partitions without
@@ -175,9 +181,11 @@ previously observed public FIX BUY execution, nonempty fills and buyer account
 summary. It compares those business results against the post-cross R18 Query
 baseline before and after fault actions, rather than comparing to the older
 pre-cross Query baseline or substituting Query Pod readiness for business state.
-This source path is **not** a verified deployed AC4 PASS until an isolated run produces
-source-bound, independently reviewed evidence and run-owned cleanup succeeds.
-The public IOC verification now independently compares each persisted Market Data
+This historical source path did **not** establish deployed CDC-design AC4 PASS:
+a qualifying result would have needed an isolated, source-bound, independently
+reviewed run with successful run-owned cleanup. The accepted Unified successor
+requires its own independently observed public FIX pressure/recovery evidence.
+The historical #252 public IOC verifier source compared each persisted Market Data
 outbox source payload SHA-256 with the original Matching Kafka event payload
 SHA-256, not merely its event identifier. The binary Kafka audit decodes the
 default console formatter's raw 32-byte `id` header without splitting on an
@@ -190,8 +198,9 @@ failed component run to a green CDC, Kubernetes, or AC4 acceptance result.
 The subsequently serialized `verifyCdc` invocation (2026-11-28) completed
 successfully in 11m 3s; its Testcontainers JUnit report records six tests,
 zero failed, zero skipped. This replaces the earlier port-collision failure
-as the current component status, but it does **not** constitute a deployed
-public-path AC4 verification or justify closing Issue #252.
+as the latest recorded component status for that source, but it does **not**
+constitute a deployed CDC-design public-path AC4 verification, satisfy the
+Unified Gate 4/5/6 successors, or prove any Issue closure.
 
 ## Shared CDC verification Module
 
@@ -555,7 +564,7 @@ Run the focused checks first:
 ./gradlew :services:query-service:test \
   --tests '*JdbcQueryProjectionStoreTest'
 ./gradlew :tools:dependency-tests:test :tools:recovery-evidence-verifier:test
-git diff --check HEAD^ HEAD
+git diff --check
 ```
 
 Then run the live transport fault test with Docker and Java 25:

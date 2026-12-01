@@ -188,8 +188,11 @@ step log to find all warnings. The artifact does not store raw diagnostic
 messages, source excerpts or private payloads. GitHub retains the report
 for 14 days. The workflow does not modify Native source files.
 
-GitHub Actions is the only owner of CI execution status. The upload step
-runs only after earlier steps succeed. Read the step logs when a job fails.
+GitHub Actions is the only owner of CI execution status. The evidence-upload
+step uses `if: always()`, so it is attempted even after an earlier step fails.
+Missing evidence fails that step through `if-no-files-found: error`; an upload
+attempt or artifact alone cannot turn an earlier failure into PASS. Read the
+step logs when a job fails.
 The reporter fails the job if source coverage or diagnostic parsing is
 incomplete. A later failure or cancellation can still leave an uploaded
 report. **The GitHub job conclusion is the authoritative execution result.**

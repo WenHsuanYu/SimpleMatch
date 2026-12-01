@@ -97,12 +97,19 @@ filed into GitHub Issues. Git history preserves their exact text. The durable su
   open.
 - Risk and Account outbox/CDC, ordered retry, quarantine, and metrics provide reusable Phase 9
   foundations. Runtime Market Reference CDC and legacy Routing Policy consumers are removal work.
-- Native Matching currently contains CMake plus routing/quarantine ingress state machines, not a
-  complete Kafka/ring/order-book/publisher runtime.
-- Persistence currently has its application/Flyway baseline, not the final trades/fills consumer.
-- Query service and Redis order/execution/account read models are not implemented.
-- Kubernetes has partial QuickFIX/Risk scaffolding, not the fixed fenced 15-pod Matching fleet or
-  cross-service production security baseline.
+- At the original task-index snapshot, Native Matching had CMake and
+  routing/quarantine ingress foundations, but not the subsequent Kafka,
+  dual-SPSC, order-book and publisher implementation. This is **not** a claim
+  about the current native source.
+- At that snapshot, Persistence had an application/Flyway baseline but not
+  its later Matching-event trades/fills consumer.
+- At that snapshot, Query's later authorized PostgreSQL order, execution
+  and account reads were not implemented. The present Local Query runtime
+  serves those reads from PostgreSQL, with Redis disabled.
+- At that snapshot, Kubernetes had partial QuickFIX/Risk scaffolding rather
+  than the former 15-owner Matching fleet. Current Local instead selects
+  five Matching owners; final cross-environment convergence is subject to
+  ADR-0018 and owning Issues.
 - The local commits associated with #120 remove dead QuickFIX compatibility publication, but remote
   issue/delivery state remains authoritative.
 
@@ -123,7 +130,9 @@ Closed [#87](https://github.com/WenHsuanYu/SimpleMatch/issues/87) and #93–#99 
 
 ## Maintenance rule
 
-Do not add a new live checkbox to this file. File or update a GitHub Issue, add native parent and
-dependency relationships, then update the remaining-work inventory only when capability status or
-evidence changes. Update the refactor plan only when phase, transaction, rollback, or final-gate
-semantics change.
+Do not add a new live checkbox to this file. File or update the owning
+GitHub Issue and its native parent/dependency relationships. The archived
+Phase 1 inventory and refactor plan preserve historical evidence and must
+not be updated to represent a new current task or acceptance result.
+Record new architecture decisions in active ADRs and current implementation
+contracts in the owning service documentation, backed by source and tests.

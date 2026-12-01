@@ -284,9 +284,12 @@ inputs together because migration configures the shared build; do not remove
 classpath dependencies from the packaged offline seed merely to reduce size.
 
 Validate context changes through a real image build and the existing Flyway
-entry point: all six owners must migrate offline with a read-only root, repeated
+entry point: every Flyway owner packaged by the current image must migrate
+offline with a read-only root, repeated
 migration must leave schema history unchanged, and packaged SQL must match the
-source. Use a separate verification tag; replacing a context or building a smaller
+source. The current legacy build still registers seven Flyway service projects,
+including `marketdata-streamer`; that is distinct from ADR-0019's target
+fresh-schema owner set. Use a separate verification tag; replacing a context or building a smaller
 image does not retire the previous image or establish aggregate certification.
 
 Use the existing BuildKit GC mechanism with `builder.gc.enabled=true` and an

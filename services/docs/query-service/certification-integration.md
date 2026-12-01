@@ -23,7 +23,11 @@ Issue #202 later retired the obsolete Redis response-envelope poisoning
 and comparison check. Current Query evidence verification has eleven checks.
 The historical twelve-check PASS and four poisoned entries recorded below
 belong to the earlier #194 source and have not been reclassified or rerun.
-The actual Redis-outage PostgreSQL read verification remains required.
+The former Redis-outage PostgreSQL read check was part of the source-pinned
+#194 Lab acceptance. Current Local disables Query Redis; this historical
+scenario is **not** a selected `RestingBuyKubernetesTest` prerequisite.
+Present Local acceptance instead requires authorized PostgreSQL-backed reads
+and the existing Query/replay/policy-replacement scenarios.
 
 ## Acceptance and public seams
 
@@ -62,14 +66,17 @@ The bundle was the owner-private output of
 `provision-security-fixtures.py`; credentials remain outside Git. The Query runner
 accepted `SIMPLEMATCH_QUERY_CERTIFICATION_FIXTURE_DIRECTORY` and the common
 `SIMPLEMATCH_CERTIFICATION_QUERY_FIXTURE_DIRECTORY` fallback. Issue #202 retired
-the separate placement runner; Query now checks selected Pod health and identity
-within the selected Jupiter Redis outage.
+the separate placement runner; the selected Jupiter scenario now checks Query
+Pod identity and serving during source-owned business-read, replay and policy
+replacement flows, **not** a Redis outage in the current Redis-disabled overlay.
 
-The bundle must already match the serving Query policy and the FIX Account allowlists before a
-real run. The tools neither register Principals nor change access policy. The Query runner checks
-the Operations identity before seeding/releasing its FIX fixture. Rebuild remains independent.
-The full-local input producer now consumes a composite synthetic bundle as described below.
-Secured multi-service deployment and complete cross-route acceptance have separate evidence below.
+For that **retired** runner, the bundle had to match the serving Query policy
+and FIX Account allowlists before use. Its tools did not register Principals
+or change access policy; it checked the Operations identity before releasing
+the FIX fixture. The former full-local input producer consumed a composite
+synthetic bundle described below. **Current Java/Jupiter verification does not
+consume that retired bundle**; secured multi-service acceptance and any later
+external transport remain separate obligations.
 
 ## Complete deployed acceptance
 
@@ -77,7 +84,7 @@ Secured multi-service deployment and complete cross-route acceptance have separa
 execution owner is the selected `verifyKubernetes` `resting-buy` Jupiter scenario. The
 Python fixture, read-matrix, and legacy replay tools are no longer executable.
 
-The controlled lifecycle runner now seeds explicit migrated Query-owned Order/Execution DML:
+The retired controlled lifecycle runner seeded explicit migrated Query-owned Order/Execution DML:
 each X/Y Account has one parent with an Execution and one with an empty collection, plus a
 durably verified absent parent. These rows prove HTTP ownership/authorization; they are not
 Matching publication or replay evidence. Account lifecycle publication, captured Kafka boundaries,
@@ -90,8 +97,8 @@ Operations-only full checkpoints, policy-version headers and `no-store` on succe
 The lifecycle runner rejects uncommitted runtime inputs before Docker access; its phase version
 and input manifest include the fixture/HTTP modules and regression tests.
 
-The separate full trading runner uses the real public FIX cross fixture for X/Y Orders,
-checks both Query replicas directly, and independently proves the selected absent parent in
+The former full trading runner used the real public FIX cross fixture for X/Y Orders,
+checked both historical Query replicas directly, and independently proved the selected absent parent in
 PostgreSQL. Before business reads it seeds all four obsolete `query:v1` response keys with
 old full-checkpoint envelopes and mismatched fixture content. Typed HTTP reads must succeed
 from durable projections while those bytes remain unchanged. These are deliberately obsolete
@@ -148,9 +155,10 @@ required a fresh disposable namespace after failure. It recorded five
 quiescent isolation samples, a report no longer reproduced by the selected
 Jupiter test. The current test owns fixture setup and exact namespace cleanup.
 
-Full Kubernetes deployment requires this bundle through the common environment variable or
-`--query-fixture-directory`. Help, dry-run, Compose-only and Matching-fleet-only profiles do
-not require a bundle and do not prove Query security. Each full deployment creates immutable
+The **retired Shell full Kubernetes deployment** required this bundle through
+the common environment variable or `--query-fixture-directory`. Its help,
+dry-run, Compose-only and Matching-fleet-only profiles did not require a bundle
+and did not prove Query security. That former full deployment created immutable
 `query-service-secrets` and `quickfix-gateway-secrets` with their existing PostgreSQL key plus
 their respective `query-service.properties` / `quickfix-gateway.properties` file keys;
 `quickfix-gateway-fix-tls` holds only the server key
@@ -223,7 +231,7 @@ schema-1 and #137 reports keep their original source/scope; no report is rewritt
 | Account Summary response cache hit/fill/fallback/key presence | Explicit Account Grant and PostgreSQL snapshot; no response-cache read/write. |
 | Market Reference response cache hit/fill/fallback/key presence | Authenticated PostgreSQL artifact read; no response-cache read/write. |
 | Full embedded business checkpoints | Minimal `freshness.projectionState`; full checkpoints only on operations-read Freshness. |
-| Redis-outage fallback evidence | Same authorized PostgreSQL business view while Redis is unavailable; this is not cache-only availability. |
+| Historical Redis-outage fallback evidence | The former Redis-enabled #194 scenario required the same authorized PostgreSQL business view during a Redis outage; this is not a present Local runtime dependency or gate. |
 
 The retired standalone runner had no remaining four-response-key existence assertion. Independent
 Redis TLS/ACL/namespace tests and durable replay/checkpoint requirements remain applicable.
@@ -235,7 +243,7 @@ parent or proof of Query HTTP authorization.
 | Requirement | Existing/new executable evidence | Limit or remaining work |
 | --- | --- | --- |
 | INV-01/03, A3/A4: identity, policy, routes, challenges and denial | `QueryHttpSecurityIntegrationTest`, `QuerySecurityPolicyTest`, `QuerySecurityStartupTest`, `QueryDirectHttpTest` | Reuse actual FilterChain suites; client-tool fixtures alone are insufficient. |
-| INV-02: grants and trusted parent ownership | `QueryAccountSummaryHttpTest`, `QueryOrderHttpTest`, `QueryExecutionsHttpTest` and snapshot tests | Final deployed matrices cover both replicas, including lifecycle Order/Executions fixtures. |
+| INV-02: grants and trusted parent ownership | `QueryAccountSummaryHttpTest`, `QueryOrderHttpTest`, `QueryExecutionsHttpTest` and snapshot tests | Original #194 deployed matrices covered both historical Query replicas and lifecycle Order/Executions fixtures. Current Local uses one `Recreate` Query Pod with Redis disabled; a historical two-replica PASS is not a current Local certification. |
 | INV-04, A1: cache non-use/identity and minimal responses | Existing business HTTP suites with cache probes; selected Jupiter Query business reads | Four actual obsolete Redis entries were ignored in historical #194 evidence. |
 | INV-05/06: independent operator/FIX/direct trust | Existing FilterChain/direct/rebuild suites; per-Pod matrix; enabled operator boundary | All nine deployed negative credential checks passed; independent authorized rebuild succeeded. |
 | INV-07, A3: revoke/disable/rollback | Final-source `lifecycle-final` proof, separate from historical #193 | V1/V2/V3, rollback rejection, failed activation, no-reset recovery and fresh-run isolation passed. |

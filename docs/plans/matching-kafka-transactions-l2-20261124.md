@@ -1,6 +1,13 @@
 # Matching Kafka Transactions L2: proposed safety and compatibility contract
 
 Status: **design / isolated broker verification; production implementation BLOCKED**.
+Here, *production implementation* in the 2026-11-24 terminology means
+integration into the normal authoritative Matching publisher, not execution
+in a Staging/Production environment. The current Local certification remains
+dependent on the applicable atomic-publication and strict-owner safety contracts;
+the proposed L2-S/L2-F mechanisms are conditional research, not themselves
+selected Local `verifyAll` steps. ADR-0018 replaces the original 15-owner
+topology with one five-owner/400-book target.
 Date: 2026-11-24. Base: master `0693ba515ce286754338b5df7beb58f4bdeb5021`
 plus the existing uncommitted Lease and Market Data work. Owner selected L2
 for **design, isolated validation and compatibility assessment before production
@@ -157,20 +164,27 @@ must independently verify assignment and expected partition.
 For actual KIP-447 group fencing, a current `ConsumerGroupMetadata` must
 be obtained from a genuinely joined consumer and validated through
 rebalance/lost-assignment transitions. Switching from manual assignment
-to `subscribe()` is **not** a drop-in change: current 15 partition-specific
-groups each manually own one of 15 partitions; a subscriber to the entire
-`matching.commands` topic may be assigned other partitions. A suitable
+to `subscribe()` is **not** a drop-in change: at the original 2026-11-24
+design baseline, 15 partition-specific groups each manually owned one of
+15 partitions. The currently selected Local topology is five owners/five
+physical partitions under ADR-0018; neither count changes the fixed-partition
+ownership invariant. A subscriber to the entire `matching.commands` topic
+may be assigned other partitions. A suitable
 assignment/rebalance protocol that preserves fixed partition identity
 needs a separate, small design and isolation test.
 
 ## Downstream compatibility gates
 
-`Query` already specifies `spring.kafka.consumer.properties.isolation.level:
-read_committed`. The other four matching-events consumers (Persistence,
-Account, QuickFIX Gateway, Market Data Projection) now specify this
-value in their `application.yaml`; their four Spring Boot tests verify
-the **effective `ConsumerFactory` configuration**. This still requires
-deployed broker visibility tests and validation of any runtime overrides.
+At the 2026-11-24 baseline, `Query` already specified
+`spring.kafka.consumer.properties.isolation.level: read_committed`.
+Persistence, Account, QuickFIX Gateway and the **legacy** Market Data
+Projection consumer also specified it in their `application.yaml`;
+their Spring Boot tests checked the effective `ConsumerFactory` configuration.
+The accepted Local UMD successor has its own raw-byte
+`UnifiedRawKafkaConsumers` `read_committed` configuration and stricter
+physical-offset/provenance obligations (see the later P4 addendum).
+None of these source configurations alone proves deployed broker visibility
+or compatibility with aborted/control-record gaps.
 
 `FinalMatchingEventFixDeliveryApplicationService.java:28-38` and
 Persistence advance progress even after an Inbox duplicate. Their

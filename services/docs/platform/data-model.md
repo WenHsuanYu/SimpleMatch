@@ -15,7 +15,7 @@ event-derived projection; they do not write the owner's database tables.
 | Account limits, positions, and reservations | `account-service` | Account state                                     | gRPC decision or a purpose-built projection                |
 | Order-book state and matching sequence      | `matching-engine` | Deterministic per-instrument matching state       | Execution events and rebuildable views                     |
 | Execution                                   | `matching-engine` | Execution result event                            | Persistence, client reporting, and Unified Market Data     |
-| Persistence audit/order projections         | `persistence`     | Service-owned rebuildable projections             | Audit and recovery                                        |
+| Permanent trade/fill history and order projections | `persistence` | Immutable trade and both fill rows; separately rebuildable order views | Durable audit and read models; never Matching recovery |
 | Query API projections                       | `query-service`   | Query-owned rebuildable PostgreSQL read models    | Query API responses and replay                            |
 | Unified Market Data public snapshots        | Unified Market Data | Source-backed PostgreSQL Book and latest snapshots | Bounded gRPC streams                                     |
 

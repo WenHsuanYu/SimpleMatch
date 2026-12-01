@@ -1,7 +1,16 @@
 # Local Unified Market Data — source-backed complete snapshots and best-effort gRPC
 
 Status: **accepted Local architecture/verification contract** (2026-11-29).
-Implementation: **not started or certified by this specification**.
+Implementation status (2026-12-01): [#270](https://github.com/WenHsuanYu/SimpleMatch/issues/270)
+closed on 2026-11-29 for its scoped Local implementation acceptance; the shared
+worktree contains `services/market-data-projection/.../unified/` and the Local
+`unified-market-data.yaml` overlay as **untracked WIP**, not committed-base
+evidence. The accepted design is no longer an unstarted implementation plan.
+Separate [Gate 4](https://github.com/WenHsuanYu/SimpleMatch/issues/267),
+[Gate 5](https://github.com/WenHsuanYu/SimpleMatch/issues/268), and
+[Gate 6](https://github.com/WenHsuanYu/SimpleMatch/issues/269) remain OPEN;
+the #270 issue closure does not establish their source-aligned deployment,
+stress, recovery or complete `verifyAll` PASS.
 Successor authority: [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
 extends the target topology and Unified Market Data to all source and environment configurations.
 This document retains its Local verification scope. It does not authorize other deployments.
@@ -48,6 +57,13 @@ adopt an arbitrary first observed source offset. Process every contiguous
 source record, including legitimate no-visible-change records; duplicates
 do not double-apply, conflicting identity/bytes or offset gaps fail closed
 for Market Data. Independently inspect the Kafka source and PG inbox/progress.
+This is the **current non-transactional Matching publisher** acceptance
+contract. A future L2 transactional publisher introduces control/aborted
+physical positions hidden by `read_committed`; the
+[Matching P4 compatibility gate](matching-l2-execution-gates-20261124.md#p4-known-cross-service-compatibility-blockers)
+must establish an independently verifiable visibility-aware source/history
+contract and real broker replay tests **before** L2 activation. It is not
+permission to accept an arbitrary physical gap in current Local UMD.
 
 **UMD-02 — PostgreSQL atomicity and ACK ordering.**
 One transaction commits inbox identity, per-record order-book transition,
@@ -99,7 +115,10 @@ Render exactly one Unified Market Data `Recreate` Deployment plus one each
 Query, Risk, Account and Persistence `Recreate` app Pod. Render no Local
 app PDB, Redis Deployment/Service, second Market Data Kafka publication
 topic, Market Data Connect/CDC/Outbox or orphan jobs/services/config/
-NetworkPolicy/connector callers; keep Standard resources unchanged. Preserve
+NetworkPolicy/connector callers. In the original #270 **Local-only** cutover,
+leave Standard resources unchanged; this non-change boundary was subsequently
+superseded for the project-wide source/config target by ADR-0018, which owns
+global Standard/legacy retirement. Preserve
 five fixed owner/Lease/RWOP PVC and partition identities, approved market
 reference routing, Kafka three brokers RF3/minISR2, the critical two-worker
 Connect group, existing critical source tasks and PG state authority.
@@ -164,9 +183,10 @@ replace retained requirements with independently observable oracles.
 
 ## 4. Scope and status
 
-The old CDC [ADR-0013](../adr/0013-market-data-cdc-publication.md)
+The old CDC [ADR-0013](../adr/archive/0013-market-data-cdc-publication.md)
 and [Market Data CDC spec](archive/market-data-cdc-publication-spec.md) remain
-historical records. Existing source/deployments need **separately authorized
-implementation**; current repository state is not represented as passing
-UMD-01–UMD-10, Gate 4, Gate 5 or Gate 6. Standard 15/150,
-Staging/Production and their legacy source adapters remain untouched.
+historical records. The #270 Local implementation scope closed, while
+project-wide source retirement and remaining Local Gate 4/5/6 require independent
+acceptance. This plan does not certify those gates. Standard 15/150,
+Staging/Production and their legacy adapters are outside this Local-only
+verification scope; ADR-0018/0019 separately own project-wide retirement.

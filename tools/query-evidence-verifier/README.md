@@ -1,6 +1,9 @@
 # Query evidence verifier
 
-This executable evaluates retained Query certification evidence.
+This executable evaluates retained Query certification evidence. It is a
+retained offline evaluator, **not** the active Local deployment runner.
+Issue #202 retired the former standalone Shell Query collector. The current
+Local Jupiter scenario must establish its own source and resource evidence.
 It evaluates ten retained checks and keeps the `query-security-phase1/2` verdict version.
 It does not contact services or change deployment resources.
 
@@ -19,8 +22,10 @@ It does not contact services or change deployment resources.
      /path/to/evidence /path/to/verdict.json
    ```
 
-The Query certification runner builds this executable before it changes the environment.
-The runner publishes a successful verdict only after environment restoration.
+The historical Query certification runner built this executable before
+changing its environment and published a successful verdict only after
+restoration. The current Kubernetes Jupiter source does not invoke this CLI.
+A standalone evaluator PASS does not certify the current environment.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -49,7 +54,8 @@ Observation timestamps within business views do not affect rebuild equality.
 
 The [Query certification contract](../../services/docs/query-service/certification-integration.md) defines the requirements and their evidence limits.
 The evaluator cannot establish that supplied evidence describes the current environment.
-The runner owns current source, namespace, and image validation.
+Any active runner must separately establish current source, namespace, image
+and cleanup identities. The evaluator alone does not validate those identities.
 
 ## Tests and dependencies
 

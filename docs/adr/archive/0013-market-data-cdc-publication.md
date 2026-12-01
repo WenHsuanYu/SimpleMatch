@@ -1,6 +1,28 @@
 # Isolate market-data CDC publication
 
-Status: accepted; design agreed, not implemented or verified. Activation is subject to Local verification.
+Current status: **SUPERSEDED / HISTORICAL for Local** by ADR-0015 and ADR-0018;
+the former Market Data CDC #245/#252–#254 acceptance is no longer an active Local
+gate. Original status: accepted design, with its own historical verification incomplete.
+
+Historical-status clarification: this first-line status records the original
+ADR proposal and is not a current inventory of the retained legacy source.
+The legacy Projection/Connect implementation later gained source and focused
+test evidence, but its complete historical CDC certification was not established.
+Neither that work nor this ADR certifies the ADR-0018 Unified target.
+
+**Local successor (accepted 2026-11-29):**
+[ADR-0015](../0015-local-portfolio-runtime-and-unified-market-data.md)
+prospectively supersedes this ADR's Local Market Data
+Outbox → Debezium → `marketdata.events` publication mechanism, dedicated
+Market Data Connect cluster, multi-replica Projection and separate Streamer.
+The historical context and #246–#251 implementation evidence are retained;
+supersession is **not** a PASS of this ADR's unfinished CDC certification
+(#245/#252–#254). This Local-only successor did not change the critical
+Risk/Account CDC or Standard/Staging/Production contracts on 2026-11-29.
+The later [ADR-0018](../0018-single-five-owner-topology-and-unified-market-data.md)
+accepts one five-owner/Unified target across source and environment configurations.
+It preserves environment-specific security policies and does not authorize deployment.
+Implementation still requires separate authorization.
 
 ## Context and decision
 

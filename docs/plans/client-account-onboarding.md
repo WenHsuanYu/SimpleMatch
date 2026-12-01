@@ -6,7 +6,15 @@ Source baseline: `d50fb840578c72ed86745de79ce72da756178618`.
 This design work follows the owner's clarification during
 [QS1-07 / #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194). It is a separate
 domain/provisioning scope, not an implicit extension of Query certification or its approved
-five-principal Lab policy. #194's complete deployed acceptance remains incomplete.
+five-principal Lab policy. #194 closed on 2026-10-26 for its recorded synthetic Local
+Lab scope; that historical completion does not certify current-source `verifyAll`,
+a new Client/Account provisioning API or the separate onboarding target.
+Local applicability (2026-12-01): the approved Client/Account opening model is
+a separately authorized feature target, not an automatic prerequisite of the
+current Local `verifyAll` or the selected five-principal Query Lab tests.
+Existing Local Account reservation, Risk admission, fixture identities and
+access-control requirements remain applicable. Production onboarding, real
+customer registration and environment promotion are outside this review.
 
 ## Confirmed requirements
 
@@ -168,7 +176,9 @@ new Kafka topic. Query must not become an admission dependency or authoritative 
 
 ## Bounded delivery order
 
-1. Complete #194 under its existing Query Security Phase 1 scope and fixtures.
+1. Historical prerequisite: #194 completed and CLOSED on 2026-10-26 under its
+   original synthetic Query Security Phase 1 scope and fixtures. It is not
+   a pending Local step or a fresh current-source `verifyAll` PASS.
 2. Deliver Account Authority opening/retry, adjustment/day and first-BUY contracts in reviewed
    slices, with real PostgreSQL concurrency and affected trade-path evidence.
 3. Deliver durable Client/Account identity and unique ownership, approved CLI/Job operations,

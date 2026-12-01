@@ -49,7 +49,7 @@ The Gateway starts `PRE_OPEN` and owns these states:
 | --- | --- | --- | --- |
 | `PRE_OPEN` | closed | closed | Startup, artifact installation, or recovery is incomplete. |
 | `OPEN` | open | open | Full readiness passed and an operator opened admission. |
-| `NEW_ORDERS_PAUSED` | closed | open | Risk is bounded while existing orders may still be cancelled. |
+| `NEW_ORDERS_PAUSED` | closed | open at Gateway | Gateway allows cancellation ingress; Risk may still reject it before journal commit under the current CDC backpressure source gap. |
 | `MARKET_INTERRUPTED` | closed | closed | Identity or market-state correctness is uncertain. |
 | `CLOSED` | closed | closed | Terminal state for the trading session. |
 

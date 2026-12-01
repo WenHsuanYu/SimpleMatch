@@ -13,16 +13,22 @@ The entry runs:
 - The actual service Flyway configuration and retained operator inventory contracts.
 - Missing and wrapper-only runtime-cache seed rejection through the real operational entry.
 - The build convention tests, including actual dependency preparation.
-- All six owners' actual Gradle Flyway migrate and validate tasks, with applied migration evidence.
+- All currently registered Flyway owners' actual Gradle migrate and validate
+  tasks, with applied migration evidence. The current build-logic discovery
+  includes seven legacy service projects, including the retired
+  `marketdata-streamer` owner; this is not proof that the accepted six-owner
+  ADR-0019 fresh-schema cutover is complete.
 - Existing PostgreSQL constraint probes while service test databases migrate from H2.
-- The existing Query PostgreSQL JDBC, HTTP, concurrency, and collector contracts.
+- The Query PostgreSQL JDBC, HTTP, and concurrency contracts. Issue #202 retired the
+  separate Python collector contract; Query's `postgresJdbcTest` alias runs its Java tests.
 
 Each live invocation creates new databases and executes its checks again.
 Only the Testcontainers-owned environments receive migrations or fixture writes.
 Normal dependency and build caches remain available.
 Nested Flyway tasks use an isolated project cache and the prepared, offline dependency cache.
 
-`postgresTest` runs the six-owner database scenario alone.
+`postgresTest` runs the dynamically discovered Flyway-owner database scenario
+alone (currently seven legacy service projects).
 The ordinary module `test` task runs the inventory and runtime-cache rejection cases without Docker.
 The tests retain the versioned migration files and their service-owned Gradle configuration.
 The old source-text checks for Dockerfile and wrapper formatting are retired.
@@ -61,7 +67,10 @@ logical timestamps, explicit partitions, the seven Debezium headers, and retaine
 They cover historical Account event selection, connector pause/resume, all-broker stop/start,
 and a forced Connect process exit before source-offset commit. Redelivery must contain the
 same durable event after a newly captured Kafka baseline. No offset reset creates that result.
-RF3 checks fifteen Matching partitions, distinct replicas, minimum ISR 2, and disabled unclean election.
+The retained RF3 fixture currently checks fifteen Matching partitions, distinct
+replicas, minimum ISR 2, and disabled unclean election. ADR-0018 replaces the
+15-partition target with one five-owner topology. This legacy fixture cannot
+certify the final five-owner implementation or its UMD pipeline.
 
 Each live task executes again. A run owns its containers and network by a unique run ID.
 Kafka and Connect keep run-selected loopback port bindings across actual restart faults.
@@ -70,8 +79,12 @@ input fingerprint, actual image config IDs and repository digests, and publicati
 A report becomes `PASS` only after exact container and network removal checks.
 JUnit XML remains available in `build/test-results/cdcTest/`.
 
-The `recovery-evidence-verifier cdc` CLI owns the same assertions for retained Kubernetes collectors.
-The shared Shell library retains system reads and bounded polling until S5-G migrates its final consumer.
+The `recovery-evidence-verifier cdc` Java CLI retains an interface for evidence verification,
+but this entry does not establish that a current Kubernetes scenario invokes that interface.
+Current Kubernetes collectors and their evidence owners require a separate source-specific audit.
+The former shared CDC Shell library was retired under Issue #202; the selected CDC
+verification owner is Java. No migration of a remaining `scripts/lib/cdc-verifier.sh`
+caller is pending because that library no longer exists.
 S2-A removes the five assigned deployment/verification scripts. The old source-text producer grep is
 replaced by a Java Class-File API guard over actual owner classes, with a rejecting producer fixture.
 

@@ -32,8 +32,17 @@ that can re-enable that Kafka publication path.
 
 ## Live trading admission observation
 
+The current live collector uses the selected Matching topology profile, not a
+hardcoded fifteen-owner request count. The Local overlay sets
+`SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE=LOCAL_5_400`; the base application
+default remains `STANDARD_15_150` for retained legacy configurations.
+Source-level five-owner collector tests exist, but deployed runtime identity,
+end-to-end readiness and complete Local certification remain unverified. Do not
+count the historical fifteen-owner smoke as five-owner admission certification.
+
 When `simplematch.quickfix-gateway.live-observation.enabled=true`, the Gateway gathers the Risk
-daily identity, all 15 Matching runtime documents, Kafka topic ends and consumer-group commits,
+daily identity, every Matching runtime document for the selected profile
+(five for Local, fifteen for Standard), Kafka topic ends and consumer-group commits,
 and the three critical consumers' quarantine and pending-age status. Kafka commits are the durable
 progress authority; a consumer's process-local offset cache may be empty after restart. One HTTP
 request has a one-second timeout and the complete sample has a three-second deadline. A failed or
@@ -56,8 +65,12 @@ records the source-specific local deployed PRE_OPEN-to-open smoke and its limits
 stale-recovery streak fix has separate local controller regression evidence, not a rerun of that
 deployment smoke. Unit tests or rendered-manifest checks alone are not deployment evidence.
 
-The runtime QuickFIX session config defaults to `config/quickfix/acceptor.cfg`, which uses
-`../../config/quickfix/fix-spec/FIX44.xml` as the shared FIX dictionary.
+The runtime QuickFIX session config defaults to `config/quickfix/acceptor.cfg`.
+That file enables `UseDataDictionary=Y` but **comments out** the explicit
+`DataDictionary=fix-spec/FIX44.xml` override. The repository also retains
+`config/quickfix/fix-spec/FIX44.xml`, which live certification fixtures select
+explicitly. The file's existence is not proof of the loaded runtime dictionary.
+Check effective QuickFIX/J settings for each active deployment.
 
 ## FIX authentication and account authorization
 
@@ -70,8 +83,15 @@ unknown-session logging before constructing the acceptor. QuickFIX's normal log 
 wrapped to redact credential-bearing incoming, outgoing, event, warning, and error entries.
 
 Each counterparty must also supply `Username(553)` and `Password(554)` on every Logon. Provision
-`simplematch.quickfix-gateway.fix-security` in an external Spring configuration file or the existing
-`quickfix-gateway-secrets` Secret's `application.yaml`:
+`simplematch.quickfix-gateway.fix-security` in an approved external Spring
+configuration file. **For Kubernetes**, the named
+`quickfix-gateway-secrets` Secret must contain the
+`quickfix-gateway.properties` data key (Java properties syntax) alongside
+`postgres_dsn`, not an `application.yaml` or generic
+`application.properties` entry. The installed Spring Cloud Kubernetes
+multi-key Secret parser and the named-GET-only RBAC path are tested against
+that exact service-named key. The following YAML is **only an external Spring
+configuration example**, not a Kubernetes Secret payload:
 
 ```yaml
 simplematch:
@@ -86,6 +106,14 @@ simplematch:
           account-ids:
             - "0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c13"
 ```
+
+For the Kubernetes Secret's `quickfix-gateway.properties` value, use
+equivalent flattened keys such as
+`simplematch.quickfix-gateway.fix-security.counterparties[0].session-id`,
+`.username`, `.password` and `.account-ids[0]` with the full property
+prefix, together with the TLS store-password keys. Generate and provision
+the real credentials outside Git; the repository's synthetic Kubernetes
+FIX certification fixture verifies the expected properties format.
 
 Use each session's complete acceptor-side `SessionID`, including configured SubIDs, LocationIDs,
 and qualifier. Accounts form an immutable UUID allowlist; equivalent UUID spellings use the same
@@ -108,8 +136,11 @@ records; the v1 cancellation replay restriction described below remains in effec
 Regression acceptance covers anonymous/invalid Logon, session aliases, logout/failed reconnect,
 unauthorized accounts with canonical UUID variants, unchanged authorized multi-account admission,
 malformed-account rejection, and credential redaction. Run `:services:quickfix-gateway:test`,
-`:services:quickfix-gateway:certificationTest`, `staticAnalysis`, and
-`bash scripts/test-kubernetes-overlays.sh`. Live certification clients additionally require
+`:services:quickfix-gateway:certificationTest`, `staticAnalysis`, and the current
+`manifestCheck` for rendered Kubernetes schema and probe validation. The former
+`scripts/test-kubernetes-overlays.sh` contract test was retired under S4; its
+exact-setting assertions were not transferred wholesale to `manifestCheck`.
+Live certification clients additionally require
 `SIMPLEMATCH_LIVE_FIX_USERNAME`, `SIMPLEMATCH_LIVE_FIX_PASSWORD`, `SIMPLEMATCH_LIVE_FIX_KEY_STORE`,
 `SIMPLEMATCH_LIVE_FIX_KEY_STORE_PASSWORD`, `SIMPLEMATCH_LIVE_FIX_TRUST_STORE`, and
 `SIMPLEMATCH_LIVE_FIX_TRUST_STORE_PASSWORD`; stores must be PKCS12 and server names must match the
@@ -117,10 +148,12 @@ certificate. In an isolated deployment, verify that absent/untrusted client cert
 an unlabelled pod cannot connect to TCP 5001. Unit and rendered-manifest checks do not establish
 runtime TLS or NetworkPolicy enforcement.
 
-Session-aware deployment baseline:
+Current Local session-owner boundary and retained scale-out examples:
 
-- Stateful deployments should use stable owner ids that match pod identity, such as
-  `quickfix-gateway-0` and `quickfix-gateway-1`.
+- The checked-in Gateway StatefulSet has **one** replica, `quickfix-gateway-0`,
+  with a stable owner-specific Service. A second owner such as
+  `quickfix-gateway-1` is an **optional future scale-out example**, not a
+  current Local deployment or automatic standby.
 - Client session routing should target the owner service name, for example
   `quickfix-gateway-owner-0:5001`.
 - Startup recovery completes before the QuickFIX acceptor starts, and readiness becomes healthy only
@@ -128,7 +161,10 @@ Session-aware deployment baseline:
 - The default QuickFIX acceptor configuration uses continuity defaults
   (`ResetOnLogon/Logout/Disconnect=N`) for same-owner restart semantics.
 - Standby promotion, fencing, and route transfer remain follow-up work documented in
-  `docs/plans/quickfix-gateway-session-scale-out.md`.
+  the [archived optional scale-out study](../../docs/plans/archive/quickfix-gateway-session-scale-out.md),
+  not a current Local verification gate.
+  `FixSessionOwnership` is an in-process claim map; it cannot establish
+  cross-Pod exclusivity on its own.
 
 ## Durable Admission And Recovery
 

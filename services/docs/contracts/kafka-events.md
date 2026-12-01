@@ -22,8 +22,8 @@ same approved file rather than consume runtime Market Reference topics.
 | Topic | Partition/key rule | Producer | Consumers | Purpose |
 | --- | --- | --- | --- | --- |
 | `matching.commands` | Five fixed partitions; explicit artifact route; key=`commandId` | `risk-service` outbox | exactly one `matching-N` per partition | New order, cancel, Open Barrier, and Close Barrier inputs |
-| `matching.events` | Five fixed partitions aligned to input; raw 32-byte key=`eventId` | `matching-N` | Persistence, Account, QuickFIX, Unified Market Data | Deterministic order and trade lifecycle facts |
-| `account.lifecycle` | key=`accountId` | `account-service` outbox | account/audit projections | Reservation authority outcomes |
+| `matching.events` | Five fixed partitions aligned to input; raw 32-byte key=`eventId` | `matching-N` | Persistence, Account, QuickFIX, Query, Unified Market Data | Deterministic order and trade lifecycle facts |
+| `account.lifecycle` | key=`accountId` | `account-service` outbox | Query and other authorized account/audit projections | Reservation authority outcomes |
 | `audit.events` | owner-defined aggregate identity | owning service outbox | audit consumers | Optional append-only audit integration |
 
 The record key supports tracing and producer behavior; it does not choose Matching ownership.
@@ -236,6 +236,7 @@ record and its original offset.
 | Persistence | Critical. Inbox/hash, immutable trade, two fills, and projections commit in one PostgreSQL transaction before offset commit. |
 | Account | Critical. Inbox/hash, reservation/account transition, and lifecycle outbox commit atomically before offset commit. |
 | QuickFIX | Critical. Inbox/hash and per-order delivery intents are durable before offset commit; delivery uses stable FIX identity and retry/quarantine. |
+| Query | Non-critical for trading admission. Matching Events and Account lifecycle facts populate Query-owned PostgreSQL read models; durable progress and replay are required for correct responses. |
 | Unified Market Data | Non-critical for trading admission. PG commit precedes Kafka ACK. Gaps, incomplete history, and identity conflicts fail closed in the Market Data consumer. |
 
 A critical consumer validates schema, deterministic identity, raw Kafka key, and Kafka partition
@@ -264,8 +265,12 @@ automatic topic creation=false
 
 Producers retain `acks=all` and idempotence. Neither topic is compacted.
 The current five-owner target retains RF3 and minISR2 for certification.
-The executable provisioning, validation, sizing, and alert contract is in the
-[Matching Kafka durability profile](../../../docs/reference/kafka-matching-durability-profile.md).
+Local topic provisioning is defined in the [Kubernetes KRaft manifest](../../../deploy/k8s/kafka-kraft.yaml)
+and selected Local overlay; the actual partition, ISR, recovery, retention and capacity evidence
+belongs to the current disposable Kubernetes owner. The
+[Matching Kafka durability profile](../../../docs/reference/kafka-matching-durability-profile.md)
+documents the retained **15-partition** legacy provisioner and sizing formulas; its commands
+do not certify the accepted Local five-owner topology.
 
 ## Evolution and compatibility
 

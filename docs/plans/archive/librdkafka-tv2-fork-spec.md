@@ -1,5 +1,14 @@
 # Self-maintained librdkafka TV2 Fork — gated engineering specification
 
+Archived applicability (2026-12-01): **HISTORICAL / CONDITIONAL RESEARCH,
+NOT_SELECTED for the current Local verification contract**. The existing native
+build still uses the stock vcpkg librdkafka port, not this proposed Fork.
+The original G0/G1 experiments and closed engineering tickets do not prove
+Strict P0, activate TV2 publication or deliver G6; incomplete Gate checkboxes
+are not current Local `verifyAll` prerequisites. A future Fork integration
+requires a fresh explicit owner decision, version/ABI assessment and five-owner
+400-book topology re-baseline. Retain all dated experiments below unchanged.
+
 日期：2026-11-25\
 狀態：Draft / Conditional GO for G1；A–C 均納入規格，但後續 Gate 尚未獲得實作授權。\
 適用：SimpleMatch Native Matching、既有 WenHsuanYu/librdkafka Fork。\
@@ -7,7 +16,7 @@
 決策來源：2026-11-25 Conditional GO 研究結論及 G0 真實 Reference Verification。
 
 **Current-contract boundary (2026-12-01):** This proposal predates the accepted
-[ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md).
+[ADR-0018](../../adr/0018-single-five-owner-topology-and-unified-market-data.md).
 Its references below to a fixed 15-owner fleet, 15 physical partitions, and
 150-book sizing record the **original 2026-11-25 Standard baseline and G0–G6
 study fixtures**; they are not the accepted target for new SimpleMatch work.
@@ -19,7 +28,7 @@ unapproved G1–G6 scope remain unchanged.
 
 ## Problem Statement
 
-目前 SimpleMatch 依賴 librdkafka 2.12.0；其既有 Native 路徑使用 idempotent publication 與獨立
+原始 2026-11-25 設計基線的 SimpleMatch 依賴 librdkafka 2.12.0；其既有 Native 路徑使用 idempotent publication 與獨立
 Source Offset Commit。Kafka Transactions Version 2（TV2，KIP-890）提供更強的 Kafka
 transaction fencing，但不會自動將 Kubernetes Lease 轉為 Kafka Producer Authority。
 
@@ -142,7 +151,7 @@ A/B/C 工程層級與後述 A/B 包裝方案是兩個獨立分類。C 是目標�
 push 或 subtree import。G1 獲准後才取得獨立 Fork clone（與 SimpleMatch 工作區分開，
 在已授權位置），設定 origin 指向既有 Fork、upstream 指向官方 repo。建議
 Fork master 作純 upstream mirror，另設獨立 TV2 開發線（名稱待批准），以固定 release
-commit 為候選基線，先比較現行 2.12.0 到該 release 的 ABI、feature、dependency 與
+commit 為候選基線，先比較原始研究基準 2.12.0 與實際重新核定的 Local 依賴版本，再到該 release 的 ABI、feature、dependency 與
 交易管理差距；不以 moving master 作發布基線。SimpleMatch 仍為單一 master worktree，
 Fork 專用 branch 不代表授權在 SimpleMatch 建 branch。
 
@@ -617,11 +626,11 @@ bullet 切分並以 native blocking edges 管理，不在本草稿偽造 Issue I
 references。現有 L2 和 ADR 仍為 safety contract；本規格的 candidate 若有衝突，
 以既有契約為準直到獨立 proof 與開發者批准，不用本文件自行 supersede。
 
-- [ADR-0009 — Kafka-journaled native single-writer Matching](../adr/0009-kafka-journaled-lmax-matching.md)
-- [ADR-0010 — Fixed Matching fleet and admission](../adr/0010-fixed-matching-fleet-and-admission.md)
-- [Existing Strict P0/L2 execution gates](matching-l2-execution-gates-20261124.md), especially global invariants and L2-F.
-- [Lease deadline and clock safety](matching-lease-deadline-and-clock-safety-20261120.md)
-- [P0 practical risk decision tree](matching-p0-practical-risk-decision-tree-20261125.md)
+- [ADR-0009 — Kafka-journaled native single-writer Matching](../../adr/0009-kafka-journaled-lmax-matching.md)
+- [ADR-0010 — Fixed Matching fleet and admission](../../adr/0010-fixed-matching-fleet-and-admission.md)
+- [Existing Strict P0/L2 execution gates](../matching-l2-execution-gates-20261124.md), especially global invariants and L2-F.
+- [Lease deadline and clock safety](../matching-lease-deadline-and-clock-safety-20261120.md)
+- [P0 practical risk decision tree](../matching-p0-practical-risk-decision-tree-20261125.md)
 - Local ignored historical evidence: `out/verification/g0-tv2-deferred-20261125/result.md`,
   `out/verification/g0-composition-20261125/result.md`,
   `out/verification/g0-rollover-wire-20261125/result.md`,

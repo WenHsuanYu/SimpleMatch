@@ -1,8 +1,11 @@
 # Account Reservation v2 Live Verification
 
 This runbook is the operational evidence supplement for [#139](https://github.com/WenHsuanYu/SimpleMatch/issues/139).
-It proves the Risk-to-Account reservation seam through the repository-owned local production-like
-gate. It does not claim, and this project does not require, external production certification.
+Its repository-local acceptance is the focused Risk-to-Account gRPC and
+PostgreSQL integration scenario described below, using disposable Testcontainers
+databases rather than a Kubernetes deployment. The complete Local
+`verifyAll` gate is separately owned and is not proven by this focused test.
+This project does not require external production certification.
 
 ## What #139 must prove
 

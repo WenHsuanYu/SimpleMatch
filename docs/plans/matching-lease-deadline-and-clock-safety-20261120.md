@@ -1,6 +1,13 @@
 # Matching Lease deadline and clock-safety design
 
 Status: **implementation in progress; isolated verification incomplete**.
+Local-only applicability (2026-12-01): this dated design's references to a
+full production-scale deployment and an old 15-owner configuration are historical
+evidence boundaries, not an obligation to certify Staging/Production. ADR-0018
+selects five Matching owners with up to 400 books per owner. Lease self-fencing,
+monotonic deadlines, strict owner authority and the corresponding isolated Local
+negative tests remain necessary; a conditional L2 architecture is not a substitute
+for those safety contracts.
 Original proposal: 2026-11-20. Decisions/initial code: 2026-11-24.
 Scope: the Kubernetes mode of the native Matching ownership adapter and
 permit. ADR 0010 remains the accepted policy; this document makes the
@@ -121,17 +128,24 @@ It may cause extra fail-closed restarts if the existing two-second poll plus
 two one-second HTTP budgets, scheduling, or GC/CPU contention approach five
 seconds. Before activation, measure and tune the polling/HTTP budgets to
 preserve a meaningful margin; do not quietly lengthen the five-second limit.
-`matching_main.cpp` currently hardcodes the observer interval to two seconds,
-while `deploy/k8s/matching-statefulset.yaml` also declares the separate
-`MATCHING_LEASE_RENEW_INTERVAL_SECONDS` configuration. Make a single
-validated configuration authority; do not assume this environment variable
-currently controls the C++ observer.
+The original proposal identified a hardcoded two-second observer interval.
+Current `matching_main.cpp` instead reads
+`MATCHING_LEASE_RENEW_INTERVAL_SECONDS` (default: two seconds) into
+`lease_renew_interval` and uses that value for
+`RuntimeSupervisorOptions.ownership_poll_interval`. The deployment also
+declares this variable. Validate the effective Local configuration and
+poll/HTTP budgets against the five-second fence deadline; the historical
+hardcode concern is no longer an outstanding source defect.
 The repository's explicit **static** ownership mode does not renew a
 Kubernetes Lease; it requires a distinct, deliberately non-expiring permit
 policy, rather than accidentally inheriting the Kubernetes deadline.
-`matching_main.cpp` currently permits this mode when
-`MATCHING_STATIC_OWNERSHIP_CONFIRMED=true`; it is not restricted to tests.
-Production must prohibit it or require independently certified exclusivity.
+**Historical design concern (2026-11-20):** the original static path relied
+only on `MATCHING_STATIC_OWNERSHIP_CONFIRMED=true` and was not restricted
+to tests. **Current source** in `matching_main.cpp` additionally rejects
+static ownership when `KUBERNETES_SERVICE_HOST` is set or
+`MATCHING_ENVIRONMENT=production`, and requires explicit confirmation.
+That guard still does not itself certify exclusivity for every non-Kubernetes
+lab or justify overriding the five-second Lease fence.
 
 The five-second guarantee is **not** a promise that an unscheduled process,
 blocked kernel, or suspended machine executes an observer callback at an

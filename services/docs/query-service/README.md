@@ -4,6 +4,10 @@
 consumes final `matching.events` and `account.lifecycle` facts in independent Kafka consumer
 groups. No critical service calls Query, and the HTTP API never scans Kafka or reads another
 service's database.
+This maintained service contract is evaluated for **Local only**. The historical
+external Query HTTP transport, OAuth/IdP, multi-replica placement and optional cache-scale
+plans do not block the current Local five-owner/Redis-disabled read-side tests.
+No external promotion or runtime PASS is implied by their documentation.
 
 The [Query security and cache specification](security-external-access-spec.md) records the
 conditionally approved target architecture, with a [decision register](security-decision-register.md),
@@ -24,11 +28,15 @@ current contract and executable checks are maintained below.
 The selected [Kubernetes Query policy replacement test](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
 owns current Local credential replacement and recovery evidence; its
 [pre-Jupiter Lab history](archive/lab-policy-lifecycle.md) is retained for
-traceability. Production maintenance, later transport/cache
-phases and the aggregate Phase 1 certification retain their independent gates.
+traceability. [QS1-07 / #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194)
+closed on 2026-10-26 for its recorded synthetic Local Lab integration scope.
+That historical acceptance is not a current-source `verifyAll` PASS; later
+external transport/cache phases and optional client onboarding are separately gated,
+not prerequisites to Local-only certification.
 The [certification integration slice](certification-integration.md) connects private route-specific
-fixture credentials to existing collectors and the placement observer. Its tool/PostgreSQL
-contracts do not by themselves complete #194's deployed cross-route/cross-lifecycle acceptance.
+fixture credentials to existing collectors and the placement observer. Its historical tool/PostgreSQL
+contract evidence alone does not reproduce #194's entire deployed cross-route/cross-lifecycle acceptance
+on the present source.
 
 ## Current HTTP security boundary
 
@@ -51,8 +59,9 @@ historical standalone fixture CLIs are retired. Supply approved verifier
 properties through Spring Environment, never through public source or logs.
 See [runtime configuration](../../../docs/reference/runtime-configuration.md)
 and the source-owned Query security and Kubernetes policy tests below.
-Local HTTP/PostgreSQL account-read acceptance and focused deployed Lab lifecycle evidence are
-separate from production transport and final Phase 1 certification.
+Current Local HTTP/PostgreSQL account-read acceptance and focused deployed Lab lifecycle evidence
+are separate from the source-pinned historical #194 completion, the current complete Local `verifyAll`
+and any later external transport certification.
 
 ## Read APIs
 

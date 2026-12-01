@@ -98,7 +98,7 @@ enable Native Memory Tracking in the invoking shell before running Gradle or
 Kafka tooling:
 
 ```bash
-export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
+export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
 ```
 
 A host shell export does **not** automatically propagate into Kubernetes Pods.

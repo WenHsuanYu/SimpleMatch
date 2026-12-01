@@ -58,16 +58,26 @@ new command. Risk passes the same `command_id` to Account as the
 reservation request identity.
 
 `AdmissionLifecycleTransactions` commits the terminal
-`ACCEPTED`/`REJECTED` state and its complete binary outbox event
-atomically before returning the terminal result. `PendingAdmissionRecovery`
+`ACCEPTED` or `REJECTED` journal state before returning the terminal result.
+For `ACCEPTED`, it also inserts the complete binary Matching-command outbox
+record **in the same local transaction**. For `REJECTED`, it commits the
+durable rejection without publishing a Matching command.
+`PendingAdmissionRecovery`
 owns bounded stale-PENDING retries; Gateway does not race that recovery.
 `GetAdmissionOutcome(command_id)` returns `NOT_FOUND`, `PENDING`,
 `ACCEPTED`, or `REJECTED`. Missing transport replies stay
 `UNKNOWN` until durable reconciliation; only a proven
 `UNKNOWN + NOT_FOUND` condition permits safe resubmission of the
-original identity. `CdcLagBackpressurePolicy` can stop new admissions
+original identity. `CdcLagBackpressurePolicy` can stop admission
 when its authoritative lag bound is exceeded; this is not a substitute
-for proving exact CDC first observation under ADR-0016.
+for proving exact CDC first observation under ADR-0016. **Current source
+also applies this check to `admitCancel` before its journal transaction.**
+With Local backpressure enabled, stale/invalid or excessive CDC metrics
+can therefore block cancellation that Gateway's
+`NEW_ORDERS_PAUSED` gate would otherwise permit. This is an open
+end-to-end availability discrepancy, **not** a certified cancellation
+exception; see the
+[Gateway state/dispatch distinction](../../docs/platform/gateway-admission-operations.md).
 
 ## 現況與尚未完成的 accepted ADR 義務
 

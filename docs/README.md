@@ -19,11 +19,41 @@
 | 修改時應遵守哪些流程與規則？ | [AGENTS.md](../AGENTS.md)、[開發流程](development/development-workflow.md) 與相關的政策／服務規格；以工作涉及的邊界選擇要讀的文件。 |
 | 如何操作、如何驗證、某次執行證明了什麼？ | 下方 operations 提供操作步驟；verification 分別提供驗收契約、程序、工具設計與有來源版本的紀錄。讀取證據時一併核對日期、source revision、環境與適用範圍。 |
 
-資料夾表示文件用途，不代表規範效力。服務現況與已接受但未完成的要求集中到各服務入口；`AGENTS.md` 保留 repository 工作規則，`CONTEXT.md` 與 `GLOSSARY.md` 保留跨服務契約。其餘已完成、過時或無現行維護價值的文件移入**原分類的 `archive/`**，保留原始日期、SHA、失敗與限制供追溯。
+資料夾表示文件用途，不代表規範效力。服務現況與仍適用但未完成的要求集中到各服務入口；`AGENTS.md` 保留 repository 工作規則，`CONTEXT.md` 與 `GLOSSARY.md` 保留跨服務契約。其餘已完成、過時或無現行維護價值的文件移入**原分類的 `archive/`**，保留原始日期、SHA、失敗與限制供追溯。
+
+### 目前文件審查與驗收範圍：Local only（2026-12-01）
+
+本輪只判斷 **Local** 使用的 source、設定、單一五-owner／400-book topology、操作與驗收。
+Staging／Production 的部署、憑證、HA、容量及 promotion-template 工作不構成目前 Local
+文件或 `verifyAll` 的完成前置條件；原歷史內容保留供日後獨立決策，不因此宣告已實作或通過。
+相同的核心身分、持久化、fencing、replay 與 fail-closed 規則若在 Local 生效，仍須驗證。
+**現行工具差異（尚未修復）：**`gradle/complete-verification.gradle.kts` 的 `verifyAll`
+仍依賴 `manifestCheck`；`tools/kubernetes-tests` 的 `ManifestSchemaTest`
+仍執行 `local`、`staging`、`production` 三種 render／static assertions，
+包含歷史 Standard 15-owner profile。這是目前程式碼的實際測試選擇，
+不能因文件採 Local-only 準則就宣稱已排除非 Local 測試。
+如需真正縮小驗證執行範圍，必須另外修改並驗證具體測試 owner，
+而非跳過 `manifestCheck`、關閉 CI 或把未執行測試填成 PASS。
+
+ADR／plan 的待辦適用性須**先**依現行 source、後繼決策和 Local 驗收契約判斷，
+再決定是否存在未完成義務。已被取代的設計即使原文曾標示 `accepted`，
+仍應標示 `SUPERSEDED`／`HISTORICAL`／`NOT_APPLICABLE`，不得要求舊方案
+的測試先 PASS 才能結束該方案；原始失敗與證據不能改寫成 PASS。
+例如 [已封存 ADR-0013](adr/archive/0013-market-data-cdc-publication.md) 的 Market Data Outbox／Connect／Streamer
+已由 [ADR-0015](adr/0015-local-portfolio-runtime-and-unified-market-data.md) 的
+Unified Local 契約取代；ADR-0015 的資料與復原不變條件仍適用，
+其保留 Standard legacy 的條款則由 [ADR-0018](adr/0018-single-five-owner-topology-and-unified-market-data.md) 取代。
+新提出的可選擴充與尚未授權的研究，也不自動成為 Local complete gate。
+此處是**適用範圍政策**，不宣稱全部 Active Markdown 已逐篇完成 source 契約審查。
 
 ### 文件生命週期與驗證紀錄
 
-`docs/adr/` 必須**保留尚未完成實作或驗收的 ADR**，即使其待辦義務已整理到服務契約；歸檔只有在逐一核對 source、acceptance、後續引用與唯一決策價值後才可進行。`docs/plans/` 尚有實施中的工作不得只因日期久遠就移除；`docs/verification/` 的可執行 runbook 不得因歷史 PASS 已存在而歸檔。每份保留的驗證摘要須明確寫出來源版本、環境、PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表現行來源碼已通過驗收。
+`docs/adr/` 保留**經現行 Local 契約確認仍適用、尚未完成實作或驗收的 ADR**；
+已被正式取代、退休或確認不再適用的義務，不得僅因舊驗收未 PASS 就保持為目前的 blocker。
+歸檔前仍須逐一核對 source、後繼權威、引用與唯一決策價值；`docs/plans/`
+的有效實施工作不得只因日期久遠就移除；`docs/verification/` 的有效可執行 runbook
+不得因歷史 PASS 已存在而歸檔。保留的驗證摘要須明確寫出來源版本、環境、
+PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表現行來源碼已通過驗收。
 
 一次性測試的完整 log、來源 hash、編譯輸出與失敗重試紀錄，原則上放在 run-owned `out/verification/`。若結果涉及重大架構決策、無法由現有測試重現的缺陷或獨立驗收責任，才保留必要的有日期驗證文件。整理舊檔前須確認 Issue／ADR 引用、唯一證據與替代入口；不應僅因文件日期久遠就刪除。英文操作程序採用簡短、單一動作的句子，保留技術條件及不確定性，不宣稱通過 ASD-STE100 官方字典認證。
 
@@ -66,6 +96,8 @@
 | 要驗證或查核的範圍 | 文件及角色 |
 | --- | --- |
 | Native build 與 CTest | [Native verification](verification/native-verification.md)：透過 `./gradlew nativeTest` 執行既有 CMake/CTest suite，並說明須獨立 Kafka Broker 的測試與其驗收邊界。 |
+| 靜態 Kubernetes manifest 契約 | [Manifest validation](verification/manifest-validation.md)：`manifestCheck` 驗證 Kustomize render 和 schema/probe 規則；不代表實際部署、資源或恢復行為已通過。 |
+| GitHub focused CI | [Focused CI contract](verification/focused-ci-contract.md)：各 workflow 的 source-filter、測試與 evidence 分工；hosted workflow PASS 不等於目前 clean-source `verifyAll` 或完整 Local 驗收。 |
 | Risk → Account reservation | [Account v2 live verification](verification/account-reservation-v2-live-verification.md)：跨 gRPC、Account、DB 與 outbox 的本機驗收程序。 |
 | Risk → Matching 與 replay | [Risk-to-Matching deployed E2E](verification/risk-matching-command-e2e.md)：保留公開命令與實際 Kafka delivery；Risk／Kafka Connect 聯合重啟後的 equivalent replay 舊 operator 已依 [S5 範圍決策](plans/archive/shell-test-reduction-s5.md)退役，不視為目前部署測試的證明。 |
 | CDC publication | [Risk／Account CDC verification](verification/cdc-publication-verification.md)：應用交易與 Connect／Kafka 觀察的證據分層、retained evidence 與共用觀察介面。 |
@@ -80,7 +112,7 @@
 ### 能力狀態與演進計畫
 
 - [Phase 1 能力清單](status/archive/phase-1-capability-inventory.md)：保留第一階段能力基線及當時證據；後續 ADR-0018／0019 的實作與驗收狀態，請查 owning Issues、現行來源與相符驗證結果。
-- [Gateway session-aware scale-out plan](plans/quickfix-gateway-session-scale-out.md)：區分已有的 same-owner 基礎與未來 multi-owner／standby 工作；相關工作狀態仍回到 owning Issue。
+- [Gateway session-aware scale-out plan（封存）](plans/archive/quickfix-gateway-session-scale-out.md)：記錄未選定的 multi-owner／standby 方案；現行 Local 只維護單一 Gateway 的 same-owner 恢復契約。
 
 ### AI 協作指引
 
@@ -98,7 +130,7 @@ AI 協作者先依根目錄 [AGENTS.md](../AGENTS.md) 執行 repository 工作�
 | --- | --- | --- |
 | 系統邊界與主要資料流 | [System boundaries](../services/docs/architecture/system-boundaries.md)、[Eventing／CQRS](../services/docs/architecture/eventing-and-cqrs.md) | [CONTEXT.md](../CONTEXT.md)、[新人導覽](onboarding/README.md) |
 | 每日 Market Reference 與 routing | [離線 Builder 契約](../config/market-reference/README.md)、[Artifact 契約](reference/market-reference-artifact-contract.md) | [官方來源](reference/market-reference-official-source-contract.md)、[核准流程](operations/market-reference-approval-workflow.md)；[舊架構說明](../services/docs/architecture/archive/routing-policy-projection.md)僅供歷史查考 |
-| FIX Gateway 與 admission | [Gateway 規格](../services/quickfix-gateway/docs/README.md)、[Gateway admission operations](../services/docs/platform/gateway-admission-operations.md) | [Admission 驗證](verification/gateway-admission-verification.md)、[QuickFIX/J 整合](verification/archive/quickfixj-integration-evidence.md)、[Scale-out 計畫](plans/quickfix-gateway-session-scale-out.md) |
+| FIX Gateway 與 admission | [Gateway 規格](../services/quickfix-gateway/docs/README.md)、[Gateway admission operations](../services/docs/platform/gateway-admission-operations.md) | [Admission 驗證](verification/gateway-admission-verification.md)、[QuickFIX/J 整合](verification/archive/quickfixj-integration-evidence.md)、[封存的 Scale-out 研究](plans/archive/quickfix-gateway-session-scale-out.md) |
 | Risk 與 Account | [Risk 現況契約](../services/risk-service/docs/README.md)、[Account 現況契約](../services/account-service/docs/README.md)、[v2 wire contracts](../services/docs/contracts/v2-domain-contracts.md) | [Phase 6/7 歷史紀錄](reference/archive/account-reservation-authority.md)、[Reservation 驗證](verification/account-reservation-v2-live-verification.md) |
 | Native Matching、Kafka 與恢復 | [Matching ingress](../services/docs/architecture/matching-ingress.md)、[Matching fleet recovery](../services/docs/platform/matching-fleet-recovery.md)、[Kafka events](../services/docs/contracts/kafka-events.md) | [Kafka durability profile](reference/kafka-matching-durability-profile.md)、[Risk-to-Matching E2E](verification/risk-matching-command-e2e.md)、[Consumer durable restart 驗證](verification/critical-matching-event-consumer-verification.md)、[現行 R11 故障驗收](plans/archive/shell-test-reduction-s5.md) |
 | Projection、Query 與市場資料 | [Persistence 規格](../services/persistence/docs/README.md)、[Query 規格](../services/docs/query-service/README.md)、[Unified Market Data Local](../services/docs/platform/unified-market-data-local.md) | [Query 驗證與歷史 S5 範圍](verification/archive/query-service-certification.md)、[舊 Projection rebuild](../services/docs/platform/archive/marketdata-projection-rebuild.md) 與[歷史 certification](verification/archive/runtime-market-data-projection-certification.md)；後兩者不可用於現行 Unified 復原 |

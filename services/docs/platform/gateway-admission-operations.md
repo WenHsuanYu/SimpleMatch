@@ -10,7 +10,7 @@ Kubernetes ownership: it combines their reported facts into one admission decisi
 | --- | --- | --- | --- |
 | `PRE_OPEN` | rejected | rejected | Process start or incomplete operational evidence. |
 | `OPEN` | accepted | accepted | Three fresh complete ready observations passed and an operator opened the session. |
-| `NEW_ORDERS_PAUSED` | rejected | accepted | Existing orders may still be cancelled while a bounded recovery catches up. |
+| `NEW_ORDERS_PAUSED` | rejected | permitted at Gateway ingress | The Gateway gate does not reject cancellation merely because new orders are paused; downstream Risk acceptance has a separate limitation below. |
 | `MARKET_INTERRUPTED` | rejected | rejected | Identity, topology, or deterministic-integrity evidence is contradictory. |
 | `CLOSED` | rejected | rejected | Terminal state for this Gateway process's trading day. |
 
@@ -18,6 +18,19 @@ The FIX ingress gate applies these permissions before WAL and Risk submission. A
 new orders, not a reassignment of the affected Matching partition; healthy partitions drain their
 already admitted commands while a recovering partition retains its backlog and cancellations in
 `matching.commands`.
+
+**CURRENT source gap — Risk CDC backpressure on cancellations (P1):** The table
+defines the **Gateway ingress gate**, not a guarantee that Risk will durably
+accept every permitted cancellation. The current
+`OrderAdmissionApplicationService.admitCancel` calls
+`AdmissionBackpressurePolicy.check()` before journaling, while the Local
+Risk default enables CDC backpressure. An excessive or stale/invalid
+`matching.commands` lag metric can therefore make Risk reject a cancellation
+before it becomes durable, even if Gateway is `NEW_ORDERS_PAUSED`.
+This does **not** satisfy the intended end-to-end cancellation-availability
+contract; it requires a separate Risk owner implementation and regression
+decision. Do not report pause-time cancellation delivery as verified from
+Gateway-state tests alone.
 
 ## Application commands
 
@@ -146,15 +159,19 @@ The evaluator accepts only `RiskStatus`, `MatchingFleetStatus`, `CriticalConsume
 offsets, and service-owned status endpoints into these values. Kubernetes and Kafka classes do not
 enter the domain controller.
 
-The following 15-owner collector behavior describes retained implementation, not
-the accepted final topology. ADR-0018 requires five fixed Matching owners after
-the source and environment configuration cutover. No five-owner certification is implied.
-The legacy collector reads Risk's verified trading identity, all fifteen Matching runtime
-documents, Kafka topology/end offsets/acknowledged group commits, and critical-consumer pending
-ages and quarantine state. The 15 owners are the configured one-owner-per-partition Matching
-fleet, not another group of 15 processes. Full trading identity comparison is limited to Risk
-and these Matching owners; Kafka and consumers neither attest full trading identity nor receive
-a copy of Risk's identity.
+The current collector enumerates the `MatchingTopologyProfile` partition count:
+five Matching runtime documents and matching Kafka group offsets under
+`LOCAL_5_400`, or fifteen under the retained `STANDARD_15_150` profile.
+The Local overlay selects `LOCAL_5_400` explicitly, while the base application
+property still defaults to Standard. `GatewayLiveStatusClient` and
+`AdminKafkaAdmissionClient` use this selected profile, and focused tests
+exercise both sizes. This is source-level support, **not** a deployed
+five-owner admission certification or complete Local `verifyAll` PASS.
+The collector also reads Risk's verified trading identity, Kafka topic
+topology/end offsets/acknowledged group commits, and critical-consumer
+pending ages and quarantine state. Full trading identity comparison is
+limited to Risk and the selected Matching owners; Kafka and consumers
+neither attest full trading identity nor receive a copy of Risk's identity.
 
 Matching command progress is Kafka's acknowledged commit for each
 `matching-partition-consumer-<partition>`, not native `next_commit_offset`, which is a pending

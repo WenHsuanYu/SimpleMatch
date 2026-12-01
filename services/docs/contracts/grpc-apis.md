@@ -15,11 +15,18 @@ own them.
 |------------------|----------------------|------------------------------------------------------------------------------------------------------|
 | `SubmitNewOrder` | `NewOrderCommand`    | The request was accepted or rejected after the risk-service decision and durable admission boundary. |
 | `SubmitCancel`   | `CancelOrderCommand` | The cancellation request was accepted or rejected at the same boundary.                              |
+| `GetAdmissionOutcome` | `GetAdmissionOutcomeRequest` | Query Risk's durable admission state for the original `command_id`: `NOT_FOUND`, `PENDING`, `ACCEPTED`, or `REJECTED`. This is reconciliation evidence, not retry authorization by itself. |
 
 `command_id` is the stable operation identity supplied by the caller. A successful
 `SubmitNewOrder` is the boundary after which the gateway may send the first successful client
 acknowledgement. A rejected or unavailable
 admission must not be represented as a successful acknowledgement.
+When a submission response is missing or uncertain, Gateway uses
+`GetAdmissionOutcome(command_id)` to reconcile the authoritative result;
+`NOT_FOUND` allows resubmission only together with a safe durable local
+`UNKNOWN` state, while `PENDING` proves Risk ownership and never permits
+blind retry. The [cross-service recovery policy](../platform/consistency-recovery-identity-and-errors.md)
+owns the full state-transition rules.
 
 ## Trading-session close API
 

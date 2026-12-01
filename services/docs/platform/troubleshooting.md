@@ -1,7 +1,9 @@
 # Troubleshooting
 
-This is the canonical target specification for first-line operational diagnosis. It describes what
-to inspect, not a record of past incidents.
+This is first-line cross-service diagnostic guidance, not authorization to
+execute a recovery or correction. Owner-specific procedures and their prerequisites
+remain in [platform operations](README.md), with resource ownership in the
+[Local lifecycle runbook](../../../docs/operations/local-registry-resource-lifecycle.md).
 
 ## Event delivery and processing
 
@@ -38,9 +40,11 @@ do not repair the incident by deriving or substituting a different account ident
 ## Matching progress
 
 When matching stops advancing, inspect per-symbol routing and fencing, engine health, the
-validated-order input stream, and the durable result path. Do not attempt to repair a completed
-execution by deleting history; use the explicit correction or compensation flow defined by the
-architecture.
+validated-order input stream, and the durable result path. Do not delete or
+rewrite an executed trade to repair history. The [eventing architecture](../architecture/eventing-and-cqrs.md#state-progression-and-compensation)
+describes compensation as a separately specified future business protocol, not an
+implemented operator command. Preserve evidence and use the owning recovery
+procedure; unresolved execution corrections require an explicit decision and verification.
 
 ## Connectivity and readiness
 

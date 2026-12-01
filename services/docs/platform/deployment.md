@@ -37,20 +37,13 @@ The legacy V17 and `risk-service-runtime-credentials` Job describe earlier Local
 Their retained tests do not establish the final PostgreSQL provisioning or Secret lifecycle.
 Do not expose passwords in SQL logs, process arguments, or published evidence.
 See [ADR-0019](../../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md).
-The `verifyCdc` owner uses dynamic host ports and runs both RF1 and RF3 with real
-dependency and worker faults.
-The retained legacy Market Data case (#250) verifies a durable checkpoint and worker reassignment.
-It verifies the output leader change, the total Kafka outage, and eventual exact publication.
-Recovery uses the retained slot and offsets. Broker election alone does not prove CDC readiness.
-Publication may wait until the broker rejoins. The fixture uses a one-second offset flush.
-It also uses zero scheduled rebalance delay. Neither setting establishes deployed recovery time.
-See [Market Data projection rebuild](archive/marketdata-projection-rebuild.md) for the intact-slot procedure.
-
-The separate #251 lost-slot case verifies a controlled capture generation from the retained outbox.
-It verifies the write fence, exact replay overlap, missing-intent recovery, and subsequent checkpoint.
-Use the controlled recovery procedure in the same runbook.
-Do not register the obsolete publisher concurrently. Do not reset its offsets.
-The isolated fixture does not establish deployed operator execution or resource isolation.
+The component-level `verifyCdc` owner runs RF1/RF3 dependency and worker
+faults. Its historical ADR-0013 Market Data cases #250 (retained slot) and
+#251 (lost slot) and their exact evidence boundaries belong to the
+[CDC verification guide](../../../docs/verification/cdc-publication-verification.md)
+and the [archived Projection rebuild procedure](archive/marketdata-projection-rebuild.md).
+Neither historical case is a runnable recovery procedure for Unified Market Data;
+use the [Unified Local runbook](unified-market-data-local.md) instead.
 
 ## Kubernetes target
 
@@ -71,6 +64,11 @@ readiness only for the matching ordinal's current Lease holder. A missed renewal
 immediately and self-fences after five seconds. The replacement waits for PVC attachment and Lease
 ownership, then replays from the Open Barrier before becoming Ready. The normal recovery
 procedure prohibits force deletion. See [Matching fleet recovery](matching-fleet-recovery.md).
+This sequence is **conditional**, not an automatic takeover guarantee.
+Without a separately certified safety margin, the current Native Lease
+adapter waits on a nonempty prior `holderIdentity` even after nominal expiry;
+the replacement can remain `NOT_READY`. The recovery runbook documents this
+availability gate and prohibits deleting the Lease or PVC to make it pass.
 
 Each ordinal owns a `ReadWriteOncePod` PVC that contains bounded baseline metadata only. The
 StorageClass must use a compatible CSI driver. Keep environment-specific CPU, memory,

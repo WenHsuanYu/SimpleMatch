@@ -5,10 +5,11 @@ dated local evidence for #135 and its live-observation follow-up #160. The imple
 sections describe owned behavior; the deployed-smoke section preserves the source/environment of
 that run, and the later certification sections describe how to verify close coordination. The
 completion gate records acceptance criteria, while the owning Issues retain live workflow state.
-ADR-0018 subsequently accepts five Matching owners. Any fifteen-owner
-collector or dated deployed-smoke claims below describe the retained source
-and its historical verification scope. They are not current five-owner
-trading-admission or complete Local certification evidence.
+ADR-0018 subsequently accepts five Matching owners. Dated fifteen-owner
+deployed-smoke and terminal-close records below retain their historical
+verification scope; the present Gateway collector and Risk barrier factory
+both accept the selected topology profile. Their five-owner source tests do
+not establish a current deployed trading-admission or complete Local PASS.
 Issue #202 retired the old terminal-close Shell runner. The current selected
 close verification belongs to `KubernetesTradingClose` in Java/Jupiter.
 The older runner instructions below are historical and cannot be executed.
@@ -48,7 +49,8 @@ consumer restart. The Gateway normalizes those transport-specific facts and leav
 policy in `TradingSystemStatusEvaluator`; there is still only one admission state machine.
 
 The Matching status sidecar serves only an `emptyDir` observation volume mounted read-only, not the
-PVC that contains baseline metadata. The 15 Matching requests and the remote critical-consumer
+PVC that contains baseline metadata. Matching requests (five for current
+`LOCAL_5_400`, fifteen for retained Standard) and the remote critical-consumer
 requests run concurrently. A single request is bounded to one second and the complete observation
 is bounded to three seconds, which must remain shorter than the five-second freshness threshold.
 Collection and stale monitoring use separate scheduler threads. Missing, malformed, incomplete, or
@@ -63,14 +65,17 @@ observations. Kafka supplies availability, topology, and progress; consumers sup
 freshness, pending ages, and quarantine state. Existing event validation and conflict handling remain
 required. Consumer-detected processing conflicts surface through durable quarantine; the Kafka
 Admin API alone cannot prove that no event ID/payload conflict has ever occurred.
-The source-aligned local PRE_OPEN-to-explicit-open smoke below satisfies the deployed admission
-criterion. Remote delivery status is tracked in #160; external production certification and the
-business command in #162 are separate work.
+The historical source-aligned PRE_OPEN-to-explicit-open smoke below satisfied
+the deployed admission criterion for that recorded source and topology only.
+It does not establish current five-owner Local admission certification.
+Remote delivery status was separately tracked in #160, and the historical
+business-command requirement in #162 was a distinct verification scope.
 
 Matching command progress comes from Kafka's acknowledged offsets for
-`matching-partition-consumer-0` through `matching-partition-consumer-14`. Native
+`matching-partition-consumer-0` through the last partition in the selected
+profile (ordinal 4 for Local, ordinal 14 for historical Standard). Native
 `next_commit_offset` is only a pending commit candidate: it legitimately becomes `null` after
-acknowledgement and must never stand in for the domain's `committedOffset`. All fifteen group reads
+acknowledgement and must never stand in for the domain's `committedOffset`. All selected-profile group reads
 start before the adapter waits for results. Missing committed progress for a non-empty command log
 fails closed; neither a pending candidate nor the log end is substituted for missing evidence.
 
@@ -199,7 +204,8 @@ publisher of Close Barriers and Matching remains their consumer.
 Closing a trading day has two ordered responsibilities:
 
 1. Stop new-order and cancellation admission by moving the Gateway to `CLOSED`.
-2. Request Risk to durably persist the deterministic Close Barrier set for partitions 0 through 14.
+2. Request Risk to durably persist the deterministic Close Barrier set for
+   the selected topology (partitions 0–4 for Local; 0–14 for Standard).
 
 The first responsibility is fail-closed and is never rolled back if the second responsibility is
 temporarily unavailable. The first usable trading-session identity is pinned for the process-local
@@ -226,7 +232,10 @@ The admission contract remains:
 
 - `PRE_OPEN` rejects new orders and cancellations.
 - `OPEN` accepts new orders and cancellations.
-- `NEW_ORDERS_PAUSED` rejects new orders while retaining cancellation admission.
+- `NEW_ORDERS_PAUSED` rejects new orders while retaining **Gateway-level**
+  cancellation ingress. This does not by itself prove end-to-end cancellation:
+  current Risk `admitCancel` also checks CDC backpressure before journaling.
+  See the [source-aligned limitation](../../services/docs/platform/gateway-admission-operations.md).
 - `MARKET_INTERRUPTED` rejects both new orders and cancellations.
 - `CLOSED` rejects both and cannot reopen in the current Gateway process.
 - `open` requires three consecutive fresh `OPEN_ELIGIBLE` observations and an explicit operator
@@ -264,46 +273,47 @@ Focused tests cover successful close, retry after a temporary Risk failure, boun
 permanent-failure termination, repeated close, automatic session-end close, restart after session
 end, close ordering, and side-effect-free status queries.
 
-## Retained-run provenance
+## Historical retained-run provenance (retired Shell close runner)
 
-Gateway close certification is a continuation of one completed production-like run, not an operation
-that may attach to any disposable namespace. The dependent runner therefore requires the retained
-production-like evidence directory as an explicit input.
+The retired Shell Gateway close certification continued one completed historical
+production-like run rather than attaching to an arbitrary disposable namespace.
+Its dependent runner required a retained production-like evidence directory.
+These preflight rules do **not** describe a runnable entry point or establish
+current five-owner Java/Jupiter close-verification provenance.
 
-Before any Gateway, FIX, or Kafka helper state is changed, the runner verifies:
+Before changing Gateway, FIX, or Kafka helper state, the old runner verified:
 
-- the retained `run-context` names the requested namespace;
-- the retained `source-revision` equals the current repository `HEAD`;
-- the current repository has no tracked, staged, or untracked non-ignored changes under the
-  certification runtime source paths; an uncommitted documentation-only change outside those paths
-  does not change this run's runtime source identity and does not block provenance; and
-- the retained verifier image reference and immutable image identity are present and well formed.
+- the retained `run-context` named the requested namespace;
+- the retained `source-revision` matched the repository `HEAD` at execution;
+- no tracked, staged, or untracked non-ignored change existed under the
+  certification runtime source paths; documentation-only changes outside those paths
+  were excluded from its runtime-source identity check; and
+- the retained verifier image reference and immutable image identity were present and well formed.
 
-Registry transport retains the digest-qualified verifier reference. The `kind-load` compatibility
-path separately records the verifier OCI image identity because its local tag is mutable. After a
-kind-loaded helper Pod becomes Ready, certification resolves the node that runs the Pod and compares
-the retained image identity with the CRI image identity on that node. This one-time check closes
-mutable-tag ambiguity without treating the Pod `imageID` as an equivalent digest or adding a
-recurring observation loop.
+Historical registry transport retained the digest-qualified verifier reference. The `kind-load`
+compatibility path separately recorded verifier OCI image identity because its local tag was
+mutable. After a kind-loaded helper Pod became Ready, the runner resolved its node and compared
+retained image identity with CRI image identity on that node. This one-time check addressed
+mutable-tag ambiguity without treating Pod `imageID` as an equivalent digest or adding an
+observation loop.
 
-The runtime source scope is deliberately broad: it includes all non-documentation, non-generated
-repository inputs that can affect images, manifests, configuration, or certification harnesses,
-including Compose, FIX dictionaries, and dependent Query/critical-consumer runners. The shared
-provenance helper excludes Markdown/documentation and `graphify-out/`, so an uncommitted editorial
-change does not block the current runtime certification. A documentation-only commit still changes
-Git `HEAD`, so a retained run must be recreated after that commit before dependent certification;
-the boundary concerns runtime semantics and source identity, not byte-for-byte image layers, because
-Docker build contexts may still contain documentation files.
+The historical runtime source scope was deliberately broad: it included all non-documentation, non-generated
+repository inputs that could affect images, manifests, configuration, or certification harnesses,
+including Compose, FIX dictionaries, and dependent Query/critical-consumer runners. The old shared
+provenance helper excluded Markdown/documentation and `graphify-out/`, so an uncommitted editorial
+change outside that source scope did not block its check. A documentation-only commit still changed
+Git `HEAD`, so historical retained runs had to be recreated after such a commit. That boundary
+concerned runtime semantics and source identity, not byte-for-byte image layers; Docker build
+contexts could still include documentation files.
 
-The close runner initializes its own empty evidence directory before retained-run validation. A
-provenance or namespace preflight failure therefore still produces the same machine-readable
-`verdict.json` shape as later certification failures, while no application or helper state has yet
-been mutated.
+The old close runner initialized its own empty evidence directory before retained-run validation. A
+provenance or namespace preflight failure therefore still produced the same machine-readable
+`verdict.json` shape as later certification failures, before application or helper state
+had been mutated.
 
-This prevents a custom production-like evidence path from being confused with the default evidence
-directory, and prevents an uncommitted or untracked runtime harness change from being presented as
-evidence for the recorded revision without coupling runtime certification to unrelated documentation
-edits.
+This historically prevented confusion between custom and default evidence paths, and rejected
+uncommitted or untracked runtime-harness changes without coupling certification to unrelated
+documentation edits. The present Java/Jupiter owner must supply its own source-aligned proof.
 
 ## Historical deployment close certification (retired)
 
@@ -365,13 +375,17 @@ these conditions. That canonical run predates the new assertions.
 
 ## Completion gate
 
-The recorded closure criteria for Issue #135 require all of the following:
+The following are the **historical Issue #135** closure criteria, recorded
+for its original fifteen-owner deployment. Their old partition count is not
+the accepted `LOCAL_5_400` gate; current Local close verification must
+exercise the selected five partitions using `KubernetesTradingClose` and
+source-aligned evidence, without inferring PASS from the original run.
 
 - the close workflow is wired through the owned Risk transport without duplicating barrier logic;
 - focused QuickFIX Gateway and Risk tests pass;
 - the existing state-machine, stale-status, lag, mismatch, zero-activity, audit, and ingress tests
   remain green;
-- deployment certification proves the accepted close workflow reaches all 15 Matching partitions
+- original deployment certification proves its historical close workflow reaches all 15 Matching partitions
   and drains the required critical consumers;
 - repository static analysis, Flyway checks, documentation checks, and `git diff --check` pass; and
 - GitHub Actions for the final pull-request head pass.

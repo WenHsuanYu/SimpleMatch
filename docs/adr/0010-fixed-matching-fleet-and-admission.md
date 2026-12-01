@@ -2,6 +2,13 @@
 
 Status: accepted.
 
+Later scope decision: ADR-0018 supersedes this ADR's original 15-owner fleet
+with five fixed Matching owners, each allowed up to 400 books. The original
+Phase 1 deployment and Market Data projection descriptions below remain
+historical decisions, not current final-topology authority. Lease fencing,
+single-owner permits and Gateway admission rules continue to apply.
+Environment-specific CPU, scheduling and security still need verification.
+
 ## Context
 
 Manual Kafka partition assignment keeps instrument ownership stable and avoids consumer-group
@@ -62,12 +69,20 @@ and may use delayed retry and a dead-letter queue (DLQ).
 
 The Gateway becomes the single Phase 1 authority for operational admission. It does not become a
 separate coordination service. Healthy Matching partitions continue existing work during a global
-pause of new orders. Cancels remain accepted and wait durably for a recovering partition. The
-system neither reassigns partitions nor adds order books intraday.
+pause of new orders. **The intended contract** keeps cancellations accepted
+and durably waiting for a recovering partition. **Current Local implementation
+does not fully prove this guarantee**: Risk's CDC lag backpressure also runs
+before cancel journaling and can reject a cancellation which the Gateway
+allows through `NEW_ORDERS_PAUSED`. See the
+[current Gateway/Risk source gap](../../services/docs/platform/gateway-admission-operations.md).
+The system neither reassigns partitions nor adds order books intraday.
 
-Production Matching requires three integer CPUs per pod and Guaranteed QoS. It also requires CPU
-pinning/static CPU Manager certification and a capacity/recovery benchmark. Local development may
-use reduced durability and scheduling guarantees, but cannot satisfy production readiness.
+At this ADR's **original 15-owner Phase 1 decision baseline**, the external
+Production template required three integer CPUs per pod, Guaranteed QoS,
+CPU pinning/static CPU Manager certification and capacity/recovery evidence.
+Those quantities are **historical**, not a certified resource prescription
+for ADR-0018's five-owner target. Local development may use different
+scheduling and durability policies; it cannot certify an external deployment.
 
 ## Considered options
 

@@ -3,10 +3,20 @@
 Status: Proposed follow-up batches; the analyzer remains advisory. This plan
 does not authorize a rule-policy change or a deployment. The owning issue
 remains open until its source-specific dispositions are independently reviewed.
+Local-only applicability (2026-12-01): the existing advisory analysis and
+individually justified Native design fixes may be reviewed without executing
+Staging/Production or a full Local Kubernetes workload. This remediation plan
+does not itself authorize mass `-fix`, policy changes, staging, committing or
+pushing in the current documentation-review session; the current working-tree
+ownership and explicit Git permissions take precedence over its dated batch recipe.
 
 ## Measurement contract
 
-Use LLVM clang-tidy 21.1.8 against the full messaging compilation database.
+The 2026-11-27/28 source-scoped local measurements used LLVM clang-tidy
+21.1.8 against the full messaging compilation database. The current hosted
+`.github/workflows/ci-native-clang-tidy.yml` pins LLVM 21.1.6; its warning
+counts must not be compared with the historical 21.1.8 results without a
+controlled source, configuration and analyzer-version baseline.
 Analyze exactly the Git-tracked handwritten `matching-engine/src/*.cpp` and
 `matching-engine/tests/*.cpp` entry points (33 TUs at this baseline), including
 diagnostics in project-owned headers. Exclude the three generated protobuf
@@ -233,7 +243,7 @@ its contract test instead of pursuing warning-count reduction.
    analyzer false positive. Do not add blanket NOLINT or vendor subheaders.
    Triage the remaining 34 in **up to six provider families** before any
    additional include edit; keep canonical system, libcurl and JSON headers.
-6. **D1/F1 — Remaining 169 sites.** Prioritize ownership, lifetime,
+6. **D1/F1 — Remaining 168 sites.** Prioritize ownership, lifetime,
    enum representation, raw-memory and Kafka/Lease FFI issues by severity,
    then smaller modernize/readability cases. First classify every check and
    source owner, then run **10–20 candidate-site batches** only where fix-its

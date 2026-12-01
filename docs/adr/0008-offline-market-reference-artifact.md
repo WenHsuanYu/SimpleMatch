@@ -2,6 +2,12 @@
 
 Status: accepted. Supersedes ADR 0006's runtime publication and projection model.
 
+Later scope decision: ADR-0018 supersedes this ADR's original 15-partition,
+150-book topology with one five-owner, 400-book target. The original Phase 1
+numbers below remain the decision's historical baseline. Offline artifact
+authority, exact bytes, approval and fail-closed startup remain in force.
+The replacement topology is accepted but not yet globally certified.
+
 ## Context
 
 Before this decision, Market Reference used a Spring runtime service. The service persisted and

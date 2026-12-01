@@ -42,8 +42,10 @@ defaults.
 identity and feature flags, and `QuickFixGatewayRiskClientProperties` owns risk-client policy under
 the unchanged `simplematch.quickfix-gateway.*` namespace.
 Query Service owns the read-side PostgreSQL schema and consumes final Matching and Account lifecycle
-facts asynchronously; its versioned HTTP reads use Redis only as a rebuildable cache with durable
-PostgreSQL fallback.
+facts asynchronously. Its four current Local HTTP business reads use short, authorized PostgreSQL
+snapshots directly; they do not use Redis response-cache reads or writes. The optional Redis
+adapter remains wired for selected cache/rebuild operations, but it is not an HTTP fallback
+authority and is disabled by the Local no-op configuration.
 Account Authority consumes `GrpcProperties` for its account-service target and `PostgresProperties`
 for its datasource, so its runtime and persistence wiring depends only on the required capabilities.
 Account's datasource is created by the shared Boot auto-configuration from the canonical
@@ -136,14 +138,14 @@ Useful canonical keys include:
   The complete security policy belongs to the existing Query Secret/import source in the Lab;
   do not split competing mappings across ConfigMap and Secret. Spring Environment remains the
   resolution authority. HTTP startup rejects missing/invalid policy; updates require restart.
-  See [the current Query security contract](../../services/docs/query-service/README.md#current--http-authorization-consistency-and-test-oracle)
+  See [the current Query security contract](../../services/docs/query-service/README.md#current-http-security-boundary)
   for private fixture provisioning, stateless route rules and verification boundaries.
 - `simplematch.query-service.rebuild.http-enabled` (defaults to `false`; enables only the
   authenticated operator reset seam)
 - `simplematch.query-service.rebuild.operator-token` (required when the reset seam is enabled;
   never commit or persist the token)
 - `simplematch.query-service.redis.command-timeout` (defaults to `2s`; maximum `10s`; bounds one
-  Redis command before the durable PostgreSQL fallback runs)
+  optional Redis-adapter command; the four current HTTP business reads do not run it)
 - `simplematch.query-service.redis.connect-timeout` (defaults to `500ms`; maximum `10s`; bounds
   establishing a Redis connection)
 - `simplematch.query-service.redis.endpoint` (one `host:port`; absent locally, preserving the first
@@ -157,8 +159,9 @@ Useful canonical keys include:
   overlays; credentials are rejected with plaintext transport)
 
 Query checks the effective Redis security settings at its connection factory, so an environment or
-command-line override cannot disable TLS in staging or production. Disabling the optional cache
-still permits PostgreSQL-only reads. See the [Query Redis provisioning and rollout
+command-line override cannot disable TLS in staging or production. Local HTTP business reads remain
+PostgreSQL-only regardless of an optional Redis adapter's presence; Redis is not the fallback for
+these reads. See the [Query Redis provisioning and rollout
 contract](../../deploy/k8s/README.md#query-redis-transport-and-acl-contract) for ACL limits and the new
 managed cache namespace.
 
@@ -170,16 +173,20 @@ overrides, and the token must be generated and removed by the run rather than st
 The operator replay reset owns an eight-second PostgreSQL transaction timeout; a timeout rolls
 back the durable reset and the HTTP operation fails closed.
 
-The query-service outage probe accepts `SIMPLEMATCH_QUERY_ISOLATION_PROBE_SECONDS` (maximum 30
-complete samples) and `SIMPLEMATCH_QUERY_ISOLATION_COMMAND_TIMEOUT_SECONDS` (maximum 30) to bound
-its repeated Kubernetes observations. The probe value is a nominal one-second sampling
-interval/count rather than a hard wall-clock deadline; Kubernetes fault handling, Kafka committed
-offset inspection, and evidence materialization may make the recorded elapsed time longer. Each
-external command remains individually bounded and every requested sample remains fail-closed.
-After that quiescent window, the certification runner releases one
-public FIX IOC order while query-service is scaled to zero and requires correlated Risk,
-Matching, Persistence, Account, QuickFIX, and market-data evidence before it reports active
-processing liveness.
+**Historical Query-isolation Shell probe (retired):**
+`SIMPLEMATCH_QUERY_ISOLATION_PROBE_SECONDS` and
+`SIMPLEMATCH_QUERY_ISOLATION_COMMAND_TIMEOUT_SECONDS` previously bounded
+repeated Kubernetes observations. They are **not consumed by the selected
+Java/Jupiter Local scenario** and are not current runtime configuration knobs.
+The former nominal one-second sample count was not a hard wall-clock deadline.
+
+The current `KubernetesQueryActiveProcessing` instead captures the owned
+Query Pod/CRI-task identities, scales the singleton Query Deployment to zero,
+uses a fixed bounded stop fence (`Duration.ofSeconds(20)`), and releases one
+public FIX IOC while Query remains absent. It requires correlated matching,
+critical-consumer and independently live Unified Market Data observations
+before restoring the original Query deployment. This is an executable-source
+contract, **not** evidence that the latest Local `verifyAll` ran successfully.
 
 ## Java Matching topology selection
 
@@ -350,7 +357,14 @@ are command-line harness inputs, not Spring properties or workload configuration
 The focused command also accepts `--cluster`, `--context`, `--namespace-run-id`, `--fault-mode`,
 `--deadline-seconds`, and `--evidence-dir` as explicit invocation options. The default canonical cluster is
 `simplematch-live`, the default context is `kind-simplematch-live`, and the deadline may not exceed
-300 seconds. It never applies manifests or deletes the caller namespace; PostgreSQL's durable marker
+300 seconds. **The default `--fault-mode worker-stop` stops an entire kind
+worker container, potentially affecting other namespaces. A namespace run-id
+does not prove exclusive cluster/worker ownership.** Obtain explicit owner
+authorization and check the complete worker blast radius before that mode;
+for a strictly namespace-owned Pod fault, select `--fault-mode pod-restart`
+explicitly, without claiming worker-loss recovery. See
+[operator safety](../operations/operation-manual.zh-TW.md#133-依賴生命週期-focused-diagnostic).
+The tool never applies manifests or deletes the caller namespace; PostgreSQL's durable marker
 row and Kafka's run-owned marker topic are cleaned only after their observations are captured, with
 cleanup attempted under a shared 30-second failure budget. Cleanup failure makes the diagnostic fail
 closed. If Kafka reports an uncertain marker creation outcome, the diagnostic does not delete the
@@ -366,12 +380,20 @@ routing, session, or transport policy. Local and test changes take effect on pro
 
 ## Routing Policy
 
-The Phase 1 target is one externally checksummed final `market_reference.json` for each trading day.
-The offline builder retains approved output under `config/market-reference/approved/YYYY-MM-DD/` and
-generates either an immutable ConfigMap or a digest-pinned OCI data-image delivery fragment. Risk
+The offline artifact contract requires one externally checksummed final
+`market_reference.json` for each trading day and selected topology.
+The current builder retains independently approved Standard artifacts under
+`config/market-reference/approved/YYYY-MM-DD/` and Local 5/400 artifacts under
+`config/market-reference/approved/local/YYYY-MM-DD/`. These dual-profile paths
+are transitional source behavior, **not** final ADR-0018 global source retirement;
+the selected Local runtime uses the independently approved Local artifact.
+The builder generates either an immutable ConfigMap or a digest-pinned OCI
+data-image delivery fragment. Risk
 and Matching load and validate the same mounted file at startup through their owned artifact
 loaders. See the [artifact contract](market-reference-artifact-contract.md) for the shared input
-and the [capability inventory](../status/archive/phase-1-capability-inventory.md) for implementation evidence.
+and the [historical Phase 1 inventory](../status/archive/phase-1-capability-inventory.md)
+for original source-scoped evidence. Current implementation and Local acceptance
+must be checked against active source, selected configuration, tests and Issues.
 Runtime startup properties select the mounted input; the artifact remains the immutable daily data
 authority. The offline capability has no runtime publication topic, outbox, or lookup API.
 

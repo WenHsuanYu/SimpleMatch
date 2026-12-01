@@ -66,8 +66,18 @@ including its 62-phase graph, Compose runtime phases, and independent PASS repor
 The repository's single complete-local selection is:
 
 ```bash
+KAFKA_OPTS="${KAFKA_OPTS:-}"
+export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
 ./gradlew --no-daemon verifyAll
 ```
+
+For every Kafka-involving project verification, preserve existing
+`KAFKA_OPTS` and enable Native Memory Tracking in the **invoking host shell**
+as required by `AGENTS.md`. This host export does **not** reach Kubernetes
+Pods: the selected Local broker and critical Connect verification workloads
+configure NMT independently through their explicit Local overlay patches.
+Inspect actual NMT availability, RSS/cgroup/peak/OOM and resource limits
+separately; the JVM flag alone is not a memory or full-local PASS receipt.
 
 This task selects the Java, static analysis, native CTest, Flyway/dependency,
 QuickFIX and run-owned Kubernetes `resting-buy` owners. Its `verifyAllScope`
@@ -87,6 +97,14 @@ the full invocation. The complete `verifyAll` task requires `disposable` even
 when standalone Kubernetes verification explicitly selects `dedicated`. Query
 JUnit and static analysis must pass before Kubernetes image acquisition begins;
 all other complete-local test owners and cleanup assertions remain required.
+The current `gradle/complete-verification.gradle.kts` retained-owner matrix still
+requires `:services:marketdata-streamer:test` and
+`:services:query-service:redisSecurityTest`. These source-selected suites do
+**not** imply that the current Local overlay deploys Streamer or enables
+Redis-backed Query business reads, nor do they prove ADR-0018's final global
+legacy-source retirement. Do not skip them to claim a complete Local PASS.
+Any change to the retained test-owner matrix requires a separately reviewed
+source and acceptance-scope decision.
 The 2026-11-06 R11–R22 selected Live PASS remains historical and cannot
 substitute for final-source P6. A fresh complete-local `verifyAll` on
 `1a3fa704f37873acacab54415ce794171fd4456a` passed on 2026-11-08:
@@ -357,22 +375,43 @@ Kafka owner. The properties file is not committed and must not be printed in log
 export KAFKA_BOOTSTRAP_SERVER='kafka-1.example:9093,kafka-2.example:9093,kafka-3.example:9093'
 export KAFKA_COMMAND_CONFIG='/secure/kafka/matching-client.properties'
 export KAFKA_BROKER_CONFIG='/secure/kafka/effective-broker.properties'
+export KAFKA_PRODUCER_CONFIG='/secure/kafka/effective-matching-producer.properties'
+export KAFKA_CAPACITY_EVIDENCE='/secure/kafka/approved-capacity-evidence.properties'
 
-bash scripts/validate-matching-topic-profile.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVER" --command-config "$KAFKA_COMMAND_CONFIG" --broker-config-file "$KAFKA_BROKER_CONFIG" --profile production --certify-production
+# Only when both matching.commands and matching.events already exist:
+bash scripts/validate-matching-topic-profile.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVER" --command-config "$KAFKA_COMMAND_CONFIG" --broker-config-file "$KAFKA_BROKER_CONFIG" --producer-config-file "$KAFKA_PRODUCER_CONFIG" --capacity-evidence-file "$KAFKA_CAPACITY_EVIDENCE" --profile production --certify-production
 ~~~
 
 The validator queries both topics and rejects a partition whose three replica entries are not
 distinct, whose ISR is below 2, or whose effective broker safety settings drift. It does not
-accept the local RF1 Compose profile.
+accept the local RF1 Compose profile. **This initial check requires both topics
+to exist.** On an empty broker, do not interpret its failure to describe
+missing topics as a failed provision or an approved basis to create them.
 
 Topic creation is a controlled mutation. Only the Kafka owner should run it after reviewing the
-planned change:
+planned change. For a fresh broker, review the provisioner's inputs and
+`--dry-run` plan, obtain the owner's explicit authorization, and then provision
+the two missing topics. For an existing broker, preserve and check existing
+topic identity and durability before any mutation:
 
 ~~~bash
-bash scripts/provision-matching-topics.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVER" --command-config "$KAFKA_COMMAND_CONFIG" --broker-config-file "$KAFKA_BROKER_CONFIG" --profile production --certify-production
+bash scripts/provision-matching-topics.sh --bootstrap-server "$KAFKA_BOOTSTRAP_SERVER" --command-config "$KAFKA_COMMAND_CONFIG" --broker-config-file "$KAFKA_BROKER_CONFIG" --producer-config-file "$KAFKA_PRODUCER_CONFIG" --capacity-evidence-file "$KAFKA_CAPACITY_EVIDENCE" --profile production --certify-production
 ~~~
 
-Run the validator again after provisioning. Record the two topic descriptions, effective broker
+The two additional files are mandatory with `--certify-production`: the
+scripts validate producer safety and workload-derived retention/capacity evidence.
+The capacity evidence is a **key=value properties file, not JSON**; the
+required `workload.*` and `capacity.*` keys are enforced in
+`scripts/lib/matching-topic-profile.sh` and illustrated by the test fixture
+`scripts/testdata/matching-topic-profile/valid/capacity.properties`. The scripts
+reject missing or invalid files. All paths above are illustrative **historical
+external 15-owner promotion-template inputs**, not current Local deployment
+prerequisites or proof that these files were approved. Do not run this template
+against the selected five-owner topology.
+
+The provisioner already invokes the validator after successful real
+provisioning; an independent follow-up validation may be performed for the
+final evidence record. Record the two topic descriptions, effective broker
 settings, broker count, ISR state, retention/capacity calculation, and the identity of the
 operator who authorized topic mutation.
 
@@ -499,13 +538,18 @@ Git, ConfigMaps, test logs, or this document.
 
 ## Values required for later promotion
 
-The local gate does not require the following values. They are retained as the environment-owned
-inputs for a later staging or production promotion:
+The local gate does not require the following values. They are retained as historical
+external 15-owner template inputs, **not** an approved target for the ADR-0018
+five-owner architecture. Any later staging/production promotion must first define
+and verify a separate source-aligned ADR-0018 target and obtain environment-owner authorization:
 
-1. The Kubernetes context/namespace and permission to inspect/apply; a cluster with 15 eligible
-   nodes, CPU Manager static policy, and a RWOP-compatible CSI driver.
+1. The Kubernetes context/namespace and permission to inspect/apply; **the old 15-owner
+   template** required 15 eligible nodes, CPU Manager static policy, and a RWOP-compatible CSI driver.
 2. Real Matching and Gateway container image references with immutable SHA-256 digests. The
-   repository currently contains no Dockerfiles and intentionally retains placeholder digests.
+   repository **does** contain native Matching/Flyway/verifier Dockerfiles and
+   Spring Boot image-build tasks, but its historical external promotion
+   templates still retain placeholder digests. A build recipe or Local tag is
+   not an approved immutable image identity for external deployment.
 3. Three Kafka broker bootstrap endpoints, TLS/SASL command properties, effective broker
    configuration export, and authority to create/describe the two topics.
 4. PostgreSQL host/port/database, a least-privilege certification user, password delivered
@@ -518,5 +562,8 @@ inputs for a later staging or production promotion:
 7. A decision on whether the live order may be admitted only, or whether an opposing order and
    final execution/fill must also be certified.
 
-Until those values and permissions are available, the correct status is “local production-like gate
-passed; promotion template pending,” not “externally certified.”
+Those missing external values alone do not determine the Local result.
+Report **“local production-like gate passed; external promotion not certified”**
+only if a fresh, source-aligned `verifyAll` actually passed with valid evidence and cleanup.
+Otherwise report the observed Local state (BLOCKED, FAILED or UNVERIFIED);
+never infer a Local PASS from the historical template or external-input checklist.

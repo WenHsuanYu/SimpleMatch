@@ -1,11 +1,16 @@
 # PMD quality policy
 
-`./gradlew -q staticAnalysis` runs PMD 7.24.0 for every production Java module. All blocking
-analyzers inspect only each module's handwritten `src/main/java` tree; test and generated protobuf
-sources are intentionally outside this policy. The generated XML and HTML reports live under
+`./gradlew -q staticAnalysis` runs PMD 7.24.0 for production Java modules.
+The shared Java conventions ordinarily scope blocking analyzers to handwritten
+`src/main/java`, excluding generated protobuf sources and legacy test code.
+**There is an explicit test-source exception:** `tools/kubernetes-tests/build.gradle.kts`
+enables Checkstyle, PMD and SpotBugs for its selected CDC/Unified Market Data
+`src/test/java` helper classes, and wires these tasks into root `staticAnalysis`.
+Do not describe that focused, blocking verification policy as production-only
+or as blanket coverage for all test classes. XML and HTML reports live under
 `build/reports/pmd/` and are uploaded by the Java CI job.
 
-`config/pmd/simplematch-design.xml` is the sole canonical PMD policy. `pmdMain` loads every
+Keep the sole canonical PMD ruleset at `config/pmd/simplematch-design.xml`. `pmdMain` loads every
 `<rule ref>` declared in that file; Gradle defaults are disabled so no abbreviated or implicit
 ruleset is added. The policy spans PMD design, best-practices, code-style, error-prone,
 multithreading, and performance categories. It had 48 rules after the 2026-11-16
@@ -25,9 +30,10 @@ requires the canonical PMD root namespace without fixing the number of rules.
 
 The former `config/pmd/completed-parameter-safety.xml` was temporary migration debt, not a second
 policy source, and has been removed. PMD's existing `ExcessiveParameterList` rule is the sole
-automated parameter-count gate and retains PMD's default threshold of ten. Checkstyle has no
-parameter-count configuration or dedicated parameter-safety task. This keeps the approval-controlled PMD XML
-as the single source of truth and does not introduce a second checked-in or in-memory ruleset.
+automated parameter-count gate and retains PMD's default threshold of ten.
+Before adding another gate, obtain separate explicit approval for a change to the
+[canonical policy](../adr/0001-pmd-quality-policy.md).
+This applies to Checkstyle `ParameterNumber`, a `parameterSafetyMain` Gradle task, and other parameter-count gates.
 
 PMD, Checkstyle, SpotBugs, and Error Prone are blocking for every intended handwritten production
 Java module. Error Prone's warning backlog was cleared before `allErrorsAsWarnings` was removed;
@@ -49,6 +55,9 @@ restore a fixed numeric expectation, weaken another rule, or conceal the finding
 broad suppression.
 
 ## Finding disposition
+
+Treat each static-analysis finding as a design signal.
+First consider a source fix through ownership, encapsulation, validation, or a narrower interface.
 
 The initial inventory was resolved by centralizing PostgreSQL URI parsing in
 `PostgresJdbcUrl`, extracting platform and v2 new-order validation modules, and enabling the policy

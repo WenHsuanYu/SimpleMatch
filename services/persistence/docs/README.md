@@ -6,8 +6,12 @@ authority for order admission, matching, or account state.
 ## Owned responsibilities
 
 - Own the `persistence` schema and its projection lifecycle.
+- Persist the immutable trade and both maker/taker fill facts with the durable
+  Matching Event inbox and partition progress in the owning PostgreSQL transaction.
 - Maintain order and execution read models through the service-owned Matching Event consumer.
 - Record processed-event identities so projection consumers can be idempotent.
+  Persistence is not the source for reconstructing a Matching order book; Matching
+  replays its own retained command journal.
 
 ## Boundary and current scope
 

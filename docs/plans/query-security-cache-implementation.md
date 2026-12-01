@@ -13,7 +13,16 @@ GitHub Issues own execution state; this file owns planned scope and gates, not l
 
 Phase 1 authorization and ticket-state statements below describe their recorded planning rounds.
 For current delivery status and evidence, see [QS1-07 / #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194).
+That issue CLOSED on 2026-10-26 for its documented synthetic Local Lab scope;
+the earlier unpublished/not-started and phase-order statements below are historical
+and do not negate closure. Current-source `verifyAll` and unselected later security
+or cache mechanisms require independent evidence/authorization.
 This revision grants no new implementation approval and reports no new runtime result.
+Local applicability (2026-12-01): current Query authorization, durable
+projection/replay and selected Local security/recovery tests remain applicable.
+Unselected external IdP/OAuth, production transport/mTLS, and optional cache
+scale-out phases are not prerequisites to the current Local `verifyAll` gate.
+This scope rule does not certify the remaining selected Local Query assertions.
 
 ## 1. Phase dependencies and claim boundaries
 
@@ -182,7 +191,10 @@ writes in Phase 1. Typed cache design is deferred until Phase 2A measurements an
 
 ### Phase 1 consolidated design review package
 
-Status: **seven tickets published; the user authorized only #188 / QS1-01 to start implementation**.
+Historical ticket-selection status at the original Phase 1 review:
+**seven tickets published; only #188 / QS1-01 was then authorized to start
+implementation**. This dated authorization record is **not** a current
+GitHub Issue state or a reason to rerun retired Shell certification.
 Q1–Q12 directions and the subsequent five-point simplification are recorded below. Accepted Lab
 test parameters are hypotheses to verify, not measured capabilities or commercial SLAs.
 Unselected implementation details remain proposals within this bounded scope.
@@ -391,9 +403,11 @@ publish externally. Phase 1 evidence remains confined to the isolated Lab, and f
 release retains its security/operational gates. Once support commitments exist, breaking changes
 need explicit migration/version agreements under guidance such as [AIP-180](https://google.aip.dev/180).
 
-Update evidence.sh to select read/operations credentials by route, collect full checkpoints
-through /freshness for verdict/replay verification, and assert minimal ordinary envelopes.
-Update the placement observer's application check with operations credentials; keep minimal
+In the original Phase 1 plan, `evidence.sh` was the collector for read/operations
+credentials, full `/freshness` checkpoints, replay checks and minimal ordinary envelopes.
+Issue #202 has since retired that Shell collector; future implementation must update the
+current Java/Jupiter verification owner instead. The placement observer's application
+check must use operations credentials; keep minimal
 health probes credential-free. Inject credentials without command-line/header logging or evidence
 capture. Actual HTTP filters plus PostgreSQL tests prove challenge/status/cache headers,
 ownership/grants, malformed UUID ordering, unknown methods/routes, CSRF/session and rebuild
@@ -430,8 +444,9 @@ Every slice is tested before landing and leaves unconverted protected routes den
 transitional security-off mode. Small cohesive commits can split a slice without publishing
 an insecure deployable state. Run focused red/green tests, relevant full Query/certification
 suites and Java staticAnalysis after implementation. Before deployment tests read the lessons,
-complete preflight and classify phases with the existing certification planner; preserve/reuse
-valid unchanged evidence and never label static checks as runtime acceptance. During iteration,
+complete preflight and use the current `verifyAll` contract for final Local acceptance;
+the former Shell certification planner/reuse flow has no active compatible runner.
+Retain historical evidence without promoting it to current-source acceptance. During iteration,
 run the focused HTTP/PostgreSQL tests and only the affected runtime scenarios; no automatic
 full production-like rerun for every edit. At phase completion, assemble reproducible complete
 Phase 1 acceptance evidence tied to the final source/configuration and validated reusable inputs.
@@ -468,9 +483,12 @@ and does not prove their application authorization. Neither completed issue is r
 
 ## 4. Phase 2A — PostgreSQL-only performance baseline
 
-Separate approval is required to run this workload. First read deployment preflight and classify
-runtime inputs through the existing certification planner. Use isolated synthetic accounts and
-approved resources; do not create another general-purpose benchmark/orchestration framework.
+Separate approval is required to run this workload. First read deployment preflight and record
+the exact source revision, input fingerprints, run ownership and selected benchmark profile.
+The former Shell certification planner is retired; use current `verifyAllScope`/`verifyAll`
+preconditions for complete Local certification, without treating a performance benchmark as that
+certification. Use isolated synthetic accounts and approved resources; do not create another
+general-purpose benchmark/orchestration framework.
 
 Measure each endpoint against the Phase 1 authenticated/authorized PostgreSQL-only path. Record
 revision, dirty/clean source state, configuration, DB topology, replicas, pool sizes, dataset,
@@ -602,12 +620,15 @@ artifacts, restoration and residual limits for each future acceptance result.
 ## 10. Validation workflow and risks
 
 After phase approval, write tests before implementation, run focused checks, the complete Query
-suite and `./gradlew staticAnalysis` for Java changes. Use the existing Query `postgresJdbcTest`
-runner with its supported PostgreSQL environment; do not assume a bare task invocation provisions
-it. Reuse the existing Redis security runner only for approved Redis changes. Any deployment
-test requires [preflight](../agents/deployment-test-lessons.md), source-aligned inputs and
-[phase planner/reuse review](../verification/archive/local-certification-phase-dag.md). Align executable
-acceptance definitions/input fingerprints when semantics change, including sensitive key removal.
+suite and `./gradlew staticAnalysis` for Java changes. Query's `postgresJdbcTest` is an alias
+that depends on the normal `test` task; its PostgreSQL tests provision a private PostgreSQL 18.4
+Testcontainers instance when Docker is available. Reuse the existing Redis security runner only
+for approved Redis changes. Deployment tests require
+[preflight](../development/development-workflow.md#deployment-tests) and source-aligned inputs.
+Use the current `verifyAllScope`/`verifyAll` contract for complete Local acceptance, not the
+retired Shell [phase planner](../verification/archive/local-certification-phase-dag.md).
+Align executable acceptance definitions and input fingerprints when semantics change,
+including sensitive key removal.
 
 Primary risks are false balance semantics, unproven event ordering, failed revocation isolation,
 auth-mode downgrade, untrusted proxy metadata, reset/fill races and unmeasured cache overhead.
@@ -662,7 +683,8 @@ The section 8 inventory remains the implementation scope proposal: Controller de
 reads; Projection Store supplies trusted parent/ownership and scoped data; new SecurityFilterChain
 and principal/policy configuration enforce A3/A4; Redis adapter/read module add A1 identity and
 selected A5 revision checks only in 2C. HTTP/PostgreSQL/configuration/cache tests and existing
-certification scripts gain the cases above and remove obsolete sensitive-key assertions.
+current Java service and Jupiter verification owners gain the cases above and remove obsolete
+sensitive-key assertions; the retired certification scripts are not executable owners.
 Phase 1 does not add cache CAS/generation, Gateway resources or other-service changes. Account
 producer changes, if eventually needed for revision semantics, require separate approval.
 

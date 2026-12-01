@@ -11,7 +11,7 @@ SimpleMatch 是 Java 與 C++ 共存的 monorepo，處理現金股票的 FIX 訂�
 3. **被接受的命令進入有序 Matching 路徑。** Matching 依固定 partition ownership 處理命令、維護 order book 並產生確定性的結果。目標流程中的第一個成功 acknowledgment 代表 durable admission；成交結果會由後續非同步事件傳回。
 4. **下游各自處理事件。** Account、Persistence 與 Gateway 負責各自的永久效果及冪等處理；Query 與 Unified Market Data 提供可重建的讀取或串流視圖。這些讀取視圖不取得下單或帳務的決策權。ADR-0018 已接受五個 Matching owner 和 UMD，跨環境實作及完整認證仍須另外驗證。
 
-這條路徑還有兩個先決條件：離線 Market Reference builder 產出已核准的每日 immutable artifact，Risk 與 Matching 載入相同 bytes；Gateway 內的 Operational Coordination 綜合各 owner 的狀態決定 admission 是否可開啟，恢復不會自動重新開放。這些責任邊界與完整的 identity、retry、replay 規則都在 [CONTEXT.md](../../CONTEXT.md)，更精確的跨服務時序則見 [system boundaries](../../services/docs/architecture/system-boundaries.md) 和 [reliability and consistency](../../services/docs/architecture/reliability-and-consistency.md)。
+這條路徑還有兩個先決條件：離線 Market Reference builder 產出已核准的每日 immutable artifact，Risk 與 Matching 載入相同 bytes；Gateway 內的 Operational Coordination 綜合各 owner 的狀態決定 admission 是否可開啟，恢復不會自動重新開放。這些責任邊界與完整的 identity、retry、replay 規則都在 [CONTEXT.md](../../CONTEXT.md)，更精確的跨服務時序見 [system boundaries](../../services/docs/architecture/system-boundaries.md)、[Kafka contract](../../services/docs/contracts/kafka-events.md) 和 [consistency/recovery policy](../../services/docs/platform/consistency-recovery-identity-and-errors.md)。
 
 ## 從責任找到規格與程式
 

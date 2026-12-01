@@ -92,11 +92,11 @@ rebuildable, source-backed, and non-critical for trading admission.
 | Offline Market Reference builder | Repository CLI/tool | Official-source acquisition, validation, stable routing, canonical artifact, and approval evidence |
 | `quickfix-gateway` | Java, Spring, QuickFIX/J; one Phase 1 replica | FIX sessions, durable ingress, synchronous Risk submission, durable execution delivery, and operational admission |
 | `risk-service` | Java, Spring | Artifact validation, order/cancel admission, Account reservation orchestration, and `matching.commands` outbox |
-| `account-service` | Java, Spring | Cash/position/reservation authority and critical Matching Event application |
+| `account-service` | Java, Spring | Daily notional-limit, position and reservation authority, with critical Matching Event application; not a general cash-ledger or settlement owner |
 | `matching-engine` | Native C++; five fixed owners | Partition-owned deterministic order books, replay, and Matching Event publication |
 | `persistence` | Java, Spring | Permanent immutable trades, order-fill legs, order projections, and critical inbox |
 | Unified Market Data | Java, Spring; one target replica | Source-backed snapshots in its own PostgreSQL schema and bounded gRPC publication |
-| `query-service` | Java, Spring | Required read-only PostgreSQL/Redis projection API for order, execution, account-summary, and active-market-reference views |
+| `query-service` | Java, Spring | Required read-only PostgreSQL projection API for order, execution, account-summary, and active-market-reference views; the optional legacy Redis cache is disabled for current Local business reads |
 
 Market Reference is not a target runtime service. The offline
 `tools/market-reference-builder` owns normalization and validation; Risk and Matching consume the
@@ -124,7 +124,10 @@ TradingSystemStatus
 
 `open` requires all five Matching owners, the exact artifact/session/schema/algorithm identities,
 complete recovery, no quarantine, and critical-consumer health. Ordinary unavailability or lag
-pauses new orders while cancellations remain available. Identity or deterministic-payload conflict
+pauses new orders while Gateway cancellation ingress remains eligible
+(Risk CDC backpressure may still reject pre-journal cancellation; see
+[the current source gap](../platform/gateway-admission-operations.md)).
+Identity or deterministic-payload conflict
 interrupts both. Recovery never reopens automatically.
 
 ## Interaction rules
@@ -140,5 +143,7 @@ interrupts both. Recovery never reopens automatically.
 | Unified Market Data -> clients | gRPC streaming | Bootstrap from committed snapshots, then deliver bounded live updates without gating trading admission. |
 
 Wire fields and topic rules belong in the [Kafka contract](../contracts/kafka-events.md), FIX
-semantics in the [FIX contract](../contracts/fix-gateway.md), and current implementation evidence in
-the remaining-work inventory.
+semantics in the [FIX contract](../contracts/fix-gateway.md). Establish current
+implementation evidence from source, effective deployment configuration,
+executable tests and owning Issues; the archived Phase 1 inventory is historical,
+not evidence of present Local certification.

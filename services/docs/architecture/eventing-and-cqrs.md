@@ -55,6 +55,21 @@ the authoritative write history is not.
 Wire schemas, topic names, and compatibility policy are specified in the contracts area. This
 document owns the decision boundaries that give those contracts their meaning.
 
+## State progression and compensation
+
+Durable admission establishes responsibility for an order, not proof that Matching has
+completed. State progression may include `PENDING`, `MATCHING`, and terminal
+`FILLED`, `CANCELLED`, `REJECTED`, or `EXPIRED` outcomes. An intermediate
+`RISK_CHECKING` is a design possibility, not a separately verified runtime state.
+
+Cross-service work uses event-driven choreography rather than a distributed transaction.
+Cancellation stops only remaining quantity; it cannot undo a trade already executed.
+Correction of a completed execution requires an explicitly specified compensating
+business event, not rollback of immutable Matching history. This principle does not
+claim that a correction protocol has been implemented or certified. Rebuildable
+projections recover through source-backed retry or replay under their own progress,
+retention, identity, and fail-closed contracts.
+
 ## Delivery policy boundary
 
 Matching ingress and the Persistence, Account, and QuickFIX consumer groups are critical. They

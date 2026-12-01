@@ -3,9 +3,17 @@
 Owner decision: 2026-10-29, after S0 and before S1.
 This decision supersedes the mandatory complete-CI portions of [specification #196](https://github.com/WenHsuanYu/SimpleMatch/issues/196).
 Complete local automation remains required.
+Local-only applicability (2026-12-01): the 15-owner/41.742 GiB request
+figures below are the original S0 evaluation, not a capacity requirement
+for the accepted five-owner/400-book Local topology. This decision still
+separates focused hosted CI from complete Local verification; it does not
+require Staging/Production deployment or a hosted full `verifyAll`.
 
-## Staging assessment
+## Historical S0 CI job-staging assessment
 
+In this section *staging* means splitting/sequencing CI jobs, **not** the
+SimpleMatch Staging deployment environment. The older 15-owner request figures
+are retained as the dated hosted-runner trade-off, not a current Local gate.
 The [S0 resource assessment](archive/shell-test-reduction-s0/resources.md) records a 41.7421875 GiB full-profile request envelope.
 Compose and Kubernetes already execute in separate stages.
 Splitting their jobs therefore cannot remove that Kubernetes request envelope.

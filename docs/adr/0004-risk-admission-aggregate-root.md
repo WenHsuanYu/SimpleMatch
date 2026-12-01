@@ -22,4 +22,6 @@ durable outcome lookup. Transaction-phase entry points belong to `AdmissionLifec
 rather than the synchronous application interface.
 
 Repositories remain thin adapters. Account reservation RPCs remain outside database transactions.
-Terminal journal state and its outbox record remain one atomic local outcome.
+Terminal journal state commits in one local transaction. An `ACCEPTED`
+outcome inserts its Matching-command outbox record atomically with that
+journal state; a `REJECTED` outcome remains durable without a Matching command.
