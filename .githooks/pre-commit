@@ -4,5 +4,6 @@ set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
 
+git -C "$repo_root" diff --cached --check
 "$repo_root/scripts/pre-commit-java-fast-check.sh"
 "$repo_root/scripts/check-flyway-migration-layout.sh" --staged

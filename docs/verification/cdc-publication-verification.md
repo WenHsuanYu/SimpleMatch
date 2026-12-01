@@ -554,7 +554,7 @@ historical test's complete acceptance.
 Java test suite, including Account/Risk transaction tests and the narrow Query duplicate-safety
 regressions.
 
-`CDC CI` checks `git diff --check`, connector ownership/no-direct-producer contracts,
+`CDC CI` checks the GitHub checkout SHA, connector ownership/no-direct-producer contracts,
 the shared verifier Interface, Matching Kafka contracts, and the live Compose CDC scenarios.
 
 `Flyway CI` remains required because this change adds the Risk migration

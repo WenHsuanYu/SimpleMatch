@@ -163,16 +163,6 @@ class GithubCiWorkflowContractTest {
     }
 
     @Test
-    fun `CDC checks the complete push or pull request range`() {
-        val source = Files.readString(workflows.resolve("ci-cdc.yml"))
-        assertTrue(source.contains("tools/ci/check_diff.py"))
-        assertTrue(source.contains("fetch-depth: 0"))
-        assertFalse(source.contains("git diff --check HEAD^1 HEAD"))
-        assertTrue(eventPaths(source, "push").contains("tools/ci/check_diff.py"))
-        assertTrue(eventPaths(source, "pull_request").contains("tools/ci/check_diff.py"))
-    }
-
-    @Test
     fun `third party actions are pinned and CI jobs have bounded authority`() {
         val external = Regex("""(?m)^\s*-?\s*uses:\s*([^\s#]+)(?:\s+#.*)?$""")
         val pinned = Regex("""[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+@[a-f0-9]{40}""")
