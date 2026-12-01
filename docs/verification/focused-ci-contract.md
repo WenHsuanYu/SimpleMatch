@@ -25,7 +25,7 @@ replace real integration behavior with a manifest-only assertion.
 | `ci-cdc.yml` | GitHub checkout SHA identity, manifest validation and real `verifyCdc` |
 | `ci-business-kind.yml` | Disposable focused `risk-command` Kubernetes; `status`, `assertions`, `diagnostics` and `cleanup` must all equal `PASS` |
 | `ci-local-resource-lifecycle.yml` | Four existing lifecycle shell contracts plus CI tooling unit tests |
-| `dependency-submission.yml` | Dependency graph publication; the only workflow with `contents: write` |
+| `dependency-submission.yml` | Dependency graph publication; `contents: write` belongs only to its publication job |
 
 Push/PR source filters deliberately cover `services/**`, `proto/**`, shared configuration,
 new PostgreSQL bootstrap/migration code, Compose connectors and Native
@@ -39,7 +39,9 @@ Java, Flyway and CDC upload JUnit evidence even after failure. The clang-tidy
 advisory also attempts to upload its redacted report on failure; when the analyzer
 fails before a report exists, its job remains failed rather than inventing evidence.
 External actions use commit SHA pins, and standard verification tokens are read-only,
-including against job-level permission overrides.
+including against job-level permission overrides. Dependency submission has a
+read-only workflow token and grants `contents: write` only to the job running
+the pinned Gradle dependency-publication action.
 The CDC workflow uses a shallow checkout (`fetch-depth: 1`) and compares
 `git rev-parse --verify HEAD` with the GitHub event's `GITHUB_SHA`. On PRs,
 this identifies the checked-out synthetic merge commit; on push or manual
@@ -91,13 +93,13 @@ they do not replace GitHub's own workflow/expression validation.
 | Lifecycle Java setup ordering | Replace display-name offsets with step order and composite Java 25 input | Four shell suites actually run via `installDist`/Gradle in Hosted lifecycle job |
 | Disable unused Paketo cloud bindings | Retain the task configuration assertion | Docker image building exercises availability; no separate environment-property runtime verifier exists |
 | Paketo builder identity | Replace duplicated fixed digest with a valid registry SHA-256 reference check and rotation/invalid-tag fixtures | #295 owns provenance and actual source-bound image receipt; a digest-shaped value alone does not prove provenance |
-| Required Gradle/Native verification and fail propagation | Replace document-wide substrings with executable step/task and job/step permission checks; retain explicit Flyway selection until #293 | Gradle task executions, Native CTest and disposable `risk-command` verdict remain independent; missing `verifyPostgres` fixture fails |
-| Failure JUnit evidence | Replace unrelated `always()` and upload substrings with a single conditional artifact-upload step and JUnit path | Actual GitHub artifact upload is Hosted evidence; success-only fixture fails |
+| Required Gradle/Native verification and fail propagation | Replace document-wide substrings with bounded command recognition in enabled jobs/steps; retain explicit Flyway selection until #293 | Gradle task executions, Native CTest and disposable `risk-command` verdict remain independent; disabled jobs and echo/comment/`|| true` fixtures cannot satisfy `verifyPostgres` |
+| Failure JUnit evidence | Verify a failure-upload step follows actual verification in its owning job | Actual GitHub artifact upload is Hosted evidence; success-only, wrong-job and before-verification fixtures fail |
 | Kafka NMT configuration | Replace YAML text match with parsed workflow/job environment | `CdcEnvironmentKafkaOptionsTest` covers broker/Connect configuration; NMT flag is not evidence of measured memory |
 | CI contract/Python/host tools selected | Replace source-wide checks with executable commands | `:build-logic:test`, `tools/ci` unit tests and capacity-stage evidence remain independent |
 | External Action pins and workflow authority | Retire fixed workflow count; inspect every `.yml`/`.yaml` workflow and nested composite; enforce SHA/least privilege | #292 owns upstream release provenance/Dependabot; synthetic nested mutable ref fails, SHA rotation passes |
 | Job write escalation | Retain negative fixture with semantic permissions evaluation | GitHub's effective token remains the Hosted authority |
-| Dependency publication escalation | Retain negative scope fixture; sole root `contents: write` exception | Dependency graph publication remains observable in its Hosted workflow |
+| Dependency publication escalation | Move the write exception to the publication job; root and unrelated jobs remain read-only | Dependency graph publication remains observable in its Hosted workflow; inheritance and job-override fixtures guard privilege boundaries |
 | Native cache invalidation | Replace exact two-key count with binary/download cache purpose and registry-config `hashFiles` input | Hosted vcpkg cache observations remain independent; #294 owns tool reuse changes |
 | Native builder/tool triggers | Retain parsed push/PR shared-input mapping | Hosted scheduling for builder/extraction changes remains independent |
 | Advisory analyzer failure artifact | Replace display-name indentation with same-step conditional upload and expected report path | The Native analyzer's exit status, report generation and Hosted artifact remain independent |
@@ -134,7 +136,23 @@ via the affected lock update, leaving existing Antlr locks intact. These
 results establish local policy/config regression coverage only; GitHub
 workflow acceptance and the pending predecessor #290 Hosted criterion require
 fresh Hosted evidence. No change to the `verifyAll` scope or Flyway task
-selection is claimed.
+selection is claimed. Those counts and the test-source hash describe the
+initial candidate, before independent review corrections.
+
+The follow-up #291 review identified false passes when a required verification
+job was disabled, when shell text merely mentioned a task, when failure uploads
+belonged to a different job or appeared too early, when path exclusions cancelled
+a required trigger, when cleanup conditions used `or`, or when additional jobs
+inherited dependency-publication authority. Corrections use the parsed jobs and
+effective permissions, keep limited direct Gradle/timeout command recognition,
+and require all four selected-run `PASS` comparisons joined by `and`.
+Negative fixtures also cover all four lifecycle scripts, the owning Kafka job's
+effective NMT environment, and explicitly restrictive empty job permissions.
+These are local contract tests of the currently used YAML subset. GitHub's
+expression evaluator, workflow scheduling, and real upload/publication outcomes
+still require Hosted verification; no claim of general shell or glob parsing is
+made. See the current source's focused test results and independent review for
+the corrected candidate rather than reusing the original candidate's 27/27.
 
 At source `f0b04e123a6f4427a8caa1fa18459cb02157a526` the real hosted
 Java and Flyway workflows fail Query security and duplicate-event assertions;

@@ -71,10 +71,10 @@ class GithubCiWorkflowContractTest {
 
     @Test
     fun `lifecycle negative fixtures install the repository Java toolchain first`() {
-        val steps = steps("ci-local-resource-lifecycle.yml")
-        val setup = steps.indexOfFirst { it["uses"] == "./.github/actions/setup-java-gradle" }
-        val tests = steps.indexOfFirst { (it["run"] as? String)?.contains("scripts/test-local-image-transport.sh") == true }
-        assertTrue(setup >= 0 && tests > setup, "Lifecycle tests require the Java/Gradle action first")
+        val source = Files.readString(workflows.resolve("ci-local-resource-lifecycle.yml"))
+        assertTrue(runsAllLifecycleContractsFrom(source), "All lifecycle fixtures require Java setup first")
+        val disabled = source.replace("bash scripts/test-local-image-rendering.sh", "echo fixture-skipped")
+        assertFalse(runsAllLifecycleContractsFrom(disabled), "Dropping one lifecycle fixture must fail")
         val action = document(Files.readString(repositoryRoot.resolve(".github/actions/setup-java-gradle/action.yml")))
         val java = mapping(mapping(action?.get("inputs"))?.get("java-version"))
         assertEquals("25", java?.get("default")?.toString(), "The shared setup must install Java 25")
@@ -152,6 +152,21 @@ class GithubCiWorkflowContractTest {
     }
 
     @Test
+    fun `reports from other jobs or before verification cannot satisfy failure evidence`() {
+        val source = Files.readString(workflows.resolve("ci-flyway.yml"))
+        val withoutOwnerUpload = source.replace("if: always()", "if: success()")
+        val unrelatedUpload = "  unrelated:\n    runs-on: ubuntu-latest\n    steps:\n" +
+            "      - uses: actions/upload-artifact@" + "a".repeat(40) + "\n" +
+            "        if: always()\n        with:\n          path: '**/build/test-results/**'\n"
+        assertFalse(retainsFailureArtifactFrom(withoutOwnerUpload + "\n" + unrelatedUpload,
+            "build/test-results/"))
+        val earlyUpload = "    steps:\n      - uses: actions/upload-artifact@" + "a".repeat(40) +
+            "\n        if: always()\n        with:\n          path: '**/build/test-results/**'\n"
+        assertFalse(retainsFailureArtifactFrom(withoutOwnerUpload.replace("    steps:\n", earlyUpload),
+            "build/test-results/"))
+    }
+
+    @Test
     fun `missing Flyway verification task cannot pass workflow contract`() {
         val source = Files.readString(workflows.resolve("ci-flyway.yml"))
         val altered = source.replace("verifyPostgres", "help")
@@ -166,6 +181,30 @@ class GithubCiWorkflowContractTest {
             "        if: false\n        run: ./gradlew --no-daemon --stacktrace verifyPostgres"
         )
         assertFalse(invokesGradleTaskFrom(altered, "verifyPostgres"))
+    }
+
+    @Test
+    fun `disabled verification job cannot satisfy required task`() {
+        val source = Files.readString(workflows.resolve("ci-flyway.yml"))
+        assertFalse(invokesGradleTaskFrom(source.replace("  flyway:\n", "  flyway:\n    if: false\n"), "verifyPostgres"))
+    }
+
+    @Test
+    fun `nonexecuting and failure masked shell lines cannot satisfy Gradle task`() {
+        val source = Files.readString(workflows.resolve("ci-flyway.yml"))
+        val invocation = "./gradlew --no-daemon --stacktrace verifyPostgres"
+        for (replacement in listOf(
+            "echo $invocation",
+            "./gradlew --no-daemon --stacktrace help # verifyPostgres",
+            "$invocation || true"
+        )) {
+            assertFalse(invokesGradleTaskFrom(source.replace(invocation, replacement), "verifyPostgres"),
+                "Must reject $replacement")
+        }
+        val business = Files.readString(workflows.resolve("ci-business-kind.yml"))
+        assertFalse(invokesGradleTaskFrom(business.replace("./gradlew verifyKubernetes",
+            "echo ./gradlew verifyKubernetes"), "verifyKubernetes"),
+            "A timeout wrapping echo must not count as Gradle verification")
     }
 
     @Test
@@ -185,15 +224,20 @@ class GithubCiWorkflowContractTest {
     }
 
     @Test
+    fun `cleanup success must require every PASS field rather than any PASS field`() {
+        val command = commands("ci-business-kind.yml").first { it.contains("jq --exit-status") }
+        assertFalse(requiresSelectedRunVerdict(command.replace("\"PASS\" and", "\"PASS\" or")))
+        assertFalse(requiresSelectedRunVerdict(command.replace("jq --exit-status", "echo jq --exit-status")))
+    }
+
+    @Test
     fun `Kafka verification jobs preserve native memory tracking configuration`() {
-        for (name in listOf("ci-cdc.yml", "ci-business-kind.yml")) {
-            val workflow = document(Files.readString(workflows.resolve(name)))
-            val shared = mapping(workflow?.get("env"))?.get("KAFKA_OPTS")
-            val jobs = mapping(workflow?.get("jobs"))?.values ?: emptyList()
-            assertTrue(jobs.any { mapping(mapping(it)?.get("env"))?.get("KAFKA_OPTS") ==
-                "-XX:NativeMemoryTracking=summary" } || shared == "-XX:NativeMemoryTracking=summary",
-                "$name must enable Kafka NMT without treating its presence as NMT evidence"
-            )
+        for ((name, owner) in mapOf("ci-cdc.yml" to "cdc", "ci-business-kind.yml" to "risk-command")) {
+            val source = Files.readString(workflows.resolve(name))
+            assertTrue(hasEffectiveKafkaNmt(source, owner), "$name must configure Kafka NMT on $owner")
+            val incorrect = source.replace("KAFKA_OPTS: -XX:NativeMemoryTracking=summary",
+                "KAFKA_OPTS: disabled")
+            assertFalse(hasEffectiveKafkaNmt(incorrect, owner), "An owning job override cannot be ignored")
         }
     }
 
@@ -282,13 +326,43 @@ class GithubCiWorkflowContractTest {
     }
 
     @Test
+    fun `negative path and branch filters cannot cancel mandatory triggers`() {
+        val source = Files.readString(workflows.resolve("ci-java.yml"))
+        val excluded = source.replace("      - 'services/**'\n", "      - 'services/**'\n      - '!services/**'\n")
+        for (event in listOf("push", "pull_request")) {
+            assertFalse(eventPaths(excluded, event).contains("services/**"), "$event negative filter")
+        }
+        val nonMasterPush = source.replace("      - master\n", "      - feature\n")
+        assertFalse(eventPaths(nonMasterPush, "push").contains("services/**"))
+        val wildcardExclude = source.replace("  pull_request:\n", "  pull_request:\n    branches-ignore: ['m*']\n")
+        assertFalse(eventPaths(wildcardExclude, "pull_request").contains("services/**"))
+    }
+
+    @Test
     fun `dependency publication only receives its declared write scope`() {
         val source = Files.readString(workflows.resolve("dependency-submission.yml"))
         val elevated = source.replace(
-            "  contents: write\n",
-            "  contents: write\n  actions: write\n"
+            "      contents: write\n",
+            "      contents: write\n      actions: write\n"
         )
         assertFalse(hasBoundedPermissions(elevated, "dependency-submission.yml"))
+    }
+
+    @Test
+    fun `unrelated jobs cannot inherit dependency publication authority`() {
+        val source = Files.readString(workflows.resolve("dependency-submission.yml"))
+        val extraJob = "  unrelated:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./gradlew help\n"
+        val separate = source.replace("  submit:\n", extraJob + "  submit:\n")
+        assertTrue(hasBoundedPermissions(separate, "dependency-submission.yml"))
+        assertFalse(hasBoundedPermissions(separate.replace("permissions:\n  contents: read",
+            "permissions:\n  contents: write"), "dependency-submission.yml"))
+    }
+
+    @Test
+    fun `least privilege accepts explicitly empty job permissions`() {
+        val source = Files.readString(workflows.resolve("ci-java.yml"))
+        val restricted = source.replace("    steps:\n", "    permissions: {}\n    steps:\n")
+        assertTrue(hasBoundedPermissions(restricted, "ci-java.yml"))
     }
 
     @Test
@@ -341,29 +415,103 @@ class GithubCiWorkflowContractTest {
     private fun steps(filename: String): List<Map<String, Any?>> =
         stepsFrom(Files.readString(workflows.resolve(filename)))
 
-    private fun stepsFrom(source: String): List<Map<String, Any?>> {
+    private data class WorkflowJob(val name: String, val body: Map<String, Any?>, val steps: List<Map<String, Any?>>)
+
+    private fun activeJobsFrom(source: String): List<WorkflowJob> {
         val jobs = mapping(document(source)?.get("jobs")) ?: return emptyList()
-        return jobs.values.flatMap { job ->
-            (mapping(job)?.get("steps") as? List<*>)?.mapNotNull { mapping(it) } ?: emptyList()
+        return jobs.mapNotNull { (name, value) ->
+            val body = mapping(value) ?: return@mapNotNull null
+            if (!isUnconditionallyEnabled(body["if"]) || failureIgnored(body["continue-on-error"])) {
+                return@mapNotNull null
+            }
+            val steps = (body["steps"] as? List<*>)?.mapNotNull(::mapping) ?: emptyList()
+            WorkflowJob(name, body, steps)
         }
     }
 
+    private fun stepsFrom(source: String): List<Map<String, Any?>> =
+        activeJobsFrom(source).flatMap { it.steps }
+
+    private fun isUnconditionallyEnabled(condition: Any?): Boolean = condition == null ||
+        condition == true || condition == "true" || condition == "success()" ||
+        condition == "always()" || condition == "\u0024{{ success() }}" ||
+        condition == "\u0024{{ always() }}"
+
+    private fun failureIgnored(value: Any?): Boolean = value != null && value != false
+
     private fun commands(filename: String): List<String> =
         steps(filename).mapNotNull { it["run"] as? String }
+
+    private fun runsAllLifecycleContractsFrom(source: String): Boolean =
+        activeJobsFrom(source).any { job ->
+            val setup = job.steps.indexOfFirst { step ->
+                isUnconditionallyEnabled(step["if"]) &&
+                    step["uses"] == "./.github/actions/setup-java-gradle"
+            }
+            val fixtures = listOf(
+                "scripts/test-local-image-transport.sh",
+                "scripts/test-local-image-rendering.sh",
+                "scripts/test-local-resource-report.sh",
+                "scripts/test-local-resilience-dependencies.sh"
+            )
+            job.steps.drop(setup + 1).any { step ->
+                setup >= 0 && isUnconditionallyEnabled(step["if"]) &&
+                    !failureIgnored(step["continue-on-error"]) &&
+                    fixtures.all { fixture ->
+                        (step["run"] as? String)?.lineSequence()?.any { line ->
+                            line.trim() == "bash $fixture"
+                        } == true
+                    }
+            }
+        }
+
+    private fun hasEffectiveKafkaNmt(source: String, owningJob: String): Boolean {
+        val root = document(source) ?: return false
+        val job = mapping(mapping(root["jobs"])?.get(owningJob)) ?: return false
+        if (!isUnconditionallyEnabled(job["if"])) return false
+        val jobEnvironment = mapping(job["env"])
+        val setting = if (jobEnvironment?.containsKey("KAFKA_OPTS") == true) {
+            jobEnvironment["KAFKA_OPTS"]
+        } else {
+            mapping(root["env"])?.get("KAFKA_OPTS")
+        }
+        return setting == "-XX:NativeMemoryTracking=summary"
+    }
 
     private fun invokesGradleTask(filename: String, task: String): Boolean {
         return invokesGradleTaskFrom(Files.readString(workflows.resolve(filename)), task)
     }
 
     private fun invokesGradleTaskFrom(source: String, task: String): Boolean {
-        val invocation = Regex("""(?:^|\s)(?:\./)?gradlew\s+([^\n]+)""")
-        val requested = Regex("""(?<![\w-])${Regex.escape(task)}(?![\w:-])""")
-        val unconditional = setOf(null, true, "true", "success()", "always()",
-            "\u0024{{ success() }}", "\u0024{{ always() }}")
-        return stepsFrom(source).filter { it["if"] in unconditional }
-            .mapNotNull { it["run"] as? String }.any { script ->
-            invocation.findAll(script).any { requested.containsMatchIn(it.groupValues[1]) }
+        return activeJobsFrom(source).any { job ->
+            job.steps.any { step ->
+                isUnconditionallyEnabled(step["if"]) && !failureIgnored(step["continue-on-error"]) &&
+                    invokedGradleTasks(step["run"] as? String).any { token ->
+                        token == task || token.endsWith(":$task")
+                    }
+            }
         }
+    }
+
+    private fun invokedGradleTasks(script: String?): List<String> {
+        if (script == null) return emptyList()
+        // This contract covers the repository's direct Gradle and bounded timeout
+        // invocations. It intentionally does not interpret arbitrary shell programs.
+        val joined = script.replace(Regex("""\\\r?\n\s*"""), " ")
+        return joined.lineSequence().map { it.trim() }.mapNotNull { line ->
+            val arguments = when {
+                line.startsWith("./gradlew ") -> line.removePrefix("./gradlew ")
+                Regex("""^timeout\s+(?:--[a-z-]+=\S+\s+)*\d+[smh]\s+\./gradlew\s+""")
+                    .containsMatchIn(line) ->
+                    line.substringAfter(" ./gradlew ")
+                else -> return@mapNotNull null
+            }
+            if (arguments.contains("||") || arguments.contains(" | ") || arguments.contains(';')) {
+                return@mapNotNull null
+            }
+            arguments.substringBefore(" #").split(Regex("""\s+"""))
+                .filter { it.isNotEmpty() && !it.startsWith('-') }
+        }.flatten().toList()
     }
 
     private fun ignoresFailures(filename: String): Boolean {
@@ -385,20 +533,49 @@ class GithubCiWorkflowContractTest {
     }
 
     private fun retainsFailureArtifact(filename: String, requiredPath: String): Boolean =
-        retainsFailureArtifactFrom(Files.readString(workflows.resolve(filename)), requiredPath)
+        retainsFailureArtifactFrom(Files.readString(workflows.resolve(filename)), requiredPath,
+            requiredArtifactVerification(filename))
 
-    private fun retainsFailureArtifactFrom(source: String, requiredPath: String): Boolean =
-        stepsFrom(source).any { step ->
-            (step["uses"] as? String)?.startsWith("actions/upload-artifact@") == true &&
-                (step["if"] == "always()" || step["if"] == "\u0024{{ always() }}") &&
-                (mapping(step["with"])?.get("path") as? String)?.contains(requiredPath) == true
+    private fun requiredArtifactVerification(filename: String): String = when (filename) {
+        "ci-java.yml" -> "redisSecurityTest"
+        "ci-flyway.yml" -> "verifyPostgres"
+        "ci-cdc.yml" -> "verifyCdc"
+        "ci-native-clang-tidy.yml" -> "tools/native/clang_tidy_ci.py"
+        else -> error("Unknown failure evidence owner $filename")
+    }
+
+    private fun retainsFailureArtifactFrom(source: String, requiredPath: String,
+                                           verification: String = "verifyPostgres"): Boolean =
+        activeJobsFrom(source).any { job ->
+            val verificationIndex = job.steps.indexOfLast { step ->
+                val run = step["run"] as? String
+                isUnconditionallyEnabled(step["if"]) && !failureIgnored(step["continue-on-error"]) &&
+                    (if (verification.endsWith(".py")) run?.lineSequence()?.any {
+                        it.trim().startsWith("python3 $verification")
+                    } == true else invokedGradleTasks(run).any {
+                        it == verification || it.endsWith(":$verification")
+                    })
+            }
+            verificationIndex >= 0 && job.steps.drop(verificationIndex + 1).any { step ->
+                (step["uses"] as? String)?.startsWith("actions/upload-artifact@") == true &&
+                    (step["if"] == "always()" || step["if"] == "\u0024{{ always() }}") &&
+                    (mapping(step["with"])?.get("path") as? String)?.contains(requiredPath) == true
+            }
         }
 
-    private fun requiresSelectedRunVerdict(command: String): Boolean =
-        command.contains("jq --exit-status") && command.contains("summary.json") &&
-            listOf("status", "assertions", "diagnostics", "cleanup").all { field ->
-                Regex("""\.$field\s*==\s*"PASS"""").containsMatchIn(command)
-            }
+    private fun requiresSelectedRunVerdict(command: String): Boolean {
+        if (!command.contains("summary.json")) return false
+        if (command.lineSequence().none { it.trim().startsWith("jq --exit-status") }) return false
+        val predicate = Regex("""jq\s+--exit-status\s*\\?\s*'([^']+)'""",
+            RegexOption.DOT_MATCHES_ALL).find(command)?.groupValues?.get(1) ?: return false
+        val comparison = Regex("""\.([a-z]+)\s*==\s*"PASS"""")
+        val fields = comparison.findAll(predicate).map { it.groupValues[1] }.toList()
+        if (fields.size != 4 || fields.toSet() != setOf("status", "assertions", "diagnostics", "cleanup")) {
+            return false
+        }
+        val conjunction = comparison.replace(predicate.replace("(", " ").replace(")", " "), "MATCH")
+        return Regex("""\s*MATCH(?:\s+and\s+MATCH){3}\s*""").matches(conjunction)
+    }
 
     private fun yamlFiles(directory: Path): List<Path> = Files.walk(directory).use { files ->
         files.filter { Files.isRegularFile(it) &&
@@ -430,33 +607,33 @@ class GithubCiWorkflowContractTest {
         val root = document(source) ?: return false
         val workflow = permissions(root["permissions"]) ?: return false
         val publisher = filename.removeSuffix(".yaml").removeSuffix(".yml") == "dependency-submission"
-        if (publisher && workflow != mapOf("contents" to "write")) {
-            return false
-        }
-        if (!publisher && (workflow["contents"] != "read" ||
-                workflow.values.any { it != "read" && it != "none" })) {
+        if (workflow["contents"] != "read" || workflow.values.any { it != "read" && it != "none" }) {
             return false
         }
         val jobs = mapping(root["jobs"]) ?: return false
-        if (jobs.isEmpty()) {
+        if (jobs.isEmpty()) return false
+        val publicationJobs = jobs.filter { (_, value) ->
+            val steps = mapping(value)?.get("steps") as? List<*> ?: emptyList<Any>()
+            steps.any { (mapping(it)?.get("uses") as? String)?.startsWith(
+                "gradle/actions/dependency-submission@") == true }
+        }.keys
+        if ((publisher && publicationJobs.size != 1) || (!publisher && publicationJobs.isNotEmpty())) {
             return false
         }
-        return jobs.values.all { jobValue ->
+        return jobs.all { (name, jobValue) ->
             val job = mapping(jobValue) ?: return@all false
-            if (!job.containsKey("permissions")) {
-                true
+            val granted = if (job.containsKey("permissions")) {
+                permissions(job["permissions"]) ?: return@all false
             } else {
-                val granted = permissions(job["permissions"]) ?: return@all false
-                granted.all { (scope, access) ->
-                    access == "read" || access == "none" ||
-                        (publisher && scope == "contents" && access == "write")
-                }
+                workflow
             }
+            if (publisher && name in publicationJobs) granted == mapOf("contents" to "write")
+            else granted.values.all { it == "read" || it == "none" }
         }
     }
 
     private fun permissions(node: Any?): Map<String, String>? {
-        val values = mapping(node)?.takeIf { it.isNotEmpty() } ?: return null
+        val values = mapping(node) ?: return null
         val result = mutableMapOf<String, String>()
         for ((scope, access) in values) {
             if (!scope.matches(Regex("[a-z-]+")) || access !is String) {
@@ -470,8 +647,36 @@ class GithubCiWorkflowContractTest {
     private fun eventPaths(source: String, event: String): Set<String> {
         val root = document(source) ?: return emptySet()
         val on = mapping(root["on"]) ?: return emptySet()
-        val paths = mapping(on[event])?.get("paths") as? List<*> ?: return emptySet()
-        return paths.filterIsInstance<String>().toSet()
+        val settings = mapping(on[event]) ?: return emptySet()
+        if (settings.containsKey("paths-ignore")) return emptySet()
+        val branches = settings["branches"]
+        if (branches != null && (branches as? List<*>)?.containsAll(listOf("master", "main")) != true) {
+            return emptySet()
+        }
+        val excludedBranches = (settings["branches-ignore"] as? List<*>) ?: emptyList<Any>()
+        if (excludedBranches.any { entry ->
+                val exclusion = entry as? String ?: return emptySet()
+                val prefix = exclusion.takeWhile { it != '*' && it != '?' && it != '[' }
+                listOf("master", "main").any { branch ->
+                    branch == exclusion || (prefix.length < exclusion.length && branch.startsWith(prefix))
+                }
+            }) return emptySet()
+        val paths = settings["paths"] as? List<*> ?: return emptySet()
+        val selected = mutableSetOf<String>()
+        for (entry in paths) {
+            val path = entry as? String ?: return emptySet()
+            if (path.startsWith("!")) {
+                val excluded = path.removePrefix("!").replace("/**/*", "/**")
+                selected.removeIf { included ->
+                    excluded == included || excluded in setOf("*", "**") ||
+                        (excluded.endsWith("/**") &&
+                            included.startsWith(excluded.removeSuffix("/**") + "/"))
+                }
+            } else {
+                selected.add(path)
+            }
+        }
+        return selected
     }
 
     // SnakeYAML follows YAML 1.1, whose boolean resolver treats unquoted `on`
