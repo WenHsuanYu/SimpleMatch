@@ -121,6 +121,7 @@ final class MigrationSchemaGuard {
         + "ELSE pg_get_userbyid(a.grantee) END, a.privilege_type, a.is_grantable "
         + "FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a "
         + "WHERE n.nspname=? AND a.grantee<>n.nspowner";
+    boolean runtimeHasUsage = false;
     try (var sql = connection.prepareStatement(query)) {
       sql.setString(1, owner.schema());
       try (var rows = sql.executeQuery()) {
@@ -129,8 +130,12 @@ final class MigrationSchemaGuard {
               || !approvedSchemaLogin(owner, rows.getString(1))) {
             throw new IllegalStateException("Unexpected PostgreSQL service schema grant");
           }
+          runtimeHasUsage |= owner.runtimeRole().equals(rows.getString(1));
         }
       }
+    }
+    if (!runtimeHasUsage) {
+      throw new IllegalStateException("Missing Runtime schema USAGE grant");
     }
   }
 

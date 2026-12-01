@@ -26,7 +26,12 @@ The policy lists table `SELECT`/`INSERT`/`UPDATE`/`DELETE`, sequence
 migrator applies grants only to existing objects in its schema. Catalog and
 authenticated Runtime checks reject extra `PUBLIC` access, grant options,
 unlisted object permissions, Flyway history access, cross-service access and
-unexpected default privileges. The installer also rejects reserved `public` and
+unexpected default privileges. The owner-schema Runtime `USAGE` grant must
+still exist after migration, before any object grants are applied; authenticated
+Runtime `USAGE` is also checked during effective-privilege verification.
+Functions declared `SECURITY DEFINER` are rejected, including metadata drift
+on rerun, because a function `EXECUTE` grant is not authorization to exercise
+the migrator's owner privileges indirectly. The installer also rejects reserved `public` and
 `simplematch_bootstrap` schema privileges, requires database `CONNECT`, and
 rejects database `CREATE`/`TEMPORARY` for all bootstrap principals. The
 installer also rejects unexpected database ACL grantees, database grant options,

@@ -14,6 +14,8 @@ final class MigrationEffectivePrivileges {
 
   static void verifyEffective(Connection runtime, Owner owner, Policy policy)
       throws SQLException {
+    requirePrivilege(runtime, "SELECT has_schema_privilege(current_user, ?, 'USAGE')",
+        owner.schema(), null, true);
     verifyRuntimeTable(runtime, owner, "flyway_schema_history", Set.of());
     for (var table : policy.tables()) {
       verifyRuntimeTable(runtime, owner, table.name(),

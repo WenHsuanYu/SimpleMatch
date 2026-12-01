@@ -126,7 +126,7 @@ final class MigrationCatalogVerifier {
     final Set<Long> visited = new HashSet<>();
     final String query = "SELECT p.oid, pg_get_userbyid(p.proowner), "
         + "CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END, "
-        + "a.privilege_type, a.is_grantable "
+        + "a.privilege_type, a.is_grantable, p.prosecdef "
         + "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
         + "LEFT JOIN LATERAL "
         + "aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a ON TRUE "
@@ -148,6 +148,9 @@ final class MigrationCatalogVerifier {
     visited.add(functionId);
     if (!owner.migratorRole().equals(rows.getString(2))) {
       throw new IllegalStateException("Unexpected migration function owner");
+    }
+    if (rows.getBoolean(6)) {
+      throw new IllegalStateException("SECURITY DEFINER functions require explicit review");
     }
     final String grantedRole = rows.getString(3);
     if (rows.getString(4) == null || owner.migratorRole().equals(grantedRole)) {
