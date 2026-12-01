@@ -187,6 +187,15 @@ The owner retired automated Markdown link checking and its dedicated regression 
 Do not restore these checks as a default documentation gate.
 Historical verification records retain the results of checks that ran before retirement.
 
+### Local commit hygiene
+
+Before committing, run `git diff --cached --check` on the intended staged changes.
+Use `git diff --check` for unstaged changes. These checks detect whitespace errors and
+introduced conflict markers; they do not establish source identity or business correctness.
+Follow the [CI policy decision](../plans/verification-ci-scope-decision.md#ci-policy-2026-12-02)
+for the planned retirement of the CDC history-based hygiene gate. Keep existing required
+formatting, static analysis, source-integrity and domain verification checks.
+
 ### Java changes
 
 1. Run the narrowest relevant unit or integration tests first.

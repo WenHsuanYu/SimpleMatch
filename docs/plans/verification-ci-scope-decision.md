@@ -42,3 +42,112 @@ Reconsider complete CI only if a later measured staging design preserves all req
 
 The S0 artifacts retain their original analysis. Their former complete-CI gate is superseded by this decision.
 S1 only records this policy change. S6 owns workflow implementation and final selected-CI acceptance.
+
+## CI policy (2026-12-02)
+
+The owner accepted local commit hygiene, immutable Actions references with Dependabot
+version-update proposals, and retention of effective verification while simplifying
+incidental implementation constraints in [specification #288](https://github.com/WenHsuanYu/SimpleMatch/issues/288).
+This supplements the adopted scope above; the eight workflow responsibilities are not a
+requirement for exactly eight files. GitHub issues own implementation and acceptance status.
+This decision does not itself retire a gate, enable Dependabot, or establish a new CI PASS.
+
+- Developers and agents check the staged diff before committing using native Git. Retire only
+  the CDC whole-history whitespace checker and its exclusive regression coverage under #290.
+  The deliberate trade-off is no centralized whitespace check for every pushed commit.
+  Keep source revision, build receipts, domain correctness and cleanup validation independent.
+- Keep external Actions and remote reusable workflows at verified full upstream commit SHAs
+  with release comments. Local composite actions follow the checked-out source; audit their
+  nested external references as well. Under #292 use native Dependabot version updates,
+  preferably weekly, with maintainer review, release/security assessment and applicable CI.
+  No automatic merge, custom SHA manager or assumption of complete vulnerability-alert coverage.
+  Document ownership of any references the updater cannot discover.
+- Use Git/GitHub source revision and run/attempt identities rather than manually assigned SHAs.
+  Identify a pull request synthetic merge checkout as such. Deliver changes by new commits
+  rather than rewriting published history. Preserve source-closure and runtime image evidence.
+- Retain blocking tests, least privilege, scoped publication authority, bounded resource use
+  and failure evidence. Retire tests only under the existing development workflow's test
+  lifecycle rules; use actual behavior or established configuration validators where needed.
+  Do not retry deterministic verification failures to obtain a passing outcome.
+- Separate prerequisite acquisition, compilation/image preparation, business verification
+  and cleanup in evidence. Prefer existing task interfaces and same-run reuse; measure before
+  introducing cross-job transfer or persistent tool-image publication. A genuine failure of
+  any required phase remains a failure. No production deployment or full Hosted verifyAll.
+
+### Dependency identity and maintenance
+
+| Identity | Authority and update responsibility |
+| --- | --- |
+| Project commit | Git computes the object identity; GitHub checkout/run records the tested revision. |
+| Remote Action commit | Upstream release commit; Dependabot proposes updates, maintainer verifies provenance and reviews applicable CI. |
+| vcpkg registry/tool checkout | Native dependency maintainer verifies the upstream revision; update its consumers coherently with the existing manifest, triplet and tool metadata. |
+| Executable checksum | Official release metadata or other trusted reviewed source; tool owner verifies downloaded bytes before use. |
+| Reusable container image | Registry manifest digest for the selected platform; image owner verifies provenance, compatibility and security refresh before promotion. |
+| Run-owned image | Actual build output and source-bound receipt; the verification run records and checks the identity. A local image ID is not a registry manifest digest. |
+| Java dependency versions | Existing Gradle catalog, BOMs and dependency locks; follow the documented affected-module update procedure. |
+
+Review critical immutable dependencies regularly and on relevant security notices. Rotate
+verified values with their version and tests, not merely to satisfy a literal assertion.
+Pinning inputs does not freeze live APT indexes, all buildpack downloads or port sources,
+and does not by itself prove reproducible builds. Preserve existing checksums and locks.
+See [Dependencies](../development/dependencies.md) for the existing vcpkg promotion boundary
+and Java/Native ownership details; #294 owns evaluation of tool reuse.
+
+### Source-pinned CI baseline for #289
+
+Baseline `cd151a4240c63d8f253774eddfce37f9184e56eb`: committed source, not the
+concurrently modified master worktree. The remote master and local master matched when
+inspected. The traditional required-status-check API returned 404 (Branch not protected)
+and the applicable branch-rules API returned an empty array. These observations are dated,
+not permission to modify repository protection. Recheck settings before changing triggers.
+
+The following map records the baseline and the behavior to retain. The paths column summarizes
+the existing trigger families; actual YAML is authoritative for exact patterns and exclusions.
+Seven verification workflows select push to master/main and pull requests by paths, plus manual
+dispatch. Dependency Submission selects master/main pushes and manual dispatch without paths.
+
+| Workflow | Baseline trigger families | Required behavior and existing verification/evidence seam |
+| --- | --- | --- |
+| Java | Workflows/setup action, root files, Gradle/build logic, shared Java, tools/proto/services, Docker/k8s/scripts/config | manifestCheck, staticAnalysis, PmdPolicyTest, GithubCiWorkflowContractTest, root test, FIX certificationTest, Query redisSecurityTest; Java/JUnit and static-analysis reports. |
+| Flyway | Workflows/setup action, root files, Gradle/build logic, dependency/bootstrap/migration tools, scripts, shared Java/proto/services, Docker/Compose/k8s/config | dependency-tests:test and verifyPostgres; disposable PostgreSQL, per-owner bootstrap/migration suites and Query JDBC; JUnit/Flyway evidence. |
+| CDC | Workflows/setup action, dependency/bootstrap/migration/Kubernetes/recovery tools, checker, root build/settings, Gradle/build logic, Compose/k8s/config/scripts/shared Java/proto/services | manifestCheck, verifyCdc (dependency tests, live OutboxCdcIntegrationTest and recovery evidence tests); Kafka NMT and JUnit. Whole-history whitespace gate is a retirement candidate, not domain coverage. |
+| Native | Own workflow, vcpkg builder/extraction, CMake/presets, clang configuration, vcpkg manifest/config, triplets, Native source/tools, proto and shared fixtures | ci-fast configure/build/CTest; pinned tool checkout and package cache; failure logs. |
+| Native clang-tidy advisory | Own workflow, vcpkg builder/extraction, LLVM configuration, CMake/presets, vcpkg manifest/config, triplets, proto, matching-engine and Native tools | LLVM 21.1.6 verified tool/runner, full-clang-tidy-report, redacted report; retain approved advisory semantics. |
+| Local Resource Lifecycle | Root files, Gradle/build logic, workflows/setup, kind/k8s/Docker, selected scripts/docs/FIX fixtures, evidence/Kubernetes/CI tools and manifest config | Four shell lifecycle contract suites; Python capacity, tool extraction and current checker tests; command exit status. |
+| Focused Business Kubernetes | Own workflow/setup, Native and Java sources/build inputs, proto, tools/config, Docker/k8s/kind/scripts; selected documentation excluded | Pinned kind/kubectl, verifyKubernetes risk-command disposable, source-bound image receipt, actual business assertions/diagnostics/cleanup PASS, capacity evidence and redacted artifacts. |
+| Dependency Submission | All master/main pushes; manual dispatch | Gradle dependency graph publication and wrapper validation; contents: write exception for publication only. |
+
+All ordinary jobs declare read-only contents authority; checkout does not persist credentials.
+Baseline timeouts are Java/Flyway/CDC/Dependency Submission 30 min, Native 60 min, advisory
+90 min, lifecycle 15 min and focused Kubernetes 80 min. Preserve appropriate timeout and
+concurrency semantics, failure propagation and diagnostic retention when changing orchestration.
+The approved Local five-owner/400-book complete certification remains owned by its runbook
+and #286; focused Hosted success is not its replacement.
+
+### Baseline risks and follow-up ownership
+
+- #290: CDC uses full history only for its explicit hygiene gate in YAML; CDC evidence also uses
+  Git HEAD and dirty status. Verify the remaining task closure with shallow history before
+  changing checkout depth. Two historical CDC push failures (46657333915, 46673893782)
+  reported a missing Git commit before any CDC assertions.
+- #291: the Gradle workflow contract suite checks triggers, privileges, required verification,
+  NMT, artifact retention and specific implementation details (including exactly eight workflows
+  and a literal Paketo digest). Preserve effective coverage, not those incidental literals.
+  Independent lifecycle Python tests cover tool extraction and capacity evidence.
+- #292: external Action references and the shared Java/Gradle composite action are SHA-pinned
+  at the baseline; no Dependabot configuration was present. Verify release provenance and
+  updater discovery rather than assuming that a pin format proves either.
+- #293: verify actual task closures before deduplication; verifyPostgres already depends on
+  dependency-tests:test and verifyCdc also selects that suite. Java and CDC both invoke
+  manifestCheck. These are candidates, not authorization to remove independent checks.
+  Verify shared trigger inputs and required-check compatibility on the current source.
+- #294: both Native workflows and both Matching/vcpkg Docker recipes repeat the vcpkg checkout
+  revision; the Native workflows still acquire the CLI online. The baseline tracks vcpkg.json
+  but not vcpkg-configuration.json, despite watching the latter in relevant paths/cache keys.
+  Preserve the verified checkout and tool checksum policy; measure cache and reuse behavior.
+- #295: preserve source-bound receipts and the actual image/import/business/cleanup evidence
+  already selected by verifyKubernetes. Separate phase failures without weakening the verdict.
+  #287 owns HTTPS APT acceptance: Hosted run
+  [46689345967](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/46689345967)
+  succeeded on this exact baseline, but #287 was still open at inspection. Do not infer
+  independent review or every remaining acceptance criterion from that run.
