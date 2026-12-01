@@ -22,6 +22,7 @@ final class KubernetesSource {
   static String verificationFingerprint(Path root, BoundedCommand commands) throws Exception {
     return fingerprintSelected(root, commands, file -> !file.endsWith(".md")
         && (runtimeInput(file) || file.startsWith("tools/kubernetes-tests/")
+            || file.startsWith("tools/recovery-evidence-verifier/")
             || file.startsWith("deploy/k8s/") || file.startsWith("deploy/kind/")
             || file.startsWith("scripts/end-to-end/critical-consumers/sql/")
             || file.equals("scripts/lib/local-kind.sh")));
@@ -57,10 +58,14 @@ final class KubernetesSource {
         || file.startsWith("tools/risk-matching-e2e-verifier/")
         || file.startsWith("build-logic/") || file.startsWith("gradle/")
         || file.startsWith("matching-engine/") || file.startsWith("deploy/docker/")
+        || file.startsWith("cmake/")
+        || file.startsWith("tools/postgresql-bootstrap/")
+        || file.startsWith("tools/postgresql-migration/")
         || file.startsWith("config/") || file.startsWith("triplets/")
         || file.endsWith("/build.gradle.kts") || file.endsWith("/gradle.lockfile")
         || java.util.Set.of("gradlew", "gradle.lockfile", "CMakeLists.txt",
-            "vcpkg.json", "vcpkg-configuration.json",
+            "settings-gradle.lockfile", "CMakePresets.json", "vcpkg.json",
+            "vcpkg-configuration.json",
             "settings.gradle.kts", "build.gradle.kts", "gradle.properties", ".dockerignore")
             .contains(file);
   }

@@ -35,7 +35,10 @@ class KubernetesSourceTest {
     final var commands = new BoundedCommand(repository, Map.of());
     commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();
     for (String name : List.of("tools/kubernetes-tests/build.gradle.kts", "gradle.lockfile",
-        "gradlew", "services/query-service/build.gradle.kts", "tools/other/gradle.lockfile",
+        "gradlew", "settings-gradle.lockfile", "CMakePresets.json", "cmake/NativeOptions.cmake",
+        "services/query-service/build.gradle.kts", "tools/other/gradle.lockfile",
+        "tools/postgresql-bootstrap/src/main/java/com/simplematch/tools/postgresql/BootstrapSql.java",
+        "tools/postgresql-migration/src/main/java/com/simplematch/tools/postgresql/MigrationExecutor.java",
         "services/quickfix-gateway/src/main/java/Gateway.java",
         "services/persistence/src/main/java/Persistence.java",
         "services/market-data-projection/src/main/java/Projection.java",
@@ -55,6 +58,7 @@ class KubernetesSourceTest {
     commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();
     for (String name : List.of("tools/kubernetes-tests/src/test/java/Scenario.java",
         "scripts/end-to-end/critical-consumers/sql/resting-buy-admission.sql",
+        "tools/recovery-evidence-verifier/src/main/java/com/simplematch/tools/recovery/Verifier.java",
         "services/quickfix-gateway/src/testFixtures/java/PreparedFixSubmission.java")) {
       final Path scenario = repository.resolve(name);
       Files.createDirectories(scenario.getParent());
