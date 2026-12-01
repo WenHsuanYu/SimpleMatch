@@ -36,10 +36,13 @@ class GithubCiWorkflowContractTest {
                 "tools/postgresql-migration/**"
             ),
             "ci-cdc.yml" to setOf("services/**", "deploy/k8s/**", "deploy/compose/**", "config/**"),
-            "ci-business-kind.yml" to setOf("services/**", "tools/**", "deploy/k8s/**", "scripts/**"),
+            "ci-business-kind.yml" to setOf("services/**", "tools/**", "deploy/k8s/**", "scripts/**",
+                "cmake/**"),
             "ci-native.yml" to setOf(
                 "matching-engine/**",
                 "tools/native/**",
+                "cmake/**",
+                "config/market-reference/approved/local/**",
                 "proto/**",
                 "vcpkg.json",
                 "vcpkg-configuration.json",
@@ -48,6 +51,7 @@ class GithubCiWorkflowContractTest {
             ),
             "ci-native-clang-tidy.yml" to setOf(
                 "vcpkg-configuration.json",
+                "cmake/**",
                 "third_party/**",
                 "tools/native/**",
                 "matching-engine/**"
