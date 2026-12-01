@@ -49,6 +49,8 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Configure Java and Gradle
+        uses: ./.github/actions/setup-java-gradle
       - name: Validate shell lifecycle contracts
         run: |
           bash scripts/test-local-image-transport.sh

@@ -126,6 +126,11 @@ for (service in javaServices) {
         dependsOn(predecessor)
         archiveFile.set(owner.tasks.named<BootJar>("bootJar").flatMap { it.archiveFile })
         imageName.set("simplematch/$service:$imageTag-boot")
+        // Retain Paketo CNB image building while preventing :latest builder drift.
+        builder.set("docker.io/paketobuildpacks/builder-noble-java-tiny@sha256:0f0f579dc8d5aacdb93694e95eb9bb11f7b8441c0ff6e36137a82d3e104ed909")
+        // Local Kubernetes uses explicit Secret/env configuration, not CNB service bindings.
+        // Avoid an unnecessary network download that can fail before any business checks run.
+        environment.put("BP_SPRING_CLOUD_BINDINGS_DISABLED", "true")
         docker {
             host.set(dockerContext.map { selected ->
                 providers.exec {

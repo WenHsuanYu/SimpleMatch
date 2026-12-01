@@ -66,6 +66,51 @@ class GithubCiWorkflowContractTest {
     }
 
     @Test
+    fun `lifecycle negative fixtures install the repository Java toolchain first`() {
+        val workflow = Files.readString(workflows.resolve("ci-local-resource-lifecycle.yml"))
+        val setup = workflow.indexOf("      - name: Configure Java and Gradle")
+        val test = workflow.indexOf("      - name: Validate shell lifecycle contracts")
+        assertTrue(setup > 0 && setup < test, "Lifecycle tests must have Java 25 before verifier installDist")
+        assertTrue(
+            workflow.substring(setup, test).contains("uses: ./.github/actions/setup-java-gradle"),
+            "Lifecycle setup must reuse the pinned Java 25/Gradle action"
+        )
+    }
+
+    @Test
+    fun `disposable Kubernetes Java images omit unused Paketo cloud bindings`() {
+        val root = Path.of(System.getProperty("simplematch.repositoryRoot"))
+        val source = Files.readString(root.resolve("tools/kubernetes-tests/build.gradle.kts"))
+        val registration = source.substringAfter(
+            "previous = owner.tasks.register<BootBuildImage>(\"bootBuildKubernetesImage\") {",
+            missingDelimiterValue = ""
+        ).substringBefore("\n    }\n}")
+        assertTrue(registration.isNotEmpty(), "Kubernetes image task registration was not found")
+        assertTrue(
+            registration.contains("environment.put(\"BP_SPRING_CLOUD_BINDINGS_DISABLED\", \"true\")"),
+            "Owned Kubernetes image builds must not fetch the unused Spring Cloud Bindings layer"
+        )
+    }
+
+    @Test
+    fun `disposable Kubernetes Java image builder is pinned by immutable digest`() {
+        val root = Path.of(System.getProperty("simplematch.repositoryRoot"))
+        val source = Files.readString(root.resolve("tools/kubernetes-tests/build.gradle.kts"))
+        val registration = source.substringAfter(
+            "previous = owner.tasks.register<BootBuildImage>(\"bootBuildKubernetesImage\") {",
+            missingDelimiterValue = ""
+        ).substringBefore("\n    }\n}")
+        assertTrue(registration.isNotEmpty(), "Kubernetes image task registration was not found")
+        assertTrue(
+            registration.contains(
+                "builder.set(\"docker.io/paketobuildpacks/builder-noble-java-tiny@sha256:" +
+                    "0f0f579dc8d5aacdb93694e95eb9bb11f7b8441c0ff6e36137a82d3e104ed909\")"
+            ),
+            "Owned Kubernetes image builds must pin the previously verified Paketo Builder digest"
+        )
+    }
+
+    @Test
     fun `focused CI preserves the project verification owners`() {
         val checks = mapOf(
             "ci-java.yml" to listOf("manifestCheck", "staticAnalysis", ":build-logic:test", "certificationTest", "redisSecurityTest"),
