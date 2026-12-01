@@ -58,6 +58,7 @@ class KubernetesSourceTest {
     commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();
     for (String name : List.of("tools/kubernetes-tests/src/test/java/Scenario.java",
         "scripts/end-to-end/critical-consumers/sql/resting-buy-admission.sql",
+        "tools/recovery-evidence-verifier/src/main/java/com/simplematch/tools/recovery/Verifier.java",
         "services/quickfix-gateway/src/testFixtures/java/PreparedFixSubmission.java")) {
       final Path scenario = repository.resolve(name);
       Files.createDirectories(scenario.getParent());

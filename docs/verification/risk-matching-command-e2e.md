@@ -157,6 +157,9 @@ container includes PostgreSQL bootstrap/migration project sources, while the
 verifier image uses the root Gradle settings lock. These selected changes now
 invalidate the image input fingerprint. Host-only Jupiter scenario tests remain
 part of the verification fingerprint without forcing a runtime image rebuild.
+The host-side `tools/recovery-evidence-verifier/` dependency is also included
+in the verification fingerprint because the Kubernetes test classpath executes
+its code; changing it does not rebuild application images.
 The fingerprints establish local input identity; only the later image/config,
 worker-execution and Pod-identity checks establish that the selected images
 actually executed.
