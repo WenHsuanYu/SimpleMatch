@@ -139,6 +139,28 @@ so the tiny run image needs no Bash. Worker execution probes establish usability
 before and after the command assertion. A tag or image listing alone is
 insufficient proof.
 
+The existing Gradle task graph exposes separate failure stages within the same
+run: `kubernetesBuildPreflight` starts a new source/daemon/scenario receipt,
+`acquireKubernetesPlatformImages` pulls the platform prerequisites, the named
+BootBuildImage/Docker tasks compile application and helper images, and
+`kubernetesBuildInputs` binds their observed image identities. Only then does
+`kubernetesTest` execute the selected deployment and business assertions; its
+run-owned teardown and summary remain part of the required verdict. The receipt
+begins with an exclusive create operation, so rerunning only the build phase
+against the same receipt is invalid. The Hosted workflow intentionally retains
+a single `verifyKubernetes` invocation and continuous capacity sampling across
+these stages, without transferring images between runners or publishing to GHCR.
+
+Source closure for the Matching build includes CMake presets and any future
+tracked `cmake/` helpers admitted by its Docker ignore policy. The Flyway
+container includes PostgreSQL bootstrap/migration project sources, while the
+verifier image uses the root Gradle settings lock. These selected changes now
+invalidate the image input fingerprint. Host-only Jupiter scenario tests remain
+part of the verification fingerprint without forcing a runtime image rebuild.
+The fingerprints establish local input identity; only the later image/config,
+worker-execution and Pod-identity checks establish that the selected images
+actually executed.
+
 ## Retention and exact cleanup
 
 Add `-PkubernetesRetain=true` for explicit local inspection. `summary.json` records the business
