@@ -226,8 +226,10 @@ class GithubCiWorkflowContractTest {
             "./gradlew --dry-run --no-daemon --stacktrace verifyPostgres",
             "./gradlew -m --no-daemon --stacktrace verifyPostgres",
             "$invocation -x verifyPostgres",
+            "$invocation -x :verifyPostgres",
             "$invocation --exclude-task verifyPostgres",
             "$invocation --exclude-task=verifyPostgres",
+            "$invocation --exclude-task=:verifyPostgres",
             "$invocation || true"
         )) {
             assertFalse(invokesGradleTaskFrom(source.replace(invocation, replacement), "verifyPostgres"),
@@ -636,7 +638,13 @@ class GithubCiWorkflowContractTest {
                     token.isEmpty() || token.startsWith('-') -> null
                     else -> token
                 }
-            }.filterNot { task -> exclusions.any { it == task || task.endsWith(":$it") } }
+            }.filterNot { task -> exclusions.any { excluded ->
+                if (excluded.startsWith(":")) {
+                    task == excluded || task == excluded.removePrefix(":")
+                } else {
+                    task == excluded || task.endsWith(":$excluded")
+                }
+            } }
         }.flatten().toList()
     }
 
