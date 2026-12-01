@@ -164,6 +164,10 @@ to the same runnable `verifyKubernetes` invocation. Lifecycle fixtures after
 an unconditional early exit and jobs with an unsupported `needs` dependency
 cannot satisfy required execution; review a new job DAG explicitly before
 extending this narrow contract.
+Required CTest also rejects list-only `-N`/`--show-only` modes, and required
+CMake builds reject no-op `help`/`clean` targets. Shell `&&` sequences cannot
+supply Gradle flags through a later echo, and cleanup `jq` after an unconditional
+exit cannot establish the selected-run verdict.
 These are local contract tests of the currently used YAML subset. GitHub's
 expression evaluator, workflow scheduling, and real upload/publication outcomes
 still require Hosted verification; no claim of general shell or glob parsing is

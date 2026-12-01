@@ -145,10 +145,26 @@ class GithubCiWorkflowContractTest {
         val native = Files.readString(workflows.resolve("ci-native.yml"))
         assertFalse(executesNativeCommandFrom(native.replace("run: cmake --preset",
             "run: echo cmake --preset"), "cmake --preset"))
+        for (option in listOf("-N", "--show-only", "--show-only=json-v1")) {
+            assertFalse(executesNativeCommandFrom(native.replace("ctest --preset \"\$NATIVE_PRESET\"",
+                "ctest --preset \"\$NATIVE_PRESET\" $option"), "ctest --preset"),
+                "CTest listing mode must not count as executing tests: $option")
+        }
+        assertFalse(executesNativeCommandFrom(native.replace("cmake --build --preset \"\$NATIVE_PRESET\"",
+            "cmake --build --preset \"\$NATIVE_PRESET\" --target help"), "cmake --build --preset"),
+            "CMake help target cannot satisfy the required Native compilation")
         val business = Files.readString(workflows.resolve("ci-business-kind.yml"))
         val altered = business.replace("-PkubernetesMode=disposable", "-PkubernetesMode=dedicated") +
             "\n# -PkubernetesMode=disposable\n"
         assertFalse(invokesGradleTaskWithPropertiesFrom(altered, "verifyKubernetes",
+            setOf("-PkubernetesRetain=false", "-PkubernetesMode=disposable")))
+        val combined = """
+            jobs:
+              risk-command:
+                steps:
+                  - run: ./gradlew verifyKubernetes && echo -PkubernetesRetain=false -PkubernetesMode=disposable
+        """.trimIndent()
+        assertFalse(invokesGradleTaskWithPropertiesFrom(combined, "verifyKubernetes",
             setOf("-PkubernetesRetain=false", "-PkubernetesMode=disposable")))
     }
 
@@ -264,6 +280,8 @@ class GithubCiWorkflowContractTest {
         assertFalse(requiresSelectedRunVerdict(command.replace("jq --exit-status", "echo jq --exit-status")))
         assertFalse(requiresSelectedRunVerdict(command + " || true"),
             "A masked jq exit status must not satisfy the cleanup gate")
+        assertFalse(requiresSelectedRunVerdict("exit 0\n" + command),
+            "Cleanup verification placed after an early exit cannot execute")
         val source = Files.readString(workflows.resolve("ci-business-kind.yml"))
         val disabled = source.replace("      - name: Require complete selected-run verdict\n",
             "      - name: Require complete selected-run verdict\n        if: false\n")
@@ -515,8 +533,16 @@ class GithubCiWorkflowContractTest {
     private fun executesNativeCommandFrom(source: String, command: String): Boolean =
         stepsFrom(source).mapNotNull { it["run"] as? String }.any { script ->
             reachedShellLines(script).any { line ->
+                val tokens = line.split(Regex("""\s+"""))
+                val targetIndex = tokens.indexOfFirst { it in setOf("--target", "-t") }
+                val target = if (targetIndex >= 0) tokens.getOrNull(targetIndex + 1) else
+                    tokens.firstOrNull { it.startsWith("--target=") }?.substringAfter('=')
                 line.startsWith("$command ") && !line.contains("||") &&
-                    !line.contains(" | ") && !line.contains(';')
+                    !line.contains("&&") && !line.contains(" | ") && !line.contains(';') &&
+                    !(command == "cmake --build --preset" && target in setOf("help", "clean")) &&
+                    tokens.none { token ->
+                        token == "-N" || token.startsWith("--show-only")
+                    }
             }
         }
 
@@ -618,7 +644,8 @@ class GithubCiWorkflowContractTest {
                     line.substringAfter(" ./gradlew ")
                 else -> return@mapNotNull null
             }
-            if (arguments.contains("||") || arguments.contains(" | ") || arguments.contains(';')) {
+            if (arguments.contains("||") || arguments.contains("&&") ||
+                arguments.contains(" | ") || arguments.contains(';')) {
                 return@mapNotNull null
             }
             val tokens = arguments.substringBefore(" #").split(Regex("""\s+"""))
@@ -698,10 +725,11 @@ class GithubCiWorkflowContractTest {
         }
 
     private fun requiresSelectedRunVerdict(command: String): Boolean {
-        if (!command.contains("summary.json") || command.contains("||")) return false
-        if (command.lineSequence().none { it.trim().startsWith("jq --exit-status") }) return false
+        val reached = reachedShellLines(command).joinToString("\n")
+        if (!reached.contains("summary.json") || reached.contains("||")) return false
+        if (reached.lineSequence().none { it.startsWith("jq --exit-status") }) return false
         val predicate = Regex("""jq\s+--exit-status\s*\\?\s*'([^']+)'""",
-            RegexOption.DOT_MATCHES_ALL).find(command)?.groupValues?.get(1) ?: return false
+            RegexOption.DOT_MATCHES_ALL).find(reached)?.groupValues?.get(1) ?: return false
         val comparison = Regex("""\.([a-z]+)\s*==\s*"PASS"""")
         val fields = comparison.findAll(predicate).map { it.groupValues[1] }.toList()
         if (fields.size != 4 || fields.toSet() != setOf("status", "assertions", "diagnostics", "cleanup")) {
