@@ -203,6 +203,7 @@ class GithubCiWorkflowContractTest {
         for (replacement in listOf(
             "echo $invocation",
             "./gradlew --no-daemon --stacktrace help # verifyPostgres",
+            "./gradlew --no-daemon --stacktrace help --tests verifyPostgres",
             "$invocation || true"
         )) {
             assertFalse(invokesGradleTaskFrom(source.replace(invocation, replacement), "verifyPostgres"),
@@ -389,6 +390,11 @@ class GithubCiWorkflowContractTest {
     fun `dependency publication retains its narrow scope after YAML extension change`() {
         val source = Files.readString(workflows.resolve("dependency-submission.yml"))
         assertTrue(hasBoundedPermissions(source, "dependency-submission.yaml"))
+        assertFalse(hasBoundedPermissions(source.replace("  submit:\n", "  submit:\n    if: false\n"),
+            "dependency-submission.yml"))
+        val skippedAction = source.replace("      - name: Submit Gradle dependency graph\n",
+            "      - name: Submit Gradle dependency graph\n        if: false\n")
+        assertFalse(hasBoundedPermissions(skippedAction, "dependency-submission.yml"))
     }
 
     @Test
@@ -546,8 +552,17 @@ class GithubCiWorkflowContractTest {
             if (arguments.contains("||") || arguments.contains(" | ") || arguments.contains(';')) {
                 return@mapNotNull null
             }
-            arguments.substringBefore(" #").split(Regex("""\s+"""))
-                .filter { it.isNotEmpty() && !it.startsWith('-') }
+            val optionArguments = setOf("--tests", "--exclude-task", "-x", "--project-dir", "-p",
+                "--settings-file", "-c", "--init-script", "-I", "--max-workers", "--console")
+            var skipNext = false
+            arguments.substringBefore(" #").split(Regex("""\s+""")).mapNotNull { token ->
+                when {
+                    skipNext -> { skipNext = false; null }
+                    token in optionArguments -> { skipNext = true; null }
+                    token.isEmpty() || token.startsWith('-') -> null
+                    else -> token
+                }
+            }
         }.flatten().toList()
     }
 
@@ -650,9 +665,16 @@ class GithubCiWorkflowContractTest {
         val jobs = mapping(root["jobs"]) ?: return false
         if (jobs.isEmpty()) return false
         val publicationJobs = jobs.filter { (_, value) ->
-            val steps = mapping(value)?.get("steps") as? List<*> ?: emptyList<Any>()
-            steps.any { (mapping(it)?.get("uses") as? String)?.startsWith(
-                "gradle/actions/dependency-submission@") == true }
+            val job = mapping(value) ?: return@filter false
+            val steps = job["steps"] as? List<*> ?: emptyList<Any>()
+            isUnconditionallyEnabled(job["if"]) && !failureIgnored(job["continue-on-error"]) &&
+                steps.any { item ->
+                    val step = mapping(item) ?: return@any false
+                    isUnconditionallyEnabled(step["if"]) &&
+                        !failureIgnored(step["continue-on-error"]) &&
+                        (step["uses"] as? String)?.startsWith(
+                            "gradle/actions/dependency-submission@") == true
+                }
         }.keys
         if ((publisher && publicationJobs.size != 1) || (!publisher && publicationJobs.isNotEmpty())) {
             return false

@@ -151,6 +151,11 @@ effective NMT environment (including verification-step overrides), and
 explicitly restrictive empty job permissions. The checks accept each lifecycle
 fixture in a distinct enabled step after Java setup; disabling the cleanup
 verdict step is rejected even when its shell body remains in the file.
+The direct Gradle contract does not interpret values of `--tests` and other
+known task-external options as executable tasks, and a disabled dependency
+publication job/action cannot satisfy writer ownership. Review lesson: keeping
+job, step and option context prevents false passes without reproducing the
+whole GitHub Actions or Shell interpreter.
 These are local contract tests of the currently used YAML subset. GitHub's
 expression evaluator, workflow scheduling, and real upload/publication outcomes
 still require Hosted verification; no claim of general shell or glob parsing is
