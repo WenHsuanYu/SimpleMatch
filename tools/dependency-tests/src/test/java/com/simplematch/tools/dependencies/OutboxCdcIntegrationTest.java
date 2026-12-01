@@ -28,6 +28,18 @@ class OutboxCdcIntegrationTest {
   }
 
   @Test
+  @Timeout(value = 10, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void marketDataRecoversRetainedIntentsAfterActualSlotLoss() throws Exception {
+    new MarketDataCdcRecovery().verifyLostSlot();
+  }
+
+  @Test
+  @Timeout(value = 10, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void marketDataPressurePreservesIndependentCriticalCapture() throws Exception {
+    new MarketDataCdcRecovery().verifyResourcePressure();
+  }
+
+  @Test
   @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)
   void riskObserverDurablyRecordsBeforeKafkaAckAndReplaysWithoutSkippingConflicts()
       throws Exception {

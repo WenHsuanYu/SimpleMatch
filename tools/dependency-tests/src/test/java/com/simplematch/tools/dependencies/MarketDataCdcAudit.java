@@ -13,10 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.utils.Utils;
@@ -24,7 +25,7 @@ import org.apache.kafka.common.utils.Utils;
 /** Audits every physical record against independently read immutable committed intents. */
 final class MarketDataCdcAudit {
   private final Map<String, Intent> intents;
-  private final HashSet<String> seen = new HashSet<>();
+  private final Map<String, Position> lastSeen = new HashMap<>();
   private final Map<String, Long> sequences = new HashMap<>();
   private final Map<TopicPartition, Long> nextOffsets = new HashMap<>();
   private final List<JsonNode> observations = new ArrayList<>();
@@ -47,15 +48,15 @@ final class MarketDataCdcAudit {
     final var position = new TopicPartition(record.topic(), record.partition());
     assertEquals(nextOffsets.getOrDefault(position, 0L).longValue(), record.offset(),
         "Missing or repeated physical Kafka position: " + position);
-    final boolean first = !seen.contains(snapshot.getEventId());
+    final boolean first = !lastSeen.containsKey(snapshot.getEventId());
     final long previous = sequences.getOrDefault(intent.key(), 0L);
     if (first) {
       if (!recovering) {
         assertEquals(previous + 1, snapshot.getInstrumentSequence(), intent.key());
       }
-      seen.add(snapshot.getEventId());
       sequences.put(intent.key(), Math.max(previous, snapshot.getInstrumentSequence()));
     }
+    lastSeen.put(snapshot.getEventId(), new Position(position, record.offset()));
     nextOffsets.put(position, record.offset() + 1);
     observations.add(
         mapper.createObjectNode()
@@ -76,11 +77,32 @@ final class MarketDataCdcAudit {
   }
 
   boolean complete() {
-    return seen.equals(intents.keySet());
+    return lastSeen.keySet().equals(intents.keySet());
   }
 
   void requireComplete() {
-    assertEquals(intents.keySet(), seen, "Not every committed intent reached Kafka");
+    assertEquals(intents.keySet(), lastSeen.keySet(), "Not every committed intent reached Kafka");
+  }
+
+  boolean coversSince(Map<TopicPartition, Long> boundary) {
+    return coveredSince(boundary).equals(intents.keySet());
+  }
+
+  void requireCoverageSince(Map<TopicPartition, Long> boundary) {
+    assertEquals(intents.keySet(), coveredSince(boundary),
+        "New capture did not deliver every retained intent");
+  }
+
+  private Set<String> coveredSince(Map<TopicPartition, Long> boundary) {
+    return lastSeen.entrySet().stream()
+        .filter(entry -> {
+          final var position = entry.getValue();
+          final Long start = boundary.get(position.partition());
+          assertNotNull(start, "Missing capture boundary for " + position.partition());
+          return position.offset() >= start;
+        })
+        .map(Map.Entry::getKey)
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   void requireBoundary(Map<TopicPartition, Long> endOffsets) {
@@ -107,4 +129,6 @@ final class MarketDataCdcAudit {
   private String hex(byte[] bytes) {
     return HexFormat.of().formatHex(bytes);
   }
+
+  private record Position(TopicPartition partition, long offset) {}
 }

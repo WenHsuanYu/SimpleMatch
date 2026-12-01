@@ -4,6 +4,9 @@ import static com.simplematch.tools.dependencies.MarketDataCdcPublication.CONNEC
 import static com.simplematch.tools.dependencies.MarketDataCdcPublication.OUTBOX;
 import static com.simplematch.tools.dependencies.MarketDataCdcPublication.PARTITIONS;
 import static com.simplematch.tools.dependencies.MarketDataCdcPublication.PUBLICATION;
+import static com.simplematch.tools.dependencies.MarketDataCdcPublication.RECOVERY_CONNECTOR;
+import static com.simplematch.tools.dependencies.MarketDataCdcPublication.RECOVERY_PREFIX;
+import static com.simplematch.tools.dependencies.MarketDataCdcPublication.RECOVERY_SLOT;
 import static com.simplematch.tools.dependencies.MarketDataCdcPublication.SLOT;
 import static com.simplematch.tools.dependencies.MarketDataCdcPublication.SOURCE_TOPIC;
 import static com.simplematch.tools.dependencies.MarketDataCdcPublication.TOPIC;
@@ -22,6 +25,8 @@ import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransport
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionApplicationService;
 import com.simplematch.tools.dependencies.MarketDataCdcPublication.Input;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -48,7 +53,6 @@ import org.testcontainers.containers.GenericContainer;
 
 /** Drives valid-WAL recovery in the existing disposable CDC fixture, auditing the complete log. */
 final class MarketDataCdcRecovery {
-  private static final String PROBE_TOPIC = "cdc-recovery-probe";
   private static final byte[] KEY = "XTAI:2330".getBytes(StandardCharsets.UTF_8);
   private static final TopicPartition OUTPUT =
       new TopicPartition(TOPIC, Utils.toPositive(Utils.murmur2(KEY)) % PARTITIONS);
@@ -78,7 +82,7 @@ final class MarketDataCdcRecovery {
       assertEquals(SLOT, configuration.path("slot.name").asText());
       assertEquals(PUBLICATION, configuration.path("publication.name").asText());
       evidence.recoveryPhase("connector_configuration", configuration);
-      final List<ConsumerRecord<byte[], byte[]>> source = prepareSource(bootstrap);
+      final List<ConsumerRecord<byte[], byte[]>> source = prepareSource(bootstrap, 9);
       final var service = fixture.service(environment);
       try (var consumer = fixture.consumer(bootstrap);
           var admin = admin(bootstrap)) {
@@ -137,6 +141,227 @@ final class MarketDataCdcRecovery {
     evidence.complete(environment, observations);
   }
 
+  /** Replaces an unavailable capture generation without replacing any business history. */
+  void verifyLostSlot() throws Exception {
+    verifyLostSlot(false);
+  }
+
+  /** Exercises a separate shared-dependency pressure profile through the same T06 recovery. */
+  void verifyResourcePressure() throws Exception {
+    verifyLostSlot(true);
+  }
+
+  private void verifyLostSlot(boolean resourcePressure) throws Exception {
+    final CdcEnvironment environment = resourcePressure
+        ? CdcEnvironment.marketDataPressure() : CdcEnvironment.marketDataRecovery();
+    System.out.println("Market Data lost-slot run " + environment.runId);
+    CdcRunEvidence evidence = null;
+    final List<JsonNode> observations;
+    try (environment) {
+      environment.start();
+      evidence = new CdcRunEvidence(environment);
+      final String bootstrap = environment.bootstrap();
+      final JdbcTemplate jdbc = new JdbcTemplate(environment.database);
+      evidence.capture(fixture.awaitCapture(environment, jdbc));
+      final int outageEnd = resourcePressure ? 2 + 2 * MarketDataCdcResourcePressure.BATCH_SIZE : 4;
+      final var source = prepareSource(bootstrap, outageEnd + 2);
+      final var service = fixture.service(environment);
+      try (var consumer = fixture.consumer(bootstrap); var admin = admin(bootstrap);
+          var pressure = resourcePressure ? new MarketDataCdcResourcePressure(environment, jdbc, evidence) : null) {
+        assertTopology(admin);
+        if (pressure != null) {
+          pressure.requireTopology();
+        }
+        assignOutput(consumer);
+        assertTrue(consumer.endOffsets(partitions, Duration.ofSeconds(10)).values().stream()
+            .allMatch(offset -> offset == 0));
+        final var baselineWork = pressure == null ? null : pressure.beforeWork("baseline_projection", false);
+        final var fence = apply(jdbc, service, source.subList(0, 2));
+        if (pressure != null) {
+          pressure.afterWork(baselineWork);
+        }
+        final var audit = new MarketDataCdcAudit(fixture.readIntents(jdbc, committed));
+        observe(consumer, audit, false);
+        final var checkpoint = awaitCheckpoint(environment, jdbc, fence, null);
+        final var initial = facts(checkpoint, boundary(consumer, audit, false));
+        initial.set("wal_logs", mapper.valueToTree(walLogs(environment)));
+        initial.set("publications", mapper.valueToTree(audit.observations()));
+        evidence.recoveryPhase("baseline", initial);
+        if (pressure != null) {
+          pressure.healthyBaseline(committed.size(), committed.size());
+        }
+        final var original = environment.connect.captureConfiguration(CONNECTOR);
+        environment.connect.stopMarketData();
+        final var inactive = awaitInactive(jdbc, checkpoint.slot());
+        final var oldOffsets = environment.connect.offsets(CONNECTOR);
+        assertEquals(1, oldOffsets.size());
+        assertEquals(checkpoint.offset().get(0).path("partition"), oldOffsets.get(0).path("partition"));
+        final var oldBoundary = boundary(consumer, audit, false);
+        final WriteFence outageFence;
+        if (pressure == null) {
+          outageFence = apply(jdbc, service, source.subList(2, outageEnd));
+        } else {
+          pressure.beginOutage(committed.size(), 2);
+          final int midpoint = 2 + MarketDataCdcResourcePressure.BATCH_SIZE;
+          final var calibrationWork = pressure.beforeWork("outage_calibration_projection", false);
+          final var first = apply(jdbc, service, source.subList(2, midpoint));
+          pressure.afterWork(calibrationWork);
+          assertEquals(oldBoundary, consumer.endOffsets(partitions, Duration.ofSeconds(10)));
+          pressure.calibrate(committed.size(), 2);
+          final var actionWork = pressure.beforeWork("outage_action_projection", false);
+          final var second = apply(jdbc, service, source.subList(midpoint, outageEnd));
+          pressure.afterWork(actionWork);
+          assertEquals(oldBoundary, consumer.endOffsets(partitions, Duration.ofSeconds(10)));
+          pressure.reachAction(committed.size(), 2);
+          outageFence = new WriteFence(first.firstLsn(), second.lastLsn(), second.lastTx());
+        }
+        audit.extend(fixture.readIntents(jdbc, committed));
+        assertThrows(AssertionError.class, audit::requireComplete);
+        assertTrue(!slot(jdbc).active());
+        assertEquals(oldBoundary, consumer.endOffsets(partitions, Duration.ofSeconds(10)));
+        if (pressure == null) {
+          environment.simulateMarketDataSlotLoss();
+        }
+        final var lost = mapper.createObjectNode();
+        lost.set("original_configuration", original);
+        lost.set("original_checkpoint", oldOffsets);
+        lost.set("inactive_slot", mapper.valueToTree(inactive));
+        lost.set("outage_write_fence", mapper.valueToTree(outageFence));
+        lost.put("committed_intent_count", committed.size());
+        lost.put("complete", audit.complete());
+        if (pressure == null) {
+          lost.put("old_slot_exists", slotExists(jdbc, SLOT));
+          evidence.recoveryPhase("capture_history_lost", lost);
+        }
+
+        final Map<TopicPartition, Long> recoveryBoundary;
+        try (Connection writerFence = environment.database.getConnection()) {
+          writerFence.setAutoCommit(false);
+          try (var statement = writerFence.createStatement()) {
+            statement.execute("LOCK TABLE " + OUTBOX + " IN SHARE MODE");
+          }
+          final var blocked = requireWriterBlocked(environment);
+          evidence.recoveryPhase("writer_fence", blocked);
+          final var retained = fixture.readIntents(jdbc, committed);
+          if (pressure != null) {
+            pressure.protect(committed.size(), 2);
+            assertEquals(retained, fixture.readIntents(jdbc, committed));
+            requireWriterBlocked(environment);
+            lost.put("old_slot_exists", slotExists(jdbc, SLOT));
+            evidence.recoveryPhase("capture_history_lost", lost);
+          }
+          assertTrue(!slotExists(jdbc, RECOVERY_SLOT));
+          final var snapshotWork = pressure == null ? null : pressure.beforeWork("recovery_snapshot", true);
+          environment.connect.registerMarketDataRecovery(environment.postgres);
+          final var recoveredSlot = awaitNewStreaming(jdbc);
+          final var deadline = Instant.now().plusSeconds(45);
+          while (!audit.coversSince(oldBoundary) && Instant.now().isBefore(deadline)) {
+            for (var record : consumer.poll(Duration.ofMillis(250))) {
+              audit.accept(record, true);
+            }
+          }
+          final var capture = mapper.createObjectNode();
+          capture.set("configuration", environment.connect.captureConfiguration(RECOVERY_CONNECTOR));
+          capture.set("new_slot", mapper.valueToTree(recoveredSlot));
+          capture.set("offsets", environment.connect.offsets(RECOVERY_CONNECTOR));
+          capture.set("wal_logs", mapper.valueToTree(walLogs(environment)));
+          capture.put("retained_set_covered", audit.coversSince(oldBoundary));
+          capture.set("publications", mapper.valueToTree(audit.observations()));
+          evidence.recoveryPhase("new_capture", capture);
+          audit.requireCoverageSince(oldBoundary);
+          assertEquals(1, walLogs(environment).executedSnapshots());
+          assertEquals(retained, fixture.readIntents(jdbc, committed));
+          requireWriterBlocked(environment);
+          requireOldCaptureStopped(environment, jdbc, original, oldOffsets);
+          recoveryBoundary = boundary(consumer, audit, true);
+          if (pressure != null) {
+            pressure.afterWork(snapshotWork);
+          }
+          writerFence.rollback();
+        }
+        final var handoffWork = pressure == null ? null : pressure.beforeWork("handoff_projection", false);
+        final var postFence = apply(jdbc, service, source.subList(outageEnd, outageEnd + 2));
+        if (pressure != null) {
+          pressure.afterWork(handoffWork);
+        }
+        audit.extend(fixture.readIntents(jdbc, committed));
+        observe(consumer, audit, false);
+        final var finalCheckpoint = awaitCheckpoint(environment, jdbc, postFence, null,
+            RECOVERY_CONNECTOR, RECOVERY_SLOT);
+        assertNotEquals(oldOffsets.get(0).path("partition"), finalCheckpoint.offset().get(0).path("partition"));
+        assertEquals(RECOVERY_PREFIX, finalCheckpoint.offset().get(0).path("partition").path("server").asText());
+        requireOldCaptureStopped(environment, jdbc, original, oldOffsets);
+        final var finalBoundary = boundary(consumer, audit, false);
+        final var finalFacts = facts(finalCheckpoint, finalBoundary);
+        finalFacts.put("retained_set_covered", true);
+        finalFacts.put("old_capture_stopped", true);
+        finalFacts.set("wal_logs", mapper.valueToTree(walLogs(environment)));
+        evidence.recoveryPhase("streaming_handoff", finalFacts);
+        observations = rescan(bootstrap, jdbc, oldBoundary, recoveryBoundary, finalBoundary);
+        assertEquals(audit.observations(), observations, "Independent rescan disagrees with lost-slot observation");
+        if (pressure != null) {
+          pressure.recovered(committed.size(), observations.stream()
+              .map(observation -> observation.path("event_id").asText()).distinct().count());
+        }
+      }
+    } catch (Exception | AssertionError failure) {
+      if (evidence != null) {
+        try {
+          evidence.failed(environment, failure);
+        } catch (Exception | AssertionError evidenceFailure) {
+          failure.addSuppressed(evidenceFailure);
+        }
+      }
+      throw failure;
+    }
+    evidence.complete(environment, observations);
+  }
+
+  /** A separate connection must fail to acquire the table lock needed by an intent insert. */
+  private JsonNode requireWriterBlocked(CdcEnvironment environment) throws SQLException {
+    try (var contender = environment.database.getConnection()) {
+      contender.setAutoCommit(false);
+      try (var statement = contender.createStatement()) {
+        final var failure = assertThrows(SQLException.class, () ->
+            statement.execute("LOCK TABLE " + OUTBOX + " IN ROW EXCLUSIVE MODE NOWAIT"));
+        assertEquals("55P03", failure.getSQLState());
+        return mapper.createObjectNode().put("table", OUTBOX)
+            .put("fence_mode", "SHARE").put("writer_sqlstate", failure.getSQLState());
+      } finally {
+        contender.rollback();
+      }
+    }
+  }
+
+  private boolean slotExists(JdbcTemplate jdbc, String name) {
+    return jdbc.queryForObject("SELECT count(*) FROM pg_replication_slots WHERE slot_name = ?",
+        Long.class, name) != 0;
+  }
+
+  private Slot awaitNewStreaming(JdbcTemplate jdbc) throws Exception {
+    final var deadline = Instant.now().plusSeconds(90);
+    while (Instant.now().isBefore(deadline)) {
+      if (slotExists(jdbc, RECOVERY_SLOT)) {
+        final var current = slot(jdbc, RECOVERY_SLOT);
+        if (current.active() && "streaming".equals(current.state())) {
+          return current;
+        }
+      }
+      Thread.sleep(250);
+    }
+    throw new IllegalStateException("New capture generation did not reach streaming");
+  }
+
+  private void requireOldCaptureStopped(CdcEnvironment environment, JdbcTemplate jdbc,
+      JsonNode configuration, JsonNode offsets) throws Exception {
+    for (var worker : environment.workers) {
+      environment.endpoint(worker).requireStopped(CONNECTOR);
+    }
+    assertTrue(!slotExists(jdbc, SLOT));
+    assertEquals(configuration, environment.connect.captureConfiguration(CONNECTOR));
+    assertEquals(offsets, environment.connect.offsets(CONNECTOR));
+  }
+
   private Checkpoint recoverWorker(
       CdcEnvironment environment, JdbcTemplate jdbc, CdcRunEvidence evidence,
       MarketDataProjectionApplicationService service, List<ConsumerRecord<byte[], byte[]>> source,
@@ -153,7 +378,8 @@ final class MarketDataCdcRecovery {
     final var fence = apply(jdbc, service, source.subList(2, 4));
     assertTrue(!environment.process(original).running());
     final var written = slot(jdbc);
-    assertTrue(!written.active(), "Peer resumed before outage intents were committed");
+    assertTrue(!written.active(),
+        "The CDC replication slot must remain inactive during the outage write");
     requireRetained(before.slot(), written);
     audit.extend(fixture.readIntents(jdbc, committed));
     final var outage = mapper.createObjectNode();
@@ -224,10 +450,16 @@ final class MarketDataCdcRecovery {
     }
     oldLeaderDown.put("all_intents_delivered", audit.complete());
     oldLeaderDown.put("physical_publications_observed", audit.observations().size());
+    oldLeaderDown.put("output_topic", TOPIC);
+    oldLeaderDown.put("output_partition", OUTPUT.partition());
+    oldLeaderDown.set("original_process", mapper.valueToTree(original));
+    oldLeaderDown.set("stopped_process", mapper.valueToTree(stopped));
     oldLeaderDown.set("leader_while_old_broker_stopped", partitionFact(awaitLeader(admin, initial.leader().id(), 2)));
     oldLeaderDown.set("independent_consumer", observeElectedLeader(bootstrap, jdbc, audit));
     try (var producer = probeProducer(bootstrap)) {
-      oldLeaderDown.put("probe_producer_ack_offset", sendProbe(producer, "leader-elected"));
+      oldLeaderDown.put("probe_producer_ack_offset",
+          new CdcElectedLeaderProbePhase().observe(producer, evidence, oldLeaderDown,
+              () -> probePartition(admin)));
     }
     assertTrue(!environment.process(target).running());
     evidence.recoveryPhase("broker_leader_down_observation", oldLeaderDown);
@@ -247,6 +479,7 @@ final class MarketDataCdcRecovery {
       KafkaConsumer<byte[], byte[]> consumer, MarketDataCdcAudit audit, Checkpoint before,
       String bootstrap) throws Exception {
     final var brokerProcesses = environment.brokers.stream().map(environment::process).toList();
+    final var brokerAddresses = environment.brokerAddresses();
     environment.stopBrokers();
     final var stopped = environment.brokers.stream().map(environment::process).toList();
     assertTrue(stopped.stream().noneMatch(CdcEnvironment.ProcessIdentity::running));
@@ -257,6 +490,7 @@ final class MarketDataCdcRecovery {
     final var outage = mapper.createObjectNode();
     outage.set("outage_wal_fence", mapper.valueToTree(fence));
     outage.set("broker_processes_before", mapper.valueToTree(brokerProcesses));
+    outage.set("broker_internal_addresses_before", mapper.valueToTree(brokerAddresses));
     outage.set("broker_processes_stopped", mapper.valueToTree(stopped));
     outage.set("slot_after_outage_writes", mapper.valueToTree(written));
     outage.put("committed_intent_count", committed.size());
@@ -265,15 +499,32 @@ final class MarketDataCdcRecovery {
     outage.put("consumer_failure", consumerFailure.getClass().getName());
     try (var producer = probeProducer(bootstrap)) {
       final var producerFailure = assertThrows(TimeoutException.class,
-          () -> sendProbe(producer, "unavailable"));
+          () -> CdcElectedLeaderProbePhase.sendProbe(producer, "unavailable"));
       outage.put("producer_failure", producerFailure.getClass().getName());
     }
     assertTrue(environment.brokers.stream().map(environment::process)
         .noneMatch(CdcEnvironment.ProcessIdentity::running));
     evidence.recoveryPhase("kafka_unavailable", outage);
     environment.startBrokers();
-    observe(consumer, audit, true);
-    final var recovered = awaitCheckpoint(environment, jdbc, fence, before);
+    final var restoredAddresses = environment.brokerAddresses();
+    assertEquals(brokerAddresses, restoredAddresses);
+    try (var admin = admin(bootstrap)) {
+      // Cluster membership alone does not prove that the output partition can accept acks=all.
+      evidence.recoveryPhase("kafka_output_ready", partitionFact(awaitLeader(admin, -1, 3)));
+    }
+    try {
+      observe(consumer, audit, true);
+    } catch (AssertionError incomplete) {
+      captureKafkaRecoveryFailure(environment, jdbc, evidence, consumer, audit, incomplete);
+      throw incomplete;
+    }
+    final Checkpoint recovered;
+    try {
+      recovered = awaitCheckpoint(environment, jdbc, fence, before);
+    } catch (IllegalStateException unavailable) {
+      captureKafkaRecoveryFailure(environment, jdbc, evidence, consumer, audit, unavailable);
+      throw unavailable;
+    }
     final var recoveredFacts = facts(recovered, boundary(consumer, audit, true));
     final var running = environment.brokers.stream().map(environment::process).toList();
     assertTrue(running.stream().allMatch(CdcEnvironment.ProcessIdentity::running));
@@ -282,10 +533,11 @@ final class MarketDataCdcRecovery {
       assertNotEquals(brokerProcesses.get(index).startedAt(), running.get(index).startedAt());
     }
     recoveredFacts.set("broker_processes_restarted", mapper.valueToTree(running));
+    recoveredFacts.set("broker_internal_addresses_after", mapper.valueToTree(restoredAddresses));
     try (var producer = probeProducer(bootstrap);
         var observer = fixture.consumer(bootstrap)) {
-      final long offset = sendProbe(producer, "recovered");
-      final var probe = new TopicPartition(PROBE_TOPIC, 0);
+      final long offset = CdcElectedLeaderProbePhase.sendProbe(producer, "recovered");
+      final var probe = new TopicPartition(CdcElectedLeaderProbePhase.PROBE_TOPIC, 0);
       observer.assign(List.of(probe));
       observer.seekToBeginning(List.of(probe));
       final var deadline = Instant.now().plusSeconds(20);
@@ -312,6 +564,128 @@ final class MarketDataCdcRecovery {
     return recovered;
   }
 
+  /** Retains bounded, non-secret data-plane facts when all-broker recovery is incomplete. */
+  private void captureKafkaRecoveryFailure(
+      CdcEnvironment environment, JdbcTemplate jdbc, CdcRunEvidence evidence,
+      KafkaConsumer<byte[], byte[]> consumer, MarketDataCdcAudit audit, Throwable original) {
+    final var diagnostic = mapper.createObjectNode()
+        .put("committed_intents", committed.size())
+        .put("observed_publications", audit.observations().size())
+        .put("complete", audit.complete());
+    try {
+      diagnostic.put("consumer_position", consumer.position(OUTPUT, Duration.ofSeconds(5)));
+      diagnostic.put("output_end_offset",
+          consumer.endOffsets(List.of(OUTPUT), Duration.ofSeconds(5)).get(OUTPUT));
+    } catch (Exception | AssertionError unavailable) {
+      diagnostic.put("consumer_probe_error", unavailable.getClass().getName());
+    }
+    captureConnectWorkerBoundaries(environment, diagnostic);
+    captureConnectInternalTopicHealth(environment, diagnostic);
+    captureIndependentKafkaRead(environment, jdbc, diagnostic);
+    try {
+      diagnostic.set("capture_slot", mapper.valueToTree(slot(jdbc)));
+    } catch (Exception | AssertionError unavailable) {
+      diagnostic.put("slot_probe_error", unavailable.getClass().getName());
+    }
+    try {
+      diagnostic.set("wal_markers", mapper.valueToTree(walLogs(environment)));
+    } catch (Exception | AssertionError unavailable) {
+      diagnostic.put("wal_probe_error", unavailable.getClass().getName());
+    }
+    try {
+      evidence.recoveryPhase("kafka_recovery_failure", diagnostic);
+    } catch (Exception | AssertionError unavailable) {
+      original.addSuppressed(unavailable);
+    }
+  }
+
+  /** Tests each owned REST worker separately; cached RUNNING status is not data-plane readiness. */
+  private void captureConnectWorkerBoundaries(CdcEnvironment environment, ObjectNode diagnostic) {
+    final var workers = diagnostic.putArray("connect_workers");
+    for (var worker : environment.workers) {
+      final var item = workers.addObject();
+      try {
+        item.put("advertised_address", environment.workerAddress(worker));
+        final var endpoint = environment.endpoint(worker);
+        try {
+          final var status = endpoint.statusStrict(CONNECTOR);
+          item.put("connector_state", status.path("connector").path("state").asText("unavailable"));
+          final var tasks = item.putArray("tasks");
+          for (var task : status.path("tasks")) {
+            tasks.addObject().put("id", task.path("id").asInt(-1))
+                .put("state", task.path("state").asText("unavailable"))
+                .put("worker_id", task.path("worker_id").asText("unavailable"));
+          }
+        } catch (java.io.IOException unavailable) {
+          item.put("status_failure", CdcConnect.failureCategory(unavailable));
+        }
+        try {
+          final var offsets = endpoint.offsets(CONNECTOR);
+          item.put("offset_entries", offsets.size());
+          if (offsets.isArray() && offsets.size() == 1) {
+            final var offset = offsets.get(0).path("offset");
+            item.put("lsn_commit", offset.path("lsn_commit").asLong(-1));
+            item.put("lsn_proc", offset.path("lsn_proc").asLong(-1));
+            item.put("tx_id", offset.path("txId").asLong(-1));
+          }
+        } catch (java.io.IOException unavailable) {
+          item.put("offset_failure", CdcConnect.failureCategory(unavailable));
+        }
+      } catch (Exception | AssertionError unavailable) {
+        item.put("worker_probe_error", unavailable.getClass().getName());
+      }
+    }
+  }
+
+  /** Distinguishes restored output partition metadata from Connect internal-topic availability. */
+  private void captureConnectInternalTopicHealth(CdcEnvironment environment, ObjectNode diagnostic) {
+    final var names = List.of("simplematch-market-data-connect-configs",
+        "simplematch-market-data-connect-offsets", "simplematch-market-data-connect-status");
+    try (var client = admin(environment.bootstrap())) {
+      final var observed = client.describeTopics(names).allTopicNames().get(5, TimeUnit.SECONDS);
+      final var topics = diagnostic.putObject("connect_internal_topics");
+      for (String name : names) {
+        final var partitions = topics.putArray(name);
+        for (var partition : observed.get(name).partitions()) {
+          final var metadata = partitions.addObject().put("partition", partition.partition())
+              .put("leader", partition.leader() == null ? -1 : partition.leader().id());
+          metadata.set("replicas", mapper.valueToTree(
+              partition.replicas().stream().map(node -> node.id()).toList()));
+          metadata.set("isr", mapper.valueToTree(
+              partition.isr().stream().map(node -> node.id()).toList()));
+        }
+      }
+    } catch (Exception | AssertionError unavailable) {
+      diagnostic.put("internal_topic_probe_error", unavailable.getClass().getName());
+    }
+  }
+
+  /** Rechecks the real physical log with a new consumer when a retained consumer may be stale. */
+  private void captureIndependentKafkaRead(
+      CdcEnvironment environment, JdbcTemplate jdbc, ObjectNode diagnostic) {
+    final var fresh = diagnostic.putObject("independent_kafka_read");
+    try (var observer = fixture.consumer(environment.bootstrap())) {
+      final var check = new MarketDataCdcAudit(fixture.readIntents(jdbc, committed));
+      observer.assign(List.of(OUTPUT));
+      observer.seekToBeginning(List.of(OUTPUT));
+      final var end = observer.endOffsets(List.of(OUTPUT), Duration.ofSeconds(5)).get(OUTPUT);
+      final var deadline = Instant.now().plusSeconds(5);
+      while (Instant.now().isBefore(deadline)
+          && observer.position(OUTPUT, Duration.ofSeconds(2)) < end) {
+        for (var record : observer.poll(Duration.ofMillis(250))) {
+          if (record.offset() < end) {
+            check.accept(record, true);
+          }
+        }
+      }
+      fresh.put("end_offset", end).put("physical_publications", check.observations().size())
+          .put("complete", check.complete())
+          .put("position", observer.position(OUTPUT, Duration.ofSeconds(2)));
+    } catch (Exception | AssertionError unavailable) {
+      fresh.put("probe_error", unavailable.getClass().getName());
+    }
+  }
+
   private JsonNode observeElectedLeader(String bootstrap, JdbcTemplate jdbc,
       MarketDataCdcAudit originalAudit) throws Exception {
     final var independent = new MarketDataCdcAudit(fixture.readIntents(jdbc, committed));
@@ -335,9 +709,9 @@ final class MarketDataCdcRecovery {
     }
   }
 
-  private List<ConsumerRecord<byte[], byte[]>> prepareSource(String bootstrap) throws Exception {
+  private List<ConsumerRecord<byte[], byte[]>> prepareSource(String bootstrap, int count) throws Exception {
     final var inputs = new ArrayList<Input>();
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < count; i++) {
       inputs.add(fixture.input(0, i, "2330", i + 1));
     }
     fixture.produceInputs(bootstrap, inputs);
@@ -362,7 +736,7 @@ final class MarketDataCdcRecovery {
     return List.copyOf(records);
   }
 
-  /** Commits only previously received, independently verified Matching source records. */
+  // Commits only previously received, independently verified Matching source records.
   private WriteFence apply(JdbcTemplate jdbc, MarketDataProjectionApplicationService service,
       List<ConsumerRecord<byte[], byte[]>> records) throws Exception {
     final long firstLsn = walPosition(jdbc);
@@ -422,6 +796,12 @@ final class MarketDataCdcRecovery {
 
   private List<JsonNode> rescan(String bootstrap, JdbcTemplate jdbc,
       Map<TopicPartition, Long> baseline, Map<TopicPartition, Long> end) throws Exception {
+    return rescan(bootstrap, jdbc, baseline, end, end);
+  }
+
+  private List<JsonNode> rescan(String bootstrap, JdbcTemplate jdbc,
+      Map<TopicPartition, Long> baseline, Map<TopicPartition, Long> recoveryEnd,
+      Map<TopicPartition, Long> end) throws Exception {
     final var audit = new MarketDataCdcAudit(fixture.readIntents(jdbc, committed));
     try (var consumer = fixture.consumer(bootstrap)) {
       assignOutput(consumer);
@@ -430,7 +810,8 @@ final class MarketDataCdcRecovery {
         for (var record : consumer.poll(Duration.ofMillis(250))) {
           final var partition = new TopicPartition(record.topic(), record.partition());
           if (record.offset() < end.get(partition)) {
-            audit.accept(record, record.offset() >= baseline.get(partition));
+            audit.accept(record, record.offset() >= baseline.get(partition)
+                && record.offset() < recoveryEnd.get(partition));
           }
         }
       }
@@ -473,6 +854,10 @@ final class MarketDataCdcRecovery {
   }
 
   private Slot slot(JdbcTemplate jdbc) {
+    return slot(jdbc, SLOT);
+  }
+
+  private Slot slot(JdbcTemplate jdbc, String name) {
     final var rows = jdbc.query(
         """
         SELECT s.slot_name, s.plugin, s.database, s.active, coalesce(s.active_pid, 0),
@@ -483,8 +868,8 @@ final class MarketDataCdcRecovery {
         """,
         (row, ignored) -> new Slot(row.getString(1), row.getString(2), row.getString(3),
             row.getBoolean(4), row.getLong(5), row.getString(6), row.getString(7),
-            row.getString(8), row.getString(9), row.getString(10)), SLOT);
-    assertEquals(1, rows.size(), "Original slot absent");
+            row.getString(8), row.getString(9), row.getString(10)), name);
+    assertEquals(1, rows.size(), "Expected slot absent: " + name);
     final Slot current = rows.getFirst();
     assertEquals("pgoutput", current.plugin());
     assertTrue(List.of("reserved", "extended").contains(current.walStatus()), current.toString());
@@ -511,17 +896,26 @@ final class MarketDataCdcRecovery {
 
   private Checkpoint awaitCheckpoint(CdcEnvironment environment, JdbcTemplate jdbc,
       WriteFence fence, Checkpoint previous) throws Exception {
+    return awaitCheckpoint(environment, jdbc, fence, previous, CONNECTOR, SLOT);
+  }
+
+  private Checkpoint awaitCheckpoint(CdcEnvironment environment, JdbcTemplate jdbc,
+      WriteFence fence, Checkpoint previous, String connector, String slotName) throws Exception {
     final var deadline = Instant.now().plusSeconds(90);
     JsonNode latest = null;
     Slot current = null;
+    int offsetReadFailures = 0;
+    String lastOffsetReadFailure = "none";
     while (Instant.now().isBefore(deadline)) {
-      current = slot(jdbc);
+      current = slot(jdbc, slotName);
       if (previous != null) {
         requireRetained(previous.slot(), current);
       }
       try {
-        latest = environment.connect.offsets(CONNECTOR);
+        latest = environment.connect.offsets(connector);
       } catch (java.io.IOException unavailable) {
+        offsetReadFailures++;
+        lastOffsetReadFailure = CdcConnect.failureCategory(unavailable);
         Thread.sleep(250);
         continue;
       }
@@ -544,7 +938,9 @@ final class MarketDataCdcRecovery {
       Thread.sleep(250);
     }
     throw new IllegalStateException("No durable WAL checkpoint covering committed batch: fence="
-        + fence + ", offset=" + latest + ", slot=" + current);
+        + fence + ", offset=" + latest + ", slot=" + current
+        + ", offsetReadFailures=" + offsetReadFailures
+        + ", lastOffsetReadFailure=" + lastOffsetReadFailure);
   }
 
   private void requireRetained(Slot before, Slot after) {
@@ -575,7 +971,7 @@ final class MarketDataCdcRecovery {
     return walLogs(environment.workers);
   }
 
-  /** Retains only known state markers and LSNs, never connector configuration or raw logs. */
+  // Retains only known state markers and LSNs, never connector configuration or raw logs.
   private WalLogs walLogs(List<GenericContainer<?>> workers) {
     int freshStarts = 0;
     int skippedSnapshots = 0;
@@ -612,18 +1008,25 @@ final class MarketDataCdcRecovery {
   }
 
   private void assertTopology(Admin admin) throws Exception {
-    final var description = admin.describeTopics(List.of(TOPIC)).allTopicNames()
-        .get(10, TimeUnit.SECONDS).get(TOPIC);
-    assertEquals(PARTITIONS, description.partitions().size());
-    for (var partition : description.partitions()) {
-      assertEquals(3, partition.replicas().size());
-      assertEquals(3L, partition.replicas().stream().map(node -> node.id()).distinct().count());
+    final var topics = List.of(TOPIC, CdcElectedLeaderProbePhase.PROBE_TOPIC);
+    final var descriptions = admin.describeTopics(topics).allTopicNames()
+        .get(10, TimeUnit.SECONDS);
+    for (String topic : topics) {
+      final var partitions = descriptions.get(topic).partitions();
+      assertEquals(TOPIC.equals(topic) ? PARTITIONS : 1, partitions.size());
+      for (var partition : partitions) {
+        assertEquals(3, partition.replicas().size());
+        assertEquals(3L, partition.replicas().stream().map(node -> node.id()).distinct().count());
+      }
     }
-    final var resource = new ConfigResource(ConfigResource.Type.TOPIC, TOPIC);
-    final var configuration = admin.describeConfigs(List.of(resource)).all()
-        .get(10, TimeUnit.SECONDS).get(resource);
-    assertEquals("2", configuration.get("min.insync.replicas").value());
-    assertEquals("false", configuration.get("unclean.leader.election.enable").value());
+    final var resources = topics.stream()
+        .map(topic -> new ConfigResource(ConfigResource.Type.TOPIC, topic)).toList();
+    final var configurations = admin.describeConfigs(resources).all().get(10, TimeUnit.SECONDS);
+    for (var resource : resources) {
+      final var configuration = configurations.get(resource);
+      assertEquals("2", configuration.get("min.insync.replicas").value());
+      assertEquals("false", configuration.get("unclean.leader.election.enable").value());
+    }
   }
 
   private TopicPartitionInfo awaitLeader(Admin admin, int excludedLeader, int isr) throws Exception {
@@ -658,20 +1061,20 @@ final class MarketDataCdcRecovery {
     return new KafkaProducer<>(Map.of(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
         ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName(),
         ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName(),
-        ProducerConfig.ACKS_CONFIG, "all", ProducerConfig.MAX_BLOCK_MS_CONFIG, "3000",
-        ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "2000", ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "5000"));
+        ProducerConfig.ACKS_CONFIG, CdcElectedLeaderProbePhase.ACKS,
+        ProducerConfig.MAX_BLOCK_MS_CONFIG,
+            Integer.toString(CdcElectedLeaderProbePhase.MAX_BLOCK_MS),
+        ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG,
+            Integer.toString(CdcElectedLeaderProbePhase.REQUEST_TIMEOUT_MS),
+        ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG,
+            Integer.toString(CdcElectedLeaderProbePhase.DELIVERY_TIMEOUT_MS)));
   }
 
-  private long sendProbe(KafkaProducer<byte[], byte[]> producer, String value) throws Exception {
-    try {
-      return producer.send(new ProducerRecord<>(PROBE_TOPIC, 0, KEY,
-          value.getBytes(StandardCharsets.UTF_8))).get(8, TimeUnit.SECONDS).offset();
-    } catch (ExecutionException failure) {
-      if (failure.getCause() instanceof TimeoutException timeout) {
-        throw timeout;
-      }
-      throw failure;
-    }
+  private TopicPartitionInfo probePartition(Admin admin) throws Exception {
+    return admin.describeTopics(List.of(CdcElectedLeaderProbePhase.PROBE_TOPIC)).allTopicNames()
+        .get(1, TimeUnit.SECONDS).get(CdcElectedLeaderProbePhase.PROBE_TOPIC)
+        .partitions().stream().filter(partition -> partition.partition() == 0)
+        .findFirst().orElseThrow();
   }
 
   private record Slot(String name, String plugin, String database, boolean active, long activePid,

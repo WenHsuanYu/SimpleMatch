@@ -73,6 +73,17 @@ and distinguish a physical Kafka position from a logical identity in the final b
 Fixture-specific one-second offset flush and zero scheduled rebalance delay do not establish
 the deployed recovery-time objective.
 
+For a failed total-broker restart, preserve `kafka_output_ready` (output-partition
+leader/replicas/ISR) and `kafka_recovery_failure` instead of retrying the entire test.
+The latter distinguishes retained-consumer position from a fresh independent Kafka scan,
+records only safe status/offset/HTTP failure categories for **both** run-owned Connect
+workers, and observes the Connect config/offset/status internal-topic leader/ISR.
+The source-offset REST API must advance past the committed WAL write fence; seeing all
+physical Kafka records or a `RUNNING` task is insufficient to certify durable resume.
+The 2026-12-01 hosted attempts exposed separately 8/6 physical publications and 8/8
+publications without a readable durable Connect checkpoint. Neither observation alone
+proves lost PostgreSQL history or identifies a vendor-level root cause.
+
 The recovery probe uses `cdc-recovery-probe` partition 0, not the key-selected output partition.
 Publish the `ATTEMPTING` observation before the send. Record the ACK offset on success.
 On failure, record an `UNKNOWN` ACK outcome. Record the failure origin at the actual
@@ -104,8 +115,10 @@ Keep the RF3 fixture's broker internal endpoints stable across container stop/st
 can reassign a stopped broker's dynamic IPv4 address to a different broker when all three
 restart, while existing Connect clients still hold earlier addresses. The repeated 6/8 intent
 failure also occurred on the pre-#251 fixture; logs showed changing broker address mappings
-and failed Connect task shutdown. The fixture now pins addresses within its own
-daemon-assigned network and verifies the before/after mapping as well as host ports. The
+and failed Connect task shutdown. The fixture now pins addresses in a run-specific Docker
+network with an explicitly configured IPv4 subnet, reserving a separate lower range for
+dynamic assignment. Docker requires that explicit subnet for pinned container IPs. It
+verifies the before/after broker mapping as well as host ports. The
 focused original fault sequence recovered all nine logical intents with the same slot and
 checkpoint stream, without a Connect restart or timeout extension. This isolates broker
 availability from endpoint reassignment; it does not certify recovery from deployed DNS
@@ -128,8 +141,11 @@ The #252 shared-pressure component scenario uses the existing `verifyCdc` owner 
 separate RF3 profile: one PostgreSQL, three Kafka brokers, two Market Data workers and
 one worker for the existing Risk/Account group. Assert the actual replication factor of
 all six Connect internal topics. The pinned Debezium image translates `CONNECT_*`
-properties; the old unprefixed replication-factor variables do not establish RF3.
-This correction is scoped to the new fixture, not a change to deployed critical connectors.
+properties; the old unprefixed replication-factor variables do not establish the
+configured RF for every fixture profile. All disposable CDC fixture workers now set
+the effective `CONNECT_*` factors explicitly and advertise run-owned network aliases
+using the image's `ADVERTISED_HOST_NAME` input. This correction is scoped to test
+fixtures, not a change to deployed critical connectors.
 
 Observe healthy critical publication and the actual Projection application service, then
 stop only the Market Data connector. Measure two bounded batches of eight new intents,
@@ -141,6 +157,13 @@ memory, and summed process RSS. The prospective diagnostic gate checks remaining
 allowance and reserved headroom before each bounded action and aborts after an excessive
 observed delta. Its initial ceiling is sixteen measured WAL segments, not a production
 quota; sampling cannot rule out transient or concurrent growth between observations.
+
+The storage gate attributes interval growth to WAL LSN, allocated WAL files and the
+Outbox relation; a **shared-filesystem free-space decrease is not attributed to the
+run-owned PostgreSQL process**. Disk availability remains an independent fail-closed
+absolute headroom check at admission and after each action. This separation prevents
+other writers on the shared Docker filesystem from falsely exceeding the CDC-owned
+interval growth budget while retaining protection against exhausted disk space.
 
 Keep the noncritical writer fence while observing actual critical publication. Preserve the
 critical group's existing offset flush interval; confirm both critical restart LSNs move past

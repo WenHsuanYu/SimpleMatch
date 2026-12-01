@@ -1,6 +1,9 @@
-FROM ubuntu:26.04 AS builder
+ARG SIMPLEMATCH_NATIVE_BUILDER_IMAGE=ubuntu:26.04
+FROM ${SIMPLEMATCH_NATIVE_BUILDER_IMAGE} AS builder
 
 ARG VCPKG_VERSION=2026.07.29
+ARG VCPKG_COMMIT_SHA=9e593bb18ea69cc5095e012465dcd675a822ed0d
+ARG VCPKG_GLIBC_SHA512=be59d1fdf3725d2fb4bd1c0b435266726aaff2f87cb2503b775f44fb9b392ab474e6370d7e90e9d07b2c584b7deacc0670f98b477905c2e0d5cba5e01cee93dc
 ARG SIMPLEMATCH_BUILD_FIXTURE_TOOLS=OFF
 ARG SIMPLEMATCH_BUILD_PARALLELISM=2
 ENV VCPKG_MAX_CONCURRENCY=$SIMPLEMATCH_BUILD_PARALLELISM
@@ -13,9 +16,20 @@ RUN apt-get update \
        build-essential ca-certificates cmake curl git ninja-build pkg-config \
        python3 unzip zip \
     && rm -rf /var/lib/apt/lists/* \
-    && git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
-    && git -C "$VCPKG_ROOT" checkout --detach "$VCPKG_VERSION" \
-    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+    && if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then \
+         test ! -e "$VCPKG_ROOT" \
+         && git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+         && git -C "$VCPKG_ROOT" checkout --detach "$VCPKG_VERSION" \
+         && for attempt in 1 2 3; do \
+              if "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics; then break; fi; \
+              if [ "$attempt" = 3 ]; then exit 1; fi; \
+              sleep 3; \
+            done; \
+       fi \
+    && test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$VCPKG_COMMIT_SHA" \
+    && grep -Fqx "VCPKG_TOOL_RELEASE_TAG=2026-07-27" "$VCPKG_ROOT/scripts/vcpkg-tool-metadata.txt" \
+    && grep -Fqx "VCPKG_GLIBC_SHA=$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/scripts/vcpkg-tool-metadata.txt" \
+    && printf '%s  %s\n' "$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/vcpkg" | sha512sum --check -
 
 WORKDIR /src
 COPY . /src/

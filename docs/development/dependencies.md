@@ -136,6 +136,64 @@ This repo is primarily a Gradle/Java workspace today.
   binary-cache key. A triplet policy change therefore creates a new outer cache generation; vcpkg's
   own package ABI checking remains the finer-grained validation inside that restored cache.
 
+### Verified vcpkg tool image (Local build and promotion boundary)
+
+The `vcpkg-glibc` executable is the **vcpkg package-manager CLI**, not the GNU C runtime and not a
+vcpkg binary package. The vcpkg *port binary cache* and `VCPKG_DOWNLOADS` do not cache this bootstrap
+tool. GitHub Releases availability therefore remains a separate CI dependency when running
+`bootstrap-vcpkg.sh` in a fresh checkout.
+
+`deploy/docker/Dockerfile.vcpkg-builder` builds an isolated Linux/amd64 Ubuntu 26.04 toolchain
+image from a pinned Ubuntu OCI digest, the vcpkg registry tag `2026.07.29` (commit
+`9e593bb18ea69cc5095e012465dcd675a822ed0d`), and its verified `2026-07-27` vcpkg CLI.
+The authoritative Linux glibc CLI SHA-512 is read from
+[`microsoft/vcpkg` tool metadata](https://github.com/microsoft/vcpkg/blob/9e593bb18ea69cc5095e012465dcd675a822ed0d/scripts/vcpkg-tool-metadata.txt).
+Bootstrap occurs **only while building the tool image**. The tool checksum, checkout commit and
+platform are checked fail-closed; a successfully validated builder can subsequently be reused
+without fetching `vcpkg-glibc` again.
+
+Build the tool image locally with the Dockerfile as its own minimal context:
+
+```bash
+docker build --platform linux/amd64 \
+  --file deploy/docker/Dockerfile.vcpkg-builder \
+  --tag simplematch-vcpkg-builder:local \
+  deploy/docker
+```
+
+To exercise a Native container build using that prebuilt toolchain, supply it explicitly as
+`SIMPLEMATCH_NATIVE_BUILDER_IMAGE` to `deploy/docker/Dockerfile.matching`. The Dockerfile verifies
+the supplied image's embedded vcpkg checkout and tool checksum and falls back to its original
+bounded bootstrap when the argument is not set. The builder is used only in the compilation stage;
+the separate runtime image and application ABI must still be verified by the relevant tests.
+
+On hosted Ubuntu runners, Native and clang-tidy must retain their selected compiler and triplet.
+`tools/ci/vcpkg_tool_image.py` supports extracting *only* a checksum-verified CLI from a promoted
+tool image into an exact-revision vcpkg checkout; it never runs that image's toolchain on the host
+or resets a pre-existing binary. It rejects copied symbolic links and non-regular files, installs
+the verified executable without replacing a concurrent writer's file, and attempts cleanup of
+both run-owned temporary resources even when verification fails. Cleanup errors do not mask the
+original verification failure. An existing file with the correct checksum but no executable
+permission is rejected without changing its mode or contents. Its `--image` must contain an
+actual, published GHCR OCI manifest
+`@sha256:` digest. The GitHub release asset SHA-256, the CLI SHA-512 and a **local Docker image ID**
+are different identifiers and must never be substituted for a registry manifest digest.
+
+Run `python3 -m unittest discover -s tools/ci -p 'test_*.py' -v` to verify the local
+tool-extraction contracts. These tests use isolated fakes for Docker/Git failure cases;
+they do not prove actual GHCR retrieval or Hosted runner integration. The existing
+`ci-local-resource-lifecycle.yml` runs this Python suite on applicable push/PR changes,
+while Native and clang-tidy still use their live vcpkg bootstrap paths.
+
+**Promotion is not implicit:** the locally tested image is not published, and the hosted CI jobs
+currently use their existing bootstrap paths. After separate authorization, publish and inspect
+the actual Linux/amd64 OCI manifest, pin its returned digest in all three consumers (Native,
+clang-tidy, Kubernetes image build), verify tool extraction on the hosted platform and enforce
+network-unavailable bootstrap tests. Record the Dockerfile source, base digest, CLI checksum,
+manifest digest, vulnerability review, and an explicit refresh policy with the owning Issue.
+Until that promotion is completed, the requirement that hosted CI avoid live bootstrap downloads
+is **BLOCKED**, not PASS.
+
 ## Prerequisites
 
 - CMake >= 3.28

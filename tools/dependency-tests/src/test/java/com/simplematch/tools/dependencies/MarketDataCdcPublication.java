@@ -60,6 +60,9 @@ final class MarketDataCdcPublication {
   static final String CONNECTOR = "market-data-projection-outbox";
   static final String SLOT = "market_data_projection_outbox";
   static final String PUBLICATION = "dbz_market_data_projection_outbox";
+  static final String RECOVERY_CONNECTOR = "market-data-projection-outbox-recovery";
+  static final String RECOVERY_SLOT = "market_data_projection_outbox_recovery";
+  static final String RECOVERY_PREFIX = "simplematch-market-data-projection-recovery";
   static final String OUTBOX = "market_data_projection.market_data_events_outbox";
   static final int PARTITIONS = 15;
   private static final String SESSION = "2026-08-11-regular";
@@ -245,13 +248,15 @@ final class MarketDataCdcPublication {
             new Assignment(metadata.memberId(), metadata.generationId(), assigned));
         final var current = replica.plan().get();
         if (current == null) {
-          assertTrue(records.isEmpty(), "Input arrived before both replicas were assigned");
+          assertTrue(records.isEmpty(),
+              "The CDC consumer received input before the replica plan was available");
           continue;
         }
         final var expected = current.get(replica.index());
         assertTrue(assigned.contains(expected.getFirst().partition()), "Assigned source partition moved");
         for (var record : records) {
-          assertTrue(processed < expected.size(), "Unexpected input record");
+          assertTrue(processed < expected.size(),
+              "The CDC consumer received more records than the replica plan permits");
           final Input input = expected.get(processed++);
           assertEquals(input.partition(), record.partition());
           assertEquals(input.offset(), record.offset());

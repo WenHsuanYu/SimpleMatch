@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 
 /** Negative controls prevent the recovery verifier from treating loss or corruption as replay. */
@@ -51,6 +52,19 @@ class MarketDataCdcAuditTest {
     audit.accept(record(FIRST, 1), true);
     audit.requireComplete();
     assertEquals(2, audit.observations().size());
+  }
+
+  @Test
+  void freshCaptureMustCoverRetainedIntentsAfterTheOldCaptureBoundary() throws Exception {
+    final var audit = new MarketDataCdcAudit(Map.of("01", FIRST));
+    audit.accept(record(FIRST, 0), false);
+    final var oldBoundary = Map.of(new TopicPartition(TOPIC, 12), 1L);
+    audit.extend(Map.of("01", FIRST, "02", SECOND));
+    audit.accept(record(SECOND, 1), true);
+    audit.requireComplete();
+    assertThrows(AssertionError.class, () -> audit.requireCoverageSince(oldBoundary));
+    audit.accept(record(FIRST, 2), true);
+    audit.requireCoverageSince(oldBoundary);
   }
 
   @Test

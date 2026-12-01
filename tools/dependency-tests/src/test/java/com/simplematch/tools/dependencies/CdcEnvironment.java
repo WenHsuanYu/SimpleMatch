@@ -10,10 +10,12 @@ import com.github.dockerjava.api.model.RestartPolicy;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,37 +42,54 @@ final class CdcEnvironment implements AutoCloseable {
 
   final String runId = UUID.randomUUID().toString();
   final int replication;
-  final Network network = Network.newNetwork();
+  final Network network;
   final PostgreSQLContainer postgres;
   final List<KafkaContainer> brokers = new ArrayList<>();
   final GenericContainer<?> worker;
   final List<GenericContainer<?>> workers;
+  private final List<GenericContainer<?>> sharedCriticalWorkers;
   private final boolean marketData;
   private final Map<String, Integer> initialPorts = new HashMap<>();
+  private final List<String> stableBrokerAddresses = new ArrayList<>();
   CdcConnect connect;
   DriverManagerDataSource database;
 
   CdcEnvironment(int replication) throws IOException {
-    this(replication, false);
+    this(replication, CaptureProfile.CRITICAL);
   }
 
   static CdcEnvironment marketData() throws IOException {
-    return new CdcEnvironment(1, true);
+    return new CdcEnvironment(1, CaptureProfile.MARKET_DATA);
   }
 
   static CdcEnvironment marketDataRecovery() throws IOException {
-    return new CdcEnvironment(3, true);
+    return new CdcEnvironment(3, CaptureProfile.MARKET_DATA);
   }
 
-  private CdcEnvironment(int replication, boolean marketData) throws IOException {
-    this(replication, marketData, System.getenv(KAFKA_OPTS));
+  /** Shares the physical dependencies while keeping critical and Market Data capture groups distinct. */
+  static CdcEnvironment marketDataPressure() throws IOException {
+    return new CdcEnvironment(3, CaptureProfile.SHARED_PRESSURE);
   }
 
-  /** Prepares the fixture with an explicit caller JVM option string. */
-  CdcEnvironment(int replication, boolean marketData, String inheritedKafkaOptions)
+  /** Selects the Connect groups in the disposable fixture. */
+  enum CaptureProfile { CRITICAL, MARKET_DATA, SHARED_PRESSURE }
+
+  private CdcEnvironment(int replication, CaptureProfile profile) throws IOException {
+    this(replication, profile, System.getenv(KAFKA_OPTS));
+  }
+
+  /** Prepares the selected fixture with an explicit caller JVM option string. */
+  CdcEnvironment(int replication, CaptureProfile profile, String inheritedKafkaOptions)
       throws IOException {
     this.replication = replication;
-    this.marketData = marketData;
+    this.marketData = profile != CaptureProfile.CRITICAL;
+    // Docker requires a user-configured subnet for explicit broker IPv4 addresses.
+    // The lower half is reserved for Docker's dynamic assignments, so stopped brokers
+    // keep their high-half addresses available when other containers start.
+    network = marketData && replication == 3
+        ? Network.builder().createNetworkCmdModifier(
+            command -> command.withIpam(brokerNetworkIpam(UUID.fromString(runId)))).build()
+        : Network.newNetwork();
     final String kafkaOptions = summaryOptions(inheritedKafkaOptions);
     postgres =
         new PostgreSQLContainer("postgres:18.4")
@@ -93,7 +112,6 @@ final class CdcEnvironment implements AutoCloseable {
       final int hostPort = availablePort();
       brokers.add(
           new KafkaContainer("apache/kafka:4.4.0")
-              .withEnv(KAFKA_OPTS, kafkaOptions)
               .withNetwork(network)
               .withCreateContainerCmdModifier(
                   command -> {
@@ -114,6 +132,7 @@ final class CdcEnvironment implements AutoCloseable {
               .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
               .withEnv("KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE", "false")
               .withEnv("KAFKA_HEAP_OPTS", "-Xms256m -Xmx512m")
+              .withEnv(KAFKA_OPTS, kafkaOptions)
               .withEnv("KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR", Integer.toString(replication))
               .withEnv(
                   "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR", Integer.toString(replication))
@@ -126,10 +145,13 @@ final class CdcEnvironment implements AutoCloseable {
         IntStream.range(0, replication)
             .mapToObj(i -> "kafka-" + i + ":19092")
             .collect(Collectors.joining(","));
-    worker = newWorker(internalBootstrap, "connect", kafkaOptions);
+    worker = newWorker(internalBootstrap, "connect", marketData, kafkaOptions);
     workers = marketData
-        ? List.of(worker, newWorker(internalBootstrap, "connect-peer", kafkaOptions))
+        ? List.of(worker, newWorker(internalBootstrap, "connect-peer", true, kafkaOptions))
         : List.of(worker);
+    sharedCriticalWorkers = profile == CaptureProfile.SHARED_PRESSURE
+        ? List.of(newWorker(internalBootstrap, "connect-critical", false, kafkaOptions))
+        : List.of();
   }
 
   private static String summaryOptions(String inherited) {
@@ -138,29 +160,41 @@ final class CdcEnvironment implements AutoCloseable {
     return otherOptions.isEmpty() ? NMT_SUMMARY : otherOptions + " " + NMT_SUMMARY;
   }
 
+  /** Gives each run a small, isolated subnet without reserving a single global fixture CIDR. */
+  private static com.github.dockerjava.api.model.Network.Ipam brokerNetworkIpam(UUID identity) {
+    // 198.18.0.0/15 is reserved for isolated benchmarking; /28 yields 8192 run choices.
+    final int slot = identity.hashCode() & 0x1fff;
+    final String base = "198." + (18 + (slot >>> 12)) + "." + ((slot >>> 4) & 0xff)
+        + "." + ((slot & 0xf) << 4);
+    return new com.github.dockerjava.api.model.Network.Ipam().withConfig(
+        new com.github.dockerjava.api.model.Network.Ipam.Config()
+            .withSubnet(base + "/28").withIpRange(base + "/29"));
+  }
+
   private GenericContainer<?> newWorker(String internalBootstrap, String hostname,
-      String kafkaOptions) throws IOException {
+      boolean marketDataGroup, String kafkaOptions) throws IOException {
     final int workerPort = availablePort();
-    final String prefix = marketData ? "simplematch-market-data-connect" : "s2";
+    final String prefix = marketDataGroup ? "simplematch-market-data-connect" : "s2";
     final var container =
         new GenericContainer<>("quay.io/debezium/connect:3.6.0.Final")
-            .withEnv(KAFKA_OPTS, kafkaOptions)
             .withNetwork(network)
             .withEnv("BOOTSTRAP_SERVERS", internalBootstrap)
-            .withEnv("GROUP_ID", marketData ? prefix + "-local" : prefix + "-" + runId)
+            .withEnv("GROUP_ID", marketDataGroup ? prefix + "-local" : prefix + "-" + runId)
             // This single-worker fixture has no absent peer to await after a broker outage.
             .withEnv("CONNECT_SCHEDULED_REBALANCE_MAX_DELAY_MS", "0")
-            .withEnv("CONFIG_STORAGE_TOPIC", marketData ? prefix + "-configs" : prefix + "-config")
+            .withEnv("CONFIG_STORAGE_TOPIC", marketDataGroup ? prefix + "-configs" : prefix + "-config")
             .withEnv("OFFSET_STORAGE_TOPIC", prefix + "-offsets")
             .withEnv("STATUS_STORAGE_TOPIC", prefix + "-status")
-            .withEnv("CONFIG_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
-            .withEnv("OFFSET_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
-            .withEnv("STATUS_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
-            .withEnv("OFFSET_FLUSH_INTERVAL_MS", marketData ? "1000" : "60000")
+            // Debezium's entrypoint passes CONNECT_* properties to the worker configuration.
+            .withEnv("CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
+            .withEnv("CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
+            .withEnv("CONNECT_STATUS_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
+            .withEnv("OFFSET_FLUSH_INTERVAL_MS", marketDataGroup ? "1000" : "60000")
             .withEnv("HEAP_OPTS", "-Xms256m -Xmx512m")
+            .withEnv(KAFKA_OPTS, kafkaOptions)
             .withEnv("KEY_CONVERTER", "org.apache.kafka.connect.storage.StringConverter")
             .withEnv("VALUE_CONVERTER", "org.apache.kafka.connect.converters.ByteArrayConverter")
-            .withEnv("REST_ADVERTISED_HOST_NAME", hostname)
+            .withEnv("ADVERTISED_HOST_NAME", hostname)
             .withNetworkAliases(hostname)
             .withExposedPorts(8083)
             .withCreateContainerCmdModifier(
@@ -172,7 +206,7 @@ final class CdcEnvironment implements AutoCloseable {
                                 Ports.Binding.bindIpAndPort("127.0.0.1", workerPort),
                                 ExposedPort.tcp(8083)))
                         .withRestartPolicy(
-                            marketData && replication == 3
+                            marketDataGroup && replication == 3
                                 ? RestartPolicy.noRestart()
                                 : RestartPolicy.onFailureRestart(0)))
             .waitingFor(Wait.forHttp("/connectors").forStatusCode(200))
@@ -180,9 +214,11 @@ final class CdcEnvironment implements AutoCloseable {
             .withLabel("simplematch.test", "s2-cdc")
             .withLabel("simplematch.run", runId);
     if (marketData) {
+      container.withCreateContainerCmdModifier(
+          command -> command.getHostConfig().withMemory(1024L * 1024 * 1024));
+    }
+    if (marketDataGroup) {
       container
-          .withCreateContainerCmdModifier(
-              command -> command.getHostConfig().withMemory(1024L * 1024 * 1024))
           .withEnv("CONNECT_PRODUCER_MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION", "1")
           .withEnv("CONNECT_PRODUCER_ACKS", "all")
           .withEnv("CONNECT_PRODUCER_ENABLE_IDEMPOTENCE", "true");
@@ -204,18 +240,26 @@ final class CdcEnvironment implements AutoCloseable {
             postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
     if (marketData) {
       FlywayOwners.connect("market-data-projection", database).migrate();
-    } else {
+    }
+    if (!marketData || !sharedCriticalWorkers.isEmpty()) {
       for (CdcOwner owner : CdcOwner.values()) {
         FlywayOwners.connect(owner.service, database).migrate();
       }
     }
+    if (marketData && replication == 3) {
+      pinBrokerAddresses();
+    }
     Startables.deepStart(brokers.stream()).join();
+    if (marketData && replication == 3) {
+      brokerAddresses();
+    }
     for (var broker : brokers) {
       initialPorts.put(broker.getContainerId(), broker.getMappedPort(9092));
     }
     try (Admin admin = Admin.create(Map.of("bootstrap.servers", bootstrap()))) {
+      final var topics = new ArrayList<NewTopic>();
       if (marketData) {
-        final var topics = new ArrayList<>(List.of(
+        topics.addAll(List.of(
             new NewTopic("marketdata.events", 15, (short) replication)
                 .configs(Map.of(
                     "min.insync.replicas", replication == 3 ? "2" : "1",
@@ -225,14 +269,9 @@ final class CdcEnvironment implements AutoCloseable {
           topics.add(new NewTopic("cdc-recovery-probe", 1, (short) replication)
               .configs(Map.of("min.insync.replicas", "2")));
         }
-        admin
-            .createTopics(topics)
-            .all()
-            .get(30, java.util.concurrent.TimeUnit.SECONDS);
-      } else {
-        admin
-          .createTopics(
-              List.of(
+      }
+      if (!marketData || !sharedCriticalWorkers.isEmpty()) {
+        topics.addAll(List.of(
                   new NewTopic("matching.commands", 15, (short) replication)
                       .configs(
                           Map.of(
@@ -240,13 +279,12 @@ final class CdcEnvironment implements AutoCloseable {
                               replication == 3 ? "2" : "1",
                               "unclean.leader.election.enable",
                               "false")),
-                  new NewTopic("account.lifecycle", 3, (short) replication)))
-          .all()
-          .get(30, java.util.concurrent.TimeUnit.SECONDS);
+                    new NewTopic("account.lifecycle", 3, (short) replication)));
       }
+      admin.createTopics(topics).all().get(30, java.util.concurrent.TimeUnit.SECONDS);
     }
-    Startables.deepStart(workers.stream()).join();
-    for (var connectWorker : workers) {
+    Startables.deepStart(allWorkers().stream()).join();
+    for (var connectWorker : allWorkers()) {
       initialPorts.put(connectWorker.getContainerId(), connectWorker.getMappedPort(8083));
     }
     connect = new CdcConnect("http://" + worker.getHost() + ":" + worker.getMappedPort(8083));
@@ -257,12 +295,95 @@ final class CdcEnvironment implements AutoCloseable {
         connect.register(owner, postgres);
       }
     }
+    if (!sharedCriticalWorkers.isEmpty()) {
+      final var critical = criticalConnect();
+      for (CdcOwner owner : CdcOwner.values()) {
+        critical.register(owner, postgres);
+      }
+    }
+  }
+
+  /** Returns every worker owned by this fixture, including the optional shared critical group. */
+  List<GenericContainer<?>> allWorkers() {
+    return java.util.stream.Stream.concat(workers.stream(), sharedCriticalWorkers.stream()).toList();
+  }
+
+  CdcConnect criticalConnect() {
+    assertEquals(1, sharedCriticalWorkers.size());
+    return endpoint(sharedCriticalWorkers.getFirst());
+  }
+
+  GenericContainer<?> criticalWorker() {
+    assertEquals(1, sharedCriticalWorkers.size());
+    return sharedCriticalWorkers.getFirst();
   }
 
   String bootstrap() {
     return brokers.stream()
         .map(KafkaContainer::getBootstrapServers)
         .collect(Collectors.joining(","));
+  }
+
+  /** Keeps a broker's internal endpoint identity stable across real container stop/start. */
+  private void pinBrokerAddresses() throws IOException {
+    assertOwned(postgres);
+    final var actual = postgres.getDockerClient().inspectNetworkCmd()
+        .withNetworkId(network.getId()).exec();
+    final var configs = actual.getIpam().getConfig().stream()
+        .filter(config -> !config.getSubnet().contains(":"))
+        .toList();
+    assertEquals(1, configs.size(), "CDC network must have one IPv4 subnet");
+    final var config = configs.getFirst();
+    final var cidr = config.getSubnet().split("/", 2);
+    assertEquals(2, cidr.length);
+    final int prefix = Integer.parseInt(cidr[1]);
+    assertTrue(prefix >= 0 && prefix <= 28, "CDC network has insufficient IPv4 capacity");
+    final long hostMask = 0xffff_ffffL >>> prefix;
+    final long first = Integer.toUnsignedLong(ByteBuffer.wrap(
+        InetAddress.ofLiteral(cidr[0]).getAddress()).getInt()) & ~hostMask;
+    final long broadcast = first | hostMask;
+    final var occupied = new HashSet<String>();
+    occupied.add(config.getGateway());
+    actual.getContainers().values().forEach(container ->
+        occupied.add(container.getIpv4Address().split("/", 2)[0]));
+    // Allocate from the high end of the explicitly configured run-owned subnet,
+    // outside the dynamic /29 pool. Docker rejects any conflicting reservation.
+    long candidate = broadcast - 1;
+    for (var broker : brokers) {
+      String address;
+      do {
+        assertTrue(candidate > first, "No free broker address in CDC network");
+        address = InetAddress.getByAddress(ByteBuffer.allocate(Integer.BYTES)
+            .putInt((int) candidate--).array()).getHostAddress();
+      } while (!occupied.add(address));
+      final String pinned = address;
+      stableBrokerAddresses.add(pinned);
+      broker.withCreateContainerCmdModifier(command -> command.withIpv4Address(pinned));
+    }
+  }
+
+  /** Returns the verified internal addresses in broker node-ID order. */
+  List<String> brokerAddresses() {
+    assertTrue(marketData && replication == 3);
+    final var observed = brokers.stream().map(this::internalAddress).toList();
+    assertEquals(stableBrokerAddresses, observed, "Run-owned broker internal address changed");
+    return observed;
+  }
+
+  /** Fault injection only: destroys the stopped, run-owned Market Data capture history. */
+  void simulateMarketDataSlotLoss() throws Exception {
+    assertTrue(marketData);
+    assertOwned(postgres);
+    connect.requireStopped(MarketDataCdcPublication.CONNECTOR);
+    final var jdbc = new org.springframework.jdbc.core.JdbcTemplate(database);
+    final String slot = MarketDataCdcPublication.SLOT;
+    assertEquals(1L, jdbc.queryForObject("""
+        SELECT count(*) FROM pg_replication_slots
+        WHERE slot_name = ? AND database = current_database() AND NOT active
+        """, Long.class, slot));
+    jdbc.queryForList("SELECT pg_drop_replication_slot(?)", slot);
+    assertEquals(0L, jdbc.queryForObject(
+        "SELECT count(*) FROM pg_replication_slots WHERE slot_name = ?", Long.class, slot));
   }
 
   private void assertBinding(GenericContainer<?> container, int port) {
@@ -327,6 +448,9 @@ final class CdcEnvironment implements AutoCloseable {
     for (var broker : brokers) {
       assertBinding(broker, 9092);
     }
+    if (marketData && replication == 3) {
+      brokerAddresses();
+    }
   }
 
   /** Resolves an observed task address to one of this run's exact live worker containers. */
@@ -344,7 +468,21 @@ final class CdcEnvironment implements AutoCloseable {
     final var matches = networks.values().stream()
         .filter(current -> network.getId().equals(current.getNetworkID())).toList();
     assertEquals(1, matches.size());
-    return matches.getFirst().getIpAddress() + ":8083";
+    final String advertised = candidate.getEnvMap().get("ADVERTISED_HOST_NAME");
+    assertTrue(advertised != null && matches.getFirst().getAliases().contains(advertised),
+        "Connect REST must advertise a hostname routable on the run-owned Docker network");
+    return advertised + ":8083";
+  }
+
+  /** Records the actual bridge IP for stable broker endpoint checks across container restarts. */
+  private String internalAddress(GenericContainer<?> candidate) {
+    assertOwned(candidate);
+    final var networks = candidate.getDockerClient().inspectContainerCmd(candidate.getContainerId())
+        .exec().getNetworkSettings().getNetworks();
+    final var matches = networks.values().stream()
+        .filter(current -> network.getId().equals(current.getNetworkID())).toList();
+    assertEquals(1, matches.size());
+    return matches.getFirst().getIpAddress();
   }
 
   CdcConnect endpoint(GenericContainer<?> candidate) {
@@ -469,7 +607,7 @@ final class CdcEnvironment implements AutoCloseable {
   public void close() {
     RuntimeException failure = null;
     final List<AutoCloseable> owned = new ArrayList<>();
-    owned.addAll(workers);
+    owned.addAll(allWorkers());
     owned.addAll(brokers);
     owned.add(postgres);
     owned.add(network);

@@ -6,9 +6,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.dockerjava.api.exception.NotFoundException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -19,29 +22,32 @@ import java.util.concurrent.TimeUnit;
 
 /** Captures observed identities and writes success only after exact owned-resource cleanup. */
 final class CdcRunEvidence {
-  private final ObjectNode report;
+  private ObjectNode report;
   private final List<String> containers = new ArrayList<>();
   private final String network;
+  private final Path directory;
 
   CdcRunEvidence(CdcEnvironment environment) throws Exception {
+    this(FlywayOwners.root().resolve(
+            "tools/dependency-tests/build/reports/dependency-tests/cdc/" + environment.runId),
+        new ObjectMapper().createObjectNode(), environment.network.getId());
     final var mapper = new ObjectMapper();
-    report =
+    report.setAll(
         mapper
             .createObjectNode()
             .put("schema_version", 1)
             .put("run_id", environment.runId)
             .put("replication_factor", environment.replication)
             .put("source_revision", git("rev-parse", "HEAD"))
-            .put("worktree_dirty", !git("status", "--porcelain").isEmpty())
+            .put("worktree_dirty", isWorktreeDirty(FlywayOwners.root()))
             .put("source_input_sha256", fingerprint(environment.workers.size() == 2))
-            .put("observed_at", Instant.now().toString());
-    network = environment.network.getId();
+            .put("observed_at", Instant.now().toString()));
     report.put("network_id", network);
     final var images = report.putArray("containers");
     final var owned = new ArrayList<org.testcontainers.containers.GenericContainer<?>>();
     owned.add(environment.postgres);
     owned.addAll(environment.brokers);
-    owned.addAll(environment.workers);
+    owned.addAll(environment.allWorkers());
     for (var container : owned) {
       final var observed =
           container.getDockerClient().inspectContainerCmd(container.getContainerId()).exec();
@@ -65,43 +71,53 @@ final class CdcRunEvidence {
     }
   }
 
+  /** Uses the same reporting implementation for an observed run and a persisted audit. */
+  CdcRunEvidence(Path directory, ObjectNode report, String network) {
+    this.directory = directory;
+    this.report = report.deepCopy();
+    this.network = network;
+  }
+
   void complete(CdcEnvironment environment, KafkaPublication kafka) throws Exception {
     complete(environment, kafka.publications());
   }
 
   void capture(JsonNode capture) {
-    report.set("capture_boundary", capture);
+    report.set("capture_boundary", capture.deepCopy());
   }
 
   void projectionAssignments(JsonNode assignments) {
-    report.set("projection_assignments", assignments);
+    report.set("projection_assignments", assignments.deepCopy());
   }
 
   /** Persists intermediate observations even if a later recovery assertion fails. */
   void recoveryPhase(String phase, JsonNode observation) throws Exception {
-    report.withObjectProperty("recovery_phases").set(phase, observation);
-    writeReport("progress.json");
+    final ObjectNode candidate = report.deepCopy();
+    candidate.withObjectProperty("recovery_phases").set(phase, observation.deepCopy());
+    publish("progress.json", candidate);
   }
 
   void failed(CdcEnvironment environment, Throwable failure) throws Exception {
-    report.put("status", "FAIL").put("failure_type", failure.getClass().getName());
+    final ObjectNode candidate = report.deepCopy();
+    candidate.put("status", "FAIL").put("failure_type", failure.getClass().getName());
     try {
       verifyCleanup(environment);
-      report.put("cleanup", "COMPLETE");
+      candidate.put("cleanup", "COMPLETE");
     } catch (AssertionError | RuntimeException cleanupFailure) {
-      report.put("cleanup", "FAILED");
-      failure.addSuppressed(cleanupFailure);
+      candidate.put("cleanup", "FAILED");
+      suppressCleanupFailure(failure, cleanupFailure);
     }
-    writeReport("failure.json");
+    publish("failure.json", candidate);
   }
 
   void complete(CdcEnvironment environment, List<JsonNode> publications)
       throws Exception {
     verifyCleanup(environment);
-    report.put("cleanup", "COMPLETE").put("status", "PASS");
-    final var events = report.putArray("publications");
-    publications.forEach(events::add);
-    writeReport("report.json");
+    final ObjectNode candidate = report.deepCopy();
+    candidate.put("cleanup", "COMPLETE").put("status", "PASS");
+    final var events = candidate.putArray("publications");
+    publications.forEach(publication -> events.add(publication.deepCopy()));
+    publish("report.json", candidate);
     System.out.println(
         "CDC run "
             + environment.runId
@@ -124,15 +140,34 @@ final class CdcRunEvidence {
         "Owned network survived cleanup");
   }
 
-  private void writeReport(String filename) throws Exception {
-    final Path destination =
-        FlywayOwners.root()
-            .resolve(
-                "tools/dependency-tests/build/reports/dependency-tests/cdc/" + report.path("run_id").asText());
-    Files.createDirectories(destination);
-    new ObjectMapper()
-        .writerWithDefaultPrettyPrinter()
-        .writeValue(destination.resolve(filename).toFile(), report);
+  /** Publishes complete JSON atomically, then accepts the snapshot. No power-loss guarantee. */
+  private void publish(String filename, ObjectNode candidate) throws Exception {
+    Files.createDirectories(directory);
+    final Path pending = Files.createTempFile(directory, "." + filename + ".", ".tmp");
+    try {
+      new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(pending.toFile(), candidate);
+      try (var channel = FileChannel.open(pending, StandardOpenOption.WRITE)) {
+        channel.force(true);
+      }
+      Files.move(pending, directory.resolve(filename),
+          StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    } catch (Exception | Error failure) {
+      try {
+        Files.deleteIfExists(pending);
+      } catch (Exception | Error cleanupFailure) {
+        suppressCleanupFailure(failure, cleanupFailure);
+      }
+      throw failure;
+    }
+    report = candidate;
+  }
+
+  private static void suppressCleanupFailure(Throwable failure, Throwable cleanupFailure) {
+    try {
+      failure.addSuppressed(cleanupFailure);
+    } catch (IllegalArgumentException selfSuppression) {
+      // Throwable.addSuppressed rejects self-suppression. Keep the original failure.
+    }
   }
 
   private String fingerprint(boolean marketData) throws Exception {
@@ -186,19 +221,37 @@ final class CdcRunEvidence {
   }
 
   private String git(String... arguments) throws Exception {
-    final var command = new ArrayList<>(List.of("git", "-C", FlywayOwners.root().toString()));
+    return git(FlywayOwners.root(), arguments);
+  }
+
+  static boolean isWorktreeDirty(Path root) throws Exception {
+    return !git(root, "status", "--porcelain").isEmpty();
+  }
+
+  private static String git(Path root, String... arguments) throws Exception {
+    final var command = new ArrayList<>(List.of("git", "-C", root.toString()));
     command.addAll(List.of(arguments));
-    final Process process =
-        new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+    // Let the OS drain large Git status output without a reader thread or pipe deadlock.
+    final Path output = Files.createTempFile("cdc-git-", ".stdout");
     try {
-      if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0) {
-        throw new IllegalStateException("Could not identify source checkout");
+      final Process process = new ProcessBuilder(command)
+          .redirectError(ProcessBuilder.Redirect.DISCARD)
+          .redirectOutput(output.toFile())
+          .start();
+      try {
+        if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0) {
+          throw new IllegalStateException("Could not identify source checkout");
+        }
+        try (var stream = Files.newInputStream(output)) {
+          return new String(stream.readNBytes(32768), StandardCharsets.UTF_8).strip();
+        }
+      } finally {
+        if (process.isAlive()) {
+          process.destroyForcibly().waitFor(2, TimeUnit.SECONDS);
+        }
       }
-      return new String(process.getInputStream().readNBytes(32768), StandardCharsets.UTF_8).strip();
     } finally {
-      if (process.isAlive()) {
-        process.destroyForcibly().waitFor(2, TimeUnit.SECONDS);
-      }
+      Files.deleteIfExists(output);
     }
   }
 }
