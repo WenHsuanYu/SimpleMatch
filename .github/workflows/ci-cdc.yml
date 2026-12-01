@@ -11,7 +11,6 @@ on:
       - 'tools/dependency-tests/**'
       - 'tools/kubernetes-tests/**'
       - 'tools/recovery-evidence-verifier/**'
-      - 'tools/ci/check_diff.py'
       - 'tools/postgresql-bootstrap/**'
       - 'tools/postgresql-migration/**'
       - 'build.gradle.kts'
@@ -47,10 +46,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
-      - name: Verify diff hygiene
-        run: python3 tools/ci/check_diff.py
+      - name: Verify GitHub source revision
+        run: |
+          checkout_sha="$(git rev-parse --verify HEAD)"
+          echo "CDC checkout HEAD: ${checkout_sha}"
+          if [[ "$checkout_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::Checkout HEAD does not match the GitHub source SHA"
+            exit 1
+          fi
       - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Validate supported manifests

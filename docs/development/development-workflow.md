@@ -193,8 +193,12 @@ Before committing, run `git diff --cached --check` on the intended staged change
 Use `git diff --check` for unstaged changes. These checks detect whitespace errors and
 introduced conflict markers; they do not establish source identity or business correctness.
 Follow the [CI policy decision](../plans/verification-ci-scope-decision.md#ci-policy-2026-12-02)
-for the planned retirement of the CDC history-based hygiene gate. Keep existing required
-formatting, static analysis, source-integrity and domain verification checks.
+for the retired CDC history-based hygiene gate. The existing `.githooks/pre-commit`
+also runs the staged check when installed via `git config core.hooksPath .githooks`.
+The unstaged check is a separate local command. These native Git checks cover the
+local changes being committed; they do not retrospectively check every commit in
+a multi-commit push. Keep required formatting, static analysis, source-integrity
+and domain verification checks.
 
 ### Java changes
 
@@ -271,6 +275,7 @@ When a failure establishes a new prevention requirement, implement it in the rel
     - `./gradlew riskServiceFlywayValidate`
 - Local automation:
     - `git config core.hooksPath .githooks`
+    - Installed pre-commit hooks reject staged whitespace errors and introduced conflict markers.
     - Installed pre-commit hooks run targeted Gradle compile/checkstyle checks for staged Java or
       Gradle changes.
     - Installed pre-commit hooks also validate Flyway migration naming and directory placement.
