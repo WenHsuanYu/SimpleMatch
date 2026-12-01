@@ -194,6 +194,54 @@ manifest digest, vulnerability review, and an explicit refresh policy with the o
 Until that promotion is completed, the requirement that hosted CI avoid live bootstrap downloads
 is **BLOCKED**, not PASS.
 
+### CI-T06 acquisition decision (2026-12-02)
+
+Retain the existing pinned bootstrap in Native CI and the LLVM advisory workflow. Both jobs use
+the vcpkg `2026.07.29` checkout at `9e593bb18ea69cc5095e012465dcd675a822ed0d`. For
+Linux/x86-64, that checkout's `scripts/bootstrap.sh` obtains the `vcpkg-glibc` checksum from
+`scripts/vcpkg-tool-metadata.txt`, verifies the downloaded executable's SHA-512, and rejects
+a mismatch before installing it. The verified checksum is
+`be59d1fdf3725d2fb4bd1c0b435266726aaff2f87cb2503b775f44fb9b392ab474e6370d7e90e9d07b2c584b7deacc0670f98b477905c2e0d5cba5e01cee93dc`.
+The repository's cache covers vcpkg packages and port downloads; neither replaces this CLI
+acquisition. A bootstrap outage still fails the affected job.
+
+Actual successful Hosted jobs on 2026-12-01 measured the bootstrap step at **9, 9 and 10
+seconds** for Native CI (total job durations **80, 67 and 75 seconds**) and **10, 7 and 9
+seconds** for the LLVM advisory (total job durations **1,859, 1,226 and 1,597 seconds**).
+These runs used source revisions `47525e400bdaad7d13429084703e304568ca6d64`,
+`3b7b9788ec518f9e40d0df46e482bfffa78b8b4e` and
+`39565ade3c8a8ed38257a75f8abdca5f7f855cbc`, respectively. See
+[Native job 142736301562](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/46673893433),
+[LLVM job 142736297062](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/46673893197),
+and the corresponding runs `46657334186/46657333884` and
+`46642951969/46642951998`. These are previous Hosted executions, not evidence
+that the current integration revision passed.
+
+The existing **local**, Linux/amd64 `simplematch-vcpkg-builder:local-20261201` image was
+inspected on 2026-12-02: it occupies approximately 1.11 GB uncompressed and contains
+the required vcpkg checkout, CLI version `2026-07-27` and exact SHA-512 above.
+Four sequential offline, disposable-container checks (version, revision, checksum and
+builder GCC version) took **1.06 seconds in aggregate**; its compiler is GCC 15.2 on
+Ubuntu 26.04. This only demonstrates locally warm container execution. No remote
+manifest digest, Hosted cold image pull, Hosted extraction or Native/LLVM end-to-end
+comparison has been verified. Importing the whole builder's compiler into Ubuntu
+24.04 Hosted jobs could change compiler, triplet or ABI semantics; the existing
+extraction helper deliberately copies only the CLI.
+
+The measured Hosted bootstrap cost does not justify introducing OCI pull and promotion
+dependencies for these two jobs yet. Keep `ci-fast` with the `x64-linux-ci` target and
+host triplets, and keep `full-clang-tidy-report` with its existing `x64-linux`
+semantics and report-only LLVM checks. The optional local builder and
+`tools/ci/vcpkg_tool_image.py` remain available for separately verified reuse.
+There is no `vcpkg-configuration.json` in this baseline; both Native workflows
+already include that prospective file in change triggers and cache-key inputs,
+while vcpkg's package ABI check still governs restored packages. Future promotion
+must establish a real immutable GHCR manifest digest, provenance and refresh owner,
+actual cold/warm and negative verification, no live CLI bootstrap on the selected
+reuse path, and Native build/CTest plus analyzer completion at the selected Hosted
+compiler and triplets. No GHCR publication or digest assignment occurred in this
+assessment.
+
 ## Prerequisites
 
 - CMake >= 3.28
