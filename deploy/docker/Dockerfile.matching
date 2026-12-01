@@ -1,5 +1,9 @@
 ARG SIMPLEMATCH_NATIVE_BUILDER_IMAGE=ubuntu:26.04
+# The minimal Ubuntu image has no CA bundle; seed verified HTTPS APT bootstrap.
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS ca-bundle
 FROM ${SIMPLEMATCH_NATIVE_BUILDER_IMAGE} AS builder
+
+COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 ARG VCPKG_VERSION=2026.07.29
 ARG VCPKG_COMMIT_SHA=9e593bb18ea69cc5095e012465dcd675a822ed0d
@@ -11,8 +15,14 @@ ENV VCPKG_MAX_CONCURRENCY=$SIMPLEMATCH_BUILD_PARALLELISM
 ENV DEBIAN_FRONTEND=noninteractive
 ENV VCPKG_ROOT=/opt/vcpkg
 
-RUN apt-get update \
-    && apt-get install --no-install-recommends --yes \
+RUN sed -i \
+      -e 's@http://archive.ubuntu.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
+      -e 's@http://security.ubuntu.com/ubuntu@https://security.ubuntu.com/ubuntu@g' \
+      /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
+       -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update \
+    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
+       install --no-install-recommends --yes \
        build-essential ca-certificates cmake curl git ninja-build pkg-config \
        python3 unzip zip \
     && rm -rf /var/lib/apt/lists/* \
@@ -49,10 +59,18 @@ RUN --mount=type=cache,target=/root/.cache/vcpkg,sharing=locked \
 
 FROM ubuntu:26.04 AS runtime
 
+COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update \
-    && apt-get install --no-install-recommends --yes \
+RUN sed -i \
+      -e 's@http://archive.ubuntu.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
+      -e 's@http://security.ubuntu.com/ubuntu@https://security.ubuntu.com/ubuntu@g' \
+      /etc/apt/sources.list.d/ubuntu.sources \
+    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
+       -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update \
+    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
+       install --no-install-recommends --yes \
        busybox ca-certificates libgcc-s1 libssl3t64 libstdc++6 zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin simplematch \
