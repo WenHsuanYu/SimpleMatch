@@ -185,14 +185,109 @@ they do not prove actual GHCR retrieval or Hosted runner integration. The existi
 `ci-local-resource-lifecycle.yml` runs this Python suite on applicable push/PR changes,
 while Native and clang-tidy still use their live vcpkg bootstrap paths.
 
-**Promotion is not implicit:** the locally tested image is not published, and the hosted CI jobs
-currently use their existing bootstrap paths. After separate authorization, publish and inspect
-the actual Linux/amd64 OCI manifest, pin its returned digest in all three consumers (Native,
-clang-tidy, Kubernetes image build), verify tool extraction on the hosted platform and enforce
-network-unavailable bootstrap tests. Record the Dockerfile source, base digest, CLI checksum,
-manifest digest, vulnerability review, and an explicit refresh policy with the owning Issue.
-Until that promotion is completed, the requirement that hosted CI avoid live bootstrap downloads
-is **BLOCKED**, not PASS.
+**Promotion is conditional:** the locally tested image is not published, and the hosted CI jobs
+currently use their existing bootstrap paths. If a future change selects reusable-image
+acquisition, obtain separate authorization to publish and inspect the actual Linux/amd64 OCI
+manifest, then pin its returned digest in each consumer that adopts it (potentially Native,
+clang-tidy and the Matching image build). Verify tool extraction on the hosted platform and
+enforce network-unavailable bootstrap tests on those adopted paths. Record the Dockerfile source,
+base digest, CLI checksum, manifest digest, vulnerability review, and an explicit refresh policy
+with the owning Issue. Until then, **zero live CLI bootstrap for an image-reuse path is
+unverified/blocked**; it is not a requirement of the selected pinned-bootstrap approach.
+
+### CI-T06 acquisition decision (2026-12-02)
+
+Retain the existing pinned bootstrap in Native CI and the LLVM advisory workflow. Both jobs use
+the vcpkg `2026.07.29` checkout at `9e593bb18ea69cc5095e012465dcd675a822ed0d`. For
+Linux/x86-64, that checkout's `scripts/bootstrap.sh` obtains the `vcpkg-glibc` checksum from
+`scripts/vcpkg-tool-metadata.txt`, verifies the downloaded executable's SHA-512, and rejects
+a mismatch before installing it. The verified checksum is
+`be59d1fdf3725d2fb4bd1c0b435266726aaff2f87cb2503b775f44fb9b392ab474e6370d7e90e9d07b2c584b7deacc0670f98b477905c2e0d5cba5e01cee93dc`.
+The repository's cache covers vcpkg packages and port downloads; neither replaces this CLI
+acquisition. A bootstrap outage still fails the affected job.
+
+Actual successful Hosted jobs on 2026-12-01 measured the bootstrap step at **9, 9 and 10
+seconds** for Native CI (total job durations **80, 67 and 75 seconds**) and **10, 7 and 9
+seconds** for the LLVM advisory (total job durations **1,859, 1,226 and 1,597 seconds**).
+These runs used source revisions `47525e400bdaad7d13429084703e304568ca6d64`,
+`3b7b9788ec518f9e40d0df46e482bfffa78b8b4e` and
+`39565ade3c8a8ed38257a75f8abdca5f7f855cbc`, respectively. See
+[Native job 142736301562](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/46673893433),
+[LLVM job 142736297062](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/46673893197),
+and the corresponding runs `46657334186/46657333884` and
+`46642951969/46642951998`. These are previous Hosted executions, not evidence
+that the current integration revision passed.
+
+The existing **local**, Linux/amd64 `simplematch-vcpkg-builder:local-20261201` image was
+inspected on 2026-12-02: it occupies approximately 1.11 GB uncompressed and contains
+the required vcpkg checkout, CLI version `2026-07-27` and exact SHA-512 above.
+Four sequential offline, disposable-container checks (version, revision, checksum and
+builder GCC version) took **1.06 seconds in aggregate**; its compiler is GCC 15.2 on
+Ubuntu 26.04. This only demonstrates locally warm container execution. No remote
+manifest digest, Hosted cold image pull, Hosted extraction or Native/LLVM end-to-end
+comparison has been verified. Importing the whole builder's compiler into Ubuntu
+24.04 Hosted jobs could change compiler, triplet or ABI semantics; the existing
+extraction helper deliberately copies only the CLI.
+
+The measured Hosted bootstrap cost does not justify introducing OCI pull and promotion
+dependencies for these two jobs yet. Keep `ci-fast` with the `x64-linux-ci` target and
+host triplets, and keep `full-clang-tidy-report` with its existing `x64-linux`
+semantics and report-only LLVM checks. The optional local builder and
+`tools/ci/vcpkg_tool_image.py` remain available for separately verified reuse.
+
+The repeated vcpkg pin is deliberately retained at four directly executable interfaces:
+`.github/workflows/ci-native.yml` and `.github/workflows/ci-native-clang-tidy.yml`
+each declare `VCPKG_VERSION` and `VCPKG_COMMIT_SHA` for their checkout and cache keys;
+`deploy/docker/Dockerfile.vcpkg-builder` and `deploy/docker/Dockerfile.matching` each
+declare those as Docker build-argument defaults and also carry `VCPKG_GLIBC_SHA512`.
+The Docker builds check the tool-release tag and SHA-512 against the selected checkout's
+upstream metadata. Hosted bootstrap reads that same metadata automatically, with no
+separate copied checksum in its workflow. These literals are *copies of one reviewed
+upstream release choice*, not independent authorities; the upstream tag alone is mutable,
+so every consumer verifies the selected full Git commit before consuming the tool in the
+build. The Matching Dockerfile's fallback bootstrap runs before its explicit commit and
+metadata checks; those checks still gate CMake compilation. This existing ordering is
+not changed by the CI-T06 decision.
+
+A plausible single repository source would be a checked-in vcpkg release data file
+loaded by both workflows and passed to both Docker builds with `--build-arg` overrides.
+That removes some literal duplication but requires new parsing or orchestration for
+GitHub Actions and every local or external Docker caller, and changes standalone
+`docker build` behavior unless the Dockerfiles retain their own defaults (which
+reintroduces duplication). Docker `ARG` values are overridable, not a reliable
+repository-wide authority by themselves. The selected upstream
+`scripts/vcpkg-tool-metadata.txt` already provides the *CLI* release hash; it cannot
+select the Git registry commit that must be checked out first. No native common-source
+interface spanning GitHub Actions and Dockerfiles has been established here, and the
+small number of consumers plus measured bootstrap cost does not justify an additional
+version-loader abstraction.
+
+For a deliberate vcpkg release refresh, the maintainer must perform one reviewed change:
+
+1. Select the upstream vcpkg registry tag and resolve its full immutable commit; inspect
+   that commit's official `scripts/vcpkg-tool-metadata.txt` for the Linux glibc tool
+   release tag and SHA-512. Keep the tag-to-commit and metadata provenance in the review.
+2. Update `VCPKG_VERSION` and `VCPKG_COMMIT_SHA` together in **both** Native workflows
+   and **both** Dockerfiles. Update the Dockerfiles' `VCPKG_GLIBC_SHA512` together if
+   upstream metadata changes; inspect their fixed tool-release-tag checks too. Do not
+   rotate the unrelated LLVM tool pins or Ubuntu base digest without their own evidence.
+3. Check that every caller still verifies the actual checkout commit and CLI against
+   upstream metadata. Review workflow trigger coverage, binary/download cache keys,
+   selected `CMakePresets.json` features, compiler, host/target triplets and vcpkg ABI
+   compatibility. Run focused acquisition mismatch checks and relevant actual Native
+   build/CTest, analyzer and Docker builder/Matching checks for the changed path.
+4. Record exact source, upstream metadata, checksum, cache behavior, job and image
+   evidence, and independent review in the owning Issue before accepting the update.
+   A future image promotion additionally requires an observed registry manifest digest,
+   provenance/refresh owner, cold/warm and rejection evidence, and proof that the
+   adopted path does not bootstrap the CLI live.
+
+There is **no `vcpkg-configuration.json` in this baseline**. It is a prospective
+vcpkg registry-configuration input, not an existing lockfile or present source of the
+CLI/tool revision. Both workflows already list the path in their change triggers and
+cache-key inputs; if introduced later, verify its registry baseline and compatibility
+with the four selected checkouts and preserve vcpkg's package ABI validation inside
+restored caches. No GHCR publication or digest assignment occurred in this assessment.
 
 ## Prerequisites
 
