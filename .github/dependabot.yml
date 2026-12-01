@@ -1,0 +1,10 @@
+# Dependabot proposes updates; maintainers review upstream release commits,
+# release notes, security advisories, and applicable CI before merging.
+# Also audit .github/actions/setup-java-gradle/action.yml manually: root
+# discovery of nested local composite dependencies is not yet demonstrated.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
