@@ -1,8 +1,10 @@
 package com.simplematch.tools.postgresql;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,6 +24,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -123,6 +126,60 @@ class PostgresMigrationIntegrationTest {
             .getSQLState());
       }
       assertEquals(0, fixture.installRisk(admin, runtime));
+    }
+  }
+
+  @Test
+  void runtimeSearchPathCannotExpandPrivilegesOrInvalidateOwnerReentry() throws Exception {
+    try (var fixture = new Fixture(); var admin = fixture.admin();
+        var accountRuntime = fixture.login(Principal.ACCOUNT_RUNTIME);
+        var adminSql = admin.createStatement()) {
+      final var accountPolicy = new PostgresMigration.Policy(
+          List.of(new PostgresMigration.TableGrant("owner_fixture", Set.of(
+              PostgresMigration.TablePrivilege.SELECT, PostgresMigration.TablePrivilege.INSERT))),
+          List.of(), List.of());
+      assertEquals(1, PostgresMigration.install(admin, fixture.ownership(),
+          fixture.migrator(Principal.ACCOUNT_MIGRATOR), accountRuntime,
+          PostgresMigration.Owner.ACCOUNT, "classpath:pg275/account", accountPolicy));
+      adminSql.execute("ALTER ROLE risk_service_runtime IN DATABASE " + fixture.database
+          + " SET search_path = account_service, public");
+
+      try (var runtime = fixture.login(Principal.RISK_RUNTIME);
+          var runtimeSql = runtime.createStatement()) {
+        try (var rows = runtimeSql.executeQuery("SHOW search_path")) {
+          assertTrue(rows.next());
+          assertEquals("account_service, public", rows.getString(1));
+        }
+        assertEquals(1, fixture.installRisk(admin, runtime));
+        assertEquals("42P01", assertThrows(SQLException.class,
+            () -> runtimeSql.executeQuery("SELECT * FROM sample_event")).getSQLState());
+        assertEquals("42501", assertThrows(SQLException.class,
+            () -> runtimeSql.executeQuery("SELECT * FROM account_service.owner_fixture"))
+            .getSQLState());
+        assertEquals(1, runtimeSql.executeUpdate(
+            "INSERT INTO risk_service.sample_event VALUES (51,'qualified')"));
+        assertEquals("42501", assertThrows(SQLException.class,
+            () -> runtimeSql.executeUpdate("UPDATE risk_service.sample_event "
+                + "SET payload='denied' WHERE id=51")).getSQLState());
+
+        runtimeSql.execute("SET search_path TO account_service, risk_service, public");
+        try (var rows = runtimeSql.executeQuery("SHOW search_path")) {
+          assertTrue(rows.next());
+          assertEquals("account_service, risk_service, public", rows.getString(1));
+        }
+        assertEquals(1, runtimeSql.executeUpdate(
+            "INSERT INTO sample_event VALUES (52,'unqualified')"));
+        assertEquals("42501", assertThrows(SQLException.class,
+            () -> runtimeSql.execute("CREATE TABLE account_service.unauthorized_275 (id integer)"))
+            .getSQLState());
+        assertEquals("42501", assertThrows(SQLException.class,
+            () -> runtimeSql.execute("SET ROLE risk_service_migrator")).getSQLState());
+        try (var rows = runtimeSql.executeQuery("SELECT count(*) FROM risk_service.sample_event")) {
+          assertTrue(rows.next());
+          assertEquals(2L, rows.getLong(1));
+        }
+        assertEquals(0, fixture.installRisk(admin, runtime));
+      }
     }
   }
 
@@ -467,12 +524,25 @@ class PostgresMigrationIntegrationTest {
   @Test
   void securityDefinerFunctionCannotBeAuthorizedDuringFirstInstall() throws Exception {
     try (var fixture = new Fixture(); var admin = fixture.admin();
-        var runtime = fixture.login(Principal.RISK_RUNTIME)) {
+        var runtime = fixture.login(Principal.RISK_RUNTIME);
+        var adminSql = admin.createStatement(); var runtimeSql = runtime.createStatement()) {
       final var policy = new PostgresMigration.Policy(List.of(), List.of(),
           List.of(new PostgresMigration.FunctionGrant("definer_writer()")));
-      assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
+      final var failure = assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
           fixture.ownership(), fixture.migrator(Principal.RISK_MIGRATOR), runtime,
           PostgresMigration.Owner.RISK, "classpath:pg275/unsafe-definer", policy));
+      assertEquals("SECURITY DEFINER functions require explicit review", failure.getMessage());
+      try (var rows = adminSql.executeQuery("SELECT payload FROM risk_service.private_event WHERE id=1")) {
+        assertTrue(rows.next());
+        assertEquals("initial", rows.getString(1));
+      }
+      assertEquals("42501", assertThrows(SQLException.class,
+          () -> runtimeSql.executeQuery("SELECT risk_service.definer_writer()"))
+          .getSQLState());
+      try (var rows = adminSql.executeQuery("SELECT payload FROM risk_service.private_event WHERE id=1")) {
+        assertTrue(rows.next());
+        assertEquals("initial", rows.getString(1));
+      }
     }
   }
 
@@ -533,13 +603,37 @@ class PostgresMigrationIntegrationTest {
 
   @Test
   void pendingVersionCannotRunAgainstPreviouslyInstalledOwner() throws Exception {
+    try (var installedV1 = getClass().getResourceAsStream(
+        "/pg275/risk/V1__create_sample_objects.sql");
+        var pendingV1 = getClass().getResourceAsStream(
+            "/pg275/pending-version/V1__create_sample_objects.sql")) {
+      assertNotNull(installedV1);
+      assertNotNull(pendingV1);
+      assertArrayEquals(installedV1.readAllBytes(), pendingV1.readAllBytes(),
+          "Pending V2 must be tested against identical installed V1 bytes");
+    }
     try (var fixture = new Fixture(); var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME);
         var sql = admin.createStatement()) {
       assertEquals(1, fixture.installRisk(admin, runtime));
-      assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
+      final var pendingFlyway = Flyway.configure()
+          .dataSource(fixture.migrator(Principal.RISK_MIGRATOR))
+          .locations("classpath:pg275/pending-version")
+          .schemas("risk_service")
+          .defaultSchema("risk_service")
+          .load();
+      final var pending = pendingFlyway.info().pending();
+      assertEquals(1, pending.length);
+      assertEquals("2", pending[0].getVersion().getVersion());
+      final var validation = pendingFlyway.validateWithResult();
+      assertFalse(validation.validationSuccessful);
+      assertEquals(1, validation.invalidMigrations.size());
+      assertEquals("RESOLVED_VERSIONED_MIGRATION_NOT_APPLIED",
+          validation.invalidMigrations.getFirst().errorDetails.errorCode.toString());
+      final var failure = assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
           fixture.ownership(), fixture.migrator(Principal.RISK_MIGRATOR), runtime,
           PostgresMigration.Owner.RISK, "classpath:pg275/pending-version", fixture.riskPolicy()));
+      assertEquals("Versioned owner migration rejected", failure.getMessage());
       try (var rows = sql.executeQuery("SELECT to_regclass('risk_service.pending_v2')")) {
         assertTrue(rows.next());
         assertNull(rows.getObject(1));
