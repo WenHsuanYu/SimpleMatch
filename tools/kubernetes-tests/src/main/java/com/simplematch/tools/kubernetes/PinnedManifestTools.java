@@ -74,10 +74,8 @@ final class PinnedManifestTools {
           destination.getParent(), "manifest input directory");
       final Path temporary = Files.createTempFile(parent, "download-", ".tmp");
       try {
-        new BoundedCommand(parent, Map.of()).run(List.of("curl", "--fail",
-            "--silent", "--show-error", "--location", "--proto", "=https",
-            "--connect-timeout", "20", "--max-time", "60", "--output", temporary.toString(),
-            source.toString()), "", Duration.ofSeconds(65)).checked();
+        new BoundedCommand(parent, Map.of()).run(downloadCommand(source, temporary), "",
+            Duration.ofSeconds(85)).checked();
         verify(Files.readAllBytes(temporary), expected, destination);
         Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
       } finally {
@@ -85,6 +83,17 @@ final class PinnedManifestTools {
       }
     }
     verify(Files.readAllBytes(destination), expected, destination);
+  }
+
+  static List<String> downloadCommand(URI source, Path destination) {
+    // Release assets can redirect to short-lived signed URLs. Always request a fresh
+    // redirect and retry bounded transient transport failures, including HTTP 618.
+    // The SHA-256 verification below remains mandatory before installing any bytes.
+    return List.of("curl", "--fail", "--silent", "--show-error", "--location",
+        "--proto", "=https", "--proto-redir", "=https",
+        "--header", "Cache-Control: no-cache", "--retry", "3", "--retry-all-errors",
+        "--retry-delay", "2", "--retry-max-time", "75", "--connect-timeout", "20",
+        "--max-time", "60", "--output", destination.toString(), source.toString());
   }
 
   private static void verify(byte[] bytes, String expected, Path destination) throws Exception {

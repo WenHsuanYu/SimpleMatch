@@ -17,6 +17,6 @@ class QuerySecurityStartupTest {
                 assertThat(context)
                     .hasFailed()
                     .getFailure()
-                    .hasRootCauseMessage("unsupported Query security policy schema"));
+                    .hasRootCauseMessage("Query security policy schema is not supported"));
   }
 }

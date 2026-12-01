@@ -45,7 +45,7 @@ class QuerySecurityPropertiesTest {
 
     assertThatThrownBy(() -> bind(properties))
         .hasRootCauseInstanceOf(IllegalArgumentException.class)
-        .hasRootCauseMessage("unsupported Query security policy schema");
+        .hasRootCauseMessage("Query security policy schema is not supported");
   }
 
   @ParameterizedTest

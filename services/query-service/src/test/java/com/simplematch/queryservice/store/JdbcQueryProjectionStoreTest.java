@@ -298,7 +298,7 @@ class JdbcQueryProjectionStoreTest {
                     payload,
                     source("account.lifecycle.replayed", 0, 1L, 201L)))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("changed source topic")
+        .hasMessageContaining("different Kafka topic")
         .hasMessageContaining(first.getMetadata().getEventId());
   }
 
@@ -316,7 +316,7 @@ class JdbcQueryProjectionStoreTest {
                     payload,
                     source("account.lifecycle", 1, 1L, 201L)))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("changed Kafka partition")
+        .hasMessageContaining("different Kafka partition")
         .hasMessageContaining(first.getMetadata().getEventId());
   }
 
@@ -334,7 +334,7 @@ class JdbcQueryProjectionStoreTest {
                     payload,
                     source("account.lifecycle", 0, 4L, 201L)))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("before original Kafka offset")
+        .hasMessageContaining("earlier Kafka offset")
         .hasMessageContaining(first.getMetadata().getEventId());
   }
 

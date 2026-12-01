@@ -242,7 +242,31 @@ expect_diagnostic_rejection() {
       --fault-mode pod-restart --deadline-seconds 30 --evidence-dir "$evidence" >"$output" 2>&1; then
     fail "$label was accepted"
   fi
-  grep -Fq "$expected_message" "$output" || fail "$label did not reach the expected rejection"
+  if ! grep -Fq "$expected_message" "$output"; then
+    # Hosted runner timing can fail a fixture before the intended fault path.
+    # Report only bounded, allowlisted categories: never print raw diagnostic logs.
+    local failure_category=unclassified recovery_reached=false cleanup_attempted=false
+    if grep -Fq 'dynamic case exceeded the' "$output"; then
+      failure_category=dynamic-deadline
+    elif grep -Fq 'bounded command timed out' "$output"; then
+      failure_category=command-timeout
+    elif grep -Fq 'could not prepare dependency recovery verifier' "$output"; then
+      failure_category=verifier-bootstrap
+    elif grep -Fq 'canonical control plane is not stable' "$output"; then
+      failure_category=control-plane-preflight
+    elif grep -Fq 'PostgreSQL durable marker disappeared' "$output"; then
+      failure_category=durability-observation
+    elif grep -Fq 'could not clean up PostgreSQL durable marker' "$output"; then
+      failure_category=unexpected-cleanup-verdict
+    fi
+    if [[ -f "$fixture_dir/$label.events" ]]; then
+      grep -Fq marker-observed-after-recovery "$fixture_dir/$label.events" &&
+        recovery_reached=true
+      grep -Fq marker-cleanup-failed "$fixture_dir/$label.events" &&
+        cleanup_attempted=true
+    fi
+    fail "$label did not reach the expected rejection (reason=$failure_category, recovery-observed=$recovery_reached, cleanup-attempted=$cleanup_attempted)"
+  fi
   [[ "$(jq -r .status "$evidence/$component.json")" == FAILED ]] ||
     fail "$label did not publish a failure report"
 }
