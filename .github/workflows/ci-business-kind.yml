@@ -11,6 +11,7 @@ on:
       - '.dockerignore'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
+      - 'cmake/**'
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
       - 'triplets/**'
