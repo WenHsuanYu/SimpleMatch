@@ -244,7 +244,10 @@ The Docker builds check the tool-release tag and SHA-512 against the selected ch
 upstream metadata. Hosted bootstrap reads that same metadata automatically, with no
 separate copied checksum in its workflow. These literals are *copies of one reviewed
 upstream release choice*, not independent authorities; the upstream tag alone is mutable,
-so every consumer verifies the selected full Git commit before using its tool.
+so every consumer verifies the selected full Git commit before consuming the tool in the
+build. The Matching Dockerfile's fallback bootstrap runs before its explicit commit and
+metadata checks; those checks still gate CMake compilation. This existing ordering is
+not changed by the CI-T06 decision.
 
 A plausible single repository source would be a checked-in vcpkg release data file
 loaded by both workflows and passed to both Docker builds with `--build-arg` overrides.
