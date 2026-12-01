@@ -12,6 +12,7 @@ on:
       - 'tools/ci/test_vcpkg_tool_image.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
+      - 'cmake/**'
       - '.clang-tidy'
       - '.clang-format'
       - 'vcpkg.json'
@@ -24,6 +25,7 @@ on:
       - 'include/**'
       - 'tests/**'
       - 'proto/**'
+      - 'config/market-reference/approved/local/**'
       - 'shared-java/simplematch-contracts/src/test/resources/native-routing-fixtures/**'
       - 'shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/**'
   pull_request:
@@ -34,6 +36,7 @@ on:
       - 'tools/ci/test_vcpkg_tool_image.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
+      - 'cmake/**'
       - '.clang-tidy'
       - '.clang-format'
       - 'vcpkg.json'
@@ -46,6 +49,7 @@ on:
       - 'include/**'
       - 'tests/**'
       - 'proto/**'
+      - 'config/market-reference/approved/local/**'
       - 'shared-java/simplematch-contracts/src/test/resources/native-routing-fixtures/**'
       - 'shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/**'
   workflow_dispatch:

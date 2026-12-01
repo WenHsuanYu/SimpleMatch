@@ -199,10 +199,10 @@ they do not authorize changing GitHub settings or removing a check name.
 | Java | `services/**`, `shared-java/**`, `proto/**`, `config/**`, `tools/**`, `.github/actions/setup-java-gradle/**` | `matching-engine/**` only |
 | Flyway | `tools/postgresql-bootstrap/**`, `tools/postgresql-migration/**`, `services/**`, `proto/**`, `deploy/compose/**`, `config/**` | `matching-engine/**` only |
 | CDC | `tools/recovery-evidence-verifier/**`, `tools/dependency-tests/**`, `services/**`, `proto/**`, `deploy/compose/**`, `config/**` | `matching-engine/**` only |
-| Native | `matching-engine/**`, `proto/**`, `CMakePresets.json`, `vcpkg.json`, builder/extraction tools | `services/docs/**` only |
-| LLVM advisory | `matching-engine/**`, `proto/**`, `.clang-tidy`, vcpkg builder/extraction tools | `services/docs/**` only |
+| Native | `matching-engine/**`, `proto/**`, `CMakePresets.json`, `cmake/**`, `config/market-reference/approved/local/**`, `vcpkg.json`, builder/extraction tools | `services/docs/**` only |
+| LLVM advisory | `matching-engine/**`, `proto/**`, `cmake/**`, `.clang-tidy`, vcpkg builder/extraction tools | `services/docs/**` only |
 | Lifecycle | `tools/ci/**`, `deploy/k8s/**`, lifecycle scripts and `docs/operations/**` | `services/docs/**` only |
-| Focused Kubernetes | `services/**`, `proto/**`, `deploy/docker/**`, `tools/**`, `.github/actions/setup-java-gradle/**` | `docs/research/**`; selected `services/docs/**/*.md` excluded |
+| Focused Kubernetes | `services/**`, `proto/**`, `cmake/**`, `deploy/docker/**`, `tools/**`, `.github/actions/setup-java-gradle/**` | `docs/research/**`; selected `services/docs/**/*.md` excluded |
 | Dependency submission | All `master`/`main` pushes and manual dispatch; no path filter | Pull requests do not publish a dependency graph |
 
 These selections are derived from the actual workflow path/branch filters, not
@@ -229,7 +229,17 @@ not establish a safe shared-image optimization; see #294's retained-pin decision
 
 No redundant required execution was established that could be retired safely in
 this slice. The before/after workflow task and artifact ownership is therefore
-unchanged. Local syntax, task-graph and contract tests can establish only this
+unchanged. The trigger audit did identify two source-backed coverage gaps:
+`matching-engine/tests/market_reference_artifact_test.cpp` reads the approved
+Local market-reference JSON/checksum under `config/market-reference/approved/local/**`,
+so both push and PR Native CI now watch those actual test inputs. Matching
+Docker context explicitly admits `cmake/**` helpers, and the source-bound
+Kubernetes image fingerprint includes them; Native, LLVM advisory and focused
+Kubernetes now watch `cmake/**` if helpers are added in future. Java/Flyway/CDC
+ownership is unchanged. The absence of a currently tracked `cmake/` directory
+is not interpreted as current executable coverage, and these additional paths
+do not certify GitHub delivery until the relevant Hosted event occurs.
+Local syntax, task-graph and contract tests can establish only this
 bounded conclusion. Actual GitHub path-filter dispatch, effective required-check
 compatibility and current-source Hosted failure artifacts remain pending the
 authorized external certification in #296. Changes to dependency-publication
