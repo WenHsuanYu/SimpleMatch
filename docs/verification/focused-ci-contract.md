@@ -74,6 +74,68 @@ Kafka NMT configuration. Python tests exercise sampling and corrupt or
 inaccessible host evidence. These are local workflow-contract checks, **not**
 GitHub hosted-run or complete Local deployment certifications.
 
+## CI-T03 regression test lifecycle (#291)
+
+The AC-first audit used the 15 `@Test` methods actually present in
+`GithubCiWorkflowContractTest.kt` at integration base
+`e28f78b5b4fbe8aebe0cfe585a767ac701c38e53`. The earlier #291 preflight
+count of 14 is stale. All 15 requirements survive; implementation-coupled
+assertions are replaced where they provided no additional coverage. The tests
+read actual job/action structure with the existing repository SnakeYAML parser;
+they do not replace GitHub's own workflow/expression validation.
+
+| Original test contract | CI-T03 decision | Independent evidence or coverage limits |
+| --- | --- | --- |
+| Service push/PR inputs | Replace indentation scanner with resolved event/path mapping | Actual push and PR scheduling remains Hosted evidence; synthetic missing-path fixture rejects a regression |
+| Lifecycle direct pushes | Replace with YAML event mapping | Lifecycle shell contracts remain the executed behavior |
+| Lifecycle Java setup ordering | Replace display-name offsets with step order and composite Java 25 input | Four shell suites actually run via `installDist`/Gradle in Hosted lifecycle job |
+| Disable unused Paketo cloud bindings | Retain the task configuration assertion | Docker image building exercises availability; no separate environment-property runtime verifier exists |
+| Paketo builder identity | Replace duplicated fixed digest with a valid registry SHA-256 reference check and rotation/invalid-tag fixtures | #295 owns provenance and actual source-bound image receipt; a digest-shaped value alone does not prove provenance |
+| Required Gradle/Native verification and fail propagation | Replace document-wide substrings with executable step/task and job/step permission checks; retain explicit Flyway selection until #293 | Gradle task executions, Native CTest and disposable `risk-command` verdict remain independent; missing `verifyPostgres` fixture fails |
+| Failure JUnit evidence | Replace unrelated `always()` and upload substrings with a single conditional artifact-upload step and JUnit path | Actual GitHub artifact upload is Hosted evidence; success-only fixture fails |
+| Kafka NMT configuration | Replace YAML text match with parsed workflow/job environment | `CdcEnvironmentKafkaOptionsTest` covers broker/Connect configuration; NMT flag is not evidence of measured memory |
+| CI contract/Python/host tools selected | Replace source-wide checks with executable commands | `:build-logic:test`, `tools/ci` unit tests and capacity-stage evidence remain independent |
+| External Action pins and workflow authority | Retire fixed workflow count; inspect every `.yml`/`.yaml` workflow and nested composite; enforce SHA/least privilege | #292 owns upstream release provenance/Dependabot; synthetic nested mutable ref fails, SHA rotation passes |
+| Job write escalation | Retain negative fixture with semantic permissions evaluation | GitHub's effective token remains the Hosted authority |
+| Dependency publication escalation | Retain negative scope fixture; sole root `contents: write` exception | Dependency graph publication remains observable in its Hosted workflow |
+| Native cache invalidation | Replace exact two-key count with binary/download cache purpose and registry-config `hashFiles` input | Hosted vcpkg cache observations remain independent; #294 owns tool reuse changes |
+| Native builder/tool triggers | Retain parsed push/PR shared-input mapping | Hosted scheduling for builder/extraction changes remains independent |
+| Advisory analyzer failure artifact | Replace display-name indentation with same-step conditional upload and expected report path | The Native analyzer's exit status, report generation and Hosted artifact remain independent |
+
+The additional regression fixtures accept equivalent inline YAML maps and
+lists, legitimate Action/Paketo SHA rotations, and `.yaml` composite actions;
+they reject mutable nested refs, missing selected verification, elevated
+permissions, missing tracked inputs, success-only JUnit upload and an invalid
+cleanup verdict. A required verification step gated by `if: false` no longer
+satisfies task selection. No domain tests or PMD/Native policies were retired.
+
+The local TDD proof first changed only two fixtures: equivalent inline
+`permissions` and `paths` failed against the old indentation scanner
+(17 tests, 2 failures). A parser using SnakeYAML's safe constructor, duplicate
+key rejection and GitHub Actions `on` normalization passed both. The later
+non-false `continue-on-error` fixture also exposed a failure-propagation gap;
+the current contract rejects true literals and dynamic values. The digest
+literal and fixed workflow count had no independent safety value; shape checks
+and the relevant runtime evidence supersede them. Further RED fixtures
+confirmed that a skipped required Gradle step and legitimate `.yaml` extension
+or explicit `${{ always() }}` conditions needed distinct handling; all pass
+after the semantic checks were updated.
+
+At test-source SHA-256
+`8de4219969015f4393259ed62249e63b73bec0d9a63cd4c7c5d5fc221f686ace`,
+the focused CI contract passed **27/27**, the complete `:build-logic:test`
+passed **38/38**, `:tools:kubernetes-tests:manifestTest` passed **19/19**,
+`tools/ci` unittest discovery passed **17/17**, and four local lifecycle
+shell contracts completed successfully. Gradle tests were ultimately run
+sequentially after two overlapping invocations collided in their shared
+`in-progress-results-generic.bin` output; the separate reruns passed. A
+catalog/BOM-managed test-only SnakeYAML dependency was added to build-logic
+via the affected lock update, leaving existing Antlr locks intact. These
+results establish local policy/config regression coverage only; GitHub
+workflow acceptance and the pending predecessor #290 Hosted criterion require
+fresh Hosted evidence. No change to the `verifyAll` scope or Flyway task
+selection is claimed.
+
 At source `f0b04e123a6f4427a8caa1fa18459cb02157a526` the real hosted
 Java and Flyway workflows fail Query security and duplicate-event assertions;
 the CDC workflow fails a Market Data recovery test. Those are actual test
