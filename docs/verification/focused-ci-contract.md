@@ -156,6 +156,14 @@ known task-external options as executable tasks, and a disabled dependency
 publication job/action cannot satisfy writer ownership. Review lesson: keeping
 job, step and option context prevents false passes without reproducing the
 whole GitHub Actions or Shell interpreter.
+Fresh review regressions also reject Gradle `--dry-run`/`-m`, excluded required
+tasks (`-x` or `--exclude-task`), a masked cleanup `jq` exit, and negative
+source-path patterns that cancel required coverage. Native CMake/CTest must
+start as actual shell commands, and disposable Kubernetes options must belong
+to the same runnable `verifyKubernetes` invocation. Lifecycle fixtures after
+an unconditional early exit and jobs with an unsupported `needs` dependency
+cannot satisfy required execution; review a new job DAG explicitly before
+extending this narrow contract.
 These are local contract tests of the currently used YAML subset. GitHub's
 expression evaluator, workflow scheduling, and real upload/publication outcomes
 still require Hosted verification; no claim of general shell or glob parsing is

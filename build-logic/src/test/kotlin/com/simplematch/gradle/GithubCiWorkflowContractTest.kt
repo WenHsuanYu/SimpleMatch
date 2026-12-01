@@ -75,6 +75,10 @@ class GithubCiWorkflowContractTest {
         assertTrue(runsAllLifecycleContractsFrom(source), "All lifecycle fixtures require Java setup first")
         val disabled = source.replace("bash scripts/test-local-image-rendering.sh", "echo fixture-skipped")
         assertFalse(runsAllLifecycleContractsFrom(disabled), "Dropping one lifecycle fixture must fail")
+        val earlyExit = source.replace("bash scripts/test-local-image-rendering.sh",
+            "exit 0\n          bash scripts/test-local-image-rendering.sh")
+        assertFalse(runsAllLifecycleContractsFrom(earlyExit),
+            "A fixture after an unconditional early exit was never exercised")
         val separateStep = source.replace("          bash scripts/test-local-image-rendering.sh\n", "")
             .replace("      - name: Validate hosted capacity sampling and evidence\n",
                 "      - name: Validate rendering separately\n" +
@@ -125,15 +129,27 @@ class GithubCiWorkflowContractTest {
             assertFalse(invokesGradleTask(name, "verifyAll"), "$name must not claim complete Local certification")
             assertFalse(ignoresFailures(name), "$name must fail on required verification")
         }
-        val native = commands("ci-native.yml")
-        assertTrue(native.any { it.contains("cmake --preset") })
-        assertTrue(native.any { it.contains("cmake --build --preset") })
-        assertTrue(native.any { it.contains("ctest --preset") })
+        assertTrue(executesNativeCommand("ci-native.yml", "cmake --preset"))
+        assertTrue(executesNativeCommand("ci-native.yml", "cmake --build --preset"))
+        assertTrue(executesNativeCommand("ci-native.yml", "ctest --preset"))
         assertFalse(ignoresFailures("ci-native.yml"))
+        val businessSource = Files.readString(workflows.resolve("ci-business-kind.yml"))
+        assertTrue(invokesGradleTaskWithPropertiesFrom(businessSource, "verifyKubernetes",
+            setOf("-PkubernetesRetain=false", "-PkubernetesMode=disposable")))
         val business = commands("ci-business-kind.yml")
-        assertTrue(business.any { it.contains("-PkubernetesRetain=false") })
-        assertTrue(business.any { it.contains("-PkubernetesMode=disposable") })
         assertTrue(business.any(::requiresSelectedRunVerdict))
+    }
+
+    @Test
+    fun `native and Kubernetes verification parameters must belong to executable commands`() {
+        val native = Files.readString(workflows.resolve("ci-native.yml"))
+        assertFalse(executesNativeCommandFrom(native.replace("run: cmake --preset",
+            "run: echo cmake --preset"), "cmake --preset"))
+        val business = Files.readString(workflows.resolve("ci-business-kind.yml"))
+        val altered = business.replace("-PkubernetesMode=disposable", "-PkubernetesMode=dedicated") +
+            "\n# -PkubernetesMode=disposable\n"
+        assertFalse(invokesGradleTaskWithPropertiesFrom(altered, "verifyKubernetes",
+            setOf("-PkubernetesRetain=false", "-PkubernetesMode=disposable")))
     }
 
     @Test
@@ -194,6 +210,9 @@ class GithubCiWorkflowContractTest {
     fun `disabled verification job cannot satisfy required task`() {
         val source = Files.readString(workflows.resolve("ci-flyway.yml"))
         assertFalse(invokesGradleTaskFrom(source.replace("  flyway:\n", "  flyway:\n    if: false\n"), "verifyPostgres"))
+        assertFalse(invokesGradleTaskFrom(source.replace("  flyway:\n",
+            "  flyway:\n    needs: skipped-setup\n"), "verifyPostgres"),
+            "A job requiring an unverified upstream job cannot establish execution")
     }
 
     @Test
@@ -204,6 +223,11 @@ class GithubCiWorkflowContractTest {
             "echo $invocation",
             "./gradlew --no-daemon --stacktrace help # verifyPostgres",
             "./gradlew --no-daemon --stacktrace help --tests verifyPostgres",
+            "./gradlew --dry-run --no-daemon --stacktrace verifyPostgres",
+            "./gradlew -m --no-daemon --stacktrace verifyPostgres",
+            "$invocation -x verifyPostgres",
+            "$invocation --exclude-task verifyPostgres",
+            "$invocation --exclude-task=verifyPostgres",
             "$invocation || true"
         )) {
             assertFalse(invokesGradleTaskFrom(source.replace(invocation, replacement), "verifyPostgres"),
@@ -236,6 +260,8 @@ class GithubCiWorkflowContractTest {
         val command = commands("ci-business-kind.yml").first { it.contains("jq --exit-status") }
         assertFalse(requiresSelectedRunVerdict(command.replace("\"PASS\" and", "\"PASS\" or")))
         assertFalse(requiresSelectedRunVerdict(command.replace("jq --exit-status", "echo jq --exit-status")))
+        assertFalse(requiresSelectedRunVerdict(command + " || true"),
+            "A masked jq exit status must not satisfy the cleanup gate")
         val source = Files.readString(workflows.resolve("ci-business-kind.yml"))
         val disabled = source.replace("      - name: Require complete selected-run verdict\n",
             "      - name: Require complete selected-run verdict\n        if: false\n")
@@ -353,6 +379,10 @@ class GithubCiWorkflowContractTest {
         for (event in listOf("push", "pull_request")) {
             assertFalse(eventPaths(excluded, event).contains("services/**"), "$event negative filter")
         }
+        val partiallyExcluded = source.replace("      - 'services/**'\n",
+            "      - 'services/**'\n      - '!services/**/src/**'\n")
+        assertFalse(eventPaths(partiallyExcluded, "push").contains("services/**"),
+            "Excluding service source subtrees must invalidate owning check coverage")
         val nonMasterPush = source.replace("      - master\n", "      - feature\n")
         assertFalse(eventPaths(nonMasterPush, "push").contains("services/**"))
         val wildcardExclude = source.replace("  pull_request:\n", "  pull_request:\n    branches-ignore: ['m*']\n")
@@ -447,7 +477,8 @@ class GithubCiWorkflowContractTest {
         val jobs = mapping(document(source)?.get("jobs")) ?: return emptyList()
         return jobs.mapNotNull { (name, value) ->
             val body = mapping(value) ?: return@mapNotNull null
-            if (!isUnconditionallyEnabled(body["if"]) || failureIgnored(body["continue-on-error"])) {
+            if (!isUnconditionallyEnabled(body["if"]) || failureIgnored(body["continue-on-error"]) ||
+                body.containsKey("needs")) {
                 return@mapNotNull null
             }
             val steps = (body["steps"] as? List<*>)?.mapNotNull(::mapping) ?: emptyList()
@@ -470,6 +501,42 @@ class GithubCiWorkflowContractTest {
     private fun commands(filename: String): List<String> =
         steps(filename).mapNotNull { it["run"] as? String }
 
+    private fun reachedShellLines(script: String): Sequence<String> =
+        script.lineSequence().map { it.trim() }.takeWhile { line ->
+            line != "exit" && !line.startsWith("exit ") &&
+                line != "return" && !line.startsWith("return ")
+        }
+
+    private fun executesNativeCommand(filename: String, command: String): Boolean =
+        executesNativeCommandFrom(Files.readString(workflows.resolve(filename)), command)
+
+    private fun executesNativeCommandFrom(source: String, command: String): Boolean =
+        stepsFrom(source).mapNotNull { it["run"] as? String }.any { script ->
+            reachedShellLines(script).any { line ->
+                line.startsWith("$command ") && !line.contains("||") &&
+                    !line.contains(" | ") && !line.contains(';')
+            }
+        }
+
+    private fun invokesGradleTaskWithPropertiesFrom(source: String, task: String,
+                                                   properties: Set<String>): Boolean =
+        activeJobsFrom(source).any { job ->
+            job.steps.any { step ->
+                if (!isUnconditionallyEnabled(step["if"]) || failureIgnored(step["continue-on-error"])) {
+                    return@any false
+                }
+                val script = (step["run"] as? String)?.replace(Regex("""\\\r?\n\s*"""), " ")
+                    ?: return@any false
+                script.lineSequence().any { line ->
+                    val executable = line.trim().substringBefore(" #")
+                    invokedGradleTasks(executable).contains(task) &&
+                        properties.all { property ->
+                            executable.split(Regex("""\s+""")).contains(property)
+                        }
+                }
+            }
+        }
+
     private fun runsAllLifecycleContractsFrom(source: String): Boolean =
         activeJobsFrom(source).any { job ->
             val setup = job.steps.indexOfFirst { step ->
@@ -486,7 +553,7 @@ class GithubCiWorkflowContractTest {
                 job.steps.drop(setup + 1).any { step ->
                     isUnconditionallyEnabled(step["if"]) &&
                         !failureIgnored(step["continue-on-error"]) &&
-                        (step["run"] as? String)?.lineSequence()?.any { line ->
+                        (step["run"] as? String)?.let(::reachedShellLines)?.any { line ->
                             line.trim() == "bash $fixture"
                         } == true
                 }
@@ -541,7 +608,7 @@ class GithubCiWorkflowContractTest {
         // This contract covers the repository's direct Gradle and bounded timeout
         // invocations. It intentionally does not interpret arbitrary shell programs.
         val joined = script.replace(Regex("""\\\r?\n\s*"""), " ")
-        return joined.lineSequence().map { it.trim() }.mapNotNull { line ->
+        return reachedShellLines(joined).mapNotNull { line ->
             val arguments = when {
                 line.startsWith("./gradlew ") -> line.removePrefix("./gradlew ")
                 Regex("""^timeout\s+(?:--[a-z-]+=\S+\s+)*\d+[smh]\s+\./gradlew\s+""")
@@ -552,17 +619,24 @@ class GithubCiWorkflowContractTest {
             if (arguments.contains("||") || arguments.contains(" | ") || arguments.contains(';')) {
                 return@mapNotNull null
             }
+            val tokens = arguments.substringBefore(" #").split(Regex("""\s+"""))
+            if (tokens.any { it in setOf("--dry-run", "-m") }) {
+                return@mapNotNull null
+            }
+            val exclusions = tokens.windowed(2).filter { it[0] in setOf("-x", "--exclude-task") }
+                .map { it[1] } + tokens.filter { it.startsWith("--exclude-task=") }
+                .map { it.substringAfter('=') }
             val optionArguments = setOf("--tests", "--exclude-task", "-x", "--project-dir", "-p",
                 "--settings-file", "-c", "--init-script", "-I", "--max-workers", "--console")
             var skipNext = false
-            arguments.substringBefore(" #").split(Regex("""\s+""")).mapNotNull { token ->
+            tokens.mapNotNull { token ->
                 when {
                     skipNext -> { skipNext = false; null }
                     token in optionArguments -> { skipNext = true; null }
                     token.isEmpty() || token.startsWith('-') -> null
                     else -> token
                 }
-            }
+            }.filterNot { task -> exclusions.any { it == task || task.endsWith(":$it") } }
         }.flatten().toList()
     }
 
@@ -616,7 +690,7 @@ class GithubCiWorkflowContractTest {
         }
 
     private fun requiresSelectedRunVerdict(command: String): Boolean {
-        if (!command.contains("summary.json")) return false
+        if (!command.contains("summary.json") || command.contains("||")) return false
         if (command.lineSequence().none { it.trim().startsWith("jq --exit-status") }) return false
         val predicate = Regex("""jq\s+--exit-status\s*\\?\s*'([^']+)'""",
             RegexOption.DOT_MATCHES_ALL).find(command)?.groupValues?.get(1) ?: return false
@@ -729,7 +803,9 @@ class GithubCiWorkflowContractTest {
                 selected.removeIf { included ->
                     excluded == included || excluded in setOf("*", "**") ||
                         (excluded.endsWith("/**") &&
-                            included.startsWith(excluded.removeSuffix("/**") + "/"))
+                            included.startsWith(excluded.removeSuffix("/**") + "/")) ||
+                        (included.endsWith("/**") && excluded.startsWith(
+                            included.removeSuffix("/**") + "/") && !excluded.endsWith(".md"))
                 }
             } else {
                 selected.add(path)
