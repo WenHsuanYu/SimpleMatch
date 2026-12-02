@@ -1,7 +1,9 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Provides bounded Kafka state observations for critical-consumer certification.
@@ -12,6 +14,7 @@ import java.util.Objects;
  */
 public interface KafkaObservationSession extends AutoCloseable {
   int EXPECTED_PARTITION_COUNT = 15;
+  int LOCAL_PARTITION_COUNT = 5;
 
   /** Captures current log-end positions for matching.commands and matching.events. */
   LogEndPositions captureLogEndPositions();
@@ -21,6 +24,32 @@ public interface KafkaObservationSession extends AutoCloseable {
 
   /** Verifies the exact Close Barrier payload inside each frozen command offset range. */
   CloseBarrierEvidence verifyCloseBarriers(CloseBarrierExpectation expectation);
+
+  /**
+   * Reads one bounded Local matching.events page without committing Kafka offsets.
+   *
+   * <p>Optional for legacy observation sessions. An unsupported implementation must reject the
+   * request rather than silently returning an incomplete history.
+   *
+   * @param request the exact source range and bounded page size
+   * @return a contiguous physical source page
+   * @throws UnsupportedOperationException if the session has no raw source reader
+   */
+  default RawEventPage captureRawEventPage(RawEventPageRequest request) {
+    throw new UnsupportedOperationException(
+        "This Kafka observation session does not support physical source pages");
+  }
+
+  /**
+   * Independently proves the five retained Local matching.commands offset-zero Open Barriers.
+   *
+   * <p>Optional for existing observers. Unsupported sessions fail closed; this is intentionally
+   * not inferred from log-end positions or from the existing terminal Close Barrier proof.
+   */
+  default InitialOpenBarrierEvidence verifyInitialOpenBarriers() {
+    throw new UnsupportedOperationException(
+        "This Kafka observation session does not support initial Open Barrier proof");
+  }
 
   /** Closes the underlying Kafka resources. */
   @Override
@@ -46,13 +75,18 @@ public interface KafkaObservationSession extends AutoCloseable {
     }
   }
 
-  /** Complete log-end positions for one expected 15-partition topic. */
+  /** Complete log-end positions for one supported five- or fifteen-partition topic. */
   record TopicEndPositions(String topic, List<PartitionEndOffset> partitions) {
     public TopicEndPositions {
       topic = requireText(topic, "topic");
       partitions = List.copyOf(Objects.requireNonNull(partitions, "partitions are required"));
       requireCompletePartitionSet(
           partitions.stream().map(PartitionEndOffset::partition).toList(), topic);
+    }
+
+    Map<Integer, Long> offsetMap() {
+      return partitions.stream().collect(Collectors.toUnmodifiableMap(
+          PartitionEndOffset::partition, PartitionEndOffset::offset));
     }
   }
 
@@ -95,12 +129,16 @@ public interface KafkaObservationSession extends AutoCloseable {
       if (!before.topic().equals(after.topic())) {
         throw new IllegalArgumentException("offset boundaries must use the same topic");
       }
-      for (int partition = 0; partition < EXPECTED_PARTITION_COUNT; partition++) {
+      if (before.partitions().size() != after.partitions().size()) {
+        throw new IllegalArgumentException(
+            "Close Barrier boundaries have different partition counts");
+      }
+      for (int partition = 0; partition < before.partitions().size(); partition++) {
         final long baseline = before.partitions().get(partition).offset();
         final long terminal = after.partitions().get(partition).offset();
         if (terminal != baseline + 1) {
           throw new IllegalArgumentException(
-              "each Close Barrier range must contain exactly one record");
+              "Each Close Barrier offset range must advance by exactly one");
         }
       }
     }
@@ -127,6 +165,103 @@ public interface KafkaObservationSession extends AutoCloseable {
     }
   }
 
+  /** Exactly five independently decoded physical Local offset-zero Open Barrier records. */
+  record InitialOpenBarrierEvidence(String topic, List<InitialOpenBarrierRecord> records) {
+    public InitialOpenBarrierEvidence {
+      if (!"matching.commands".equals(topic)) {
+        throw new IllegalArgumentException("initial Open Barrier topic must be matching.commands");
+      }
+      records = List.copyOf(Objects.requireNonNull(records, "initial Open Barriers are required"));
+      if (records.size() != LOCAL_PARTITION_COUNT) {
+        throw new IllegalArgumentException("initial Open Barrier proof requires five partitions");
+      }
+      for (int partition = 0; partition < LOCAL_PARTITION_COUNT; partition++) {
+        if (records.get(partition).partition() != partition
+            || records.get(partition).offset() != 0) {
+          throw new IllegalArgumentException(
+              "initial Open Barrier records must cover ordered offsets zero");
+        }
+      }
+    }
+  }
+
+  /** Immutable Kafka key, raw-value hash, and decoded header/Open Barrier identity. */
+  record InitialOpenBarrierRecord(
+      int partition, long offset, String recordKey, String commandId,
+      String tradingSessionId, String tradingDay, String artifactContentSha256,
+      String routingAlgorithmVersion, String matchingImageDigest, int schemaVersion,
+      int eventSchemaVersion, int eventIdentityVersion, int expectedPartitionCount,
+      String payloadSha256) {
+    public InitialOpenBarrierRecord {
+      if (partition < 0 || partition >= LOCAL_PARTITION_COUNT || offset != 0) {
+        throw new IllegalArgumentException("invalid initial Open Barrier physical location");
+      }
+      recordKey = requireText(recordKey, "Kafka record key");
+      commandId = requireText(commandId, "command id");
+      tradingSessionId = requireText(tradingSessionId, "trading session id");
+      tradingDay = requireText(tradingDay, "trading day");
+      artifactContentSha256 = requireText(artifactContentSha256, "artifact content sha256");
+      routingAlgorithmVersion = requireText(routingAlgorithmVersion, "routing algorithm version");
+      matchingImageDigest = requireText(matchingImageDigest, "Matching image digest");
+      if (!hexDigest(payloadSha256)) {
+        throw new IllegalArgumentException("invalid initial Open Barrier payload sha256");
+      }
+    }
+  }
+
+  /** Caller-frozen, end-exclusive Local source range; each response contains at most 128 rows. */
+  record RawEventPageRequest(int partition, long startOffset, long endOffset, int maxRecords) {
+    public RawEventPageRequest {
+      if (partition < 0 || partition >= LOCAL_PARTITION_COUNT || startOffset < 0
+          || endOffset < startOffset || maxRecords < 1 || maxRecords > 128) {
+        throw new IllegalArgumentException(
+            "invalid Local matching.events page bounds or maxRecords");
+      }
+    }
+  }
+
+  /** Exact physical Kafka source identity, including the hash of the original value bytes. */
+  record RawEventRecord(int partition, long offset, String recordKeyHex, String eventIdHex,
+      String payloadSha256, long sourceInputOffset) {
+    public RawEventRecord {
+      if (partition < 0 || partition >= LOCAL_PARTITION_COUNT
+          || offset < 0 || sourceInputOffset < 0
+          || !hexDigest(recordKeyHex) || !hexDigest(eventIdHex)
+          || !hexDigest(payloadSha256)) {
+        throw new IllegalArgumentException("invalid physical matching.events record identity");
+      }
+    }
+  }
+
+  /** A contiguous physical page and the next exact offset to request. */
+  record RawEventPage(String topic, int partition, long startOffset, long endOffset,
+      long nextOffset, List<RawEventRecord> records) {
+    public RawEventPage {
+      if (!"matching.events".equals(topic) || partition < 0
+          || partition >= LOCAL_PARTITION_COUNT || startOffset < 0
+          || endOffset < startOffset || nextOffset < startOffset || nextOffset > endOffset) {
+        throw new IllegalArgumentException("invalid matching.events physical page boundary");
+      }
+      records = List.copyOf(Objects.requireNonNull(records, "source records are required"));
+      if (records.size() > 128 || nextOffset - startOffset != records.size()
+          || (startOffset < endOffset && records.isEmpty())) {
+        throw new IllegalArgumentException(
+            "invalid matching.events page size or contiguous offsets");
+      }
+      for (int index = 0; index < records.size(); index++) {
+        if (records.get(index).partition() != partition
+            || records.get(index).offset() != startOffset + index) {
+          throw new IllegalArgumentException(
+              "The matching.events page contains a record with an unexpected partition or offset");
+        }
+      }
+    }
+  }
+
+  private static boolean hexDigest(String value) {
+    return value != null && value.matches("[0-9a-f]{64}");
+  }
+
   private static void requirePartition(int partition) {
     if (partition < 0 || partition >= EXPECTED_PARTITION_COUNT) {
       throw new IllegalArgumentException(
@@ -135,15 +270,15 @@ public interface KafkaObservationSession extends AutoCloseable {
   }
 
   private static void requireCompletePartitionSet(List<Integer> partitions, String topic) {
-    if (partitions.size() != EXPECTED_PARTITION_COUNT) {
+    if (partitions.size() != LOCAL_PARTITION_COUNT
+        && partitions.size() != EXPECTED_PARTITION_COUNT) {
       throw new IllegalArgumentException(
-          topic + " must contain exactly " + EXPECTED_PARTITION_COUNT + " partitions");
+          topic + " must contain exactly 5 or 15 partitions");
     }
-    for (int partition = 0; partition < EXPECTED_PARTITION_COUNT; partition++) {
+    for (int partition = 0; partition < partitions.size(); partition++) {
       if (partitions.get(partition) != partition) {
         throw new IllegalArgumentException(
-            topic + " partitions must be ordered and cover 0 through "
-                + (EXPECTED_PARTITION_COUNT - 1));
+            topic + " partitions must be ordered from 0 through " + (partitions.size() - 1));
       }
     }
   }

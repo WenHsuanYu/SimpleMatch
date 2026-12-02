@@ -1,5 +1,6 @@
 package com.simplematch.tools.riskmatchinge2e;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +23,7 @@ public final class KafkaObservationServerMain {
         options.containsKey(queryTimeoutOption)
             ? positiveInt(options.get(queryTimeoutOption), queryTimeoutOption)
             : DEFAULT_QUERY_TIMEOUT_MILLIS;
+    final MatchingTopologyProfile profile = selectedProfile(options);
 
     final CountDownLatch shutdown = new CountDownLatch(1);
     Runtime.getRuntime()
@@ -29,10 +31,22 @@ public final class KafkaObservationServerMain {
 
     try (var session =
             new AdminKafkaObservationSession(
-                bootstrap, commandsTopic, eventsTopic, queryTimeoutMillis);
+                bootstrap, commandsTopic, eventsTopic, queryTimeoutMillis, profile);
         var server = new KafkaObservationHttpServer(session, port)) {
       server.start();
       shutdown.await();
+    }
+  }
+
+  static MatchingTopologyProfile selectedProfile(Map<String, String> options) {
+    final String raw = options.get("--topology-profile");
+    if (raw == null) {
+      return MatchingTopologyProfile.STANDARD_15_150;
+    }
+    try {
+      return MatchingTopologyProfile.valueOf(raw);
+    } catch (IllegalArgumentException invalid) {
+      throw new IllegalArgumentException("unsupported Kafka observation topology profile", invalid);
     }
   }
 

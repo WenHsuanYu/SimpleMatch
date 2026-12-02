@@ -49,6 +49,7 @@ class MarketReferenceArtifactFactoryTest {
         .allSatisfy(change -> assertThat(change.previousPartitionId()).isEqualTo(change.partitionId()));
   }
 
+
   @DisplayName("the daily builder rejects a symbol assigned to both TWSE and TPEx")
   @Test
   void rejectsTheSameSymbolAcrossVenues() {

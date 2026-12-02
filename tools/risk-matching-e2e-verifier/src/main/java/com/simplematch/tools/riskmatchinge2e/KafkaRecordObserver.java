@@ -1,5 +1,6 @@
 package com.simplematch.tools.riskmatchinge2e;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -10,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import org.apache.kafka.clients.consumer.CloseOptions;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -26,18 +28,38 @@ import org.apache.kafka.common.serialization.StringDeserializer;
  * partition, and seeks to offsets captured before Risk admission.
  */
 final class KafkaRecordObserver implements AutoCloseable {
-  private static final int EXPECTED_PARTITION_COUNT = 15;
   private static final Duration METADATA_TIMEOUT = Duration.ofSeconds(15);
   private static final Duration POLL_INTERVAL = Duration.ofMillis(250);
   private static final Duration CLOSE_TIMEOUT = Duration.ofSeconds(5);
 
   private final KafkaConsumer<String, byte[]> consumer;
   private final String topic;
+  private final int expectedPartitions;
   private final List<TopicPartition> partitions;
+  private final CommandDeadline commandDeadline;
 
   /** Creates a plaintext local-lab consumer over the production-shaped topic contract. */
   KafkaRecordObserver(String bootstrapServers, String topic, String runId) {
+    this(bootstrapServers, topic, runId, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  KafkaRecordObserver(String bootstrapServers, String topic, String runId,
+      MatchingTopologyProfile profile) {
+    this(bootstrapServers, topic, runId, profile, null);
+  }
+
+  /** Restricts the optional command observer to the CLI's original monotonic deadline. */
+  KafkaRecordObserver(String bootstrapServers, String topic, String runId,
+      MatchingTopologyProfile profile, long deadlineNanos) {
+    this(bootstrapServers, topic, runId, profile,
+        new CommandDeadline(deadlineNanos, System::nanoTime));
+  }
+
+  private KafkaRecordObserver(String bootstrapServers, String topic, String runId,
+      MatchingTopologyProfile profile, CommandDeadline commandDeadline) {
     this.topic = requireText(topic, "topic");
+    expectedPartitions = Objects.requireNonNull(profile, "profile is required").partitionCount();
+    this.commandDeadline = commandDeadline;
 
     final Properties properties = new Properties();
     properties.put(
@@ -63,22 +85,33 @@ final class KafkaRecordObserver implements AutoCloseable {
 
     try {
       final List<PartitionInfo> metadata =
-          consumer.partitionsFor(this.topic, METADATA_TIMEOUT);
-      if (metadata.size() != EXPECTED_PARTITION_COUNT) {
+          consumer.partitionsFor(this.topic,
+              CommandDeadline.bounded(commandDeadline, METADATA_TIMEOUT));
+      if (metadata.size() != expectedPartitions) {
         throw new IllegalStateException(
             this.topic
-                + " exposes "
+                + " has "
                 + metadata.size()
-                + " partitions; expected "
-                + EXPECTED_PARTITION_COUNT);
+                + " partitions. The selected profile requires "
+                + expectedPartitions);
       }
       partitions =
           metadata.stream()
               .map(info -> new TopicPartition(this.topic, info.partition()))
               .sorted(Comparator.comparingInt(TopicPartition::partition))
               .toList();
+      for (int partition = 0; partition < expectedPartitions; partition++) {
+        if (partitions.get(partition).partition() != partition) {
+          throw new IllegalStateException(this.topic + " must expose partitions 0 through "
+              + (expectedPartitions - 1));
+        }
+      }
     } catch (RuntimeException failure) {
-      consumer.close();
+      try {
+        close();
+      } catch (RuntimeException cleanup) {
+        failure.addSuppressed(cleanup);
+      }
       throw failure;
     }
   }
@@ -86,7 +119,7 @@ final class KafkaRecordObserver implements AutoCloseable {
   /** Captures the current end offset of every expected partition. */
   Map<Integer, Long> snapshotEndOffsets() {
     final Map<TopicPartition, Long> endOffsets =
-        consumer.endOffsets(partitions, METADATA_TIMEOUT);
+        consumer.endOffsets(partitions, CommandDeadline.bounded(commandDeadline, METADATA_TIMEOUT));
 
     final Map<Integer, Long> result = new LinkedHashMap<>();
 
@@ -121,16 +154,17 @@ final class KafkaRecordObserver implements AutoCloseable {
 
     seekToBoundary(offsetsBefore);
 
-    final Instant deadline = Instant.now().plus(timeout);
+    final long deadline = System.nanoTime() + timeout.toNanos();
     final List<ObservedRecord> matches = new ArrayList<>();
     Map<TopicPartition, Long> terminalEndOffsets = null;
 
-    while (Instant.now().isBefore(deadline)) {
+    while (System.nanoTime() < deadline) {
       pollMatches(requiredCommandId, matches);
 
       if (terminalEndOffsets == null && !matches.isEmpty()) {
         terminalEndOffsets =
-            consumer.endOffsets(partitions, METADATA_TIMEOUT);
+            consumer.endOffsets(partitions,
+                CommandDeadline.bounded(commandDeadline, METADATA_TIMEOUT));
       }
 
       if (terminalEndOffsets != null && reachedAll(terminalEndOffsets)) {
@@ -144,6 +178,10 @@ final class KafkaRecordObserver implements AutoCloseable {
               + requiredCommandId
               + " on "
               + topic);
+    }
+
+    if (commandDeadline != null) {
+      commandDeadline.requireRemaining(Duration.ofNanos(1));
     }
 
     return List.copyOf(matches);
@@ -189,7 +227,9 @@ final class KafkaRecordObserver implements AutoCloseable {
 
   /** Polls once and appends records whose key matches the expected command identity. */
   private void pollMatches(String commandId, List<ObservedRecord> matches) {
-    for (ConsumerRecord<String, byte[]> record : consumer.poll(POLL_INTERVAL)) {
+    final Duration poll = commandDeadline == null
+        ? POLL_INTERVAL : commandDeadline.requireRemaining(POLL_INTERVAL);
+    for (ConsumerRecord<String, byte[]> record : consumer.poll(poll)) {
       if (commandId.equals(record.key())) {
         matches.add(toObservedRecord(record));
       }
@@ -232,8 +272,9 @@ final class KafkaRecordObserver implements AutoCloseable {
   }
 
   private void requireCompleteBoundary(Map<Integer, Long> offsets, String name) {
-    if (offsets.size() != EXPECTED_PARTITION_COUNT) {
-      throw new IllegalArgumentException(name + " boundary must cover all 15 partitions");
+    if (offsets.size() != expectedPartitions) {
+      throw new IllegalArgumentException(name + " boundary must cover all "
+          + expectedPartitions + " partitions");
     }
     for (TopicPartition partition : partitions) {
       final Long offset = offsets.get(partition.partition());
@@ -247,7 +288,11 @@ final class KafkaRecordObserver implements AutoCloseable {
   /** Returns whether every assigned partition reached its frozen terminal end offset. */
   private boolean reachedAll(Map<TopicPartition, Long> terminalEndOffsets) {
     for (TopicPartition partition : partitions) {
-      if (consumer.position(partition) < terminalEndOffsets.get(partition)) {
+      final long offset = commandDeadline == null
+          ? consumer.position(partition)
+          : consumer.position(partition,
+              CommandDeadline.bounded(commandDeadline, METADATA_TIMEOUT));
+      if (offset < terminalEndOffsets.get(partition)) {
         return false;
       }
     }
@@ -267,6 +312,36 @@ final class KafkaRecordObserver implements AutoCloseable {
   /** Closes the Kafka consumer within the configured shutdown timeout. */
   @Override
   public void close() {
-    consumer.close(CloseOptions.timeout(CLOSE_TIMEOUT));
+    final Duration timeout = commandDeadline == null
+        ? CLOSE_TIMEOUT : commandDeadline.closeTimeout(CLOSE_TIMEOUT);
+    consumer.close(CloseOptions.timeout(timeout));
+  }
+
+  /** Caps every blocking command-observer operation to the same monotonic deadline. */
+  static final class CommandDeadline {
+    private final long deadlineNanos;
+    private final LongSupplier clock;
+
+    CommandDeadline(long deadlineNanos, LongSupplier clock) {
+      this.deadlineNanos = deadlineNanos;
+      this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    static Duration bounded(CommandDeadline deadline, Duration maximum) {
+      return deadline == null ? maximum : deadline.requireRemaining(maximum);
+    }
+
+    Duration requireRemaining(Duration maximum) {
+      final long remaining = deadlineNanos - clock.getAsLong();
+      if (remaining <= 0L) {
+        throw new IllegalStateException("Kafka command observation deadline expired");
+      }
+      return Duration.ofNanos(Math.min(maximum.toNanos(), remaining));
+    }
+
+    Duration closeTimeout(Duration maximum) {
+      final long remaining = deadlineNanos - clock.getAsLong();
+      return Duration.ofNanos(Math.max(0L, Math.min(maximum.toNanos(), remaining)));
+    }
   }
 }

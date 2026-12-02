@@ -3,9 +3,12 @@ package com.simplematch.tools.riskmatchinge2e;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,8 +35,10 @@ public final class MatchingEventObservationMain {
     Files.createDirectories(arguments.evidenceDir());
 
     try {
-      observeCommandIfRequested(arguments, json);
-      final Observation observation = observe(arguments);
+      final long deadline = System.nanoTime() + arguments.timeout().toNanos();
+      observeCommandIfRequested(arguments, json, deadline);
+      final Observation observation = observe(arguments, ObservationArguments.remaining(deadline));
+      ObservationArguments.remaining(deadline);
       json.writerWithDefaultPrettyPrinter()
           .writeValue(
               arguments.evidenceDir().resolve("matching-event-observation.json").toFile(),
@@ -48,6 +53,7 @@ public final class MatchingEventObservationMain {
                   "partition", arguments.partition(),
                   "offset", observation.offset(),
                   "eventId", observation.eventId(),
+                  "recordKeyHex", observation.recordKeyHex(),
                   "eventType", observation.eventType()));
     } catch (Exception failure) {
       final Map<String, Object> verdict = new LinkedHashMap<>();
@@ -67,22 +73,22 @@ public final class MatchingEventObservationMain {
   }
 
   private static void observeCommandIfRequested(
-      ObservationArguments arguments, ObjectMapper json) throws Exception {
+      ObservationArguments arguments, ObjectMapper json, long deadline) throws Exception {
     if (arguments.commandsBefore() == null) {
       return;
     }
     final var positions = json.readValue(arguments.commandsBefore().toFile(),
         KafkaObservationSession.TopicEndPositions.class);
-    if (!"matching.commands".equals(positions.topic())) {
-      throw new IllegalArgumentException("command boundary must describe matching.commands");
-    }
+    ObservationArguments.requireCommandBoundary(positions, arguments.topologyProfile());
     final Map<Integer, Long> offsets = positions.partitions().stream().collect(Collectors.toMap(
         KafkaObservationSession.PartitionEndOffset::partition,
         KafkaObservationSession.PartitionEndOffset::offset));
     try (var probe = new KafkaMatchingCommandProbe(
-        arguments.bootstrap(), positions.topic(), "resting-buy-" + UUID.randomUUID())) {
+        arguments.bootstrap(), positions.topic(), "resting-buy-" + UUID.randomUUID(),
+        arguments.topologyProfile(), deadline)) {
       final var command = probe.awaitCommand(
-          arguments.commandId(), arguments.partition(), offsets, arguments.timeout());
+          arguments.commandId(), arguments.partition(), offsets,
+          ObservationArguments.remaining(deadline));
       json.writerWithDefaultPrettyPrinter().writeValue(
           arguments.evidenceDir().resolve("matching-command-observation.json").toFile(),
           commandEvidence(command));
@@ -137,10 +143,10 @@ public final class MatchingEventObservationMain {
         Map.entry("routingAlgorithmVersion", header.getRoutingAlgorithmVersion()));
   }
 
-  private static Observation observe(ObservationArguments arguments) {
+  private static Observation observe(ObservationArguments arguments, Duration timeout) {
     final TopicPartition topicPartition =
         new TopicPartition(arguments.topic(), arguments.partition());
-    final long deadlineNanos = System.nanoTime() + arguments.timeout().toNanos();
+    final long deadlineNanos = System.nanoTime() + timeout.toNanos();
 
     try (KafkaConsumer<byte[], byte[]> consumer =
         new KafkaConsumer<>(consumerProperties(arguments))) {
@@ -159,8 +165,7 @@ public final class MatchingEventObservationMain {
     }
 
     throw new IllegalStateException(
-        "matching.events did not contain the expected command/order "
-            + "before the observation deadline");
+        "The observer did not find the requested Matching Event before the deadline");
   }
 
   /**
@@ -187,7 +192,8 @@ public final class MatchingEventObservationMain {
     if (!record.topic().equals(arguments.topic()) || record.partition() != arguments.partition()
         || event.getPartitionId() != record.partition()) {
       throw new IllegalStateException(
-          "Matching Event logical partition must match its requested Kafka topic/partition");
+          "The Kafka record topic, record partition, or Matching Event partition "
+              + "does not match the observer request");
     }
     final boolean matchesCommand = event.getSourceCommandId().equals(arguments.commandId());
     final boolean matchesExpectedOrder = matchesOrder(event, arguments.orderId());
@@ -200,6 +206,7 @@ public final class MatchingEventObservationMain {
         arguments.startOffset(),
         record.offset(),
         envelope.eventIdHex(),
+        HexFormat.of().formatHex(record.key()),
         envelope.payloadSha256Hex(),
         event.getEventType().name(),
         event.getSourceCommandId(),
@@ -234,8 +241,9 @@ public final class MatchingEventObservationMain {
 
   private static FinalMatchingEventEnvelope parse(
       ConsumerRecord<byte[], byte[]> record, String topic, int partition) {
+    final FinalMatchingEventEnvelope envelope;
     try {
-      return FinalMatchingEventEnvelope.parse(record.value());
+      envelope = FinalMatchingEventEnvelope.parse(record.value());
     } catch (Exception invalid) {
       throw new IllegalStateException(
           "matching.events contains an invalid final event at "
@@ -246,6 +254,11 @@ public final class MatchingEventObservationMain {
               + record.offset(),
           invalid);
     }
+    if (!Arrays.equals(record.key(), envelope.eventIdBytes())) {
+      throw new IllegalStateException("matching.events Kafka key differs from Event ID at "
+          + record.topic() + "-" + record.partition() + "@" + record.offset());
+    }
+    return envelope;
   }
 
   static boolean matchesOrder(MatchingEvent event, String orderId) {
@@ -292,6 +305,7 @@ public final class MatchingEventObservationMain {
       long startOffset,
       long offset,
       String eventId,
+      String recordKeyHex,
       String payloadSha256,
       String eventType,
       String sourceCommandId,
@@ -323,7 +337,35 @@ public final class MatchingEventObservationMain {
       String orderId,
       Duration timeout,
       Path evidenceDir,
-      Path commandsBefore) {
+      Path commandsBefore,
+      MatchingTopologyProfile topologyProfile) {
+    static Duration remaining(long deadline) {
+      final long nanos = deadline - System.nanoTime();
+      if (nanos <= 0L) {
+        throw new IllegalStateException(
+            "The Kafka command and event observation deadline expired");
+      }
+      return Duration.ofNanos(nanos);
+    }
+
+    static void requireCommandBoundary(KafkaObservationSession.TopicEndPositions positions,
+        MatchingTopologyProfile profile) {
+      if (!"matching.commands".equals(positions.topic())) {
+        throw new IllegalArgumentException("command boundary must describe matching.commands");
+      }
+      if (positions.partitions().size() != profile.partitionCount()) {
+        throw new IllegalArgumentException(
+            "command boundary partition count differs from the selected topology profile");
+      }
+    }
+
+    ObservationArguments(String bootstrap, String topic, int partition, long startOffset,
+        String commandId, String orderId, Duration timeout, Path evidenceDir,
+        Path commandsBefore) {
+      this(bootstrap, topic, partition, startOffset, commandId, orderId, timeout,
+          evidenceDir, commandsBefore, MatchingTopologyProfile.STANDARD_15_150);
+    }
+
     /**
      * Parses bounded partition/offset/deadline inputs and canonical correlation UUIDs.
      *
@@ -333,7 +375,8 @@ public final class MatchingEventObservationMain {
      */
     static ObservationArguments parse(String[] args) {
       final Map<String, String> values = argumentValues(args);
-      final int partition = rangedInt(values, "--partition", 0, 14);
+      final MatchingTopologyProfile profile = KafkaObservationServerMain.selectedProfile(values);
+      final int partition = rangedInt(values, "--partition", 0, profile.partitionCount() - 1);
       final long startOffset = nonNegativeLong(values, "--start-offset");
       final int timeoutSeconds = rangedInt(values, "--timeout-seconds", 1, 300);
       final String commandId = uuid(values, "--command-id");
@@ -348,7 +391,8 @@ public final class MatchingEventObservationMain {
           Duration.ofSeconds(timeoutSeconds),
           Path.of(required(values, "--evidence-dir")).toAbsolutePath().normalize(),
           values.containsKey("--commands-before")
-              ? Path.of(required(values, "--commands-before")) : null);
+              ? Path.of(required(values, "--commands-before")) : null,
+          profile);
     }
 
     private static Map<String, String> argumentValues(String[] args) {

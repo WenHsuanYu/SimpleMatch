@@ -1,5 +1,6 @@
 package com.simplematch.tools.riskmatchinge2e;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,16 +32,27 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
 
   private final Admin admin;
   private final KafkaRecordObserver commandObserver;
+  private final MatchingEventsSourcePageReader sourcePageReader;
   private final String commandsTopic;
   private final String eventsTopic;
   private final int queryTimeoutMillis;
+  private final int expectedPartitions;
   private final List<TopicPartition> commandPartitions;
   private final List<TopicPartition> eventPartitions;
 
   AdminKafkaObservationSession(
       String bootstrapServers, String commandsTopic, String eventsTopic, int queryTimeoutMillis) {
+    this(bootstrapServers, commandsTopic, eventsTopic, queryTimeoutMillis,
+        MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  AdminKafkaObservationSession(String bootstrapServers, String commandsTopic, String eventsTopic,
+      int queryTimeoutMillis, MatchingTopologyProfile profile) {
+    requireText(bootstrapServers, "bootstrap servers");
     this.commandsTopic = requireText(commandsTopic, "commands topic");
     this.eventsTopic = requireText(eventsTopic, "events topic");
+    expectedPartitions = java.util.Objects.requireNonNull(profile, "profile is required")
+        .partitionCount();
     if (queryTimeoutMillis <= 0) {
       throw new IllegalArgumentException("query timeout must be positive");
     }
@@ -49,7 +61,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
     final Properties properties = new Properties();
     properties.put(
         AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
-        requireText(bootstrapServers, "bootstrap servers"));
+        bootstrapServers);
     properties.put(AdminClientConfig.CLIENT_ID_CONFIG, "critical-consumer-kafka-observer");
     properties.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, queryTimeoutMillis);
     properties.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, queryTimeoutMillis);
@@ -66,7 +78,9 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
       eventPartitions = requireExpectedPartitions(descriptions.get(this.eventsTopic));
       commandObserver =
           new KafkaRecordObserver(
-              bootstrapServers, this.commandsTopic, "close-barriers-" + UUID.randomUUID());
+              bootstrapServers, this.commandsTopic, "close-barriers-" + UUID.randomUUID(), profile);
+      sourcePageReader = new MatchingEventsSourcePageReader(
+          bootstrapServers, this.eventsTopic, expectedPartitions, queryTimeoutMillis);
     } catch (RuntimeException failure) {
       admin.close(CLOSE_TIMEOUT);
       throw failure;
@@ -133,22 +147,38 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
     }
     final List<ObservedRecord> observed =
         commandObserver.collectRange(
-            toOffsetMap(expectation.before()),
-            toOffsetMap(expectation.after()),
+            expectation.before().offsetMap(),
+            expectation.after().offsetMap(),
             Duration.ofMillis(queryTimeoutMillis));
     return KafkaMatchingCommandProbe.validateCloseBarriers(commandsTopic, expectation, observed);
+  }
+
+  @Override
+  public synchronized InitialOpenBarrierEvidence verifyInitialOpenBarriers() {
+    if (expectedPartitions != LOCAL_PARTITION_COUNT || !"matching.commands".equals(commandsTopic)) {
+      throw new IllegalStateException(
+          "initial Open Barrier verification requires explicit Local5 matching.commands topology");
+    }
+    final Map<Integer, Long> start = new LinkedHashMap<>();
+    final Map<Integer, Long> end = new LinkedHashMap<>();
+    for (int partition = 0; partition < LOCAL_PARTITION_COUNT; partition++) {
+      start.put(partition, 0L);
+      end.put(partition, 1L);
+    }
+    final List<ObservedRecord> observed = commandObserver.collectRange(
+        Map.copyOf(start), Map.copyOf(end), Duration.ofMillis(queryTimeoutMillis));
+    return InitialOpenBarrierVerifier.verify(commandsTopic, observed);
+  }
+
+  @Override
+  public RawEventPage captureRawEventPage(RawEventPageRequest request) {
+    return sourcePageReader.read(request);
   }
 
   @Override
   public void close() {
     commandObserver.close();
     admin.close(CLOSE_TIMEOUT);
-  }
-
-  private static Map<Integer, Long> toOffsetMap(TopicEndPositions positions) {
-    final Map<Integer, Long> offsets = new LinkedHashMap<>();
-    positions.partitions().forEach(row -> offsets.put(row.partition(), row.offset()));
-    return Map.copyOf(offsets);
   }
 
   private static TopicEndPositions toTopicEndPositions(
@@ -167,7 +197,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
     return new TopicEndPositions(topic, positions);
   }
 
-  private static List<TopicPartition> requireExpectedPartitions(TopicDescription description) {
+  private List<TopicPartition> requireExpectedPartitions(TopicDescription description) {
     if (description == null) {
       throw new IllegalStateException("Kafka topic metadata is missing");
     }
@@ -176,20 +206,20 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
             .map(info -> new TopicPartition(description.name(), info.partition()))
             .sorted(Comparator.comparingInt(TopicPartition::partition))
             .toList();
-    if (partitions.size() != EXPECTED_PARTITION_COUNT) {
+    if (partitions.size() != expectedPartitions) {
       throw new IllegalStateException(
           description.name()
-              + " exposes "
+              + " has "
               + partitions.size()
-              + " partitions; expected "
-              + EXPECTED_PARTITION_COUNT);
+              + " partitions. The selected profile requires "
+              + expectedPartitions);
     }
-    for (int partition = 0; partition < EXPECTED_PARTITION_COUNT; partition++) {
+    for (int partition = 0; partition < expectedPartitions; partition++) {
       if (partitions.get(partition).partition() != partition) {
         throw new IllegalStateException(
             description.name()
                 + " must expose partitions 0 through "
-                + (EXPECTED_PARTITION_COUNT - 1));
+                + (expectedPartitions - 1));
       }
     }
     return List.copyOf(partitions);

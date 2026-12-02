@@ -8,6 +8,12 @@ plugins {
 
 val verifierRuntimeClasspath = configurations.named("runtimeClasspath")
 
+// The standalone observer uses Log4j2; Spring's test starter also pulls an inverse bridge.
+configurations.named("testRuntimeClasspath") {
+    exclude(group = "org.apache.logging.log4j", module = "log4j-to-slf4j")
+    exclude(group = "ch.qos.logback", module = "logback-classic")
+}
+
 dependencies {
     implementation(project(":shared-java:simplematch-contracts"))
     implementation(project(":shared-java:market-reference-contract"))
@@ -23,6 +29,7 @@ dependencies {
 
     compileOnly(libs.spotbugs.annotations)
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.kafka:spring-kafka-test")
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)

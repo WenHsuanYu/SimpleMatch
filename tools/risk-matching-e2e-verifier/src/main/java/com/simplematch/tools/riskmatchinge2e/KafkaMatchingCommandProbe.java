@@ -1,6 +1,7 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -22,7 +23,19 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
 
   /** Creates a plaintext local-lab probe over the production-shaped topic contract. */
   public KafkaMatchingCommandProbe(String bootstrapServers, String topic, String runId) {
-    observer = new KafkaRecordObserver(bootstrapServers, topic, runId);
+    this(bootstrapServers, topic, runId, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  /** Creates an explicitly selected five- or fifteen-partition probe. */
+  public KafkaMatchingCommandProbe(String bootstrapServers, String topic, String runId,
+      MatchingTopologyProfile profile) {
+    observer = new KafkaRecordObserver(bootstrapServers, topic, runId, profile);
+  }
+
+  /** Uses the CLI's original deadline for optional physical command observation. */
+  KafkaMatchingCommandProbe(String bootstrapServers, String topic, String runId,
+      MatchingTopologyProfile profile, long deadlineNanos) {
+    observer = new KafkaRecordObserver(bootstrapServers, topic, runId, profile, deadlineNanos);
   }
 
   /** Captures the end offset of every partition immediately before Risk submission. */
@@ -69,8 +82,10 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     if (!expectation.before().topic().equals(topic)) {
       throw new IllegalArgumentException("Close Barrier topic does not match expectation");
     }
-    if (observed.size() != KafkaObservationSession.EXPECTED_PARTITION_COUNT) {
-      throw new IllegalStateException("Close Barrier range must contain exactly 15 records");
+    final int expected = expectation.before().partitions().size();
+    if (observed.size() != expected) {
+      throw new IllegalStateException("Close Barrier range must contain exactly "
+          + expected + " records");
     }
     final List<KafkaObservationSession.CloseBarrierRecord> evidence = new ArrayList<>();
     for (ObservedRecord record : observed.stream()
@@ -95,7 +110,10 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     if (record.offset() != expectedOffset) {
       throw new IllegalStateException("Close Barrier record is outside its frozen offset range");
     }
-    requireEquals(record.key(), header.getCommandId(), "Kafka key and command id");
+    if (!record.key().equals(header.getCommandId())) {
+      throw new IllegalStateException(
+          "Kafka record key does not match the Close Barrier command ID");
+    }
     requireEquals(
         expectation.tradingSessionId(), header.getTradingSessionId(), "trading session id");
     requireEquals(
@@ -120,7 +138,7 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
 
   private static void requireEquals(String expected, String actual, String field) {
     if (!expected.equals(actual)) {
-      throw new IllegalStateException(field + " does not match Close Barrier expectation");
+      throw new IllegalStateException(field + " does not match the expected Close Barrier value");
     }
   }
 
@@ -137,8 +155,8 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
       }
 
       if (!first.value().equals(match.value())) {
-        throw new IllegalStateException("same command_id produced conflicting Kafka payload bytes "
-                + "under at-least-once delivery");
+        throw new IllegalStateException(
+            "Kafka records with the same command_id contain different payload bytes");
       }
     }
   }

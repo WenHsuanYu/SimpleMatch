@@ -28,7 +28,7 @@ final class KafkaObservationHttpServer implements AutoCloseable {
     try {
       server = HttpServer.create(new InetSocketAddress(port), 0);
     } catch (IOException failure) {
-      throw new IllegalStateException("cannot bind Kafka observation HTTP server", failure);
+      throw new IllegalStateException("The Kafka observer could not bind its HTTP server", failure);
     }
     executor = Executors.newVirtualThreadPerTaskExecutor();
     server.setExecutor(executor);
@@ -40,6 +40,9 @@ final class KafkaObservationHttpServer implements AutoCloseable {
         "/matching-committed-positions",
         exchange -> handleSnapshot(exchange, session::captureMatchingCommittedPositions));
     server.createContext("/close-barriers", this::handleCloseBarriers);
+    server.createContext("/initial-open-barriers",
+        exchange -> handleSnapshot(exchange, session::verifyInitialOpenBarriers));
+    server.createContext("/matching-events-page", this::handleRawEventPage);
   }
 
   void start() {
@@ -85,6 +88,34 @@ final class KafkaObservationHttpServer implements AutoCloseable {
       respond(exchange, 400, "{\"error\":\"invalid Close Barrier expectation\"}");
     } catch (RuntimeException failure) {
       respond(exchange, 503, "{\"error\":\"Close Barrier observation unavailable\"}");
+    }
+  }
+
+  private void handleRawEventPage(HttpExchange exchange) throws IOException {
+    if (!"POST".equals(exchange.getRequestMethod())) {
+      respond(exchange, 405, "{\"error\":\"POST required\"}");
+      return;
+    }
+    final KafkaObservationSession.RawEventPageRequest request;
+    try {
+      final byte[] body = exchange.getRequestBody().readNBytes(1025);
+      if (body.length > 1024) {
+        respond(exchange, 400, "{\"error\":\"invalid matching.events page request\"}");
+        return;
+      }
+      request = mapper.readValue(body, KafkaObservationSession.RawEventPageRequest.class);
+      if (request == null) {
+        respond(exchange, 400, "{\"error\":\"invalid matching.events page request\"}");
+        return;
+      }
+    } catch (JacksonException | IllegalArgumentException invalid) {
+      respond(exchange, 400, "{\"error\":\"invalid matching.events page request\"}");
+      return;
+    }
+    try {
+      respond(exchange, 200, mapper.writeValueAsString(session.captureRawEventPage(request)));
+    } catch (RuntimeException failure) {
+      respond(exchange, 503, "{\"error\":\"matching.events physical observation unavailable\"}");
     }
   }
 
