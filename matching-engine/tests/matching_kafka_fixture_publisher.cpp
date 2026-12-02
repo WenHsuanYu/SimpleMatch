@@ -1,13 +1,16 @@
 #include <librdkafka/rdkafkacpp.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -15,6 +18,8 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
@@ -32,38 +37,56 @@ constexpr std::string_view kImageDigest =
 constexpr std::string_view kFixtureHeaderName = "simplematch.fixture";
 constexpr std::string_view kFixtureHeaderValue = "matching-kafka-fixture-v1";
 constexpr auto kFixturePartitionCount = 15;
+constexpr auto kLocalPartitionCount = 5;
+constexpr auto kKafkaRequestTimeoutMillis = 10'000;
+constexpr auto kKafkaConsumePollMillis = 1'000;
+constexpr auto kKafkaReadbackTimeout = std::chrono::seconds(30);
 constexpr auto kBarrierCommandIdSerialWidth = 12;
 constexpr auto kFixtureQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 constexpr auto kValidateBarrierArgumentCount = 9;
+constexpr auto kValidateBarrierWithCountArgumentCount = 10;
 constexpr auto kValidateRoutingVersionArgIndex = 5;
 constexpr auto kValidateImageDigestArgIndex = 6;
 constexpr auto kValidatePartitionArgIndex = 7;
 constexpr auto kValidateKeyArgIndex = 8;
 constexpr auto kConfiguredPublishArgumentCount = 8;
+constexpr auto kConfiguredPublishWithCountArgumentCount = 9;
 constexpr auto kPublishArtifactShaArgIndex = 5;
 constexpr auto kPublishRoutingVersionArgIndex = 6;
 constexpr auto kPublishImageDigestArgIndex = 7;
+constexpr auto kValidatePartitionCountArgIndex = 9;
+constexpr auto kPublishPartitionCountArgIndex = 8;
 
 struct DeliveryState final : RdKafka::DeliveryReportCb {
   void dr_cb(RdKafka::Message& message) override {
     if (message.err() != RdKafka::ERR_NO_ERROR) {
       failed_ = true;
       error_ = message.err();
+    } else {
+      ++acknowledged_;
     }
   }
 
   [[nodiscard]] bool failed() const noexcept { return failed_; }
   [[nodiscard]] RdKafka::ErrorCode error() const noexcept { return error_; }
+  [[nodiscard]] std::size_t acknowledged() const noexcept {
+    return acknowledged_;
+  }
 
  private:
   bool failed_{};
   RdKafka::ErrorCode error_{RdKafka::ERR_NO_ERROR};
+  std::size_t acknowledged_{};
 };
 
 using KafkaConfiguration = std::unique_ptr<RdKafka::Conf>;
 using KafkaProducer = std::unique_ptr<RdKafka::Producer>;
+using KafkaConsumer = std::unique_ptr<RdKafka::KafkaConsumer>;
+using KafkaTopic = std::unique_ptr<RdKafka::Topic>;
 using KafkaHeaders = std::unique_ptr<RdKafka::Headers>;
+using KafkaPartition = std::unique_ptr<RdKafka::TopicPartition>;
+using KafkaMessage = std::unique_ptr<RdKafka::Message>;
 
 struct BarrierBootstrapConfiguration {
   std::string_view trading_day;
@@ -71,6 +94,7 @@ struct BarrierBootstrapConfiguration {
   std::string_view artifact_sha256;
   std::string_view routing_version;
   std::string_view image_digest;
+  std::int32_t partition_count{kFixturePartitionCount};
 };
 
 struct BarrierValidationConfiguration {
@@ -81,6 +105,7 @@ struct BarrierValidationConfiguration {
   std::string_view image_digest;
   std::int32_t partition;
   std::string_view key;
+  std::int32_t partition_count{kFixturePartitionCount};
 };
 
 [[noreturn]] void validation_failure(std::string_view reason) {
@@ -130,7 +155,18 @@ std::string decode_hex(std::string_view encoded) {
   return decoded;
 }
 
-std::int32_t parse_partition(std::string_view value) {
+std::int32_t parse_partition_count(std::string_view value) {
+  if (value == "5") {
+    return kLocalPartitionCount;
+  }
+  if (value == "15") {
+    return kFixturePartitionCount;
+  }
+  validation_failure("expected partition count must be exactly 5 or 15");
+}
+
+std::int32_t parse_partition(std::string_view value,
+                             std::int32_t partition_count) {
   if (value.empty()) {
     validation_failure("partition is outside the matching.commands range");
   }
@@ -138,19 +174,22 @@ std::int32_t parse_partition(std::string_view value) {
   const auto result =
       std::from_chars(value.data(), std::to_address(value.end()), partition);
   if (result.ec != std::errc{} || result.ptr != std::to_address(value.end()) ||
-      partition < 0 || partition >= 15) {
+      partition < 0 || partition >= partition_count) {
     validation_failure("partition is outside the matching.commands range");
   }
   return partition;
 }
 
-void validate_open_barrier(std::istream &payload_stream,
+void validate_open_barrier(std::string_view payload,
                            const BarrierValidationConfiguration &configuration) {
   if (configuration.trading_day.empty() || configuration.trading_session.empty() ||
       !canonical_sha256(configuration.artifact_sha256) ||
       configuration.routing_version.empty() ||
       !canonical_image_digest(configuration.image_digest) ||
-      configuration.partition < 0 || configuration.partition >= 15 ||
+      configuration.partition < 0 ||
+      configuration.partition >= configuration.partition_count ||
+      (configuration.partition_count != kLocalPartitionCount &&
+       configuration.partition_count != kFixturePartitionCount) ||
       configuration.key.empty()) {
     validation_failure("current session or artifact identity is incomplete");
   }
@@ -158,15 +197,10 @@ void validate_open_barrier(std::istream &payload_stream,
     validation_failure("Kafka key is not a valid command identity");
   }
 
-  const std::string encoded_payload{
-      std::istreambuf_iterator<char>(payload_stream),
-      std::istreambuf_iterator<char>()};
-  if (payload_stream.bad()) {
-    validation_failure("payload could not be read");
-  }
-  const std::string payload = decode_hex(encoded_payload);
   simplematch::matching::runtime::v1::MatchingCommand command;
-  if (!command.ParseFromString(payload) || !command.has_header() ||
+  if (payload.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+      !command.ParseFromArray(payload.data(), static_cast<int>(payload.size())) ||
+      !command.has_header() ||
       command.command_case() !=
           simplematch::matching::runtime::v1::MatchingCommand::kOpenBarrier) {
     validation_failure("payload is not an Open Barrier protobuf");
@@ -188,11 +222,23 @@ void validate_open_barrier(std::istream &payload_stream,
           configuration.routing_version) {
     validation_failure("Open Barrier header does not match the current run");
   }
-  if (barrier.expected_partition_count() != 15 || barrier.event_schema_version() != 1 ||
+  if (barrier.expected_partition_count() != configuration.partition_count ||
+      barrier.event_schema_version() != 1 ||
       barrier.event_identity_version() != 1 ||
       barrier.matching_image_digest() != configuration.image_digest) {
     validation_failure("Open Barrier fields do not match the current run");
   }
+}
+
+void validate_open_barrier(std::istream& payload_stream,
+                           const BarrierValidationConfiguration& configuration) {
+  const std::string encoded_payload{
+      std::istreambuf_iterator<char>(payload_stream),
+      std::istreambuf_iterator<char>()};
+  if (payload_stream.bad()) {
+    validation_failure("payload could not be read");
+  }
+  validate_open_barrier(decode_hex(encoded_payload), configuration);
 }
 
 void set_configuration(RdKafka::Conf& configuration, const char* name,
@@ -297,7 +343,7 @@ configured_open_barrier(std::int32_t partition,
   header->set_routing_algorithm_version(
       std::string(configuration.routing_version));
   auto *barrier = command.mutable_open_barrier();
-  barrier->set_expected_partition_count(kFixturePartitionCount);
+  barrier->set_expected_partition_count(configuration.partition_count);
   barrier->set_event_schema_version(1);
   barrier->set_event_identity_version(1);
   barrier->set_matching_image_digest(std::string(configuration.image_digest));
@@ -382,22 +428,203 @@ void publish_fixture(std::string_view brokers, std::string_view topic) {
   }
 }
 
+KafkaConsumer barrier_consumer(std::string_view brokers) {
+  KafkaConfiguration configuration(
+      RdKafka::Conf::create(RdKafka::Conf::CONF_GLOBAL));
+  if (configuration == nullptr) {
+    throw std::runtime_error("unable to allocate barrier verifier configuration");
+  }
+  set_configuration(*configuration, "bootstrap.servers", brokers);
+  set_configuration(*configuration, "group.id",
+                    "simplematch-matching-barrier-bootstrap-verifier");
+  set_configuration(*configuration, "enable.auto.commit", "false");
+  set_configuration(*configuration, "enable.auto.offset.store", "false");
+  set_configuration(*configuration, "auto.offset.reset", "error");
+  set_configuration(*configuration, "isolation.level", "read_committed");
+  set_configuration(*configuration, "allow.auto.create.topics", "false");
+  std::string error;
+  KafkaConsumer consumer(RdKafka::KafkaConsumer::create(configuration.get(), error));
+  if (consumer == nullptr) {
+    throw std::runtime_error("unable to create barrier verifier: " + error);
+  }
+  return consumer;
+}
+
+void verify_topic_partitions(RdKafka::KafkaConsumer& consumer,
+                             std::string_view topic, std::int32_t count) {
+  std::string topic_error;
+  const KafkaTopic topic_handle(
+      RdKafka::Topic::create(&consumer, std::string(topic), nullptr, topic_error));
+  if (topic_handle == nullptr) {
+    throw std::runtime_error("cannot inspect barrier topic: " + topic_error);
+  }
+  RdKafka::Metadata* raw_metadata = nullptr;
+  const auto error = consumer.metadata(false, topic_handle.get(), &raw_metadata,
+                                       kKafkaRequestTimeoutMillis);
+  std::unique_ptr<RdKafka::Metadata> metadata(raw_metadata);
+  if (error != RdKafka::ERR_NO_ERROR || metadata == nullptr ||
+      metadata->topics() == nullptr) {
+    throw std::runtime_error("cannot read barrier topic metadata: " +
+                             RdKafka::err2str(error));
+  }
+  bool found = false;
+  for (const auto* entry : *metadata->topics()) {
+    if (entry == nullptr || entry->topic() != topic) {
+      continue;
+    }
+    if (found || entry->err() != RdKafka::ERR_NO_ERROR ||
+        entry->partitions() == nullptr ||
+        entry->partitions()->size() != static_cast<std::size_t>(count)) {
+      throw std::runtime_error("barrier topic metadata is invalid or incomplete");
+    }
+    found = true;
+    std::array<bool, kFixturePartitionCount> observed{};
+    for (const auto* partition : *entry->partitions()) {
+      if (partition == nullptr || partition->err() != RdKafka::ERR_NO_ERROR ||
+          partition->id() < 0 || partition->id() >= count ||
+          observed.at(static_cast<std::size_t>(partition->id()))) {
+        throw std::runtime_error("barrier topic has invalid partition metadata");
+      }
+      observed.at(static_cast<std::size_t>(partition->id())) = true;
+    }
+  }
+  if (!found) {
+    throw std::runtime_error("barrier topic does not exist");
+  }
+}
+
+void verify_offsets(RdKafka::KafkaConsumer& consumer, std::string_view topic,
+                    std::int32_t count, std::int64_t expected_end) {
+  for (std::int32_t partition = 0; partition < count; ++partition) {
+    std::int64_t beginning = -1;
+    std::int64_t end = -1;
+    const auto error = consumer.query_watermark_offsets(
+        std::string(topic), partition, &beginning, &end,
+        kKafkaRequestTimeoutMillis);
+    if (error != RdKafka::ERR_NO_ERROR || beginning != 0 ||
+        end != expected_end) {
+      throw std::runtime_error(
+          "barrier journal offset check failed at partition " +
+          std::to_string(partition) + " (beginning=" +
+          std::to_string(beginning) + ", end=" + std::to_string(end) +
+          ", expected end=" + std::to_string(expected_end) + "): " +
+          RdKafka::err2str(error));
+    }
+  }
+}
+
+void verify_published_barriers(RdKafka::KafkaConsumer& consumer,
+                               std::string_view topic,
+                               const BarrierBootstrapConfiguration& configuration) {
+  std::vector<KafkaPartition> owned_partitions;
+  std::vector<RdKafka::TopicPartition*> assigned_partitions;
+  owned_partitions.reserve(static_cast<std::size_t>(configuration.partition_count));
+  assigned_partitions.reserve(static_cast<std::size_t>(configuration.partition_count));
+  for (std::int32_t partition = 0; partition < configuration.partition_count;
+       ++partition) {
+    KafkaPartition assignment(
+        RdKafka::TopicPartition::create(std::string(topic), partition, 0));
+    if (assignment == nullptr) {
+      throw std::runtime_error("cannot allocate barrier verifier partition");
+    }
+    assigned_partitions.push_back(assignment.get());
+    owned_partitions.push_back(std::move(assignment));
+  }
+  const auto assign_error = consumer.assign(assigned_partitions);
+  if (assign_error != RdKafka::ERR_NO_ERROR) {
+    throw std::runtime_error("cannot assign barrier verifier partitions: " +
+                             RdKafka::err2str(assign_error));
+  }
+
+  std::array<bool, kFixturePartitionCount> observed{};
+  std::int32_t verified = 0;
+  const auto deadline = std::chrono::steady_clock::now() + kKafkaReadbackTimeout;
+  while (verified < configuration.partition_count &&
+         std::chrono::steady_clock::now() < deadline) {
+    KafkaMessage message(consumer.consume(kKafkaConsumePollMillis));
+    if (message == nullptr) {
+      throw std::runtime_error("barrier verifier returned no Kafka message");
+    }
+    if (message->err() == RdKafka::ERR__TIMED_OUT) {
+      continue;
+    }
+    if (message->err() != RdKafka::ERR_NO_ERROR) {
+      throw std::runtime_error("barrier verifier consumer failed: " +
+                               RdKafka::err2str(message->err()));
+    }
+    const auto partition = message->partition();
+    if (message->topic_name() != topic || partition < 0 ||
+        partition >= configuration.partition_count || message->offset() != 0 ||
+        observed.at(static_cast<std::size_t>(partition)) ||
+        message->key() == nullptr || message->payload() == nullptr ||
+        *message->key() != barrier_command_id(partition)) {
+      throw std::runtime_error("barrier verifier received an invalid or duplicate Kafka record");
+    }
+    validate_open_barrier(
+        std::string_view(static_cast<const char*>(message->payload()),
+                         message->len()),
+        BarrierValidationConfiguration{
+            .trading_day = configuration.trading_day,
+            .trading_session = configuration.trading_session,
+            .artifact_sha256 = configuration.artifact_sha256,
+            .routing_version = configuration.routing_version,
+            .image_digest = configuration.image_digest,
+            .partition = partition,
+            .key = *message->key(),
+            .partition_count = configuration.partition_count});
+    observed.at(static_cast<std::size_t>(partition)) = true;
+    ++verified;
+  }
+  if (verified != configuration.partition_count) {
+    throw std::runtime_error("not all Open Barriers were readable at offset 0");
+  }
+}
+
 void publish_open_barriers(std::string_view brokers, std::string_view topic,
                            const BarrierBootstrapConfiguration& configuration) {
+  if (brokers.empty() || topic.empty() || configuration.trading_day.empty() ||
+      configuration.trading_session.empty() ||
+      !canonical_sha256(configuration.artifact_sha256) ||
+      configuration.routing_version.empty() ||
+      !canonical_image_digest(configuration.image_digest) ||
+      (configuration.partition_count != kLocalPartitionCount &&
+       configuration.partition_count != kFixturePartitionCount)) {
+    validation_failure("bootstrap identity or partition count is invalid");
+  }
+
+  auto verifier = barrier_consumer(brokers);
+  verify_topic_partitions(*verifier, topic, configuration.partition_count);
+  verify_offsets(*verifier, topic, configuration.partition_count, 0);
+
   DeliveryState delivery_state;
   auto producer = fixture_producer(brokers, delivery_state,
                                    "unable to create barrier producer: ");
-  for (std::int32_t partition = 0; partition < kFixturePartitionCount;
+  for (std::int32_t partition = 0; partition < configuration.partition_count;
        ++partition) {
     publish_to_partition(*producer, topic, partition,
                          configured_open_barrier(partition, configuration));
   }
   const auto flush_error = producer->flush(10'000);
-  if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed()) {
+  if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed() ||
+      delivery_state.acknowledged() !=
+          static_cast<std::size_t>(configuration.partition_count)) {
     const auto report_error =
         delivery_state.failed() ? delivery_state.error() : flush_error;
-    throw std::runtime_error(std::string("barrier delivery failed: ") +
-                             RdKafka::err2str(report_error));
+    throw std::runtime_error(
+        std::string("barrier delivery incomplete. Received ") +
+        std::to_string(delivery_state.acknowledged()) + " acknowledgments. Expected " +
+        std::to_string(configuration.partition_count) + ". " +
+        (report_error == RdKafka::ERR_NO_ERROR
+             ? "No Kafka error was reported."
+             : "Kafka error: " + RdKafka::err2str(report_error)));
+  }
+  verify_offsets(*verifier, topic, configuration.partition_count, 1);
+  verify_published_barriers(*verifier, topic, configuration);
+  verify_offsets(*verifier, topic, configuration.partition_count, 1);
+  const auto close_error = verifier->close();
+  if (close_error != RdKafka::ERR_NO_ERROR) {
+    throw std::runtime_error("barrier verifier close failed: " +
+                             RdKafka::err2str(close_error));
   }
 }
 
@@ -406,11 +633,16 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
 int main(int argc, char **argv) {
   const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
   if (argc > 1 && std::string_view(arguments[1]) == "--validate-open-barrier") {
-    if (argc != kValidateBarrierArgumentCount) {
-      std::cerr << "--validate-open-barrier requires 7 arguments\n";
+    if (argc != kValidateBarrierArgumentCount &&
+        argc != kValidateBarrierWithCountArgumentCount) {
+      std::cerr << "--validate-open-barrier requires 7 or 8 arguments\n";
       return 2;
     }
     try {
+      const auto partition_count =
+          argc == kValidateBarrierWithCountArgumentCount
+              ? parse_partition_count(arguments[kValidatePartitionCountArgIndex])
+              : kFixturePartitionCount;
       validate_open_barrier(
           std::cin,
           BarrierValidationConfiguration{
@@ -420,23 +652,26 @@ int main(int argc, char **argv) {
               .routing_version = arguments[kValidateRoutingVersionArgIndex],
               .image_digest = arguments[kValidateImageDigestArgIndex],
               .partition =
-                  parse_partition(arguments[kValidatePartitionArgIndex]),
-              .key = arguments[kValidateKeyArgIndex]});
+                  parse_partition(arguments[kValidatePartitionArgIndex],
+                                  partition_count),
+              .key = arguments[kValidateKeyArgIndex],
+              .partition_count = partition_count});
       return 0;
     } catch (const std::exception &failure) {
       std::cerr << failure.what() << '\n';
       return 1;
     }
   }
-  if (argc != 3 && argc != kConfiguredPublishArgumentCount) {
+  if (argc != 3 && argc != kConfiguredPublishArgumentCount &&
+      argc != kConfiguredPublishWithCountArgumentCount) {
     std::cerr << "usage: simplematch-matching-kafka-fixture-publisher BROKERS "
                  "TOPIC [TRADING_DAY "
                  "TRADING_SESSION ARTIFACT_SHA256 ROUTING_VERSION "
-                 "MATCHING_IMAGE_DIGEST]\n"
+                 "MATCHING_IMAGE_DIGEST [PARTITION_COUNT(5|15)]]\n"
                  "       simplematch-matching-kafka-fixture-publisher "
                  "--validate-open-barrier TRADING_DAY TRADING_SESSION "
                  "ARTIFACT_SHA256 ROUTING_VERSION MATCHING_IMAGE_DIGEST "
-                 "PARTITION KEY < PAYLOAD_HEX\n";
+                 "PARTITION KEY [PARTITION_COUNT(5|15)] < PAYLOAD_HEX\n";
     return 2;
   }
   try {
@@ -450,7 +685,11 @@ int main(int argc, char **argv) {
               .trading_session = arguments[4],
               .artifact_sha256 = arguments[kPublishArtifactShaArgIndex],
               .routing_version = arguments[kPublishRoutingVersionArgIndex],
-              .image_digest = arguments[kPublishImageDigestArgIndex]});
+              .image_digest = arguments[kPublishImageDigestArgIndex],
+              .partition_count = argc == kConfiguredPublishWithCountArgumentCount
+                                     ? parse_partition_count(
+                                           arguments[kPublishPartitionCountArgIndex])
+                                     : kFixturePartitionCount});
     }
     return 0;
   } catch (const std::exception &failure) {

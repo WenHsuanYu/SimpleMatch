@@ -41,7 +41,7 @@ KafkaConfiguration new_configuration() {
   KafkaConfiguration configuration(
       RdKafka::Conf::create(RdKafka::Conf::CONF_GLOBAL));
   if (configuration == nullptr) {
-    throw std::runtime_error("unable to allocate Kafka configuration");
+    throw std::runtime_error("librdkafka could not allocate a Kafka configuration");
   }
   return configuration;
 }
@@ -72,7 +72,7 @@ KafkaPartition new_partition(const std::string& topic, std::int32_t partition,
   KafkaPartition entry(
       RdKafka::TopicPartition::create(topic, partition, offset));
   if (entry == nullptr) {
-    throw std::runtime_error("unable to add Matching Kafka partition");
+    throw std::runtime_error("librdkafka could not create the Matching Kafka partition");
   }
   return entry;
 }
@@ -182,7 +182,7 @@ RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
   set_required_configuration(configuration.get(), "allow.auto.create.topics", "false");
 
   implementation_->consumer =
-      new_consumer(configuration, "unable to create Kafka consumer: ");
+      new_consumer(configuration, "librdkafka could not create a Kafka consumer: ");
 }
 
 RdkafkaDirectPartitionKafkaConsumer::~RdkafkaDirectPartitionKafkaConsumer() {
@@ -203,7 +203,8 @@ void RdkafkaDirectPartitionKafkaConsumer::assign(
   std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
   const auto error = implementation_->consumer->assign(partitions);
   if (error != RdKafka::ERR_NO_ERROR) {
-    throw std::runtime_error("unable to assign Matching Kafka partition: " + kafka_error(error));
+    throw std::runtime_error("Kafka consumer could not assign the Matching partition: " +
+                             kafka_error(error));
   }
   assignment_ = assignment;
 }
@@ -246,7 +247,7 @@ std::optional<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::poll()
 
 void RdkafkaDirectPartitionKafkaConsumer::commit_synchronously(std::int64_t next_offset) {
   if (!assignment_.has_value()) {
-    throw std::logic_error("cannot commit a Matching Kafka partition before assign");
+    throw std::logic_error("Assign the Matching Kafka partition before committing its offset");
   }
   auto partition = new_partition(assignment_->topic,
                                  checked_partition(assignment_->partition,
@@ -255,13 +256,14 @@ void RdkafkaDirectPartitionKafkaConsumer::commit_synchronously(std::int64_t next
   std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
   const auto error = implementation_->consumer->commitSync(partitions);
   if (error != RdKafka::ERR_NO_ERROR) {
-    throw std::runtime_error("unable to commit Matching Kafka offset: " + kafka_error(error));
+    throw std::runtime_error("Kafka consumer could not commit the Matching offset: " +
+                             kafka_error(error));
   }
 }
 
 DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
   if (!assignment_.has_value()) {
-    throw std::logic_error("cannot query Matching Kafka offsets before assign");
+    throw std::logic_error("Assign the Matching Kafka partition before querying offsets");
   }
   std::int64_t earliest = -1;
   std::int64_t end = -1;
@@ -274,7 +276,7 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
           &earliest, &end, query_timeout_millis);
   if (watermark_error != RdKafka::ERR_NO_ERROR) {
     throw std::runtime_error(
-        "unable to query Matching Kafka retained offsets: " + kafka_error(watermark_error));
+        "Kafka consumer could not query retained offsets: " + kafka_error(watermark_error));
   }
 
   const auto result = detail::kafka_offset_query_with_retry([&] {
@@ -309,7 +311,8 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
           kafka_error(result.error));
     }
     throw std::runtime_error(
-        "unable to read Matching Kafka committed offset: " + kafka_error(result.error));
+        "Kafka consumer could not read the committed offset: " +
+            kafka_error(result.error));
   }
   return {.earliest_retained_offset = earliest,
           .end_offset = end,
@@ -325,7 +328,7 @@ std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_ret
   }
   const auto range = offsets();
   if (first_offset < range.earliest_retained_offset || end_offset > range.end_offset) {
-    throw std::runtime_error("requested Matching Kafka retained range is no longer available");
+    throw std::runtime_error("Requested Matching Kafka offsets are outside the retained range");
   }
   seek(first_offset);
   std::vector<AssignedCommandRecord> records;
@@ -340,7 +343,8 @@ std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_ret
     const auto record = poll();
     if (!record.has_value()) {
       if (++idle_polls >= kMaximumRetainedBatchIdlePolls) {
-        throw std::runtime_error("timed out reading Matching Kafka retained range");
+        throw std::runtime_error(
+            "Kafka consumer reached the idle-poll limit before reading the retained range");
       }
       continue;
     }
@@ -349,7 +353,7 @@ std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_ret
       continue;
     }
     if (record->offset != next_offset) {
-      throw std::runtime_error("gap while reading Matching Kafka retained range");
+      throw std::runtime_error("Kafka consumer returned an offset gap in the retained range");
     }
     records.push_back(*record);
     ++next_offset;
@@ -359,7 +363,7 @@ std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_ret
 
 void RdkafkaDirectPartitionKafkaConsumer::seek(std::int64_t next_offset) {
   if (!assignment_.has_value()) {
-    throw std::logic_error("cannot seek Matching Kafka before assign");
+    throw std::logic_error("Assign the Matching Kafka partition before seeking an offset");
   }
   auto partition = new_partition(assignment_->topic,
                                  checked_partition(assignment_->partition,
@@ -368,7 +372,7 @@ void RdkafkaDirectPartitionKafkaConsumer::seek(std::int64_t next_offset) {
   const auto error = implementation_->consumer->seek(
       *partition, static_cast<int>(poll_timeout_.count()));
   if (error != RdKafka::ERR_NO_ERROR) {
-    throw std::runtime_error("unable to seek Matching Kafka partition: " +
+    throw std::runtime_error("Kafka consumer could not seek to the Matching offset: " +
                              kafka_error(error));
   }
 }
@@ -519,11 +523,11 @@ RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
       configuration.get(), "queue.buffering.max.messages", std::to_string(maximum_in_flight_));
 
   implementation_->producer =
-      new_producer(configuration, "unable to create Kafka producer: ");
+      new_producer(configuration, "librdkafka could not create a Kafka producer: ");
   implementation_->topic.reset(RdKafka::Topic::create(
       implementation_->producer.get(), topic_, nullptr, error));
   if (implementation_->topic == nullptr) {
-    throw std::runtime_error("unable to create Kafka Matching Event topic: " +
+    throw std::runtime_error("librdkafka could not create the Matching Event topic handle: " +
                              error);
   }
 }

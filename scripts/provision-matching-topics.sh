@@ -18,7 +18,7 @@ usage() {
   printf '%s\n' \
     'Usage: provision-matching-topics.sh --bootstrap-server HOST:PORT [options]' \
     '' \
-    '  --profile production|local    Select the profile (default: production).' \
+    '  --profile production          Only the production profile is supported (default: production).' \
     '  --broker-config-file FILE     Effective broker configuration for validation.' \
     '  --command-config FILE        Kafka CLI TLS/SASL client properties.' \
     '  --producer-config-file FILE  Effective Matching producer properties.' \

@@ -52,7 +52,7 @@ std::pair<std::string, std::string> artifact_parts(std::string_view artifact_ide
   const auto separator = artifact_identity.find(':');
   if (separator == std::string_view::npos || separator == 0 ||
       separator + 1 == artifact_identity.size()) {
-    throw std::invalid_argument("Matching artifact identity is incomplete");
+    throw std::invalid_argument("Matching artifact identity requires a trading day and checksum");
   }
   auto trading_day = std::string(artifact_identity.substr(0, separator));
   auto checksum = std::string(artifact_identity.substr(separator + 1));

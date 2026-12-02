@@ -378,10 +378,10 @@ DeterministicMatchingCore::DeterministicMatchingCore(
   books_.reserve(assigned_instruments.size());
   for (const auto &instrument : assigned_instruments) {
     if (instrument.symbol_length == 0 || instrument.symbol_length > instrument.symbol.size()) {
-      throw std::invalid_argument("matching core received invalid assigned instrument");
+      throw std::invalid_argument("Matching Core received an invalid instrument symbol length");
     }
     if (find_book(instrument) != nullptr) {
-      throw std::invalid_argument("matching core received duplicate assigned instrument");
+      throw std::invalid_argument("Matching Core received a duplicate assigned instrument");
     }
     books_.emplace_back(instrument, maximum_resting_orders_per_instrument);
   }

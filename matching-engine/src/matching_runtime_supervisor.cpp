@@ -57,14 +57,14 @@ std::vector<int> parse_cpu_set(std::string_view encoded) {
     const bool dash_in_token = dash != std::string_view::npos && dash < token_end;
     const auto parse_cpu = [](std::string_view text) {
       if (text.empty()) {
-        throw std::invalid_argument("Matching CPU set contains an empty CPU");
+        throw std::invalid_argument("Matching CPU set contains an empty CPU ID");
       }
       int value{};
       const auto* end = std::to_address(text.end());
       const auto parsed = std::from_chars(text.data(), end, value);
       if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0 ||
           value > kMaximumParsedCpuId) {
-        throw std::invalid_argument("Matching CPU set contains an invalid CPU");
+        throw std::invalid_argument("Matching CPU set contains an invalid or out-of-range CPU ID");
       }
       return value;
     };
@@ -188,7 +188,8 @@ MatchingRuntimeSupervisor::MatchingRuntimeSupervisor(
       options_.startup_timeout <= std::chrono::milliseconds::zero() ||
       options_.output_drain_timeout <= std::chrono::milliseconds::zero() ||
       options_.ownership_poll_interval <= std::chrono::milliseconds::zero()) {
-    throw std::invalid_argument("invalid Matching runtime supervisor configuration");
+    throw std::invalid_argument(
+        "Matching supervisor requires an ownership permit, CPU affinity, and positive timeouts");
   }
 }
 

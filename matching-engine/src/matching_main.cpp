@@ -152,12 +152,12 @@ bool boolean_environment(std::string_view name, bool fallback) {
 std::string read_file(const std::string &path) {
   const std::ifstream input(path, std::ios::binary);
   if (!input) {
-    throw std::runtime_error("unable to read Matching file: " + path);
+    throw std::runtime_error("The Matching runtime could not open file: " + path);
   }
   std::ostringstream content;
   content << input.rdbuf();
   if (!input.good() && !input.eof()) {
-    throw std::runtime_error("unable to read complete Matching file: " + path);
+    throw std::runtime_error("The Matching runtime could not read the complete file: " + path);
   }
   return content.str();
 }
@@ -281,7 +281,7 @@ void write_atomic_file(const std::string &path, std::string_view content) {
   const std::filesystem::path temporary = destination.string() + ".next";
   std::ofstream output(temporary, std::ios::trunc);
   if (!output) {
-    throw std::runtime_error("unable to write Matching runtime file");
+    throw std::runtime_error("The Matching runtime could not open its output file");
   }
   output << content;
   if (!content.empty() && content.back() != '\n') {
@@ -289,7 +289,7 @@ void write_atomic_file(const std::string &path, std::string_view content) {
   }
   output.flush();
   if (!output) {
-    throw std::runtime_error("unable to flush Matching runtime file");
+    throw std::runtime_error("The Matching runtime could not flush its output file");
   }
   std::filesystem::rename(temporary, destination);
 }

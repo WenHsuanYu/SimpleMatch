@@ -179,7 +179,7 @@ class ScopedAddressSpaceLimit final {
 
   ~ScopedAddressSpaceLimit() {
     if (applied_ && setrlimit(RLIMIT_AS, &original_) != 0) {
-      ADD_FAILURE() << "Cannot restore RLIMIT_AS soft limit; errno=" << errno;
+      ADD_FAILURE() << "The test could not restore the RLIMIT_AS soft limit. errno=" << errno;
     }
   }
 

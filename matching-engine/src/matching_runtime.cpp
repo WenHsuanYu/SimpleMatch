@@ -93,14 +93,14 @@ MatchingRuntimeStep MatchingRuntime::process_one() {
             RuntimeEventOutput{.input_sequence = command->sequence,
                                .output_index = output_index,
                                .event = event})) {
-      throw std::logic_error("output ring capacity changed while the single writer was processing");
+      throw std::logic_error("The Output Ring rejected a slot after the writer checked capacity");
     }
     update_high_watermark(output_high_watermark_, output_ring_.size());
     ++output_index;
   }
   if (!output_ring_.try_push(RuntimeEndOfInput{
           .input_sequence = command->sequence, .output_count = output_index})) {
-    throw std::logic_error("output ring lost its reserved end-of-input slot");
+    throw std::logic_error("The Output Ring rejected the reserved end-of-input marker");
   }
   update_high_watermark(output_high_watermark_, output_ring_.size());
   return MatchingRuntimeStep::kProcessed;

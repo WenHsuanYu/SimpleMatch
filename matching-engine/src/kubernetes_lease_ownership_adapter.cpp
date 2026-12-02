@@ -46,7 +46,7 @@ constexpr int kPinnedLeaseDurationSeconds = 15;
 struct CurlGlobalLifecycle {
   CurlGlobalLifecycle() {
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
-      throw std::runtime_error("unable to initialize libcurl");
+      throw std::runtime_error("The process could not initialize libcurl");
     }
   }
 
@@ -100,7 +100,7 @@ void append_header(CurlHeaders& headers, const std::string& value) {
   curl_slist* const appended = curl_slist_append(headers.get(), value.c_str());
   if (appended == nullptr) {
     throw std::runtime_error(
-        "unable to allocate Kubernetes Lease HTTP headers");
+        "The Kubernetes Lease adapter could not allocate HTTP headers");
   }
   if (headers.get() != appended) {
     static_cast<void>(headers.release());
@@ -305,7 +305,7 @@ std::string format_timestamp(SystemTime value) {
   const std::time_t calendar_time = std::chrono::system_clock::to_time_t(seconds);
   std::tm calendar{};
   if (gmtime_r(&calendar_time, &calendar) == nullptr) {
-    throw std::runtime_error("unable to format Kubernetes Lease timestamp");
+    throw std::runtime_error("The Kubernetes Lease adapter could not format a UTC timestamp");
   }
   std::ostringstream output;
   output << std::put_time(&calendar, "%Y-%m-%dT%H:%M:%S") << '.'

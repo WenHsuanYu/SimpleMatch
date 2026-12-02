@@ -13,7 +13,6 @@ matching_die() {
 matching_profile_path() {
   case "$1" in
     production) printf '%s\n' "${MATCHING_PROFILE_DIR}/matching-production.properties" ;;
-    local) printf '%s\n' "${MATCHING_PROFILE_DIR}/matching-local.properties" ;;
     *) matching_die "Unknown Matching Kafka profile: $1" ;;
   esac
 }
@@ -74,18 +73,9 @@ matching_load_profile() {
   matching_assert_profile_value producer.acks all
   matching_assert_profile_value producer.enable.idempotence true
 
-  case "${PROFILE_NAME}" in
-    production)
-      matching_assert_profile_value certifies.production true
-      matching_assert_profile_value topic.replication.factor 3
-      matching_assert_profile_value topic.min.insync.replicas 2
-      ;;
-    local)
-      matching_assert_profile_value certifies.production false
-      matching_assert_profile_value topic.replication.factor 1
-      matching_assert_profile_value topic.min.insync.replicas 1
-      ;;
-  esac
+  matching_assert_profile_value certifies.production true
+  matching_assert_profile_value topic.replication.factor 3
+  matching_assert_profile_value topic.min.insync.replicas 2
 }
 
 matching_require_file() {

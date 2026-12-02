@@ -24,7 +24,7 @@ usage() {
     '  --command-config FILE        Kafka CLI TLS/SASL client properties.' \
     '  --producer-config-file FILE  Effective Matching producer properties.' \
     '  --capacity-evidence-file FILE Workload-based retention and disk evidence.' \
-    '  --profile production|local    Select the profile (default: production).' \
+    '  --profile production          Only the production profile is supported (default: production).' \
     '  --certify-production          Reject any non-production profile.' \
     '  --kafka-bin-dir DIRECTORY     Directory containing Kafka CLI programs.'
 }

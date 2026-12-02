@@ -185,7 +185,7 @@ PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
       metadata.open_barrier_offset < 0 ||
       metadata.committed_offset < metadata.open_barrier_offset ||
       metadata.committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    throw std::runtime_error("invalid partition baseline metadata");
+    throw std::runtime_error("PVC baseline assignment, identity, or source offsets are invalid");
   }
   return metadata;
 }
@@ -205,7 +205,7 @@ std::optional<PartitionBaselineMetadata> PvcBaselineMetadataStore::load() const 
   }
   std::ifstream input(file_path_);
   if (!input) {
-    throw std::runtime_error("unable to read partition baseline metadata");
+    throw std::runtime_error("PVC baseline store could not open its metadata file");
   }
   try {
     nlohmann::json encoded;
@@ -222,7 +222,7 @@ void PvcBaselineMetadataStore::save(const PartitionBaselineMetadata &metadata) c
       metadata.open_barrier_offset < 0 ||
       metadata.committed_offset < metadata.open_barrier_offset ||
       metadata.committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    throw std::invalid_argument("invalid partition baseline metadata");
+    throw std::invalid_argument("PVC baseline assignment, identity, or source offsets are invalid");
   }
   const std::filesystem::path destination(file_path_);
   if (!destination.parent_path().empty()) {
@@ -232,12 +232,12 @@ void PvcBaselineMetadataStore::save(const PartitionBaselineMetadata &metadata) c
   {
     std::ofstream output(temporary, std::ios::trunc);
     if (!output) {
-      throw std::runtime_error("unable to write partition baseline metadata");
+      throw std::runtime_error("PVC baseline store could not open its temporary metadata file");
     }
     output << metadata_json(metadata).dump() << '\n';
     output.flush();
     if (!output) {
-      throw std::runtime_error("unable to flush partition baseline metadata");
+      throw std::runtime_error("PVC baseline store could not flush its temporary metadata file");
     }
   }
   std::filesystem::rename(temporary, destination);
