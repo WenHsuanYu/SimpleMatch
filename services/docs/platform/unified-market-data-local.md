@@ -1,18 +1,25 @@
 # Local Unified Market Data — source-backed operation and rebuild
 
-Status: Local implementation for GitHub Issue #270; focused verification scope only.
+Status: #282 isolated Java successor and rendered Local target; **not deployed or certified**.
+The earlier #270 Local implementation is retained as historical source context.
 ADR-0015 and `docs/plans/local-unified-market-data-spec.md` govern this original
 Local implementation. ADR-0018 subsequently accepts the same five-owner Unified
 Market Data architecture as the project-wide target. The retained Standard 15/150
 Projection/Streamer source is legacy, not an accepted parallel runtime.
-This procedure applies **only** to the implemented Local five-owner / 400-book topology.
-It does not certify completion of the project-wide cutover.
+This procedure describes the five-owner / 400-book target and its mandatory
+source checks, not a completed or authorized Local cutover.
 
 ## Source and public contracts
 
-Local renders a single `unified-market-data` Deployment with one `Recreate`
-Pod and gRPC `MarketDataService` on port 50053. The deployed image remains
-`simplematch/market-data-projection:local`; it is not a new Gradle module.
+The isolated candidate renders a single `unified-market-data` `Recreate`
+Deployment and gRPC `MarketDataService` on port 50053 from the dedicated
+`:services:unified-market-data` Java 25 application and
+`simplematch/unified-market-data:local` image definition. The image has
+**not** been built or deployed, and the new Pod has not been certified.
+It requires independently authenticated `unified_market_data_runtime`
+PostgreSQL access, an immutable operator-pinned source generation and mTLS.
+See the [owner README](../../unified-market-data/README.md) for exact env
+and Secret/ConfigMap names.
 Before accepting a source record, startup proves that **both**
 `matching.commands` and `matching.events` retain all five physical partitions
 from offset zero, and that `matching.commands` offset zero of each partition
@@ -41,7 +48,10 @@ every nonzero committed checkpoint; this includes duplicate and non-visible
 events. A dedicated raw consumer repeats the complete history check on every
 Kafka partition reassignment **before** source seek, and rejects missing
 retention, checkpoints beyond broker end and same-length but different source
-history. A full 30-day retained journal has not been load-calibrated against
+history. The PostgreSQL cold proof uses a transaction-local 2-second lock
+timeout, independently verified against a blocked progress-table read.
+This does not bound the complete Inbox scan or database network failure.
+A full 30-day retained journal has not been load-calibrated against
 Kafka rebalance/max.poll.interval latency; that remains an availability
 evidence gap rather than permission to weaken the fail-closed source proof.
 
@@ -59,34 +69,21 @@ version. Public sink errors are isolated and do not prevent source ACK.
 Subscriber configuration is additionally bounded to 262,144 total allocated
 queue-reference slots; this is not a measured Local memory-cap certification.
 
-## Verified rebuild and failure response
+## Rebuild and failure response — TARGET, not yet executable
 
-The Local overlay keeps `rebuild.http-enabled=false` by default. An operator
-must deliberately enable the authenticated Unified rebuild interface with a
-valid operator token. When both `unified.enabled=true` and
-`rebuild.http-enabled=true`, the **legacy** reset controller is excluded.
-Only the Unified controller is eligible to run a rebuild.
+The dedicated #282 Java application performs fresh generation pinning only
+when all five `matching.events` histories are empty, and ordinary restart
+against the unchanged PostgreSQL generation and complete retained history.
+It has **no** operator-controlled rebuild endpoint or proven generation
+rotation. The former #270 Projection rebuild controller is historical and
+must not be invoked against the dedicated `unified_market_data` schema.
 
-The Unified procedure is one-shot per Pod: stop the Kafka source writer and
-await the actual stop callback; close and terminate all previous gRPC streams;
-re-prove Open Barriers and a complete contiguous retained event journal to
-captured partition end offsets; verify the initially pinned source history;
-then perform a **rollback-only PostgreSQL preflight** that temporarily resets
-Unified state and replays every retained business event against the actual
-Order Book logic, without committing the temporary reset. Only after that
-semantic reconstruction succeeds may a separate transaction atomically rotate
-the internal PostgreSQL generation and clear Unified-only reconstructible
-state. The response is `RESTART_REQUIRED`.
-An operator subsequently recreates the **single Local Pod**, where a new
-complete source proof is required before replay. Neither the procedure nor
-its response resets any Kafka consumer group offsets, deletes connector slots,
-clears critical state, or reopens trading admission.
-
-If writer quiescence fails, gRPC termination is not confirmed, source history
-cannot be reconstructed or the database transaction fails, the rebuild is
-fail-closed and may not continue serving the old generation from this Pod.
-Preserve broker retention, PostgreSQL rows, source identities and evidence;
-do not use the historical CDC/Streamer runbook as a recovery shortcut.
+A future accepted rebuild requires operator-controlled writer quiescence,
+termination of old gRPC streams, complete source reconstruction proof, an
+atomic Unified-only generation transition and a fresh verified startup. If
+any precondition fails, preserve PostgreSQL/Kafka evidence and remain stopped.
+Never reset Kafka offsets, delete connector slots, reuse the retired
+CDC/Streamer rebuild workflow or reopen trading admission.
 Market Data remains an optional consumer and is not part of Gateway admission
 eligibility. Critical Risk/Account Kafka Connect stays independent, with two
 Local workers, three Kafka brokers and RF3/minISR2.
@@ -112,7 +109,7 @@ permits `jcmd`; cgroup current/peak/limits, process RSS, OOM and workload
 identity must still be measured. `PARTIAL_JVM_UNVERIFIED` is not a full resource
 certification, and existing strict resource tests remain strict.
 
-Source-backed PostgreSQL Testcontainers and embedded-Kafka transport tests,
+Source-backed PostgreSQL 18.4 and isolated Kafka 4.4.0 transport tests,
 real gRPC subscriber/bootstrap tests, source-negative tests and Local/Standard
 manifest render assertions are component/integration evidence only. They are
 **not** a deployment of the approved Local generation, full #267 five-owner
@@ -124,19 +121,17 @@ authorized run-owned fixtures are exercised.
 
 ## 現況與尚未完成的 accepted ADR 義務
 
-**CURRENT — source boundary:** Local Unified 由
-`services/market-data-projection` 模組實作，Deployment 為
-`unified-market-data`；Open Barrier Job 完成不代表完整
+**CURRENT — candidate source boundary:** 專屬
+`services/unified-market-data` 模組已具備 PostgreSQL fresh V1、Kafka
+retained-source proof 與 mTLS gRPC，但尚未部署 Local；Open Barrier Job 完成不代表完整
 `matching.events` retained history。五個 physical partition
 必須獨立證明初始 session/Open Barrier 與完整 Event prefix，
 才可恢復 Book、committed snapshot 和 gRPC stream。
 
-**TARGET — ADR-0018/0019：**最終全域移除 legacy Projection、
-Streamer、Redis、`marketdata.events` 與 Standard selector；
-將 Unified 與舊 `market_data_projection` schema 拆開到
-`unified_market_data`，以服務專屬 fresh Flyway V1、獨立
-owner/migrator、非 owner Runtime grants 運作。現行 Local
-V6 `unified_*` tables 和 generic T01/T02 tooling 不能證明
-此全域 cutover、30 天 retained-source load、五 owner 壓測、
-故障恢復或 `verifyAll` 已經 PASS。
+**TARGET — ADR-0018/0019：**候選 Local manifest 已排除 legacy
+Projection、Streamer、Redis 與獨立 Market Data CDC，改用
+`unified_market_data` fresh V1、專屬 Flyway Job 與 Runtime Secret
+contract。但實際 runtime/migrator 權限佈建、來源身分、
+Matching 五分區一致性、operator rebuild、30 天 retained-source
+load、五 owner 壓測、故障恢復與 `verifyAll` 尚未 PASS。
 不可新增每版 gRPC 必達承諾，也不可讓 Market Data 阻擋 admission。

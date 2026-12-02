@@ -33,7 +33,7 @@ fresh-install target, and do not authorize database cleanup or migration repair.
 | [account-service V9](../../services/account-service/src/main/resources/db/migration/account-service/V9__persist_reservation_trading_day.sql)                               | Persists the admission business trading day on reservations for historical release/fill authority.                  |
 | [risk-service V2](../../services/risk-service/src/main/resources/db/migration/risk-service/V2__add_durable_admission_journal.sql)                                       | Adds the durable Risk admission journal beside decision/outbox state.                                                |
 | [risk-service V12](../../services/risk-service/src/main/resources/db/migration/risk-service/V12__add_local_resilience_marker.sql)                                       | Adds a diagnostic-only durable marker separate from observer-owned CDC health data.                                  |
-| [persistence V1](../../services/persistence/src/main/resources/db/migration/persistence/V1__create_projection_tables.sql)                                               | Creates typed projection and inbox tables from an empty schema.                                                      |
+| [persistence V1](../../services/persistence/src/main/resources/db/migration/persistence/V1__create_matching_event_projections.sql)                                        | Creates the six active Matching Event relations directly from an empty schema.                                       |
 | [query-service V1](../../services/query-service/src/main/resources/db/migration/query-service/V1__create_query_read_models.sql)                                         | Creates inbox/checkpoints and query-owned order, execution, account, and active-reference models.                    |
 
 The historical Phase 4 field catalog records the schema state delivered at that phase; later
@@ -100,8 +100,9 @@ Gateway stores a complete serialized FIX SessionID as TEXT and checks configured
 the existing session-table capacities. Account removes the unused release timestamp while preserving
 its created/updated timestamp constraint.
 
-Historical migrations remain versioned; no Flyway repair or database reset is required merely to
-apply the new source to an empty database.
+Risk and Account still retain historical versioned migrations pending their own
+fresh V1 work. Persistence, Query and QuickFIX use consolidated V1 migrations
+only on fresh run-owned schemas; existing databases are not repaired or reset.
 
 ## Identity and persistence rule
 
