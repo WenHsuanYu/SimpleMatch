@@ -211,7 +211,7 @@ class QuerySecurityPropertiesTest {
         .addFirst(new MapPropertySource("query-security-test", properties));
     return Binder.get(environment)
         .bind(PREFIX, Bindable.of(QuerySecurityProperties.class))
-        .orElseThrow(() -> new IllegalStateException("test policy should bind"));
+        .orElseThrow(() -> new IllegalStateException("Test Query security policy did not bind"));
   }
 
   private Map<String, Object> validProperties() {

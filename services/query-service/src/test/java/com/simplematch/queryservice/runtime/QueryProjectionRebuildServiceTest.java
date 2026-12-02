@@ -39,7 +39,7 @@ class QueryProjectionRebuildServiceTest {
 
     assertThatThrownBy(rebuildService::resetForReplay)
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("redis unavailable");
+        .hasMessage("Redis is unavailable");
 
     assertThat(store.findAccountSummary(ACCOUNT_ID)).isEmpty();
     assertThat(store.freshness().partitions()).isEmpty();
@@ -72,7 +72,7 @@ class QueryProjectionRebuildServiceTest {
 
     @Override
     public void clear() {
-      throw new IllegalStateException("redis unavailable");
+      throw new IllegalStateException("Redis is unavailable");
     }
   }
 }

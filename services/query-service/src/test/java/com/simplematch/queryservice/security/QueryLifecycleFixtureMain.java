@@ -30,7 +30,7 @@ public final class QueryLifecycleFixtureMain {
     if (arguments.length != 2
         || !(arguments[1].equals("baseline") || arguments[1].equals("paused")
             || arguments[1].equals("check-configuration"))) {
-      throw new IllegalArgumentException("Expected fixture identities and an approved batch name");
+      throw new IllegalArgumentException("Supply fixture identities and an approved batch name");
     }
     final var mapper = new ObjectMapper();
     final var identities = mapper.readTree(Files.readAllBytes(Path.of(arguments[0])));

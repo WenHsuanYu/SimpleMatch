@@ -36,7 +36,7 @@ class QueryServicePersistenceConfigurationTest {
     final RecordingTransactionManager transactionManager = new RecordingTransactionManager();
     final QueryProjectionStore store = mock(QueryProjectionStore.class);
     final QueryReadCache cache = mock(QueryReadCache.class);
-    doThrow(new IllegalStateException("database unavailable"))
+    doThrow(new IllegalStateException("PostgreSQL is unavailable"))
         .when(store)
         .resetForReplay();
     final QueryProjectionRebuildService rebuildService =
@@ -45,7 +45,7 @@ class QueryServicePersistenceConfigurationTest {
 
     assertThatThrownBy(rebuildService::resetForReplay)
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("database unavailable");
+        .hasMessage("PostgreSQL is unavailable");
 
     assertThat(transactionManager.timeoutSeconds).isEqualTo(8);
     assertThat(transactionManager.committed).isFalse();

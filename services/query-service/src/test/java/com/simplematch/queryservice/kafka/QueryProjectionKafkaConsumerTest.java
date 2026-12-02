@@ -1,7 +1,9 @@
 package com.simplematch.queryservice.kafka;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -16,6 +18,7 @@ import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import com.simplematch.contracts.matching.runtime.v1.OrderRested;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
+import com.simplematch.queryservice.store.QueryProjectionGapException;
 import com.simplematch.queryservice.store.QueryProjectionSource;
 import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.Clock;
@@ -26,6 +29,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 
 class QueryProjectionKafkaConsumerTest {
@@ -58,6 +62,34 @@ class QueryProjectionKafkaConsumerTest {
     verifyNoInteractions(projectionService, store, acknowledgment);
   }
 
+  @Test
+  void matchingGapMarksRecoveryRequiredWithoutAcknowledgingUnverifiedOffset() {
+    final QueryProjectionApplicationService projectionService =
+        mock(QueryProjectionApplicationService.class);
+    final QueryProjectionStore store = mock(QueryProjectionStore.class);
+    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
+    final QueryProjectionKafkaConsumer consumer =
+        new QueryProjectionKafkaConsumer(
+            projectionService, store, CLOCK, MatchingTopologyProfile.STANDARD_15_150);
+    final QueryProjectionGapException gap =
+        new QueryProjectionGapException("physical Kafka offset cannot be verified");
+    doThrow(gap).when(projectionService).projectMatching(any(), any());
+
+    assertThatThrownBy(
+            () ->
+                consumer.onMatchingEvent(
+                    new ConsumerRecord<>(
+                        "matching.events", 0, 7L, EVENT_ID, eventPayload()),
+                    acknowledgment))
+        .isInstanceOf(IllegalStateException.class)
+        .hasCause(gap);
+
+    verify(store)
+        .markRecoveryRequired(
+            new QueryProjectionSource("matching.events", 0, 7L, CLOCK.millis()));
+    verifyNoInteractions(acknowledgment);
+  }
+
   @ParameterizedTest
   @CsvSource({"LOCAL_5_400,false", "STANDARD_15_150,true"})
   void appliesTheSelectedMatchingTopologyAtTheAsynchronousConsumerBoundary(
@@ -86,6 +118,21 @@ class QueryProjectionKafkaConsumerTest {
           .hasCauseInstanceOf(IllegalArgumentException.class);
       verifyNoInteractions(projectionService, store, acknowledgment);
     }
+  }
+
+  @Test
+  void matchingListenerUsesDedicatedFailureStoppingContainerOnly() throws Exception {
+    final KafkaListener matching =
+        QueryProjectionKafkaConsumer.class
+            .getMethod("onMatchingEvent", ConsumerRecord.class, Acknowledgment.class)
+            .getAnnotation(KafkaListener.class);
+    final KafkaListener account =
+        QueryProjectionKafkaConsumer.class
+            .getMethod("onAccountLifecycle", ConsumerRecord.class, Acknowledgment.class)
+            .getAnnotation(KafkaListener.class);
+
+    assertThat(matching.containerFactory()).isEqualTo("queryMatchingKafkaListenerContainerFactory");
+    assertThat(account.containerFactory()).isEmpty();
   }
 
   private byte[] eventPayload() {

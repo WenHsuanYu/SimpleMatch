@@ -94,7 +94,7 @@ class QueryProjectionRebuildControllerTest {
     final QueryReadCache cache = mock(QueryReadCache.class);
     final QueryProjectionConsumerControl consumerControl =
         mock(QueryProjectionConsumerControl.class);
-    doThrow(new IllegalStateException("redis unavailable")).when(cache).clear();
+    doThrow(new IllegalStateException("Redis is unavailable")).when(cache).clear();
     final RecordingTransactionManager transactionManager =
         new RecordingTransactionManager();
     final QueryProjectionRebuildController controller =
@@ -102,7 +102,7 @@ class QueryProjectionRebuildControllerTest {
 
     assertThatThrownBy(() -> controller.reset(TOKEN))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("redis unavailable");
+        .hasMessage("Redis is unavailable");
     assertThat(transactionManager.commits).isEqualTo(1);
     assertThat(transactionManager.rollbacks).isZero();
   }
@@ -113,7 +113,7 @@ class QueryProjectionRebuildControllerTest {
     final QueryReadCache cache = mock(QueryReadCache.class);
     final QueryProjectionConsumerControl consumerControl =
         mock(QueryProjectionConsumerControl.class);
-    doThrow(new IllegalStateException("database unavailable"))
+    doThrow(new IllegalStateException("PostgreSQL is unavailable"))
         .when(store)
         .resetForReplay();
     final RecordingTransactionManager transactionManager =
@@ -123,7 +123,7 @@ class QueryProjectionRebuildControllerTest {
 
     assertThatThrownBy(() -> controller.reset(TOKEN))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("database unavailable");
+        .hasMessage("PostgreSQL is unavailable");
     verifyNoInteractions(cache);
     assertThat(transactionManager.commits).isZero();
     assertThat(transactionManager.rollbacks).isEqualTo(1);

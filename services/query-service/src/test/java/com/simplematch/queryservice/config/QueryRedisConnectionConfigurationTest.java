@@ -101,7 +101,7 @@ class QueryRedisConnectionConfigurationTest {
     final QueryServiceProperties properties =
         Binder.get(environment)
             .bind("simplematch.query-service", Bindable.of(QueryServiceProperties.class))
-            .orElseThrow(() -> new IllegalStateException("query properties should bind"));
+            .orElseThrow(() -> new IllegalStateException("Query service properties did not bind"));
 
     assertThat(properties.redis().security().tlsEnabled()).isTrue();
     assertThat(properties.redis().security().password()).isEqualTo("test-password");

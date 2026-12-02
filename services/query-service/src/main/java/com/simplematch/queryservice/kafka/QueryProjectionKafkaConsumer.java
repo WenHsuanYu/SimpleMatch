@@ -55,6 +55,7 @@ public final class QueryProjectionKafkaConsumer {
   /** Applies a final Matching Event only after the local PostgreSQL transaction succeeds. */
   @KafkaListener(
       id = MATCHING_LISTENER_ID,
+      containerFactory = "queryMatchingKafkaListenerContainerFactory",
       topics =
           "${simplematch.query-service.matching-events.topic:matching.events}",
       groupId =
@@ -79,19 +80,20 @@ public final class QueryProjectionKafkaConsumer {
     } catch (QueryProjectionGapException gap) {
       store.markRecoveryRequired(source(record));
       LOGGER.warn(
-          "query Matching projection paused for replay at {}-{}",
+          "Query Matching projection requires replay. Kafka partition={} offset={}",
           record.partition(),
           record.offset(),
           gap);
-      acknowledgment.acknowledge();
+      throw new IllegalStateException("Query Matching projection requires replay", gap);
     } catch (RuntimeException | InvalidProtocolBufferException failure) {
       LOGGER.warn(
-          "query Matching projection failed at {}-{}; source offset remains unacknowledged",
+          "Query Matching projection failed at Kafka partition={} offset={}. "
+              + "Check the offset commit status.",
           record.partition(),
           record.offset(),
           failure);
       throw new IllegalStateException(
-          "query Matching projection failed", failure);
+          "Query Matching projection failed", failure);
     }
   }
 
@@ -118,19 +120,21 @@ public final class QueryProjectionKafkaConsumer {
     } catch (QueryProjectionGapException gap) {
       store.markRecoveryRequired(source(record));
       LOGGER.warn(
-          "query Account projection paused for replay at {}-{}",
+          "Query Account projection requires replay. Kafka partition={} offset={}. "
+              + "The listener recorded the gap.",
           record.partition(),
           record.offset(),
           gap);
       acknowledgment.acknowledge();
     } catch (RuntimeException | InvalidProtocolBufferException failure) {
       LOGGER.warn(
-          "query Account projection failed at {}-{}; source offset remains unacknowledged",
+          "Query Account projection failed at Kafka partition={} offset={}. "
+              + "Check the offset commit status.",
           record.partition(),
           record.offset(),
           failure);
       throw new IllegalStateException(
-          "query Account projection failed", failure);
+          "Query Account projection failed", failure);
     }
   }
 

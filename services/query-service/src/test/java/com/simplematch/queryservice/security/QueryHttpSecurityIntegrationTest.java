@@ -291,7 +291,7 @@ class QueryHttpSecurityIntegrationTest {
 
     private void requireAvailable() throws SQLException {
       if (unavailable) {
-        throw new SQLException("injected test database unavailable");
+        throw new SQLException("The test database is unavailable (injected failure)");
       }
     }
   }

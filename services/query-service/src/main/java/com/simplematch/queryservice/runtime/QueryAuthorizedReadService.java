@@ -106,7 +106,8 @@ public final class QueryAuthorizedReadService {
                   || !instrument.venueMic().equals(reference.venueMic())
                   || !instrument.symbol().equals(reference.symbol())) {
                 throw new DataIntegrityViolationException(
-                    "Query market-reference projection identity is inconsistent");
+                    "Query market-reference projection does not match the requested instrument "
+                        + "or trading day");
               }
               return QueryReadResponse.fromProjection(reference, store.freshness());
             })));
@@ -118,7 +119,7 @@ public final class QueryAuthorizedReadService {
       if (!parent.orderId().equals(execution.orderId())
           || !parent.accountId().equals(execution.accountId())) {
         throw new DataIntegrityViolationException(
-            "Query execution projection identity is inconsistent");
+            "Query execution does not match its parent Order ID or Account ID");
       }
     }
     return QueryReadResponse.fromProjection(List.copyOf(executions), store.freshness());
@@ -157,14 +158,15 @@ public final class QueryAuthorizedReadService {
   }
 
   private static DataIntegrityViolationException inconsistentOrderIdentity() {
-    return new DataIntegrityViolationException("Query order projection identity is inconsistent");
+    return new DataIntegrityViolationException(
+        "Query Order ID does not match the request, or Account ID is not a canonical UUID");
   }
 
   private QueryReadResponse<QueryAccountSummaryView> authorizedSummary(
       String accountId, QueryAccountSummaryView summary) {
     if (!accountId.equals(summary.accountId())) {
       throw new DataIntegrityViolationException(
-          "Query account projection identity is inconsistent");
+          "Query account projection Account ID does not match the request");
     }
     return QueryReadResponse.fromProjection(summary, store.freshness());
   }

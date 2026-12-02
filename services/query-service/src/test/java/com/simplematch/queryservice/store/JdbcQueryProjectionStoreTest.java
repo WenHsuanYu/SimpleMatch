@@ -359,6 +359,47 @@ class JdbcQueryProjectionStoreTest {
     assertThat(store.freshness().partitions()).isEmpty();
   }
 
+  @Test
+  void duplicateMatchingEventCannotAdvanceAcrossUnverifiedKafkaGap() {
+    final FinalMatchingEventEnvelope first = matchingEvent(FIRST_COMMAND_ID, 0L);
+    store.projectMatching(first, source("matching.events", 0, 0L, 100L));
+
+    // An equivalent event at offset 2 can follow a hidden transaction marker, but the
+    // projection alone cannot prove that offset 1 contained no committed event.
+    assertThatThrownBy(
+            () -> store.projectMatching(first, source("matching.events", 0, 2L, 102L)))
+        .isInstanceOf(QueryProjectionGapException.class);
+
+    assertThat(store.freshness().partitions())
+        .singleElement()
+        .satisfies(
+            partition -> {
+              assertThat(partition.lastProcessedOffset()).isZero();
+              assertThat(partition.recoveryState()).isEqualTo("READY");
+            });
+
+    store.markRecoveryRequired(source("matching.events", 0, 2L, 102L));
+    assertThatThrownBy(
+            () ->
+                store.projectMatching(
+                    matchingEvent(LATER_COMMAND_ID, 1L),
+                    source("matching.events", 0, 1L, 103L)))
+        .isInstanceOf(QueryProjectionGapException.class);
+
+    assertThat(store.freshness().partitions())
+        .singleElement()
+        .satisfies(
+            partition -> {
+              assertThat(partition.lastProcessedOffset()).isZero();
+              assertThat(partition.recoveryState()).isEqualTo("GAP_DETECTED");
+            });
+    assertThat(store.findOrder(ORDER_ID))
+        .isPresent()
+        .get()
+        .extracting("state")
+        .isEqualTo("RESTING");
+  }
+
   private FinalMatchingEventEnvelope matchingEvent(
       String commandId, long sourceOffset) {
     final MatchingEvent event =

@@ -106,7 +106,7 @@ final class QuerySecurityFixtures {
                   MessageDigest.getInstance("SHA-256")
                       .digest(token.getBytes(StandardCharsets.US_ASCII))));
     } catch (NoSuchAlgorithmException failure) {
-      throw new IllegalStateException("SHA-256 is required by the test JVM", failure);
+      throw new IllegalStateException("The test JVM does not support SHA-256", failure);
     }
   }
 

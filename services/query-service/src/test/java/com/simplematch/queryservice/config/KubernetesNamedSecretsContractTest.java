@@ -43,7 +43,7 @@ class KubernetesNamedSecretsContractTest {
 
       assertThat(api.requests()).containsExactly("/api/v1/namespaces/synthetic/secrets/" + application + "-secrets");
       assertThat(expected.equals(source.getProperty(key)))
-          .as("Actual service configuration must load security from the allowed named Secret")
+          .as("Service security configuration must use the permitted named Kubernetes Secret")
           .isTrue();
     }
   }
@@ -70,7 +70,7 @@ class KubernetesNamedSecretsContractTest {
     for (PropertySource<?> source : new YamlPropertySourceLoader().load("service-config",
         new ClassPathResource("kubernetes-secret-contract/" + application + "/application.yaml"))) {
       if (!(source instanceof MapPropertySource yaml)) {
-        throw new IllegalStateException("Expected the actual service YAML property source");
+        throw new IllegalStateException("Service YAML property source is missing from the test context");
       }
       final Map<String, Object> properties = new HashMap<>();
       for (String key : yaml.getPropertyNames()) {

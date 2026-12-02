@@ -2,6 +2,7 @@ package com.simplematch.queryservice.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.queryservice.runtime.NoopQueryReadCache;
 import com.simplematch.queryservice.runtime.QueryMarketReferenceArtifactLoader;
 import com.simplematch.queryservice.runtime.QueryMarketReferenceInstallationService;
@@ -10,6 +11,7 @@ import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
 import com.simplematch.queryservice.runtime.QueryReadCache;
 import com.simplematch.queryservice.runtime.RedisQueryReadCache;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -35,8 +37,10 @@ public class QueryServiceRuntimeConfiguration {
   /** Creates the verified mounted-artifact loader used by the active reference model. */
   @Bean
   QueryMarketReferenceArtifactLoader queryMarketReferenceArtifactLoader(
-      ResourceLoader resourceLoader, ObjectMapper objectMapper, QueryServiceProperties properties) {
-    return new QueryMarketReferenceArtifactLoader(resourceLoader, objectMapper, properties);
+      ResourceLoader resourceLoader, ObjectMapper objectMapper, QueryServiceProperties properties,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
+    return new QueryMarketReferenceArtifactLoader(
+        resourceLoader, objectMapper, properties, topologyProfile);
   }
 
   /** Creates the explicit artifact installation operation. */

@@ -144,7 +144,7 @@ class QueryServiceRuntimeConfigurationTest {
         Binder.get(environment)
             .bind(
                 "simplematch.query-service", Bindable.of(QueryServiceProperties.class))
-            .orElseThrow(() -> new IllegalStateException("query properties should bind"));
+            .orElseThrow(() -> new IllegalStateException("Query service properties did not bind"));
 
     assertThat(properties.redis().commandTimeout()).isEqualTo(Duration.ofSeconds(3));
     assertThat(properties.redis().connectTimeout()).isEqualTo(Duration.ofMillis(700));

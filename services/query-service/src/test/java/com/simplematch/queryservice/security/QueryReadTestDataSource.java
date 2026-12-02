@@ -157,7 +157,7 @@ final class QueryReadTestDataSource extends DelegatingDataSource {
 
   private void requireAvailable() throws SQLException {
     if (unavailable) {
-      throw new SQLException("injected owned test database unavailable");
+      throw new SQLException("The test-owned database is unavailable (injected failure)");
     }
   }
 

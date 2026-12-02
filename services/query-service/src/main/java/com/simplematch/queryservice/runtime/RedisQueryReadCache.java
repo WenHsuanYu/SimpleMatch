@@ -26,7 +26,9 @@ public final class RedisQueryReadCache implements QueryReadCache {
     this.redisTemplate = Objects.requireNonNull(redisTemplate, "redisTemplate");
     this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
     if (keyPrefix == null || !keyPrefix.matches("[A-Za-z0-9][A-Za-z0-9:_-]*")) {
-      throw new IllegalArgumentException("query Redis key prefix must be a literal namespace");
+      throw new IllegalArgumentException(
+          "Query Redis key prefix must start with a letter or digit. "
+              + "Use only letters, digits, colons, underscores, and hyphens.");
     }
     this.keyPrefix = keyPrefix + ":";
   }
@@ -52,7 +54,7 @@ public final class RedisQueryReadCache implements QueryReadCache {
     try {
       redisTemplate.opsForValue().set(key, objectMapper.writeValueAsBytes(value), ENTRY_TTL);
     } catch (JsonProcessingException invalid) {
-      throw new IllegalStateException("query response could not be cached", invalid);
+      throw new IllegalStateException("Query failed to serialize the response for Redis", invalid);
     }
   }
 
@@ -79,7 +81,8 @@ public final class RedisQueryReadCache implements QueryReadCache {
 
   private void requireOwnedKey(String key) {
     if (key == null || !key.startsWith(keyPrefix) || key.length() == keyPrefix.length()) {
-      throw new IllegalArgumentException("query Redis key is outside its namespace");
+      throw new IllegalArgumentException(
+          "Query Redis key must start with its configured prefix and contain a suffix");
     }
   }
 }
