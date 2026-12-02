@@ -134,7 +134,9 @@ Test existence is not a new execution result or aggregate `verifyAll` PASS.
 ## Projection and rebuild contract
 
 `V1__create_query_read_models.sql` creates the inbox, per-source checkpoints, order, execution,
-Account summary, and active market-reference tables. Each source fact claims its exact event
+Account summary, and active market-reference tables. The final reference routing partition
+is restricted to 0–4 for the accepted five-owner topology; PostgreSQL rejects partition 5.
+Each source fact claims its exact event
 identity and payload hash, applies the read-model update, and advances its partition checkpoint in
 one local transaction. A non-contiguous offset records `GAP_DETECTED` and is acknowledged only after
 that durable state is recorded; operators reset the reconstructible state with

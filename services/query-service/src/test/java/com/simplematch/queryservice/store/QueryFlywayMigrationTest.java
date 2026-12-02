@@ -129,7 +129,7 @@ class QueryFlywayMigrationTest {
       "upper_price_limit_units = 0", "upper_price_limit_units = -1",
       "lower_price_limit_units = 100", "lower_price_limit_units = 101",
       "upper_price_limit_units = 100", "upper_price_limit_units = 99",
-      "routing_partition = -1", "routing_partition = 15"})
+      "routing_partition = -1", "routing_partition = 5"})
   void rejectsIncompleteOrInvalidFinalReferenceFacts(String update) {
     insertReference("2026-10-15", "XTAI", "2330");
 
@@ -142,12 +142,12 @@ class QueryFlywayMigrationTest {
     insertReference("2026-10-15", "XTAI", "2330");
     jdbc.update("UPDATE query_service.active_market_reference SET "
         + "lower_price_limit_units = 1, reference_price_units = 2, upper_price_limit_units = 3");
-    jdbc.update("UPDATE query_service.active_market_reference SET routing_partition = 14, "
+    jdbc.update("UPDATE query_service.active_market_reference SET routing_partition = 4, "
         + "reference_price_units = ?, upper_price_limit_units = ?",
         Long.MAX_VALUE - 1, Long.MAX_VALUE);
 
     assertThat(jdbc.queryForObject("SELECT routing_partition "
-        + "FROM query_service.active_market_reference", Integer.class)).isEqualTo(14);
+        + "FROM query_service.active_market_reference", Integer.class)).isEqualTo(4);
   }
 
   private void insertOrder() {

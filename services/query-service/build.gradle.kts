@@ -14,6 +14,8 @@ dependencies {
 
     testImplementation("org.springframework.security:spring-security-test")
     testImplementation("org.springframework.kafka:spring-kafka-test")
+    testImplementation(project(":tools:postgresql-bootstrap"))
+    testImplementation(project(":tools:postgresql-migration"))
     testImplementation(libs.flyway.core)
     testImplementation("org.springframework:spring-jdbc")
     testImplementation(libs.testcontainers.core)
