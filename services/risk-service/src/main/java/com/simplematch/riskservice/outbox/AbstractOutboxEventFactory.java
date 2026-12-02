@@ -53,7 +53,7 @@ public abstract class AbstractOutboxEventFactory<T> implements OutboxEventFactor
               "payload_type", payloadType));
     } catch (JsonProcessingException jsonProcessingException) {
       throw new IllegalStateException(
-          "failed to serialize outbox headers", jsonProcessingException);
+          "Cannot serialize outbox headers.", jsonProcessingException);
     }
   }
 

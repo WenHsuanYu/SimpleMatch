@@ -22,6 +22,7 @@ import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeRequest;
 import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeResponse;
 import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
 import com.simplematch.marketreference.ArtifactIdentity;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.riskservice.grpc.OrderAdmissionGrpcService;
 import com.simplematch.riskservice.outbox.OutboxRepository;
 import com.simplematch.riskservice.store.JdbcAdmissionJournalRepository;
@@ -455,6 +456,136 @@ class OrderAdmissionApplicationServiceTransactionTest {
             jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
         .isZero();
+  }
+
+  @DisplayName("an incomplete resolved route fails before journal persistence and Account reservation")
+  @Test
+  void incompleteResolvedRouteFailsBeforePersistenceAndAccount() {
+    routingResolver.routeOverride = AdmissionDeliveryRoute.assigned(7);
+
+    assertThatThrownBy(() -> admissions.admit(command()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("complete");
+    assertNoAdmissionSideEffects();
+  }
+
+  @DisplayName("a route outside the fifteen Matching partitions cannot enter the journal")
+  @Test
+  void invalidResolvedPartitionFailsBeforePersistenceAndAccount() {
+    routingResolver.routeOverride =
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 15);
+
+    assertThatThrownBy(() -> admissions.admit(command()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("partition must be between 0 and 14");
+    assertNoAdmissionSideEffects();
+  }
+
+  @DisplayName("a Local five-partition route cannot persist partition five")
+  @Test
+  void localProfileRejectsPartitionFiveBeforeAccountAndPersistence() {
+    routingResolver.routeOverride =
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 5);
+
+    assertThatThrownBy(() -> admissionsForProfile(MatchingTopologyProfile.LOCAL_5_400)
+            .admit(command()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("partition must be between 0 and 4");
+    assertNoAdmissionSideEffects();
+  }
+
+  @DisplayName("valid routes persist their chosen profile partition into the matching command")
+  @ParameterizedTest(name = "{0} partition {1}")
+  @MethodSource("validProfilePartitions")
+  void validProfileRoutePersistsInJournalAndMatchingCommand(
+      MatchingTopologyProfile profile, int partition) throws Exception {
+    routingResolver.routeOverride =
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, partition);
+
+    final AdmissionResult admitted = admissionsForProfile(profile).admit(command());
+
+    assertThat(admitted.state()).isEqualTo(AdmissionState.ACCEPTED);
+    assertThat(account.calls).isEqualTo(1);
+    assertThat(jdbcTemplate.queryForObject(
+            "SELECT routing_partition FROM risk_service.admission_journal", Integer.class))
+        .isEqualTo(partition);
+    assertThat(jdbcTemplate.queryForObject(
+            "SELECT kafka_partition_id FROM risk_service.outbox", Integer.class))
+        .isEqualTo(partition);
+    final byte[] bytes = jdbcTemplate.queryForObject(
+        "SELECT payload FROM risk_service.outbox",
+        (resultSet, rowNumber) -> resultSet.getBytes("payload"));
+    final MatchingCommand matchingCommand = MatchingCommand.parseFrom(bytes);
+    assertThat(matchingCommand.getHeader().getPartitionId()).isEqualTo(partition);
+    assertThat(matchingCommand.getHeader().getArtifactIdentity().getContentSha256())
+        .isEqualTo(ARTIFACT_IDENTITY.contentSha256());
+  }
+
+  private static java.util.stream.Stream<Arguments> validProfilePartitions() {
+    return java.util.stream.Stream.of(
+        Arguments.of(MatchingTopologyProfile.LOCAL_5_400, 4),
+        Arguments.of(MatchingTopologyProfile.STANDARD_15_150, 14));
+  }
+
+  @DisplayName("Local admission replay retains the original partition after resolver changes")
+  @Test
+  void localAdmissionReplayRetainsTheOriginalPartition() {
+    final OrderAdmissionApplicationService local =
+        admissionsForProfile(MatchingTopologyProfile.LOCAL_5_400);
+    final NewOrderCommand original = command();
+    routingResolver.routeOverride =
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 4);
+    final AdmissionResult first = local.admit(original);
+
+    routingResolver.routeOverride =
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 5);
+    final AdmissionResult replay = local.admit(original);
+
+    assertThat(replay).isEqualTo(first);
+    assertThat(account.calls).isEqualTo(1);
+    assertThat(routingResolver.calls).isEqualTo(1);
+    assertThat(jdbcTemplate.queryForObject(
+            "SELECT routing_partition FROM risk_service.admission_journal", Integer.class))
+        .isEqualTo(4);
+    assertThat(jdbcTemplate.queryForObject(
+            "SELECT kafka_partition_id FROM risk_service.outbox", Integer.class))
+        .isEqualTo(4);
+  }
+
+  private OrderAdmissionApplicationService admissionsForProfile(MatchingTopologyProfile profile) {
+    final AdmissionLifecycleTransactions configured = new AdmissionLifecycleTransactions(
+        journal,
+        new JdbcOutboxRepository(jdbcTemplate),
+        new AdmissionOutboxFactory("matching.commands", clock),
+        routingResolver,
+        clock,
+        transactionTemplate,
+        profile);
+    return new OrderAdmissionApplicationService(
+        validator, configured, account, new NoopAdmissionBackpressurePolicy());
+  }
+
+  @DisplayName("an artifact route for a different trading day cannot enter the journal")
+  @Test
+  void wrongTradingDayRouteFailsBeforePersistenceAndAccount() {
+    final ArtifactIdentity otherTradingDay =
+        new ArtifactIdentity(ARTIFACT_IDENTITY.tradingDay().plusDays(1),
+            ARTIFACT_IDENTITY.contentSha256());
+    routingResolver.routeOverride =
+        AdmissionDeliveryRoute.assigned(otherTradingDay, ROUTING_ALGORITHM_VERSION, 7);
+
+    assertThatThrownBy(() -> admissions.admit(command()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("trading day");
+    assertNoAdmissionSideEffects();
+  }
+
+  private void assertNoAdmissionSideEffects() {
+    assertThat(account.calls).isZero();
+    assertThat(jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class)).isZero();
+    assertThat(jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
   }
 
   @DisplayName("terminal journal and outbox changes roll back together")
@@ -1349,6 +1480,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
     private int calls;
     private String lastSymbol;
     private boolean fail;
+    private AdmissionDeliveryRoute routeOverride;
 
     @Override
     public AdmissionDeliveryRoute resolve(AdmissionCommand command, Instant at) {
@@ -1358,8 +1490,10 @@ class OrderAdmissionApplicationServiceTransactionTest {
       }
       calls++;
       lastSymbol = command.order().instrument().symbol().value();
-      return AdmissionDeliveryRoute.assigned(
-          ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, partition);
+      return routeOverride != null
+          ? routeOverride
+          : AdmissionDeliveryRoute.assigned(
+              ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, partition);
     }
 
     private void reset() {
@@ -1367,6 +1501,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
       calls = 0;
       lastSymbol = null;
       fail = false;
+      routeOverride = null;
     }
   }
 }

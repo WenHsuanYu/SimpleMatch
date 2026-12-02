@@ -11,7 +11,8 @@ public record CdcDeliverySnapshot(long lagEvents, long oldestUndeliveredAgeMilli
    */
   public CdcDeliverySnapshot {
     if (lagEvents < 0 || oldestUndeliveredAgeMillis < 0) {
-      throw new IllegalArgumentException("delivery measurements must not be negative");
+      throw new IllegalArgumentException(
+          "CDC event lag and oldest undelivered age must be non-negative.");
     }
   }
 }

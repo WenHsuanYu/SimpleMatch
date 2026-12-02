@@ -58,7 +58,8 @@ public final class CdcDeliveryMonitor {
           .addKeyValue("event.outcome", "failure")
           .addKeyValue("kafka.topic", context.topic())
           .setCause(failure)
-          .log("CDC delivery metric not refreshed because Kafka progress is unavailable");
+          .log("The monitor cannot refresh the CDC delivery metric. "
+              + "Kafka progress is unavailable.");
       return;
     }
     if (!caughtUp) {
@@ -66,7 +67,8 @@ public final class CdcDeliveryMonitor {
           .addKeyValue("event.action", "cdc-delivery-refresh")
           .addKeyValue("event.outcome", "deferred")
           .addKeyValue("kafka.topic", context.topic())
-          .log("CDC delivery metric not refreshed because observer group is behind");
+          .log("The monitor cannot refresh the CDC delivery metric. "
+              + "The observer group is behind Kafka.");
       return;
     }
     final long measuredAtUnixMs = context.clock().millis();
@@ -86,12 +88,12 @@ public final class CdcDeliveryMonitor {
         .addKeyValue("kafka.topic", context.topic())
         .addKeyValue("cdc.lag.events", snapshot.lagEvents())
         .addKeyValue("outbox.oldest.age.ms", snapshot.oldestUndeliveredAgeMillis())
-        .log("CDC delivery metric refreshed");
+        .log("The monitor refreshed the CDC delivery metric.");
   }
 
   private static CdcDeliverySnapshot requireSnapshot(CdcDeliverySnapshot snapshot) {
     if (snapshot == null) {
-      throw new IllegalStateException("CDC delivery transaction returned no result");
+      throw new IllegalStateException("CDC delivery transaction returned a null result.");
     }
     return snapshot;
   }

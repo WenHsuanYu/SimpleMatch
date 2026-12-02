@@ -25,7 +25,8 @@ public record RiskOperationalIdentity(
     matchingImageIdentity = required(matchingImageIdentity, "matchingImageIdentity");
     if (!matchingImageIdentity.startsWith("sha256:")
         || !SHA256.matcher(matchingImageIdentity.substring(7)).matches()) {
-      throw new IllegalArgumentException("matchingImageIdentity must be a canonical digest");
+      throw new IllegalArgumentException(
+          "matchingImageIdentity must start with sha256: and contain 64 lowercase hex digits.");
     }
   }
 

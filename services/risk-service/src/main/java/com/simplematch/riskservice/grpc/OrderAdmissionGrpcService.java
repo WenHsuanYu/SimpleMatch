@@ -61,7 +61,8 @@ public final class OrderAdmissionGrpcService
       responseObserver.onError(AdmissionGrpcFailureMapper.map(expected));
     } catch (RuntimeException failure) {
       log.error(
-          "Unexpected order admission failure: commandId={}, orderId={}, accountId={}",
+          "Risk encountered an unexpected error during order admission: "
+              + "commandId={}, orderId={}, accountId={}",
           request.getCommandId(),
           request.getOrderId(),
           request.getAccountId(),
@@ -86,7 +87,8 @@ public final class OrderAdmissionGrpcService
       responseObserver.onError(AdmissionGrpcFailureMapper.map(expected));
     } catch (RuntimeException failure) {
       log.error(
-          "Unexpected cancel admission failure: commandId={}, orderId={}, accountId={}",
+          "Risk encountered an unexpected error during cancel admission: "
+              + "commandId={}, orderId={}, accountId={}",
           request.getCommandId(),
           request.getOrderId(),
           request.getAccountId(),

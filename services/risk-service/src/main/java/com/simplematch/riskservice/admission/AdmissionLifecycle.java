@@ -16,7 +16,9 @@ public record AdmissionLifecycle(
   public AdmissionLifecycle {
     Objects.requireNonNull(decision, "decision");
     if (version < 0 || createdAtUnixMs < 0 || updatedAtUnixMs < createdAtUnixMs) {
-      throw new IllegalArgumentException("admission lifecycle revision is invalid");
+      throw new IllegalArgumentException(
+          "Admission version and creation time must be non-negative. "
+              + "Update time must not precede creation time.");
     }
   }
 

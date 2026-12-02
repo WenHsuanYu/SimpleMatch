@@ -2,6 +2,7 @@ package com.simplematch.riskservice.config;
 
 import com.simplematch.config.GrpcProperties;
 import com.simplematch.config.KafkaProperties;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.riskservice.admission.AccountReservationClient;
 import com.simplematch.riskservice.admission.AdmissionBackpressurePolicy;
 import com.simplematch.riskservice.admission.AdmissionJournalRepository;
@@ -15,6 +16,7 @@ import com.simplematch.riskservice.admission.NoopAdmissionBackpressurePolicy;
 import com.simplematch.riskservice.outbox.OutboxRepository;
 import com.simplematch.riskservice.store.JdbcOutboxRepository;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -67,8 +69,10 @@ public class RiskServiceConfiguration {
       AdmissionOutboxFactory events,
       AdmissionRoutingPolicyResolver routingPolicyResolver,
       Clock riskServiceClock,
-      TransactionTemplate riskTransactionTemplate) {
+      TransactionTemplate riskTransactionTemplate,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
     return new AdmissionLifecycleTransactions(
-        journal, outbox, events, routingPolicyResolver, riskServiceClock, riskTransactionTemplate);
+        journal, outbox, events, routingPolicyResolver, riskServiceClock, riskTransactionTemplate,
+        topologyProfile);
   }
 }

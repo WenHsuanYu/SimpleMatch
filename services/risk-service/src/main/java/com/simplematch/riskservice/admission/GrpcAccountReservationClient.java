@@ -163,7 +163,7 @@ public final class GrpcAccountReservationClient implements AccountReservationCli
           .useTransportSecurity()
           .build();
     } catch (IOException failure) {
-      throw new IllegalStateException("failed to configure account-service gRPC TLS", failure);
+      throw new IllegalStateException("Cannot configure gRPC TLS for Account Service.", failure);
     }
   }
 }

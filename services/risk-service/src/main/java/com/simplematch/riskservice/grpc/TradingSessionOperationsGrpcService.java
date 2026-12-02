@@ -58,8 +58,7 @@ public final class TradingSessionOperationsGrpcService
       RuntimeException failure) {
     if (isTemporarilyUnavailable(failure)) {
       log.error(
-          "Trading-session Close Barrier persistence is temporarily unavailable: "
-              + "tradingSessionId={}",
+          "Risk cannot persist the trading-session Close Barrier now: tradingSessionId={}",
           request.getTradingSessionId(),
           failure);
       responseObserver.onError(
@@ -71,7 +70,7 @@ public final class TradingSessionOperationsGrpcService
     }
 
     log.error(
-        "Unexpected trading-session close failure: tradingSessionId={}",
+        "Risk encountered an unexpected error during trading-session close: tradingSessionId={}",
         request.getTradingSessionId(),
         failure);
     responseObserver.onError(

@@ -67,7 +67,7 @@ public final class CdcLagBackpressurePolicy implements AdmissionBackpressurePoli
   private void validateLag(CdcLagSnapshot snapshot) {
     if (snapshot.lagEvents() > maximumLag) {
       throw new AdmissionBackpressureException(
-          BACKLOG_EXCEEDED, "Durable admission backlog exceeds its safe bound");
+          BACKLOG_EXCEEDED, "CDC delivery lag exceeds the configured maximum.");
     }
   }
 

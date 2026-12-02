@@ -47,7 +47,7 @@ public class GrpcServerConfiguration {
                   .start();
           running = true;
         } catch (IOException e) {
-          throw new IllegalStateException("failed to start gRPC server", e);
+          throw new IllegalStateException("The Risk gRPC server could not start.", e);
         }
       }
 

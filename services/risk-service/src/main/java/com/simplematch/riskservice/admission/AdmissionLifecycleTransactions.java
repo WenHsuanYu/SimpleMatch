@@ -1,5 +1,6 @@
 package com.simplematch.riskservice.admission;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.riskservice.outbox.OutboxRepository;
 import java.time.Clock;
 import java.util.Objects;
@@ -14,6 +15,7 @@ public final class AdmissionLifecycleTransactions {
   private final OutboxRepository outbox;
   private final AdmissionOutboxFactory events;
   private final AdmissionRoutingPolicyResolver routingPolicyResolver;
+  private final MatchingTopologyProfile topologyProfile;
   private final Clock clock;
   private final TransactionTemplate transactionTemplate;
 
@@ -34,11 +36,35 @@ public final class AdmissionLifecycleTransactions {
       AdmissionRoutingPolicyResolver routingPolicyResolver,
       Clock clock,
       TransactionTemplate transactionTemplate) {
+    this(journal, outbox, events, routingPolicyResolver, clock, transactionTemplate,
+        MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  /**
+   * Creates admission transactions for the explicitly selected, artifact-verified topology.
+   *
+   * @param journal durable Admission journal adapter
+   * @param outbox durable Admission outbox adapter
+   * @param events terminal Admission event factory
+   * @param routingPolicyResolver startup-loaded daily artifact route selector
+   * @param clock source of journal and event timestamps
+   * @param transactionTemplate bounded local transaction template
+   * @param topologyProfile approved Matching fleet dimensions
+   */
+  public AdmissionLifecycleTransactions(
+      AdmissionJournalRepository journal,
+      OutboxRepository outbox,
+      AdmissionOutboxFactory events,
+      AdmissionRoutingPolicyResolver routingPolicyResolver,
+      Clock clock,
+      TransactionTemplate transactionTemplate,
+      MatchingTopologyProfile topologyProfile) {
     this.journal = Objects.requireNonNull(journal, "journal");
     this.outbox = Objects.requireNonNull(outbox, "outbox");
     this.events = Objects.requireNonNull(events, "events");
     this.routingPolicyResolver =
         Objects.requireNonNull(routingPolicyResolver, "routingPolicyResolver");
+    this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
     this.clock = Objects.requireNonNull(clock, "clock");
     this.transactionTemplate = Objects.requireNonNull(transactionTemplate, "transactionTemplate");
   }
@@ -86,7 +112,9 @@ public final class AdmissionLifecycleTransactions {
     if (existing.isPresent()) {
       return existing.get();
     }
-    final AdmissionDeliveryRoute route = routingPolicyResolver.resolve(command, clock.instant());
+    final AdmissionDeliveryRoute route =
+        Objects.requireNonNull(routingPolicyResolver.resolve(command, clock.instant()), "route")
+            .requirePersistableFor(command.order().tradingDay(), topologyProfile);
     final AdmissionJournalEntry pending =
         AdmissionJournalEntry.pending(command, route, clock.millis());
     if (journal.insert(pending)) {

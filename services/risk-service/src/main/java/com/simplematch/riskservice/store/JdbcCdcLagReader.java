@@ -42,7 +42,7 @@ public class JdbcCdcLagReader implements CdcLagReader {
     } catch (IncorrectResultSizeDataAccessException invalidSize) {
       throw new AdmissionBackpressureException(
           METRIC_INVALID,
-          "CDC lag metric query returned an invalid row count: " + requiredMetricName,
+          "CDC lag metric query did not return exactly one row: " + requiredMetricName,
           invalidSize);
     } catch (DataAccessException unavailable) {
       throw new AdmissionBackpressureException(
@@ -58,12 +58,14 @@ public class JdbcCdcLagReader implements CdcLagReader {
 
       if (lagEvents == null || updatedAtUnixMs == null) {
         throw new AdmissionBackpressureException(
-            METRIC_INVALID, "CDC lag metric contains null fields: " + requiredMetricName);
+            METRIC_INVALID, "CDC metric lag_events or updated_at_unix_ms is null: "
+                + requiredMetricName);
       }
 
       if (lagEvents < 0 || updatedAtUnixMs < 0) {
         throw new AdmissionBackpressureException(
-            METRIC_INVALID, "CDC lag metric contains negative fields: " + requiredMetricName);
+            METRIC_INVALID, "CDC metric lag_events or updated_at_unix_ms is negative: "
+                + requiredMetricName);
       }
 
       return new CdcLagSnapshot(lagEvents, Instant.ofEpochMilli(updatedAtUnixMs));

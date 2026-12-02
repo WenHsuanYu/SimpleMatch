@@ -47,13 +47,13 @@ public final class DailyMarketReferenceArtifactLoader {
           topologyProfile);
     } catch (IOException failure) {
       throw new IllegalStateException(
-          "unable to read the final market reference artifact", failure);
+          "Cannot read the final market reference artifact or its checksum.", failure);
     }
   }
 
   private static byte[] readRequired(Resource resource, String name) throws IOException {
     if (!resource.exists()) {
-      throw new IllegalStateException(name + " is missing: " + resource.getDescription());
+      throw new IllegalStateException("Missing " + name + ": " + resource.getDescription());
     }
     try (InputStream stream = resource.getInputStream()) {
       return stream.readAllBytes();

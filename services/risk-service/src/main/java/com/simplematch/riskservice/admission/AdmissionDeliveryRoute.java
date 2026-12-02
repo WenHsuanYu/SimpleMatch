@@ -1,6 +1,8 @@
 package com.simplematch.riskservice.admission;
 
 import com.simplematch.marketreference.ArtifactIdentity;
+import com.simplematch.marketreference.MatchingTopologyProfile;
+import java.time.LocalDate;
 import java.util.Objects;
 
 /**
@@ -9,8 +11,9 @@ import java.util.Objects;
  * <p>Production persistence and Matching delivery require a partition and complete artifact
  * provenance. This type also represents incomplete routes for isolated lifecycle and failure
  * tests. The resolver supplies complete production routes; the JDBC mapper and outbox factory
- * reject missing routing fields. Construction alone does not verify artifact approval or that an
- * instrument belongs to the partition.
+ * reject missing routing fields. New journal inserts first require a complete route matching the
+ * validated trading day. Construction alone does not verify artifact approval or that an instrument
+ * belongs to the partition.
  *
  * @param routingPartition explicit Kafka partition, or {@code null} for an incomplete test route
  * @param artifactIdentity immutable daily artifact identity, or {@code null} for an incomplete
@@ -28,7 +31,7 @@ public record AdmissionDeliveryRoute(
     }
     if ((artifactIdentity == null) != (routingAlgorithmVersion == null)) {
       throw new IllegalArgumentException(
-          "artifact identity and routing algorithm version must be present together");
+          "Artifact identity and routing algorithm version must both be present or both absent.");
     }
     if (routingAlgorithmVersion != null && routingAlgorithmVersion.isBlank()) {
       throw new IllegalArgumentException("routing algorithm version must not be blank");
@@ -57,6 +60,47 @@ public record AdmissionDeliveryRoute(
         routingPartition,
         Objects.requireNonNull(artifactIdentity, "artifactIdentity"),
         Objects.requireNonNull(routingAlgorithmVersion, "routingAlgorithmVersion"));
+  }
+
+  /**
+   * Validates against the legacy Standard fifteen-partition topology.
+   *
+   * <p>Retained for existing callers. Production journal inserts must use the overload that
+   * receives the selected, artifact-verified Matching topology profile.
+   *
+   * @param tradingDay validated order trading day
+   * @return this route when the Standard persistence requirements hold
+   * @throws IllegalStateException if provenance, partition, or trading day is invalid
+   */
+  public AdmissionDeliveryRoute requirePersistableFor(LocalDate tradingDay) {
+    return requirePersistableFor(tradingDay, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  /**
+   * Requires a complete route within the currently approved Matching fleet topology.
+   *
+   * @param tradingDay validated order trading day
+   * @param topologyProfile startup-selected and artifact-verified Matching topology
+   * @return this route when its provenance, partition, and trading day are valid
+   * @throws IllegalStateException for an incomplete or invalid route
+   */
+  public AdmissionDeliveryRoute requirePersistableFor(
+      LocalDate tradingDay, MatchingTopologyProfile topologyProfile) {
+    Objects.requireNonNull(tradingDay, "tradingDay");
+    Objects.requireNonNull(topologyProfile, "topologyProfile");
+    if (routingPartition == null || artifactIdentity == null || routingAlgorithmVersion == null) {
+      throw new IllegalStateException("admission persistence requires a complete delivery route");
+    }
+    if (routingPartition >= topologyProfile.partitionCount()) {
+      throw new IllegalStateException(
+          "admission routing partition must be between 0 and "
+              + (topologyProfile.partitionCount() - 1));
+    }
+    if (!artifactIdentity.tradingDay().equals(tradingDay)) {
+      throw new IllegalStateException(
+          "delivery artifact trading day differs from order trading day");
+    }
+    return this;
   }
 
   /**
