@@ -10,6 +10,7 @@ import com.simplematch.config.SimpleMatchDataSourceSettings;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
 import javax.sql.DataSource;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -56,6 +58,15 @@ class AccountServiceApplicationTest {
   @Autowired private SimpleMatchDataSourceSettings dataSourceSettings;
 
   @Autowired private AccountServiceRuntime runtime;
+
+  @Autowired private ConsumerFactory<?, ?> consumerFactory;
+
+  @DisplayName("Account final-event consumer configures Kafka read_committed isolation")
+  @Test
+  void finalEventConsumerUsesReadCommittedIsolation() {
+    assertThat(consumerFactory.getConfigurationProperties())
+        .containsEntry(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
+  }
 
   // Verify that account-service loads shared configuration and creates its runtime on startup.
   // Scenario: start the Spring context with gRPC disabled and check the default environment and

@@ -89,6 +89,23 @@ class JdbcMatchingEventStoreTest {
   }
 
   @Test
+  void replayOfEarlierDuplicateNeverRegressesDurableConsumerProgress() throws Exception {
+    final FinalMatchingEventEnvelope envelope = envelope(1_000_000);
+    assertThat(store.persist(envelope, 0, 42L, 1_000L))
+        .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
+    assertThat(store.persist(envelope, 0, 41L, 1_001L))
+        .isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
+
+    assertThat(store.loadLastProcessedOffsets()).containsEntry(0, 42L);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT updated_at_unix_ms FROM persistence.matching_consumer_progress "
+                    + "WHERE consumer_name = 'persistence-matching-events' AND partition_id = 0",
+                Long.class))
+        .isEqualTo(1_000L);
+  }
+
+  @Test
   void failsClosedWhenOneEventIdentityHasDifferentRawBytes() throws Exception {
     assertThat(store.persist(envelope(1_000_000), 0, 42L, 1_000L))
         .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);

@@ -76,10 +76,10 @@ class MatchingEventPersistenceApplicationServiceTest {
                     ignored -> {
                       assertThat(handler.persist(envelope, 0, 42L))
                           .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
-                      throw new IllegalStateException("simulated crash before commit");
+                      throw new IllegalStateException("Test injected a crash before commit");
                     }))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessage("simulated crash before commit");
+        .hasMessage("Test injected a crash before commit");
 
     assertThat(count("matching_event_inbox")).isZero();
     assertThat(count("trades")).isZero();

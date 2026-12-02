@@ -90,7 +90,8 @@ public final class PersistenceMatchingEventConsumer {
       final DeliveryDecision decision =
           deliveryController.onFailure(delivery, failure);
       LOGGER.warn(
-          "persistence final-event delivery failed topic={} partition={} offset={} decision={}",
+          "Persistence Matching Event delivery failed. "
+              + "Kafka topic={} partition={} offset={} decision={}",
           record.topic(),
           record.partition(),
           record.offset(),

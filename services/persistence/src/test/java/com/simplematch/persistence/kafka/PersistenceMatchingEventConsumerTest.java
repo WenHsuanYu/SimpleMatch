@@ -170,7 +170,7 @@ class PersistenceMatchingEventConsumerTest {
             .getResourceAsStream(
                 "/native-routing-fixtures/cpp-matching-trade-executed-v1.hex")) {
       if (stream == null) {
-        throw new IOException("missing native TRADE_EXECUTED fixture");
+        throw new IOException("Native TRADE_EXECUTED test fixture is missing");
       }
       final String encoded =
           new String(stream.readAllBytes(), StandardCharsets.US_ASCII).replaceAll("\\s", "");

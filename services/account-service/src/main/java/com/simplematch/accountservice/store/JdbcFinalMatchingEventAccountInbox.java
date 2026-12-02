@@ -75,7 +75,9 @@ public class JdbcFinalMatchingEventAccountInbox {
   /** Advances local progress only as part of the caller's final-event transaction. */
   public void recordProgress(int kafkaPartition, long kafkaOffset, long observedAtUnixMs) {
     if (kafkaPartition < 0 || kafkaPartition > 14 || kafkaOffset < 0 || observedAtUnixMs < 0) {
-      throw new IllegalArgumentException("Account final event Kafka position is invalid");
+      throw new IllegalArgumentException(
+          "Kafka partition must be between 0 and 14. "
+              + "Kafka offset and observation time must be non-negative.");
     }
     jdbcTemplate.update(
         """

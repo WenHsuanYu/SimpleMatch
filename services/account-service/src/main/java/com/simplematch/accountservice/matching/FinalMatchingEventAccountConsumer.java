@@ -95,7 +95,8 @@ public final class FinalMatchingEventAccountConsumer {
       final DeliveryDecision decision =
           deliveryController.onFailure(delivery, failure);
       LOGGER.warn(
-          "account final-event delivery failed topic={} partition={} offset={} decision={}",
+          "Account final Matching Event consumption failed: "
+              + "topic={} partition={} offset={} decision={}",
           record.topic(),
           record.partition(),
           record.offset(),
