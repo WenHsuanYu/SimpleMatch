@@ -37,8 +37,17 @@ inbox/progress store 實作 service-owned Matching Event 投影及冪等處理�
 Kafka record ACK 必須晚於相應資料庫 commit；consumer 啟用仍取決於
 effective configuration，並非有類別就視為 deployed PASS。
 
-**TARGET — ADR-0018/0019：**獨立 `persistence` 業務 Flyway V1、
-schema owner、非 owner Runtime、精確 grants 與跨 schema/PUBLIC
+**CURRENT — fresh V1:** 在新建 run-owned database 中直接建立
+`matching_event_inbox`、`trades`、`order_fills`、
+`matching_order_projections`、`matching_consumer_progress`、
+`matching_consumer_quarantines`。不建立或遷移歷史 orders/executions/inbox。
+首次處理的 physical Kafka offset 必須為 0；後續只有相鄰 offset 可推進
+checkpoint，已確認同 EventID/相同 payload 的重播不得倒退 checkpoint。
+非連續 offset 拒絕並使本次 application transaction rollback。
+Offset 0 是 fail-closed 的起始條件，不單獨證明 retained source 或 topic identity。
+
+**TARGET — ADR-0018/0019：**獨立 schema owner、非 owner Runtime、
+精確 grants 與跨 schema/PUBLIC
 權限拒絕測試；移除最終 source 的 Standard 15-partition selector，
 仍維持五分區來源身份、連續 checkpoint、重播與 fail-closed。
 通用 PostgreSQL 工具測試及歷史 consumer PASS 不能取代目前 Local 驗證。

@@ -11,6 +11,31 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PersistenceFlywayMigrationTest {
+  @DisplayName("fresh Persistence schema installs exactly the six active matching event tables")
+  @Test
+  void freshSchemaContainsOnlyCurrentMatchingEventTables() {
+    final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
+    migrate(jdbcTemplate.getDataSource());
+
+    assertThat(jdbcTemplate.queryForList(
+        """
+        SELECT tablename
+        FROM pg_catalog.pg_tables
+        WHERE schemaname = 'persistence' AND tablename <> 'flyway_schema_history'
+        """, String.class))
+        .containsExactlyInAnyOrder("matching_event_inbox", "trades", "order_fills",
+            "matching_order_projections", "matching_consumer_progress",
+            "matching_consumer_quarantines");
+    assertThat(jdbcTemplate.queryForList(
+        """
+        SELECT version
+        FROM persistence.flyway_schema_history
+        WHERE success AND type = 'SQL'
+        ORDER BY installed_rank
+        """, String.class))
+        .containsExactly("1");
+  }
+
   @DisplayName("active trade facts accept valid rows and reject a zero quantity")
   @Test
   void constraintsRejectInvalidBusinessValues() {

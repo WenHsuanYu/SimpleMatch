@@ -37,11 +37,11 @@ public class JdbcMatchingEventStore {
         new MatchingEventKafkaPosition(kafkaPartition, kafkaOffset, receivedAtUnixMs);
     final byte[] eventId = envelope.eventIdBytes();
     if (!inboxStore.claim(eventId, envelope.payloadSha256(), position.receivedAtUnixMs())) {
-      progressStore.advance(position);
+      progressStore.completeDuplicate(position);
       return MatchingEventPersistenceOutcome.DUPLICATE;
     }
     factStore.persist(eventId, envelope.event());
-    progressStore.advance(position);
+    progressStore.completeNewEvent(position);
     return MatchingEventPersistenceOutcome.APPLIED;
   }
 

@@ -116,10 +116,21 @@ CREATE TABLE persistence.matching_consumer_quarantines
     CONSTRAINT ck_matching_consumer_quarantine_payload_sha256
         CHECK (OCTET_LENGTH(payload_sha256) = 32),
     CONSTRAINT ck_matching_consumer_quarantine_status
-        CHECK (status = 'QUARANTINED' OR status = 'RECOVERED'),
+        CHECK (
+            CASE status
+                WHEN 'QUARANTINED' THEN TRUE
+                WHEN 'RECOVERED' THEN TRUE
+                ELSE FALSE
+            END
+        ),
     CONSTRAINT ck_matching_consumer_quarantine_timestamp
         CHECK (
             quarantined_at_unix_ms >= 0
             AND (recovered_at_unix_ms IS NULL OR recovered_at_unix_ms >= quarantined_at_unix_ms)
+        ),
+    CONSTRAINT ck_matching_consumer_quarantine_recovery
+        CHECK (
+            (status = 'QUARANTINED' AND recovered_at_unix_ms IS NULL)
+            OR (status = 'RECOVERED' AND recovered_at_unix_ms IS NOT NULL)
         )
 );

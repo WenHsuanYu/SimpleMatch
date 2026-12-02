@@ -60,7 +60,7 @@ class JdbcMatchingEventStoreTest {
   void storesTheInboxTradeBothFillLegsAndOrderProjectionsAtomically() throws Exception {
     final FinalMatchingEventEnvelope envelope = envelope(1_000_000);
 
-    assertThat(store.persist(envelope, 0, 42L, 1_000L))
+    assertThat(store.persist(envelope, 0, 0L, 1_000L))
         .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
 
     assertThat(count("matching_event_inbox")).isEqualTo(1);
@@ -72,16 +72,16 @@ class JdbcMatchingEventStoreTest {
                 "SELECT last_processed_offset FROM persistence.matching_consumer_progress "
                     + "WHERE consumer_name = 'persistence-matching-events' AND partition_id = 0",
                 Long.class))
-        .isEqualTo(42L);
+        .isZero();
   }
 
   @Test
   void deduplicatesAReplayedFinalEventWithoutDuplicatingFacts() throws Exception {
     final FinalMatchingEventEnvelope envelope = envelope(1_000_000);
 
-    assertThat(store.persist(envelope, 0, 42L, 1_000L))
+    assertThat(store.persist(envelope, 0, 0L, 1_000L))
         .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
-    assertThat(store.persist(envelope, 0, 42L, 1_001L))
+    assertThat(store.persist(envelope, 0, 0L, 1_001L))
         .isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
 
     assertThat(count("trades")).isEqualTo(1);
@@ -91,12 +91,14 @@ class JdbcMatchingEventStoreTest {
   @Test
   void replayOfEarlierDuplicateNeverRegressesDurableConsumerProgress() throws Exception {
     final FinalMatchingEventEnvelope envelope = envelope(1_000_000);
-    assertThat(store.persist(envelope, 0, 42L, 1_000L))
+    assertThat(store.persist(envelope, 0, 0L, 999L))
         .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
-    assertThat(store.persist(envelope, 0, 41L, 1_001L))
+    assertThat(store.persist(envelope, 0, 1L, 1_000L))
+        .isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
+    assertThat(store.persist(envelope, 0, 0L, 1_001L))
         .isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
 
-    assertThat(store.loadLastProcessedOffsets()).containsEntry(0, 42L);
+    assertThat(store.loadLastProcessedOffsets()).containsEntry(0, 1L);
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT updated_at_unix_ms FROM persistence.matching_consumer_progress "
@@ -107,10 +109,10 @@ class JdbcMatchingEventStoreTest {
 
   @Test
   void failsClosedWhenOneEventIdentityHasDifferentRawBytes() throws Exception {
-    assertThat(store.persist(envelope(1_000_000), 0, 42L, 1_000L))
+    assertThat(store.persist(envelope(1_000_000), 0, 0L, 1_000L))
         .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
 
-    assertThatThrownBy(() -> store.persist(envelope(1_000_001), 0, 42L, 1_001L))
+    assertThatThrownBy(() -> store.persist(envelope(1_000_001), 0, 0L, 1_001L))
         .isInstanceOf(DeterministicEventConflictException.class);
   }
 

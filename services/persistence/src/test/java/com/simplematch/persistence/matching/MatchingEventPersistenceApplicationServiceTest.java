@@ -67,6 +67,25 @@ class MatchingEventPersistenceApplicationServiceTest {
   }
 
   @Test
+  void missingInitialCheckpointRejectsUnanchoredFirstKafkaOffset() throws Exception {
+    final FinalMatchingEventEnvelope envelope = tradeEnvelope();
+
+    assertThatThrownBy(() -> transactions.execute(ignored -> handler.persist(envelope, 0, 42L)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("noncontiguous Kafka offset");
+    assertThat(count("matching_event_inbox")).isZero();
+    assertThat(count("trades")).isZero();
+    assertThat(count("order_fills")).isZero();
+    assertThat(count("matching_order_projections")).isZero();
+    assertThat(count("matching_consumer_progress")).isZero();
+
+    final MatchingEventPersistenceOutcome first =
+        transactions.execute(ignored -> handler.persist(envelope, 0, 0L));
+    assertThat(first).isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
+    assertThat(count("matching_consumer_progress")).isOne();
+  }
+
+  @Test
   void crashBeforeCommitRollsBackInboxTradeFillsProjectionsAndProgress() throws Exception {
     final FinalMatchingEventEnvelope envelope = tradeEnvelope();
 
@@ -74,7 +93,7 @@ class MatchingEventPersistenceApplicationServiceTest {
             () ->
                 transactions.executeWithoutResult(
                     ignored -> {
-                      assertThat(handler.persist(envelope, 0, 42L))
+                      assertThat(handler.persist(envelope, 0, 0L))
                           .isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
                       throw new IllegalStateException("Test injected a crash before commit");
                     }))
@@ -92,9 +111,9 @@ class MatchingEventPersistenceApplicationServiceTest {
   void committedReplayAdvancesTransportProgressWithoutDuplicatingTradeFacts() throws Exception {
     final FinalMatchingEventEnvelope envelope = tradeEnvelope();
     final MatchingEventPersistenceOutcome first =
-        transactions.execute(ignored -> handler.persist(envelope, 0, 42L));
+        transactions.execute(ignored -> handler.persist(envelope, 0, 0L));
     final MatchingEventPersistenceOutcome replay =
-        transactions.execute(ignored -> handler.persist(envelope, 0, 43L));
+        transactions.execute(ignored -> handler.persist(envelope, 0, 1L));
 
     assertThat(first).isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
     assertThat(replay).isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
@@ -107,7 +126,34 @@ class MatchingEventPersistenceApplicationServiceTest {
                 "SELECT last_processed_offset FROM persistence.matching_consumer_progress "
                     + "WHERE partition_id = 0",
                 Long.class))
-        .isEqualTo(43L);
+        .isEqualTo(1L);
+  }
+
+  @Test
+  void gapRejectsCommitUntilMissingKafkaOffsetIsProcessed() throws Exception {
+    final FinalMatchingEventEnvelope envelope = tradeEnvelope();
+    final MatchingEventPersistenceOutcome first =
+        transactions.execute(ignored -> handler.persist(envelope, 0, 0L));
+    assertThat(first).isEqualTo(MatchingEventPersistenceOutcome.APPLIED);
+
+    assertThatThrownBy(() -> transactions.execute(ignored -> handler.persist(envelope, 0, 2L)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("noncontiguous Kafka offset");
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT last_processed_offset FROM persistence.matching_consumer_progress "
+            + "WHERE partition_id = 0", Long.class)).isZero();
+    assertThat(count("matching_event_inbox")).isOne();
+    assertThat(count("trades")).isOne();
+
+    final MatchingEventPersistenceOutcome missing =
+        transactions.execute(ignored -> handler.persist(envelope, 0, 1L));
+    final MatchingEventPersistenceOutcome next =
+        transactions.execute(ignored -> handler.persist(envelope, 0, 2L));
+    assertThat(missing).isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
+    assertThat(next).isEqualTo(MatchingEventPersistenceOutcome.DUPLICATE);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT last_processed_offset FROM persistence.matching_consumer_progress "
+            + "WHERE partition_id = 0", Long.class)).isEqualTo(2L);
   }
 
   private int count(String table) {

@@ -13,21 +13,51 @@ final class MatchingConsumerProgressStore {
     this.jdbcTemplate = jdbcTemplate;
   }
 
-  void advance(MatchingEventKafkaPosition position) {
-    jdbcTemplate.update(
+  void completeNewEvent(MatchingEventKafkaPosition position) {
+    advance(position, false);
+  }
+
+  void completeDuplicate(MatchingEventKafkaPosition position) {
+    advance(position, true);
+  }
+
+  private void advance(MatchingEventKafkaPosition position, boolean allowPriorPosition) {
+    final int completed = jdbcTemplate.update(
         """
         INSERT INTO persistence.matching_consumer_progress (
           consumer_name, partition_id, last_processed_offset, updated_at_unix_ms
-        ) VALUES (?, ?, ?, ?)
+        )
+        SELECT ?, ?, ?, ?
+        WHERE ? = 0 OR EXISTS (
+          SELECT 1 FROM persistence.matching_consumer_progress
+          WHERE consumer_name = ? AND partition_id = ?
+        )
         ON CONFLICT (consumer_name, partition_id) DO UPDATE SET
-          last_processed_offset = EXCLUDED.last_processed_offset,
-          updated_at_unix_ms = EXCLUDED.updated_at_unix_ms
-        WHERE matching_consumer_progress.last_processed_offset < EXCLUDED.last_processed_offset
+          last_processed_offset = GREATEST(
+            matching_consumer_progress.last_processed_offset, EXCLUDED.last_processed_offset),
+          updated_at_unix_ms = CASE
+            WHEN matching_consumer_progress.last_processed_offset < EXCLUDED.last_processed_offset
+              THEN EXCLUDED.updated_at_unix_ms
+            ELSE matching_consumer_progress.updated_at_unix_ms
+          END
+        WHERE matching_consumer_progress.last_processed_offset =
+                EXCLUDED.last_processed_offset - 1
+          OR (? AND matching_consumer_progress.last_processed_offset >=
+                EXCLUDED.last_processed_offset)
         """,
         CONSUMER_NAME,
         position.partition(),
         position.offset(),
-        position.receivedAtUnixMs());
+        position.receivedAtUnixMs(),
+        position.offset(),
+        CONSUMER_NAME,
+        position.partition(),
+        allowPriorPosition);
+    if (completed != 1) {
+      throw new IllegalStateException(
+          "Persistence received noncontiguous Kafka offset at partition "
+              + position.partition() + " offset " + position.offset());
+    }
   }
 
   Map<Integer, Long> loadLastProcessedOffsets() {
