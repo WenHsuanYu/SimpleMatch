@@ -5,6 +5,8 @@ plugins {
 
 dependencies {
     implementation(project(":shared-java:market-reference-contract"))
+    implementation(project(":services:marketdata-streamer"))
+    implementation(libs.grpc.netty.shaded)
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")

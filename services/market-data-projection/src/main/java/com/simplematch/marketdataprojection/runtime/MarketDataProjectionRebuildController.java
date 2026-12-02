@@ -18,6 +18,10 @@ import org.springframework.web.server.ResponseStatusException;
     name = "simplematch.market-data-projection.rebuild.http-enabled",
     havingValue = "true",
     matchIfMissing = false)
+@ConditionalOnProperty(
+    name = "simplematch.market-data-projection.unified.enabled",
+    havingValue = "false",
+    matchIfMissing = true)
 public final class MarketDataProjectionRebuildController {
   /** Header carrying the externally provisioned projection operator token. */
   public static final String OPERATOR_TOKEN_HEADER = "X-SimpleMatch-Projection-Token";

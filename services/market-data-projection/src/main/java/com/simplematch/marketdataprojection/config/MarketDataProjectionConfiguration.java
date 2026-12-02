@@ -12,6 +12,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import java.time.Clock;
 import java.util.Optional;
 import javax.sql.DataSource;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -73,6 +74,10 @@ public class MarketDataProjectionConfiguration {
 
   /** Creates the public transaction seam for final Matching Event projection. */
   @Bean
+  @ConditionalOnProperty(
+      name = "simplematch.market-data-projection.unified.enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   MarketDataProjectionHandler marketDataProjectionHandler(
       MarketDataProjectionStore marketDataProjectionStore,
       PlatformTransactionManager marketDataProjectionTransactionManager,

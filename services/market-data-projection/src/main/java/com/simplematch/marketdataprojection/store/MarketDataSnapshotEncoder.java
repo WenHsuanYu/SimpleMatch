@@ -7,8 +7,17 @@ import com.simplematch.marketdataprojection.runtime.PriceLevel;
 import java.util.HexFormat;
 
 /** Encodes complete market-data views into the deterministic public snapshot contract. */
-final class MarketDataSnapshotEncoder {
+public final class MarketDataSnapshotEncoder {
+  /** Constructs the complete public Snapshot directly from the committed projection view. */
+  public MarketDataSnapshot snapshot(MarketDataSnapshotView view) {
+    return buildSnapshot(view);
+  }
+
   byte[] encode(MarketDataSnapshotView view) {
+    return buildSnapshot(view).toByteArray();
+  }
+
+  private MarketDataSnapshot buildSnapshot(MarketDataSnapshotView view) {
     final MarketDataSnapshot.Builder snapshot =
         MarketDataSnapshot.newBuilder()
             .setSchemaVersion(1)
@@ -31,7 +40,7 @@ final class MarketDataSnapshotEncoder {
                     .setLastTradeQuantityShares(trade.quantityShares()));
     snapshot.addAllBids(view.bids().stream().map(this::protobufLevel).toList());
     snapshot.addAllAsks(view.asks().stream().map(this::protobufLevel).toList());
-    return snapshot.build().toByteArray();
+    return snapshot.build();
   }
 
   byte[] eventId(MarketDataSnapshotView view) {

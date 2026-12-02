@@ -15,6 +15,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -59,6 +60,10 @@ public class MarketDataProjectionConsumerConfiguration {
 
   /** Creates the independent final Matching Event consumer group boundary. */
   @Bean
+  @ConditionalOnProperty(
+      name = "simplematch.market-data-projection.unified.enabled",
+      havingValue = "false",
+      matchIfMissing = true)
   MarketDataProjectionConsumer marketDataProjectionConsumer(
       MarketDataProjectionHandler marketDataProjectionHandler,
       NonCriticalDeliveryController marketDataProjectionDeliveryController,

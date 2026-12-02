@@ -19,7 +19,7 @@ public final class MarketDataEvidenceVerifier {
       "sourceKafkaOffset", "completeSnapshot", "lastTrade", "bids", "asks");
 
   /**
-   * Removes old output before reading evidence and writes the current seven-check verdict.
+   * Verifies the existing Standard fleet with fifteen expected Matching owners.
    *
    * @param directory directory containing the five source evidence files
    * @param destination output file for the current verdict
@@ -27,11 +27,27 @@ public final class MarketDataEvidenceVerifier {
    * @throws IOException if the evidence cannot be read or the verdict cannot be written
    */
   public String write(Path directory, Path destination) throws IOException {
+    return write(directory, destination, 15);
+  }
+
+  /**
+   * Verifies observed Matching readiness against the independently selected fleet topology.
+   *
+   * @param directory directory containing the five source evidence files
+   * @param destination output file for the current verdict
+   * @param expectedPartitionCount explicitly selected Matching partition count (5 or 15)
+   * @return the Market Data rebuild check identifier
+   * @throws IOException if the evidence cannot be read or the verdict cannot be written
+   */
+  public String write(Path directory, Path destination, int expectedPartitionCount)
+      throws IOException {
     final Path destinationName = destination.getFileName();
     if (destinationName == null || INPUT_FILES.contains(destinationName.toString())) {
       throw new IllegalArgumentException("Verdict destination must not replace an evidence input.");
     }
     Files.deleteIfExists(destination);
+    ReportFields.require(expectedPartitionCount == 5 || expectedPartitionCount == 15,
+        "Unsupported Matching topology. Select exactly 5 or 15 partitions.");
     final EvidenceFiles files = new EvidenceFiles(directory);
     final JsonNode before = files.json("critical-before.json");
     final JsonNode after = files.json("critical-after.json");
@@ -50,7 +66,7 @@ public final class MarketDataEvidenceVerifier {
     add(checks, "projectionRestored", flag(restoration, "projectionReady"));
     add(checks, "streamerRestored", flag(restoration, "streamerReady"));
     add(checks, "matchingIsolation", restoration.path("matchingReady").isNumber()
-        && equal(restoration.path("matchingReady"), IntNode.valueOf(15)));
+        && equal(restoration.path("matchingReady"), IntNode.valueOf(expectedPartitionCount)));
     add(checks, "criticalConsumersRestored", flag(restoration, "criticalConsumersReady"));
     final ObjectNode verdict = JsonReports.object();
     boolean passed = true;

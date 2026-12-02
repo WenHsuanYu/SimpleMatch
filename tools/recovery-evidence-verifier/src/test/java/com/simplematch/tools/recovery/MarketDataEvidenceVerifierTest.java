@@ -2,6 +2,7 @@ package com.simplematch.tools.recovery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +37,66 @@ class MarketDataEvidenceVerifierTest {
     for (JsonNode check : verdict.path("checks")) {
       assertTrue(check.path("passed").booleanValue(), check.toString());
     }
+  }
+
+  @Test
+  void localFiveOwnersPassOnlyWithIndependentSelectedTopology() throws Exception {
+    fixture();
+    final Path restoration = directory.resolve("restoration.json");
+    final ObjectNode observed = (ObjectNode) mapper.readTree(restoration.toFile());
+    observed.put("matchingReady", 5);
+    mapper.writeValue(restoration.toFile(), observed);
+
+    assertEquals("local/market-data/rebuild",
+        new MarketDataEvidenceVerifier().write(directory, directory.resolve("local-verdict.json"), 5));
+    final JsonNode verdict = mapper.readTree(directory.resolve("local-verdict.json").toFile());
+    assertEquals("PASS", verdict.path("status").asText());
+    assertTrue(checkPassed(verdict, "matchingIsolation"));
+
+    assertEquals(1, evaluate().exitCode(),
+        "the existing two-argument command must retain Standard 15 authority");
+    final JsonNode standard = mapper.readTree(directory.resolve("verdict.json").toFile());
+    assertEquals("FAIL", standard.path("status").asText());
+    assertFalse(checkPassed(standard, "matchingIsolation"));
+  }
+
+  @Test
+  void observedOwnerCountCannotOverrideTheIndependentlySelectedTopology() throws Exception {
+    fixture();
+    final Path restoration = directory.resolve("restoration.json");
+    final ObjectNode observed = (ObjectNode) mapper.readTree(restoration.toFile());
+    observed.put("matchingReady", 5);
+    mapper.writeValue(restoration.toFile(), observed);
+
+    assertThrows(IllegalArgumentException.class,
+        () -> new MarketDataEvidenceVerifier().write(
+            directory, directory.resolve("mismatch-verdict.json"), 15));
+    final JsonNode verdict = mapper.readTree(directory.resolve("mismatch-verdict.json").toFile());
+    assertEquals("FAIL", verdict.path("status").asText());
+    assertFalse(checkPassed(verdict, "matchingIsolation"));
+  }
+
+  @Test
+  void unsupportedSelectedTopologyCannotPassEvenWhenObservedCountAgrees() throws Exception {
+    fixture();
+    final Path restoration = directory.resolve("restoration.json");
+    final ObjectNode observed = (ObjectNode) mapper.readTree(restoration.toFile());
+    observed.put("matchingReady", 6);
+    mapper.writeValue(restoration.toFile(), observed);
+
+    assertThrows(IllegalArgumentException.class,
+        () -> new MarketDataEvidenceVerifier().write(
+            directory, directory.resolve("invalid-verdict.json"), 6));
+    assertFalse(Files.exists(directory.resolve("invalid-verdict.json")));
+  }
+
+  private static boolean checkPassed(JsonNode verdict, String checkName) {
+    for (JsonNode check : verdict.path("checks")) {
+      if (checkName.equals(check.path("name").asText())) {
+        return check.path("passed").booleanValue();
+      }
+    }
+    throw new IllegalArgumentException("missing verdict check " + checkName);
   }
 
   @ParameterizedTest

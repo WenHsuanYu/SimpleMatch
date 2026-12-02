@@ -45,7 +45,7 @@ public class MarketdataStreamerGrpcServerConfiguration {
                   .start();
           running = true;
         } catch (IOException failure) {
-          throw new IllegalStateException("failed to start market-data gRPC server", failure);
+          throw new IllegalStateException("The Market Data gRPC server failed to start", failure);
         }
       }
 

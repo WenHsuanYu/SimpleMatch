@@ -40,6 +40,12 @@ simplematch:
   matching:
     topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:STANDARD_15_150}
   market-data-projection:
+    unified:
+      enabled: false
+      grpc:
+        port: 50053
+        subscriber-queue-capacity: 256
+        maximum-subscribers: 256
     matching-events:
       enabled: false
       topic: matching.events
