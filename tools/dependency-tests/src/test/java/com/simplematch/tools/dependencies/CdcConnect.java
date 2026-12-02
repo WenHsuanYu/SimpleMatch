@@ -37,22 +37,37 @@ final class CdcConnect {
     register(owner.service, postgres);
   }
 
+  void register(CdcOwner owner, PostgreSQLContainer postgres, String username, String password)
+      throws Exception {
+    register(owner.service, postgres, username, password);
+  }
+
   void register(String service, PostgreSQLContainer postgres) throws Exception {
-    final JsonNode document = configuration(service, postgres);
+    register(service, postgres, postgres.getUsername(), postgres.getPassword());
+  }
+
+  private void register(String service, PostgreSQLContainer postgres, String username,
+      String password) throws Exception {
+    final JsonNode document = configuration(service, postgres, username, password);
     final String connector = document.path("name").asText();
     request("PUT", "/connectors/" + connector + "/config", document.path("config").toString());
     awaitState(connector, "RUNNING");
   }
 
   private JsonNode configuration(String service, PostgreSQLContainer postgres) throws Exception {
+    return configuration(service, postgres, postgres.getUsername(), postgres.getPassword());
+  }
+
+  private JsonNode configuration(String service, PostgreSQLContainer postgres, String username,
+      String password) throws Exception {
     final JsonNode document = mapper.readTree(FlywayOwners.root()
         .resolve("deploy/compose/" + service + "-outbox-connector.json").toFile());
     final ObjectNode configuration = (ObjectNode) document.get("config");
     configuration
         .put("database.hostname", "postgres")
         .put("database.port", "5432")
-        .put("database.user", postgres.getUsername())
-        .put("database.password", postgres.getPassword())
+        .put("database.user", username)
+        .put("database.password", password)
         .put("database.dbname", postgres.getDatabaseName());
     return document;
   }
@@ -159,8 +174,9 @@ final class CdcConnect {
     final var current = mapper.readTree(request("GET", "/connectors/" + connector + "/config", ""));
     final var result = mapper.createObjectNode();
     for (String key : java.util.List.of(
-        "name", "connector.class", "topic.prefix", "slot.name", "publication.name",
-        "table.include.list", "snapshot.mode", "tasks.max")) {
+        "name", "connector.class", "database.user", "topic.prefix", "slot.name",
+        "publication.name", "publication.autocreate.mode", "table.include.list",
+        "snapshot.mode", "tasks.max")) {
       result.set(key, current.path(key));
     }
     return result;

@@ -49,6 +49,7 @@ final class CdcEnvironment implements AutoCloseable {
   final List<GenericContainer<?>> workers;
   private final List<GenericContainer<?>> sharedCriticalWorkers;
   private final boolean marketData;
+  private final boolean criticalCdc;
   private final Map<String, Integer> initialPorts = new HashMap<>();
   private final List<String> stableBrokerAddresses = new ArrayList<>();
   CdcConnect connect;
@@ -56,6 +57,10 @@ final class CdcEnvironment implements AutoCloseable {
 
   CdcEnvironment(int replication) throws IOException {
     this(replication, CaptureProfile.CRITICAL);
+  }
+
+  static CdcEnvironment criticalCdc() throws IOException {
+    return new CdcEnvironment(1, CaptureProfile.CRITICAL, System.getenv(KAFKA_OPTS), true);
   }
 
   static CdcEnvironment marketData() throws IOException {
@@ -81,8 +86,17 @@ final class CdcEnvironment implements AutoCloseable {
   /** Prepares the selected fixture with an explicit caller JVM option string. */
   CdcEnvironment(int replication, CaptureProfile profile, String inheritedKafkaOptions)
       throws IOException {
+    this(replication, profile, inheritedKafkaOptions, false);
+  }
+
+  private CdcEnvironment(int replication, CaptureProfile profile, String inheritedKafkaOptions,
+      boolean criticalCdc) throws IOException {
+    if (criticalCdc && profile != CaptureProfile.CRITICAL) {
+      throw new IllegalArgumentException("Critical CDC startup requires the critical capture profile");
+    }
     this.replication = replication;
     this.marketData = profile != CaptureProfile.CRITICAL;
+    this.criticalCdc = criticalCdc;
     // Docker requires a user-configured subnet for explicit broker IPv4 addresses.
     // The lower half is reserved for Docker's dynamic assignments, so stopped brokers
     // keep their high-half addresses available when other containers start.
@@ -91,7 +105,7 @@ final class CdcEnvironment implements AutoCloseable {
             command -> command.withIpam(brokerNetworkIpam(UUID.fromString(runId)))).build()
         : Network.newNetwork();
     final String kafkaOptions = summaryOptions(inheritedKafkaOptions);
-    postgres =
+    final PostgreSQLContainer pg =
         new PostgreSQLContainer("postgres:18.4")
             .withNetwork(network)
             .withNetworkAliases("postgres")
@@ -99,6 +113,13 @@ final class CdcEnvironment implements AutoCloseable {
             .withLabel("simplematch.run", runId)
             .withLabel("simplematch.test", "s2-cdc")
             .withStartupTimeout(Duration.ofSeconds(90));
+    if (criticalCdc) {
+      final String runDatabase = "simplematch_run_" + runId.replace("-", "");
+      pg.withDatabaseName(runDatabase)
+          .withCommand("postgres", "-c", "wal_level=logical", "-c",
+              "cluster_name=" + runDatabase);
+    }
+    postgres = pg;
     if (marketData) {
       postgres.withCreateContainerCmdModifier(
           command -> command.getHostConfig().withMemory(768L * 1024 * 1024));
@@ -234,14 +255,29 @@ final class CdcEnvironment implements AutoCloseable {
   }
 
   void start() throws Exception {
+    if (criticalCdc) {
+      try (var provisioner = new CriticalCdcProvisioner()) {
+        start(provisioner);
+      }
+    } else {
+      start(null);
+    }
+  }
+
+  void start(CriticalCdcProvisioner provisioner) throws Exception {
+    if (criticalCdc != (provisioner != null)) {
+      throw new IllegalArgumentException("Critical CDC startup needs its provisioning gate");
+    }
     postgres.start();
     database =
         new DriverManagerDataSource(
             postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-    if (marketData) {
+    if (provisioner != null) {
+      provisioner.install(postgres, runId);
+    } else if (marketData) {
       FlywayOwners.connect("market-data-projection", database).migrate();
     }
-    if (!marketData || !sharedCriticalWorkers.isEmpty()) {
+    if (provisioner == null && (!marketData || !sharedCriticalWorkers.isEmpty())) {
       for (CdcOwner owner : CdcOwner.values()) {
         FlywayOwners.connect(owner.service, database).migrate();
       }
@@ -292,7 +328,11 @@ final class CdcEnvironment implements AutoCloseable {
       connect.register("market-data-projection", postgres);
     } else {
       for (CdcOwner owner : CdcOwner.values()) {
-        connect.register(owner, postgres);
+        if (provisioner == null) {
+          connect.register(owner, postgres);
+        } else {
+          connect.register(owner, postgres, provisioner.login(owner), provisioner.password(owner));
+        }
       }
     }
     if (!sharedCriticalWorkers.isEmpty()) {

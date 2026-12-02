@@ -16,6 +16,7 @@ dependencies {
     testImplementation(libs.testcontainers.kafka)
     testImplementation("org.apache.kafka:kafka-clients")
     testImplementation(project(":tools:recovery-evidence-verifier"))
+    testImplementation(project(":tools:postgresql-bootstrap"))
     testImplementation(project(":services:market-data-projection")) { isTransitive = false }
     testImplementation(project(":services:risk-service")) { isTransitive = false }
     testImplementation(project(":shared-java:simplematch-config")) { isTransitive = false }

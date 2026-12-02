@@ -23,6 +23,19 @@ import org.testcontainers.utility.MountableFile;
 /** Retains exact outbox publication, dependency outages and actual crash-induced redelivery. */
 class OutboxCdcIntegrationTest {
   @Test
+  @Timeout(value = 8, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void dedicatedCriticalCdcLoginsCaptureAndReplayOnRealPostgresConnectKafka()
+      throws Exception {
+    new CriticalCdcPublication().verify();
+  }
+
+  @Test
+  @Timeout(value = 8, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void criticalConnectorStartupRefusesMissingPublicationOrRevokedSelect() throws Exception {
+    new CriticalCdcPublication().verifyFailClosedBeforeStartingConnect();
+  }
+
+  @Test
   @Timeout(value = 6, unit = java.util.concurrent.TimeUnit.MINUTES)
   void normalMarketDataPublicationPreservesEveryCommittedIntent() throws Exception {
     new MarketDataCdcPublication().verify();

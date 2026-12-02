@@ -92,7 +92,7 @@ final class BootstrapExecutor {
     }
   }
 
-  private static void checkOwnedCluster(Connection admin, RunOwnership ownership)
+  static void checkOwnedCluster(Connection admin, RunOwnership ownership)
       throws SQLException {
     try (var statement = admin.createStatement();
         var rows = statement.executeQuery(

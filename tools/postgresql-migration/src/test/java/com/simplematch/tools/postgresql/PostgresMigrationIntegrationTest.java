@@ -105,6 +105,88 @@ class PostgresMigrationIntegrationTest {
   }
 
   @Test
+  void preprovisionedOutboxCdcSelectPreservesMigratorRerunOnlyForExactPublication()
+      throws Exception {
+    try (var fixture = new Fixture(); var admin = fixture.admin();
+        var runtime = fixture.login(Principal.RISK_RUNTIME)) {
+      assertEquals(1, fixture.installRisk(admin, runtime));
+      try (var riskMigrator = fixture.login(Principal.RISK_MIGRATOR);
+          var statement = riskMigrator.createStatement()) {
+        statement.execute("CREATE TABLE risk_service.outbox (id bigint PRIMARY KEY)");
+      }
+      try (var accountMigrator = fixture.login(Principal.ACCOUNT_MIGRATOR);
+          var statement = accountMigrator.createStatement()) {
+        statement.execute("CREATE TABLE account_service.outbox (id bigint PRIMARY KEY)");
+      }
+      try (var statement = admin.createStatement()) {
+        statement.execute("GRANT SELECT ON TABLE risk_service.outbox TO risk_service_cdc");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "An unsanctioned prepublication CDC grant must remain drift");
+      try (var statement = admin.createStatement()) {
+        statement.execute("REVOKE SELECT ON TABLE risk_service.outbox FROM risk_service_cdc");
+      }
+      PostgresPublications.provision(admin, fixture.ownership());
+      assertEquals(0, fixture.installRisk(admin, runtime),
+          "A correctly published CDC SELECT must not invalidate an idempotent T02 migration");
+      try (var statement = admin.createStatement()) {
+        statement.execute("GRANT UPDATE ON TABLE risk_service.outbox TO risk_service_cdc");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "CDC UPDATE must remain forbidden after publication");
+      try (var statement = admin.createStatement()) {
+        statement.execute("REVOKE UPDATE ON TABLE risk_service.outbox FROM risk_service_cdc");
+        statement.execute("GRANT SELECT ON TABLE risk_service.sample_event TO risk_service_cdc");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "Other Risk tables must never inherit the outbox CDC exception");
+      try (var statement = admin.createStatement()) {
+        statement.execute("REVOKE SELECT ON TABLE risk_service.sample_event FROM risk_service_cdc");
+        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
+            + "SET TABLE risk_service.outbox WHERE (id > 0)");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "Filtered publications do not authorize the CDC exception");
+      try (var statement = admin.createStatement()) {
+        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
+            + "SET TABLE risk_service.outbox (id)");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "Column-limited publications do not authorize the CDC exception");
+      try (var statement = admin.createStatement()) {
+        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
+            + "SET TABLE risk_service.outbox");
+        statement.execute("CREATE TABLE risk_service.unpublished_probe (id bigint PRIMARY KEY)");
+        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
+            + "ADD TABLE risk_service.unpublished_probe");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "Extra published tables must not authorize the CDC exception");
+      try (var statement = admin.createStatement()) {
+        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
+            + "DROP TABLE risk_service.unpublished_probe");
+        statement.execute("DROP TABLE risk_service.unpublished_probe");
+      }
+      assertEquals(0, fixture.installRisk(admin, runtime));
+      try (var statement = admin.createStatement()) {
+        statement.execute("GRANT CREATE ON DATABASE \"" + fixture.database
+            + "\" TO risk_service_migrator");
+        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
+            + "OWNER TO risk_service_migrator");
+        statement.execute("REVOKE CREATE ON DATABASE \"" + fixture.database
+            + "\" FROM risk_service_migrator");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "Publication ownership drift must not authorize the CDC exception");
+      try (var statement = admin.createStatement()) {
+        statement.execute("DROP PUBLICATION dbz_risk_service_outbox");
+      }
+      assertThrows(IllegalStateException.class, () -> fixture.installRisk(admin, runtime),
+          "CDC SELECT must become drift when the approved publication disappears");
+    }
+  }
+
+  @Test
   void identityInsertDoesNotRequireDirectIdentitySequencePrivileges() throws Exception {
     try (var fixture = new Fixture(); var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME)) {

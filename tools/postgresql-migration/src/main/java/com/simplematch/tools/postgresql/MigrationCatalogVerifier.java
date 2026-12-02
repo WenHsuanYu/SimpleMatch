@@ -16,6 +16,9 @@ final class MigrationCatalogVerifier {
 
   static void verifyCatalog(Connection migrator, Owner owner, Policy policy,
       boolean grantsInstalled) throws SQLException {
+    final boolean exactCdcPublications = grantsInstalled
+        && (owner == Owner.RISK || owner == Owner.ACCOUNT)
+        && PostgresPublications.hasExactCriticalPublications(migrator);
     final Map<String, Set<String>> expectedTables = new HashMap<>();
     for (var table : policy.tables()) {
       expectedTables.put(table.name(), names(table.privileges()));
@@ -37,7 +40,7 @@ final class MigrationCatalogVerifier {
       try (var rows = sql.executeQuery()) {
         while (rows.next()) {
           verifyRelation(rows, owner, expectedTables, expectedSequences,
-              seenTables, seenSequences, grantsInstalled);
+              seenTables, seenSequences, grantsInstalled, exactCdcPublications);
         }
       }
     }
@@ -68,7 +71,8 @@ final class MigrationCatalogVerifier {
 
   private static void verifyRelation(ResultSet rows, Owner owner,
       Map<String, Set<String>> expectedTables, Map<String, Set<String>> expectedSequences,
-      Set<String> seenTables, Set<String> seenSequences, boolean grantsInstalled)
+      Set<String> seenTables, Set<String> seenSequences, boolean grantsInstalled,
+      boolean exactCdcPublications)
       throws SQLException {
     final String name = rows.getString(1);
     final boolean sequence = "S".equals(rows.getString(2));
@@ -82,17 +86,25 @@ final class MigrationCatalogVerifier {
     }
     final var planned = (sequence ? expectedSequences : expectedTables)
         .getOrDefault(name, Set.of());
-    if (!allowedRelationGrant(rows, owner, grantsInstalled, name, privilege, planned)) {
+    if (!allowedRelationGrant(rows, owner, grantsInstalled, name, privilege, planned,
+        exactCdcPublications)) {
       throw new IllegalStateException("Unexpected service object privilege");
     }
   }
 
   private static boolean allowedRelationGrant(ResultSet rows, Owner owner,
-      boolean grantsInstalled, String name, String privilege, Set<String> planned)
+      boolean grantsInstalled, String name, String privilege, Set<String> planned,
+      boolean exactCdcPublications)
       throws SQLException {
-    return grantsInstalled && !"flyway_schema_history".equals(name)
-        && !rows.getBoolean(6) && owner.runtimeRole().equals(rows.getString(4))
-        && planned.contains(privilege);
+    if (!grantsInstalled || rows.getBoolean(6) || "flyway_schema_history".equals(name)) {
+      return false;
+    }
+    if (owner.runtimeRole().equals(rows.getString(4))) {
+      return planned.contains(privilege);
+    }
+    return exactCdcPublications && "outbox".equals(name) && "SELECT".equals(privilege)
+        && ((owner == Owner.RISK && "risk_service_cdc".equals(rows.getString(4)))
+            || (owner == Owner.ACCOUNT && "account_service_cdc".equals(rows.getString(4))));
   }
 
   private static void verifyFunctions(Connection migrator, Owner owner, Policy policy,

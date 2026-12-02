@@ -23,6 +23,7 @@ tasks.withType<Test>().configureEach {
 
 tasks.test {
     exclude("**/PostgresBootstrapIntegrationTest.class")
+    exclude("**/PostgresPublicationsIntegrationTest.class")
 }
 
 val postgresBootstrapTest = tasks.register<Test>("postgresBootstrapTest") {
@@ -35,6 +36,31 @@ val postgresBootstrapTest = tasks.register<Test>("postgresBootstrapTest") {
     maxParallelForks = 1
 }
 
+val postgresPublicationsTest = tasks.register<Test>("postgresPublicationsTest") {
+    group = "verification"
+    description = "Verifies exact Risk/Account CDC publications and privileges on PostgreSQL 18.4."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter.includeTestsMatching("com.simplematch.tools.postgresql.PostgresPublicationsIntegrationTest")
+    outputs.upToDateWhen { false }
+    maxParallelForks = 1
+}
+
+tasks.register<JavaExec>("postgresPublicationProvision") {
+    group = "application"
+    description = "Provisions critical CDC publications on an independently attested run-owned database."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("com.simplematch.tools.postgresql.PostgresPublicationsMain")
+}
+
+tasks.register<JavaExec>("postgresPublicationReadiness") {
+    group = "verification"
+    description = "Verifies precreated publications and restricted CDC authentication before Connect."
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("com.simplematch.tools.postgresql.PostgresPublicationReadinessMain")
+}
+
 rootProject.tasks.named("verifyPostgres") {
     dependsOn(postgresBootstrapTest)
+    dependsOn(postgresPublicationsTest)
 }

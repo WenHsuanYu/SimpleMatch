@@ -107,3 +107,95 @@ for a privileged bootstrap. Do not claim it is present, absent or certified
 from this Local test. These unplanned external integrations do **not** block
 #274's Local T01 module acceptance. The module PASS does not by itself certify
 the subsequent Flyway/CDC stages or the complete Local `verifyAll` run.
+
+## T03 critical CDC publication phase (#276)
+
+After the Risk and Account service Flyway migrations install their respective
+outbox tables, execute the one-shot Gradle task
+`:tools:postgresql-bootstrap:postgresPublicationProvision` with the same
+attested run identity, database, system identifier, administrator JDBC URL and
+administrator username/password injected through the T01 bootstrap variables.
+Keep credentials outside SQL files, process arguments, Gradle properties,
+repository files and logs. The phase never requires CDC login passwords.
+
+This administrator phase grants SELECT on exactly the respective Outbox tables
+to the preexisting `risk_service_cdc` and `account_service_cdc` login roles,
+then creates these insert-only publications:
+
+| Publication | Published table | Original connector slot |
+| --- | --- | --- |
+| `dbz_risk_service_outbox` | `risk_service.outbox` | `risk_service_outbox` |
+| `dbz_account_service_outbox` | `account_service.outbox` | `account_service_outbox` |
+
+The transaction checks the original run-owned database and its cluster identity,
+both migrator-owned Outbox tables, non-owner CDC role privileges, and exact
+publication definitions. Reentry permits only a fully matching two-publication
+catalog. Missing, extra, filtered, broad or altered publications fail closed;
+the command does not recreate or reset any existing replication slot or Kafka
+offset. Call `PostgresPublications.verify(admin, ownership)` as a separate
+read-only startup gate after provisioning. Required Local dependency order:
+bootstrap, service Flyway V1, object grants, named publications, authenticated
+negative/positive authorization probes, then connector registration.
+
+Local Connect reads separate Risk/Account CDC credentials from
+`simplematch-kafka-connect-secrets` through dedicated user/password environment
+keys. The publication phase does not create Kubernetes Secrets; the run-owned
+secret injection and orchestration gate must exist independently. Both Compose
+connector JSON files and the two Kubernetes ConfigMaps now set
+`publication.autocreate.mode=disabled`, preserving the original publication
+and slot identities. Missing publication/privileges must make connector startup
+fail, without allowing the connector to repair missing DDL.
+
+After `postgresPublicationProvision` and the owner-specific Flyway/grant
+checks, invoke the separate `postgresPublicationReadiness` Gradle task with
+the bootstrap run-identity/JDBC environment above and the dedicated
+`RISK_SERVICE_POSTGRES_USER`, `RISK_SERVICE_POSTGRES_PASSWORD`,
+`ACCOUNT_SERVICE_POSTGRES_USER`, and
+`ACCOUNT_SERVICE_POSTGRES_PASSWORD` values. It independently authenticates
+both restricted CDC sessions against the same attested PostgreSQL 18.4
+database; validates session/current identities, cluster identity and direct
+Outbox SELECT; and requires both exact publications without creating or
+changing any publication, grant, slot or offset. Failures exit nonzero with
+generic output and cannot fall back to administrator credentials. This task is
+a prerequisite of connector registration, not a substitute for the
+orchestrator's ordering guarantee.
+
+The existing Local Kubernetes deployment entrypoint must still enforce
+completion of bootstrap, owner Flyway, grants, publication provisioning and
+readiness before starting Connect and registering connectors. That entrypoint
+and Secret creation are separately owned by #285. The isolated
+`:tools:dependency-tests:cdcTest` suite now includes a critical CDC case with
+real PostgreSQL 18.4, Debezium 3.6.0.Final and Kafka 4.4.0: it checks
+authenticated nonowner Risk/Account connector logins, first Outbox capture,
+unchanged publication and slot names, and crash-induced valid redelivery.
+Three separately owned PostgreSQL instances prove missing publication, broad
+publication definition, and revoked Outbox SELECT fail the preregistration gate. These checks
+do not certify the deployed #285 prestart order, secret injection, or full
+Local `verifyAll`.
+
+This CDC transport fixture runs the current historical service Flyway scripts
+as its own disposable database administrator, then transfers the two Outbox
+tables to their intended migrator owners. It **does not** claim to prove the
+production nonprivileged Flyway execution path; that requires the separate
+fresh-V1 migration and grants gates (#277/#278 and #275). No elevated database
+authority is granted to CDC roles, and Connect registers only their dedicated
+credentials. The older RF1/RF3 recovery fixtures retain their historical
+administrator-backed connector setup; only the dedicated critical CDC test
+proves restricted login capture and replay. Market Data retains its separate
+historical capture fixture until #284 retires that path.
+
+PostgreSQL `REPLICATION` is a cluster-level role attribute. Publications
+have no per-publication ACL isolation: a replication consumer can access a
+different publication in the same database, notwithstanding ordinary table
+SELECT restrictions. Dedicated CDC credentials and SQL grants do not establish
+per-table logical-replication confidentiality; database/network isolation is
+required for that stronger boundary.
+
+The disposable PostgreSQL 18.4 test task is
+`:tools:postgresql-bootstrap:postgresPublicationsTest`. The ordinary module
+`test` task checks the source-controlled CDC credential references and the
+readiness CLI's non-disclosing error exit without Docker. The focused #276
+live CDC assertions are in
+`OutboxCdcIntegrationTest.dedicatedCriticalCdcLoginsCaptureAndReplayOnRealPostgresConnectKafka`
+and `criticalConnectorStartupRefusesMissingPublicationOrRevokedSelect`.
+Their source-local success is not equivalent to the deployed full Local gate.

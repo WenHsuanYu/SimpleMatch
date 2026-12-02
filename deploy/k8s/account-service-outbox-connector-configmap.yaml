@@ -20,7 +20,7 @@ data:
         "plugin.name": "pgoutput",
         "slot.name": "account_service_outbox",
         "publication.name": "dbz_account_service_outbox",
-        "publication.autocreate.mode": "filtered",
+        "publication.autocreate.mode": "disabled",
         "table.include.list": "account_service.outbox",
         "tombstones.on.delete": "false",
         "key.converter": "org.apache.kafka.connect.storage.StringConverter",
