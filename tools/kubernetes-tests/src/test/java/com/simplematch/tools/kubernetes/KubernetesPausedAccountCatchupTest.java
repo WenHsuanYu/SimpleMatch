@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,40 @@ import org.junit.jupiter.api.Test;
 /** Rejects false catch-up from a broker position lacking the exact durable Account event. */
 class KubernetesPausedAccountCatchupTest {
   private final ObjectMapper json = new ObjectMapper();
+
+  @Test
+  void emittedPausedPublisherJobHasExplicitBoundedMemoryEnvelope() {
+    final var job = KubernetesPausedAccountCatchup.publisherJob(
+        "query-paused-account-events-v2", "local-test-image");
+    final var container = job.at("/spec/template/spec/containers/0");
+    assertEquals("128Mi", container.at("/resources/requests/memory").asText());
+    assertEquals("512Mi", container.at("/resources/limits/memory").asText());
+    assertEquals("local-test-image", container.path("image").asText());
+    assertEquals("query-paused-account-events-v2",
+        job.at("/metadata/name").asText());
+    assertEquals("Never", job.at("/spec/template/spec/restartPolicy").asText());
+    assertEquals(1, job.at("/spec/template/spec/containers").size());
+  }
+
+  @Test
+  void accountKafkaBoundaryUsesIndependentLocalAndStandardPartitionSets() {
+    for (var profile : MatchingTopologyProfile.values()) {
+      final String rows = java.util.stream.IntStream.range(0, profile.partitionCount())
+          .mapToObj(partition -> "account.lifecycle:" + partition + ":" + (partition + 1))
+          .collect(java.util.stream.Collectors.joining("\n"));
+      assertEquals(profile.partitionCount(),
+          KubernetesPausedAccountCatchup.parseEndOffsets(rows, profile).size());
+      assertThrows(AssertionError.class,
+          () -> KubernetesPausedAccountCatchup.parseEndOffsets(
+              rows.substring(0, rows.lastIndexOf('\n')), profile));
+      assertThrows(IllegalStateException.class,
+          () -> KubernetesPausedAccountCatchup.parseEndOffsets(
+              rows + "\naccount.lifecycle:" + profile.partitionCount() + ":0", profile));
+      assertThrows(IllegalStateException.class,
+          () -> KubernetesPausedAccountCatchup.parseEndOffsets(
+              rows + "\naccount.lifecycle:0:999", profile));
+    }
+  }
 
   @Test
   void requiresReceiptInboxCheckpointAndAccountViewToAgree() throws Exception {

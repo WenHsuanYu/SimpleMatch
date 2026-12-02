@@ -50,7 +50,7 @@ final class KubernetesQueryTransport implements AutoCloseable {
     final var transport = new KubernetesQueryTransport(
         docker, dockerContext, evidence, version, readerToken);
     try {
-      assertEquals(2, owners.size(), "both Query Pod transports must be observed");
+      assertEquals(1, owners.size(), "the Local Query Pod transport must be observed");
       for (var owner : owners) {
         final var forward = target.client().forward("pod/" + owner.name(), 8086,
             evidence.resolve("v" + version + "-" + owner.name() + "-old-forward.log"));

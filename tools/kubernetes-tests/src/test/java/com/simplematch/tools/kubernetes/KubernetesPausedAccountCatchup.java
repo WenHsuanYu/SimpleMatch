@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -55,6 +57,7 @@ final class KubernetesPausedAccountCatchup {
       """;
 
   private final KubernetesBusinessEnvironment.PublicOrder context;
+  private final MatchingTopologyProfile profile;
   private final KubernetesScenarioTarget target;
   private final KubernetesPostgres postgres;
   private final ObjectMapper json = new ObjectMapper();
@@ -73,6 +76,7 @@ final class KubernetesPausedAccountCatchup {
     }
     jobName = "query-paused-account-events-v" + generation;
     this.context = context;
+    profile = KubernetesExpectedTopology.from(context);
     target = context.target();
     postgres = new KubernetesPostgres(target);
     evidence = Files.createDirectory(parentEvidence.resolve("account-catchup-v" + generation));
@@ -150,26 +154,27 @@ final class KubernetesPausedAccountCatchup {
   }
 
   private JsonNode job() {
+    return publisherJob(jobName, image);
+  }
+
+  /** Uses the same bounded Job skeleton as the rendered Local budget's dynamic helper. */
+  static JsonNode publisherJob(String jobName, String image) {
     final String classpath = "/workspace/BOOT-INF/classes:/workspace/BOOT-INF/lib/*:/fixture";
-    final var container = Map.of("name", jobName, "image", image, "imagePullPolicy", "Never",
-        "command", List.of("/cnb/lifecycle/launcher", "--", "java", "-cp", classpath,
-            KubernetesPausedAccountPublisher.class.getName(), "/fixture/seeds.json"),
-        "volumeMounts", List.of(Map.of(
-            "name", "fixture", "mountPath", "/fixture", "readOnly", true)));
+    final ObjectNode job = KubernetesPrerequisites.pausedAccountPublisherJob(jobName);
+    final ObjectNode container = (ObjectNode) job.at("/spec/template/spec/containers/0");
+    container.put("image", image).put("imagePullPolicy", "Never");
+    final var json = new ObjectMapper();
+    container.set("command", json.valueToTree(List.of("/cnb/lifecycle/launcher", "--", "java",
+        "-cp", classpath, KubernetesPausedAccountPublisher.class.getName(),
+        "/fixture/seeds.json")));
+    container.set("volumeMounts", json.valueToTree(List.of(Map.of(
+        "name", "fixture", "mountPath", "/fixture", "readOnly", true))));
     final var mount = Map.of("name", "fixture", "configMap", Map.of("name", jobName,
         "items", List.of(Map.of("key", "seeds.json", "path", "seeds.json"),
             Map.of("key", CLASS_KEY, "path", CLASS_PATH),
             Map.of("key", SEED_CLASS_KEY, "path", SEED_CLASS_PATH))));
-    final var pod = Map.of(
-        "metadata", Map.of("labels", Map.of(
-            "app.kubernetes.io/name", jobName, "app.kubernetes.io/part-of", "simplematch")),
-        "spec", Map.of("restartPolicy", "Never", "automountServiceAccountToken", false,
-            "activeDeadlineSeconds", 90,
-            "nodeSelector", Map.of("simplematch.io/node-pool", "local-resilience"),
-            "containers", List.of(container), "volumes", List.of(mount)));
-    return json.valueToTree(Map.of("apiVersion", "batch/v1", "kind", "Job",
-        "metadata", Map.of("name", jobName),
-        "spec", Map.of("backoffLimit", 0, "activeDeadlineSeconds", 90, "template", pod)));
+    ((ObjectNode) job.at("/spec/template/spec")).set("volumes", json.valueToTree(List.of(mount)));
+    return job;
   }
 
   private List<Receipt> parseReceipts(String output) throws Exception {
@@ -205,6 +210,11 @@ final class KubernetesPausedAccountCatchup {
         "exec", "kafka-0", "-c", "kafka", "--",
         "/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server", "kafka:9092",
         "--topic", TOPIC, "--time", "-1").checked();
+    return parseEndOffsets(output, profile);
+  }
+
+  static Map<Integer, Long> parseEndOffsets(
+      String output, MatchingTopologyProfile profile) {
     final var result = new HashMap<Integer, Long>();
     for (String line : output.lines().filter(value -> !value.isBlank()).toList()) {
       final var match = END_OFFSET.matcher(line);
@@ -213,11 +223,13 @@ final class KubernetesPausedAccountCatchup {
       }
       final int partition = Integer.parseInt(match.group(1));
       final long end = Long.parseLong(match.group(2));
-      if (partition < 0 || partition >= 15 || end < 0 || result.put(partition, end) != null) {
+      if (partition < 0 || partition >= profile.partitionCount()
+          || end < 0 || result.putIfAbsent(partition, end) != null) {
         throw new IllegalStateException("Kafka Account partition identity is ambiguous");
       }
     }
-    assertEquals(15, result.size(), "Account Kafka end-offset boundary is incomplete");
+    assertEquals(profile.partitionCount(), result.size(),
+        "Account Kafka end-offset boundary is incomplete");
     return Map.copyOf(result);
   }
 
@@ -270,7 +282,12 @@ final class KubernetesPausedAccountCatchup {
       if (!"READY".equals(checkpoint.path("state").asText())) {
         return false;
       }
-      positions.put(checkpoint.path("partition").asInt(-1), checkpoint.path("offset").asLong(-1));
+      final int partition = checkpoint.path("partition").asInt(-1);
+      final long offset = checkpoint.path("offset").asLong(-1);
+      if (!boundary.containsKey(partition) || offset < 0
+          || positions.putIfAbsent(partition, offset) != null) {
+        return false;
+      }
     }
     for (var end : boundary.entrySet()) {
       if (end.getValue() > 0 && positions.getOrDefault(end.getKey(), -1L) != end.getValue() - 1) {

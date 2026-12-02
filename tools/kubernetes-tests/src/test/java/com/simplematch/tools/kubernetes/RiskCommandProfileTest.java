@@ -25,7 +25,7 @@ class RiskCommandProfileTest {
     assertEquals(Set.of("Deployment/account-service", "Deployment/risk-service",
         "Deployment/kafka-connect", "StatefulSet/kafka",
         "StatefulSet/postgres", "Job/account-service-flyway", "Job/risk-service-flyway",
-        "Job/kafka-topic-provisioning"), workloads);
+        "Job/kafka-topic-provisioning", "Job/risk-service-runtime-credentials"), workloads);
     final var kafka = profile.documents().stream().filter(document ->
         "StatefulSet".equals(document.path("kind").asText())
             && "kafka".equals(document.path("metadata").path("name").asText()))

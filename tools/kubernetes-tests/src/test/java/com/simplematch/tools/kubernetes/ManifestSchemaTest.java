@@ -11,6 +11,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeAll;
@@ -48,7 +49,7 @@ class ManifestSchemaTest {
 
   @ParameterizedTest
   @CsvSource({
-      "local, 1024, 524288, 524288, 500000, false",
+      "local, 1024, 1048576, 819201, 1000000, false",
       "staging, 4096, 2097152, 1500000, 4000000, true",
       "production, 4096, 2097152, 1500000, 4000000, true"
   })
@@ -69,17 +70,24 @@ class ManifestSchemaTest {
         "MATCHING_MAX_DISTINCT_COMMANDS"));
 
     // Native Matching reserves two sides per book plus one event and one ring marker.
-    final long maximumOutputEvents = 150L * restingOrders * 2 + 1;
+    final long maximumOutputEvents = ("local".equals(profile) ? 400L : 150L)
+        * restingOrders * 2 + 1;
     assertTrue(outputCapacity >= maximumOutputEvents + 1,
-        "output ring must cover the 150-book worst-case burst and its marker");
+        "output ring must cover the selected owner's worst-case burst and its marker");
     assertTrue(pendingPublications >= maximumOutputEvents,
-        "pending publications must cover the 150-book worst-case burst");
+        "pending publications must cover the selected owner's worst-case burst");
     assertEquals(1, Integer.bitCount(outputCapacity), "output ring capacity must be a power of two");
     // Local fills once; promotion templates reserve one fill, one cancel, and one refill.
     final long minimumDistinctCommands = "local".equals(profile) ? maximumOutputEvents
         : 3 * (maximumOutputEvents - 1) + 1;
     assertTrue(distinctCommands >= minimumDistinctCommands,
         "distinct command capacity must cover the profile's command envelope");
+    assertEquals("local".equals(profile) ? "LOCAL_5_400" : "STANDARD_15_150",
+        environment(matching, "MATCHING_TOPOLOGY_PROFILE"));
+    if ("local".equals(profile)) {
+      assertEquals("local", environment(matching, "MATCHING_ENVIRONMENT"));
+      assertEquals("1024", environment(matching, "MATCHING_INPUT_CAPACITY"));
+    }
     assertMatchingPodQos(pod, profile, guaranteed);
     if (guaranteed) {
       assertEquals("3", matching.path("resources").path("requests").path("cpu").asText());
@@ -113,6 +121,184 @@ class ManifestSchemaTest {
     assertMatchingPodQos(pod, profile + " OCI fallback", guaranteed);
   }
 
+  @Test
+  void matchingOpenBarrierJobUsesExplicitSelectedPartitionCount() throws Exception {
+    final Path jobPath = root.resolve("deploy/k8s/verification/matching-open-barrier-job.yaml");
+    final JsonNode job = new ObjectMapper(new YAMLFactory()).readTree(Files.readString(jobPath));
+    final JsonNode args = job.at("/spec/template/spec/containers/0/args");
+    assertEquals(List.of("kafka:9092", "matching.commands", "$(TRADING_DAY)",
+        "$(TRADING_SESSION)", "$(ARTIFACT_SHA256)", "$(ROUTING_VERSION)",
+        "$(MATCHING_IMAGE_DIGEST)", "$(PARTITION_COUNT)"),
+        StreamSupport.stream(args.spliterator(), false).map(JsonNode::asText).toList());
+  }
+
+  @Test
+  void localKraftProvisionsOnlyCriticalReplicatedTopicsWithFiveBusinessPartitions()
+      throws Exception {
+    final String rendered = schemas.render("local");
+    final JsonNode kafka = resource(rendered, "StatefulSet", "kafka");
+    assertEquals(3, kafka.path("spec").path("replicas").asInt());
+    final JsonNode config = resource(rendered, "ConfigMap", "kafka-kraft-config");
+    final String broker = config.path("data").path("broker-init.sh").asText();
+    assertTrue(broker.contains("num.partitions=5"));
+    assertTrue(broker.contains("default.replication.factor=3"));
+    assertTrue(broker.contains("min.insync.replicas=2"));
+    assertTrue(broker.contains("auto.create.topics.enable=false"));
+    assertTrue(broker.contains("unclean.leader.election.enable=false"));
+    assertTrue(broker.contains("offsets.topic.replication.factor=3"));
+    assertTrue(broker.contains("transaction.state.log.replication.factor=3"));
+    final String script = config.path("data").path("topic-provision.sh").asText();
+    final String localSwitch = "case \"${SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA:-false}\" in";
+    assertTrue(script.contains(localSwitch));
+    assertTrue(script.contains("true) ;;"));
+    assertTrue(script.contains("false)"));
+    assertEquals(List.of(
+        "ensure_topic matching.commands 5 delete",
+        "ensure_topic matching.events 5 delete",
+        "ensure_topic account.lifecycle 5 delete",
+        "ensure_topic simplematch-connect-configs 1 compact",
+        "ensure_topic simplematch-connect-offsets 1 compact",
+        "ensure_topic simplematch-connect-status 1 compact"),
+        script.substring(0, script.indexOf(localSwitch)).lines().map(String::strip)
+            .filter(line -> line.startsWith("ensure_topic ")).toList());
+    for (String legacy : List.of(
+        "ensure_topic marketdata.events 5 delete",
+        "ensure_topic simplematch-market-data-connect-configs 1 compact",
+        "ensure_topic simplematch-market-data-connect-offsets 1 compact",
+        "ensure_topic simplematch-market-data-connect-status 1 compact")) {
+      assertTrue(script.substring(
+          script.indexOf("false)"), script.indexOf("\nesac", script.indexOf("false)")))
+          .contains(legacy), legacy + " must remain Standard-only");
+    }
+    final JsonNode provisioning = resource(rendered, "Job", "kafka-topic-provisioning");
+    final JsonNode env = provisioning.at("/spec/template/spec/containers/0/env");
+    assertTrue(StreamSupport.stream(env.spliterator(), false).anyMatch(setting ->
+        setting.path("name").asText().equals("SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA")
+            && setting.path("value").asText().equals("true")));
+    assertTrue(script.contains("--replication-factor 3"));
+    assertTrue(script.contains("--config retention.ms=2592000000"));
+    assertTrue(script.contains("--config min.insync.replicas=2"));
+    assertTrue(script.contains("[ \"$has_retention\" = true ]"));
+    assertTrue(script.contains("[ \"$has_min_isr\" = true ]"));
+  }
+
+  @Test
+  void localUnifiedMarketDataRetiresOnlyMarketDataApplicationAndCdcResources() throws Exception {
+    final String rendered = schemas.render("local");
+    final Set<String> retired = Set.of(
+        "Deployment/redis", "Service/redis",
+        "Deployment/market-data-projection", "Service/market-data-projection",
+        "Deployment/marketdata-streamer", "Service/marketdata-streamer",
+        "Job/marketdata-streamer-flyway", "ConfigMap/marketdata-streamer-config",
+        "ServiceAccount/marketdata-streamer",
+        "Deployment/market-data-connect", "Service/market-data-connect",
+        "ConfigMap/market-data-projection-outbox-connector",
+        "ConfigMap/simplematch-market-data-connect-config",
+        "NetworkPolicy/simplematch-market-data-connect",
+        "PodDisruptionBudget/market-data-projection",
+        "PodDisruptionBudget/unified-market-data",
+        "PodDisruptionBudget/query-service", "PodDisruptionBudget/risk-service",
+        "PodDisruptionBudget/account-service", "PodDisruptionBudget/persistence");
+    final var mapper = new ObjectMapper(new YAMLFactory());
+    try (var parser = mapper.getFactory().createParser(rendered)) {
+      while (parser.nextToken() != null) {
+        final JsonNode resource = mapper.readTree(parser);
+        if (resource != null) {
+          final String id = resource.path("kind").asText() + "/"
+              + resource.path("metadata").path("name").asText();
+          assertFalse(retired.contains(id), "retired Local resource is still rendered: " + id);
+        }
+      }
+    }
+    final var unified = resource(rendered, "Deployment", "unified-market-data");
+    assertEquals(1, unified.at("/spec/replicas").asInt());
+    assertEquals("Recreate", unified.at("/spec/strategy/type").asText());
+    assertEquals("simplematch/market-data-projection:local",
+        unified.at("/spec/template/spec/containers/0/image").asText());
+    final var criticalConnect = resource(rendered, "Deployment", "kafka-connect");
+    assertEquals(2, criticalConnect.at("/spec/replicas").asInt());
+    for (String name : List.of("query-service", "risk-service", "account-service",
+        "persistence")) {
+      final var deployment = resource(rendered, "Deployment", name);
+      assertEquals(1, deployment.at("/spec/replicas").asInt(), name);
+      assertEquals("Recreate", deployment.at("/spec/strategy/type").asText(), name);
+    }
+    assertEquals(50053, resource(rendered, "Service", "unified-market-data")
+        .at("/spec/ports/0/port").asInt());
+  }
+
+  @Test
+  void onlyLocalQueryExplicitlySelectsFiveOwnerArtifactTopology() throws Exception {
+    final JsonNode local = resource(schemas.render("local"), "Deployment", "query-service")
+        .at("/spec/template/spec");
+    assertEquals("LOCAL_5_400", environment(container(local, "query-service"),
+        "SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE"));
+    for (String overlay : List.of("staging", "production")) {
+      final JsonNode standard = resource(schemas.render(overlay), "Deployment", "query-service")
+          .at("/spec/template/spec");
+      assertFalse(StreamSupport.stream(container(standard, "query-service")
+          .path("env").spliterator(), false).anyMatch(setting ->
+              "SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE".equals(
+                  setting.path("name").asText())));
+    }
+  }
+
+  @Test
+  void localKafkaBrokerAndCriticalConnectEnableNativeMemoryTrackingForVerification()
+      throws Exception {
+    final String rendered = schemas.render("local");
+    final JsonNode broker = resource(rendered, "StatefulSet", "kafka")
+        .at("/spec/template/spec");
+    final JsonNode connect = resource(rendered, "Deployment", "kafka-connect")
+        .at("/spec/template/spec");
+    assertEquals("-XX:NativeMemoryTracking=summary",
+        environment(container(broker, "kafka"), "KAFKA_OPTS"));
+    assertEquals("-XX:NativeMemoryTracking=summary",
+        environment(container(connect, "kafka-connect"), "KAFKA_OPTS"));
+    for (String overlay : List.of("staging", "production")) {
+      final String standard = schemas.render(overlay);
+      assertThrows(IllegalArgumentException.class,
+          () -> resource(standard, "StatefulSet", "kafka"));
+      final JsonNode standardConnect = resource(standard, "Deployment", "kafka-connect")
+          .at("/spec/template/spec");
+      assertFalse(StreamSupport.stream(container(standardConnect, "kafka-connect")
+          .path("env").spliterator(), false).anyMatch(setting ->
+              "KAFKA_OPTS".equals(setting.path("name").asText())));
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"local, 5, LOCAL_5_400", "staging, 15, STANDARD_15_150",
+      "production, 15, STANDARD_15_150"})
+  void matchingTopologyAndSharedKafkaConfigurationUseTheSelectedProfile(
+      String overlay, int partitions, String profile) throws Exception {
+    final String rendered = schemas.render(overlay);
+    assertEquals(partitions,
+        resource(rendered, "StatefulSet", "matching").path("spec").path("replicas").asInt());
+    final String config = resource(rendered, "ConfigMap", "simplematch-platform-config")
+        .path("data").path("application.yaml").asText();
+    final JsonNode app = new ObjectMapper(new YAMLFactory()).readTree(config).path("simplematch");
+    assertEquals(partitions, app.at("/kafka/partitions/matching-commands").asInt());
+    assertEquals(partitions, app.at("/kafka/partitions/matching-events").asInt());
+    if ("local".equals(overlay)) {
+      assertEquals(profile, app.at("/matching/topology-profile").asText());
+    }
+  }
+
+  private static JsonNode resource(String manifest, String kind, String name) throws Exception {
+    final var mapper = new ObjectMapper(new YAMLFactory());
+    try (var parser = mapper.getFactory().createParser(manifest)) {
+      while (parser.nextToken() != null) {
+        final JsonNode node = mapper.readTree(parser);
+        if (kind.equals(node.path("kind").asText())
+            && name.equals(node.path("metadata").path("name").asText())) {
+          return node;
+        }
+      }
+    }
+    throw new IllegalArgumentException("missing rendered resource: " + kind + "/" + name);
+  }
+
   private static void assertMatchingPodQos(JsonNode pod, String profile, boolean guaranteed) {
     boolean allContainersGuaranteed = true;
     boolean anyResourceConfigured = false;
@@ -129,8 +315,8 @@ class ManifestSchemaTest {
             && requests.path("memory").equals(limits.path("memory"));
       }
     }
-    assertTrue(containerCount >= 2, "Matching Pod must include the main and status containers");
-    assertTrue(anyResourceConfigured, "Matching Pod must not have BestEffort QoS");
+    assertTrue(containerCount >= 2, "Matching Pod must specify at least two containers");
+    assertTrue(anyResourceConfigured, "Matching Pod must specify a resource request or limit");
     assertEquals(guaranteed, allContainersGuaranteed, profile + " Matching Pod QoS contract");
   }
 

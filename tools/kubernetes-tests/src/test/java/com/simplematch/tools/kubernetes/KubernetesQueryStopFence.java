@@ -32,7 +32,7 @@ final class KubernetesQueryStopFence {
   List<Task> capture() throws Exception {
     requireNamespace();
     final var pods = queryPods();
-    assertEquals(2, pods.size(), "a real two-Pod Query generation must precede isolation");
+    assertEquals(1, pods.size(), "the Local Query Pod must precede isolation");
     final var tasks = new ArrayList<Task>();
     for (var pod : pods) {
       final String podUid = pod.path("metadata").path("uid").asText();
@@ -64,7 +64,7 @@ final class KubernetesQueryStopFence {
   }
 
   void awaitStopped(List<Task> old, Duration duration) throws Exception {
-    assertEquals(2, old.size(), "Query isolation requires two previously live tasks");
+    assertEquals(1, old.size(), "Query isolation requires its previously live task");
     final var budget = OperationBudget.start(duration);
     while (true) {
       budget.remaining();

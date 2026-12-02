@@ -15,6 +15,27 @@ class KubernetesImageLoadingTest {
   @TempDir Path temporary;
 
   @Test
+  void imageExecutionProbeHasBoundedMemoryForTheRunOwnedBudget() {
+    final var pod = KubernetesDocuments.imageProbe("image-probe-1", "worker-1",
+        "simplematch/risk-service:test", List.of("java", "-version"));
+    final var container = pod.at("/spec/containers/0");
+    assertEquals("128Mi", container.at("/resources/requests/memory").asText());
+    assertEquals("512Mi", container.at("/resources/limits/memory").asText());
+    assertEquals("image-probe-1", pod.at("/metadata/name").asText());
+  }
+
+  @Test
+  void cnbJavaImageProbeHasRoomForPaketoFixedJvmMemoryRegions() {
+    final var pod = KubernetesDocuments.imageProbe("image-probe-2", "worker-1",
+        "simplematch/account-service:test",
+        List.of("/cnb/lifecycle/launcher", "--", "java", "-version"));
+    final var container = pod.at("/spec/containers/0");
+    assertEquals("128Mi", container.at("/resources/requests/memory").asText());
+    assertEquals("1Gi", container.at("/resources/limits/memory").asText());
+    assertEquals("500m", container.at("/resources/limits/cpu").asText());
+  }
+
+  @Test
   void selectsOnlyTheThreeMatchingWorkloadNodes() throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
       api.put("/api/v1/nodes", Map.of("apiVersion", "v1", "kind", "NodeList", "items",
@@ -35,7 +56,8 @@ class KubernetesImageLoadingTest {
       final var docker = new DockerContext("desktop-linux");
       final var settings = new KubernetesSettings(root, evidence, temporary,
           LocalDate.of(2026, 8, 17), evidence, "test", KindMode.DISPOSABLE,
-          false, docker, "risk-command");
+          false, docker, "risk-command",
+          com.simplematch.marketreference.MatchingTopologyProfile.STANDARD_15_150);
       final var kind = new KindEnvironment(settings,
           new VerificationContext("test-run-12345", evidence), new DockerIdentity(docker, "test"));
       final Path archive = kind.temporaryImageArchive();

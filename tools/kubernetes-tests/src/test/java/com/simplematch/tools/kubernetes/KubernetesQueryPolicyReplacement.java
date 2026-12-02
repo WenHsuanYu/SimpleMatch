@@ -103,7 +103,7 @@ final class KubernetesQueryPolicyReplacement {
         secret.path("data").path("postgres_dsn").asText()), StandardCharsets.UTF_8);
     assertFalse(dsn.isBlank(), "the run's Query PostgreSQL connection is missing");
     final var original = owners();
-    assertEquals(2, original.size(), "Query policy requires two original replicas");
+    assertEquals(1, original.size(), "Local Query policy requires one owned replica");
     final var resources = sourceFacts(fixture);
     verifyMatrix(1, original, context.queryCredentials().tokens(), resources);
     final var previous = new ArrayList<>(context.queryCredentials().tokens().values());
@@ -126,7 +126,7 @@ final class KubernetesQueryPolicyReplacement {
           fixture.accounts().buyer(), fixture.orders().restingBuy());
       verifyMatrix(version, current, generation.tokens(), resources);
       // A new generation must revoke every one of the five prior credentials.
-      assertEquals(2, current.size());
+      assertEquals(1, current.size());
       servingReader = generation.retainedReaderToken();
     }
   }
@@ -247,7 +247,7 @@ final class KubernetesQueryPolicyReplacement {
 
   private void verifyMatrix(int version, List<Owner> current, Map<String, String> tokens,
       KubernetesQueryPermissionMatrix.Resources resources) throws Exception {
-    assertEquals(2, current.size(), "matrix requires the two actual Query Pod owners");
+    assertEquals(1, current.size(), "matrix requires the actual Local Query Pod owner");
     final var matrix = new KubernetesQueryPermissionMatrix(resources);
     final var observations = new ArrayList<KubernetesQueryPermissionMatrix.Observation>();
     final var file = evidence.resolve("v" + version + "-five-principal-matrix.json");
@@ -266,10 +266,10 @@ final class KubernetesQueryPolicyReplacement {
       // Never put bearer material or HTTP bodies in evidence, including failed runs.
       Files.write(file, json.writeValueAsBytes(Map.of(
           "policyVersion", version, "verifiedCells", observations.size(),
-          "complete", observations.size() == 140, "realFixSource", true,
+          "complete", observations.size() == 70, "realFixSource", true,
           "observations", observations)));
     }
-    assertEquals(140, observations.size(), "both Query replicas need all 70 matrix cells");
+    assertEquals(70, observations.size(), "Local Query Pod must pass all 70 matrix cells");
     assertEquals(current, owners(), "Query owners changed while checking the policy matrix");
   }
 
@@ -279,10 +279,10 @@ final class KubernetesQueryPolicyReplacement {
     requireNamespace();
     final var originalDeployment = deployment();
     assertEquals(deploymentUid, originalDeployment.path("metadata").path("uid").asText());
-    assertEquals(2, originalDeployment.path("spec").path("replicas").asInt(-1));
-    assertEquals(2, originalDeployment.path("status").path("readyReplicas").asInt(-1));
+    assertEquals(1, originalDeployment.path("spec").path("replicas").asInt(-1));
+    assertEquals(1, originalDeployment.path("status").path("readyReplicas").asInt(-1));
     final var old = owners();
-    assertEquals(2, old.size());
+    assertEquals(1, old.size());
     if (generation.version() == 2) {
       assertEquals(baseline, old, "Query baseline changed before policy replacement");
     }
@@ -306,7 +306,7 @@ final class KubernetesQueryPolicyReplacement {
     }
 
     // The old policy is never restored after this point, including on a failed rollout.
-    // Both replacement generations must demonstrate live stopped-window
+    // Both policy generations must demonstrate live stopped-window
     // Account input and independent durable Query catch-up.
     final var catchup = new KubernetesPausedAccountCatchup(
         context, image, evidence, generation.version());
@@ -335,7 +335,7 @@ final class KubernetesQueryPolicyReplacement {
             "simplematch.io/policy-digest", policyDigest))))));
     target.client().run("", "patch", "deployment", WORKLOAD, "--type=merge", "--patch", patch);
     final OperationBudget recoveryBudget = OperationBudget.start(Duration.ofMinutes(2));
-    target.client().run("", "scale", "deployment/" + WORKLOAD, "--replicas=2");
+    target.client().run("", "scale", "deployment/" + WORKLOAD, "--replicas=1");
     target.client().execute("", recoveryBudget.remaining(Duration.ofSeconds(115)),
         "rollout", "status", "deployment/" + WORKLOAD, "--timeout=110s").checked();
     awaitNewGeneration(generation.version(), old, deploymentUid, policyDigest, recoveryBudget);
@@ -387,11 +387,11 @@ final class KubernetesQueryPolicyReplacement {
       budget.remaining();
       final var current = deployment();
       final var pods = queryPods();
-      if (current.path("spec").path("replicas").asInt(-1) == 2
-          && current.path("status").path("readyReplicas").asInt() == 2
+      if (current.path("spec").path("replicas").asInt(-1) == 1
+          && current.path("status").path("readyReplicas").asInt() == 1
           && current.path("status").path("observedGeneration").asLong(-1)
               >= current.path("metadata").path("generation").asLong(Long.MAX_VALUE)
-          && pods.size() == 2) {
+          && pods.size() == 1) {
         assertEquals(deploymentUid, current.path("metadata").path("uid").asText());
         assertEquals(Integer.toString(version), current.at(
             "/spec/template/metadata/annotations/simplematch.io~1policy-generation").asText());
@@ -403,10 +403,8 @@ final class KubernetesQueryPolicyReplacement {
               "retired Query Pod UID reappeared after policy activation");
           assertEquals(version, pod.policyVersion());
         }
-        assertNotEquals(observed.get(0).node(), observed.get(1).node(),
-            "Query replacement replicas must be on distinct workers");
         context.workloadImages().verifySelected(target.client(), target.run(),
-            "query-policy-v" + version, WORKLOAD, 2);
+            "query-policy-v" + version, WORKLOAD, 1);
         return;
       }
       Thread.sleep(budget.remaining(Duration.ofMillis(300)));
@@ -432,7 +430,7 @@ final class KubernetesQueryPolicyReplacement {
         final int readerStatus = request(http, forward.port(), path,
             generation.readerToken()).statusCode();
         assertEquals(200, readerStatus,
-            "client-c must retain X in V2 and V3 while losing only the Y grant");
+            "The reader must retain access to Order X in V2 and V3");
         assertEquals(200, request(http, forward.port(), path,
             generation.retainedReaderToken()).statusCode(),
             "the permitted Account Order disappeared or a retained grant stopped working");

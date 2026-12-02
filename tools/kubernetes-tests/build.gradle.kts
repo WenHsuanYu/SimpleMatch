@@ -2,10 +2,83 @@ import org.springframework.boot.gradle.tasks.bundling.BootBuildImage
 import org.springframework.boot.gradle.tasks.bundling.BootJar
 import java.util.UUID
 import org.gradle.process.CommandLineArgumentProvider
+import org.gradle.api.plugins.quality.Checkstyle
+import org.gradle.api.plugins.quality.Pmd
+import com.github.spotbugs.snom.SpotBugsTask
 
 plugins {
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
+}
+
+// The shared convention deliberately disables analysis of legacy test sources.
+// Check the newly owned #252 CDC and #270 Unified verification helpers without
+// promoting unrelated, preexisting test-code warnings into these acceptance gates.
+val cdcTestSources = listOf(
+    "**/KubernetesCriticalIoc*.java",
+    "**/KubernetesExpectedTopology.java",
+    "**/KubernetesMatchingEvents*.java",
+    "**/KubernetesMatchingEventQueries.java",
+    "**/KubernetesMatchingObserverTransport.java",
+    "**/KubernetesUnifiedSourceCompletenessOracle*.java",
+    "**/KubernetesObserverPodLifecycle*.java",
+    "**/KubernetesMarketDataConnectPolicy*.java",
+    "**/KubernetesMarketDataPressure*.java",
+    "**/KubernetesMarketDataRecovery*.java",
+    "**/KubernetesMarketDataSlotMonitor.java",
+    "**/KubernetesMarketDataWriterFence*.java",
+    "**/KubernetesMarketDataPublicationOracle*.java",
+    "**/UnifiedMarketDataIsolationAssertions.java",
+    "**/UnifiedMarketDataIsolationAuditTest.java",
+    "**/UnifiedMarketDataIsolationKubernetesTest.java",
+    "**/KubernetesUnifiedMarketData.java"
+)
+val cdcTestClasses = cdcTestSources.map { it.removeSuffix(".java") + "*.class" }
+tasks.named<Checkstyle>("checkstyleTest") {
+    enabled = true
+    source = fileTree("src/test/java") { cdcTestSources.forEach { include(it) } }
+}
+tasks.named<Pmd>("pmdTest") {
+    enabled = true
+    source = fileTree("src/test/java") { cdcTestSources.forEach { include(it) } }
+}
+tasks.named<SpotBugsTask>("spotbugsTest") {
+    enabled = true
+    dependsOn(tasks.named("compileTestJava"))
+    val targets = fileTree(layout.buildDirectory.dir("classes/java/test").get().asFile) {
+        cdcTestClasses.forEach { include(it) }
+    }
+    classes = targets
+    onlyAnalyze.set(emptyList())
+    includeFilter.set(rootProject.file("config/spotbugs/cdc-ac4-include.xml"))
+    auxClassPaths.from(sourceSets.test.get().runtimeClasspath)
+    doFirst {
+        require(targets.files.isNotEmpty()) {
+            "AC4 SpotBugs must analyze nonempty compiled test classes"
+        }
+    }
+    doLast {
+        val report = layout.buildDirectory.file("reports/spotbugs/test.xml").get().asFile
+        val xml = report.readText()
+        // SpotBugs 4.10.3 emits total_classes=0 even after its progress reporter
+        // confirms two nonempty analysis passes. Validate actual project inputs
+        // and analyzer errors instead of treating that broken counter as proof.
+        require(targets.files.all { xml.contains("<Jar>${it.absolutePath}</Jar>") }) {
+            "AC4 SpotBugs report omitted required compiled classes: ${report.path}"
+        }
+        require(xml.contains("<Errors errors=\"0\" missingClasses=\"0\"")) {
+            "AC4 SpotBugs reported analysis errors: ${report.path}"
+        }
+    }
+}
+tasks.named("check") { dependsOn("checkstyleTest", "pmdTest", "spotbugsTest") }
+val cdcQualityTaskPath = project.path
+rootProject.tasks.named("staticAnalysis") {
+    dependsOn(
+        "$cdcQualityTaskPath:checkstyleTest",
+        "$cdcQualityTaskPath:pmdTest",
+        "$cdcQualityTaskPath:spotbugsTest"
+    )
 }
 
 dependencies {
@@ -25,15 +98,21 @@ dependencies {
 val completeVerification = gradle.startParameter.taskNames.any {
     it.substringAfterLast(':') == "verifyAll"
 }
+val focusedUnifiedVerification = gradle.startParameter.taskNames.any {
+    it.substringAfterLast(':') in setOf("verifyKubernetesUnifiedFocused", "kubernetesUnifiedFocusedTest")
+}
 val scenario = providers.gradleProperty("kubernetesScenario")
-    .orElse(if (completeVerification) "resting-buy" else "risk-command").get()
+    .orElse(if (completeVerification || focusedUnifiedVerification) "resting-buy" else "risk-command").get()
 require(scenario in setOf("risk-command", "resting-buy")) { "Unsupported Kubernetes scenario" }
 require(!completeVerification || scenario == "resting-buy") {
     "Complete verification requires the resting-buy Kubernetes business scenario."
 }
+require(!focusedUnifiedVerification || scenario == "resting-buy") {
+    "Unified Market Data focused fault verification requires resting-buy source and images."
+}
 val javaServices = if (scenario == "resting-buy")
     listOf("account-service", "risk-service", "persistence", "quickfix-gateway",
-        "market-data-projection", "marketdata-streamer", "query-service")
+        "market-data-projection", "query-service")
 else listOf("account-service", "risk-service")
 
 // Local verification uses the Native Docker Engine. Do not inherit a stale
@@ -82,6 +161,24 @@ val kubernetesTest = tasks.register<Test>("kubernetesTest") {
     filter {
         includeTestsMatching("com.simplematch.tools.kubernetes." +
             if (scenario == "resting-buy") "RestingBuyKubernetesTest" else "RiskCommandKubernetesTest")
+    }
+    outputs.upToDateWhen { false }
+    maxParallelForks = 1
+    providers.gradlePropertiesPrefixedBy("kubernetes").get().forEach { (name, value) ->
+        systemProperty(name, value)
+    }
+}
+
+// Deliberately separate from Gate 4/5/6. This run exercises #270's focused optional
+// Market Data outage and public critical FIX continuity only, on a fresh owned Local cluster.
+val kubernetesUnifiedFocusedTest = tasks.register<Test>("kubernetesUnifiedFocusedTest") {
+    group = "verification"
+    description = "Runs the Local-only #270 public FIX/Unified outage/replay contract."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("unified-market-data-focused") }
+    filter {
+        includeTestsMatching("com.simplematch.tools.kubernetes.UnifiedMarketDataIsolationKubernetesTest")
     }
     outputs.upToDateWhen { false }
     maxParallelForks = 1
@@ -179,6 +276,17 @@ kubernetesTest.configure {
     dependsOn(manifestTest)
     systemProperties(runProperties)
     doFirst { systemProperty("kubernetesDockerContext", dockerContext.get()) }
+}
+kubernetesUnifiedFocusedTest.configure {
+    dependsOn(manifestTest)
+    systemProperties(runProperties)
+    doFirst { systemProperty("kubernetesDockerContext", dockerContext.get()) }
+    mustRunAfter(buildInputs)
+}
+rootProject.tasks.register("verifyKubernetesUnifiedFocused") {
+    group = "verification"
+    description = "Builds source-bound Local images and runs #270 focused owned fault verification."
+    dependsOn(buildInputs, kubernetesUnifiedFocusedTest)
 }
 rootProject.tasks.register("verifyKubernetes") {
     group = "verification"

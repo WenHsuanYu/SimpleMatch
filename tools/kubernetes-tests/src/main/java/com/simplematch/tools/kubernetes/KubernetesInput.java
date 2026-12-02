@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -24,6 +25,11 @@ final class KubernetesInput {
   }
 
   static KubernetesInput load(Path deliveryManifest, LocalDate day) throws IOException {
+    return load(deliveryManifest, day, MatchingTopologyProfile.STANDARD_15_150);
+  }
+
+  static KubernetesInput load(Path deliveryManifest, LocalDate day,
+      MatchingTopologyProfile profile) throws IOException {
     final Path manifest = deliveryManifest.toRealPath();
     final JsonNode document = new ObjectMapper(new YAMLFactory()).readTree(manifest.toFile());
     final String prefix = "market-reference-" + day.toString().replace("-", "") + "-";
@@ -38,7 +44,7 @@ final class KubernetesInput {
     final String checksum = new String(Base64.getDecoder().decode(
         data.path("market_reference.sha256").asText()), StandardCharsets.UTF_8).trim();
     final var verified = new MarketReferenceArtifactStartupValidator(new ObjectMapper())
-        .validate(bytes, checksum, day);
+        .validate(bytes, checksum, day, profile);
     return new KubernetesInput(verified, (ObjectNode) document);
   }
 

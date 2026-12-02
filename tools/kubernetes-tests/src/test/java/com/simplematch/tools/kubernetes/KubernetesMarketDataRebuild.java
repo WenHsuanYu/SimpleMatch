@@ -122,7 +122,7 @@ final class KubernetesMarketDataRebuild {
     final String key = "marketdata:snapshot:" + instrument.venueMic() + ":" + instrument.symbol();
     final String cache = market.client().run("", "exec", "deployment/redis", "--",
         "redis-cli", "EXISTS", key).trim();
-    assertEquals("1", cache, "Redis must contain the restored public snapshot");
+    assertEquals("1", cache, "The Snapshot key must exist in Redis");
     market.restoreProjection();
   }
 
@@ -144,12 +144,13 @@ final class KubernetesMarketDataRebuild {
         matchingReady++;
       }
     }
-    assertEquals(15, matching.size(), "Matching fleet must retain all fifteen run-owned Pods");
+    assertEquals(market.expectedPartitions(), matching.size(),
+        "The number of run-owned Matching Pods must equal the partition count");
     market.save("restoration.json", java.util.Map.of(
         "redisRepaired", true, "projectionReady", true, "streamerReady", true,
         "matchingReady", matchingReady, "criticalConsumersReady", consumerHealthy));
     new MarketDataEvidenceVerifier().write(market.evidence(),
-        market.evidence().resolve("r16-verdict.json"));
+        market.evidence().resolve("r16-verdict.json"), market.expectedPartitions());
   }
 
   private void observe(String phase, int port, KubernetesMarketData.Instrument instrument,
@@ -175,7 +176,7 @@ final class KubernetesMarketDataRebuild {
         observed.get(OBSERVATION_BUDGET.toSeconds(), TimeUnit.SECONDS);
         final var snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readTree(output.toFile());
         assertTrue(snapshot.path("completeSnapshot").asBoolean(),
-            "public gRPC must deliver a complete snapshot");
+            "The gRPC observer must report completeSnapshot=true");
       } finally {
         observed.cancel(true);
       }

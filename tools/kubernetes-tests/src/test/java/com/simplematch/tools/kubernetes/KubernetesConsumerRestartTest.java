@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -49,24 +50,28 @@ class KubernetesConsumerRestartTest {
   }
 
   @Test
-  void replacementRequiresNewUidAndUnchangedOtherReplica() {
+  void singlePersistenceReplicaReplacementRequiresNewUidAndSameReplicaSet() {
     final var removed = new KubernetesConsumerRestart.Owner("old", "uid-1", "rs-1", "rs-name",
         "node-1", "image-id", true);
-    final var retained = new KubernetesConsumerRestart.Owner("sibling", "uid-2", "rs-1", "rs-name",
-        "node-2", "image-id", true);
     final var replacement = new KubernetesConsumerRestart.Owner("new", "uid-3", "rs-1", "rs-name",
         "node-1", "image-id", true);
-    assertEquals(replacement, KubernetesConsumerRestart.requireReplacement(removed, retained,
-        List.of(retained, replacement)));
+    assertEquals(replacement, KubernetesConsumerRestart.requireReplacement(removed,
+        List.of(replacement)));
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
-        removed, retained, List.of(retained, removed)));
+        removed, List.of(removed)));
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
-        removed, retained, List.of(removed, replacement)));
+        removed, List.of(removed, replacement)));
+    assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
+        removed, List.of()));
     final var otherReplicaSet = new KubernetesConsumerRestart.Owner("new", "uid-3", "rs-2",
         "rs-other",
         "node-1", "image-id", true);
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
-        removed, retained, List.of(retained, otherReplicaSet)));
+        removed, List.of(otherReplicaSet)));
+    final var notReady = new KubernetesConsumerRestart.Owner("new", "uid-3", "rs-1", "rs-name",
+        "node-1", "image-id", false);
+    assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
+        removed, List.of(notReady)));
   }
 
   @Test
@@ -77,17 +82,39 @@ class KubernetesConsumerRestartTest {
     final var valid = json.readTree("""
         {"quarantined":false,"committedOffsets":{"7":12}}
         """);
-    KubernetesConsumerRestart.requireRestoredOffsets(progress, valid);
+    KubernetesConsumerRestart.requireRestoredOffsets(
+        progress, valid, MatchingTopologyProfile.STANDARD_15_150);
     for (String report : new String[] {
         "{\"quarantined\":false,\"committedOffsets\":{}}",
         "{\"quarantined\":false,\"committedOffsets\":{\"7\":11}}",
         "{\"quarantined\":true,\"committedOffsets\":{\"7\":12}}"}) {
       final var invalid = json.readTree(report);
       assertThrows(AssertionError.class, () ->
-          KubernetesConsumerRestart.requireRestoredOffsets(progress, invalid));
+          KubernetesConsumerRestart.requireRestoredOffsets(
+              progress, invalid, MatchingTopologyProfile.STANDARD_15_150));
     }
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireRestoredOffsets(
-        json.readTree("[]"), valid));
+        json.readTree("[]"), valid, MatchingTopologyProfile.STANDARD_15_150));
+  }
+
+  @Test
+  void localProfileRetainsSparseConsumerProgressButRejectsOutOfRangeOrDuplicates()
+      throws Exception {
+    final var local = MatchingTopologyProfile.LOCAL_5_400;
+    final var progress = json.readTree(
+        "[{\"partition_id\":4,\"last_processed_offset\":8}]");
+    final var status = json.readTree(
+        "{\"quarantined\":false,\"committedOffsets\":{\"4\":9}}");
+    KubernetesConsumerRestart.requireRestoredOffsets(progress, status, local);
+    assertThrows(AssertionError.class,
+        () -> KubernetesConsumerRestart.requireRestoredOffsets(
+            json.readTree("[{\"partition_id\":5,\"last_processed_offset\":8}]"),
+            status, local));
+    assertThrows(AssertionError.class,
+        () -> KubernetesConsumerRestart.requireRestoredOffsets(
+            json.readTree("[{\"partition_id\":4,\"last_processed_offset\":8},"
+                + "{\"partition_id\":4,\"last_processed_offset\":8}]"),
+            status, local));
   }
 
   private com.fasterxml.jackson.databind.JsonNode pod() throws Exception {

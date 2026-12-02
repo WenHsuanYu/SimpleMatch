@@ -1,5 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Path;
 import java.time.LocalDate;
 
@@ -9,7 +10,7 @@ import java.time.LocalDate;
  */
 record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate day,
     Path delivery, String tag, KindMode mode, boolean retain, DockerContext dockerContext,
-    String scenario) {
+    String scenario, MatchingTopologyProfile topologyProfile) {
   static Path coordinationDirectory() {
     return Path.of("/tmp/simplematch-kubernetes-coordination");
   }
@@ -21,7 +22,6 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
     if (evidence == null || evidence.isBlank()) {
       throw new IllegalArgumentException("kubernetesEvidence must name a new evidence directory");
     }
-    final KindMode mode = KindMode.parse(System.getProperty("kubernetesMode", "disposable"));
     final String tag = System.getProperty("kubernetesImageTag", "local");
     if (!tag.matches("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,100}")) {
       throw new IllegalArgumentException("invalid Kubernetes image tag");
@@ -30,12 +30,25 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
     if (!java.util.Set.of("risk-command", "resting-buy").contains(scenario)) {
       throw new IllegalArgumentException("unsupported Kubernetes scenario: " + scenario);
     }
+    // This entry renders the five-owner Local overlay. The Standard profile remains
+    // explicitly available for independent non-Local contracts.
+    final var topologyProfile = MatchingTopologyProfile.valueOf(
+        System.getProperty("kubernetesTopologyProfile", "LOCAL_5_400"));
+    final KindMode mode = KindMode.parse(System.getProperty("kubernetesMode", "disposable"));
+    final String approvedDelivery = approvedDelivery(topologyProfile, day);
     return new KubernetesSettings(root, root.resolve(evidence).normalize(),
         coordinationDirectory(),
         LocalDate.parse(day), root.resolve(System.getProperty("kubernetesDeliveryManifest",
-            "tools/market-reference-builder/config/market-reference/approved/" + day
-                + "/delivery/manifest.yaml")), tag, mode,
+            approvedDelivery)), tag, mode,
         Boolean.parseBoolean(System.getProperty("kubernetesRetain", "false")),
-        new DockerContext(System.getProperty("kubernetesDockerContext", "default")), scenario);
+        new DockerContext(System.getProperty("kubernetesDockerContext", "default")),
+        scenario, topologyProfile);
+  }
+
+  private static String approvedDelivery(MatchingTopologyProfile profile, String day) {
+    return profile == MatchingTopologyProfile.LOCAL_5_400
+        ? "config/market-reference/approved/local/" + day + "/delivery/manifest.yaml"
+        : "tools/market-reference-builder/config/market-reference/approved/"
+            + day + "/delivery/manifest.yaml";
   }
 }

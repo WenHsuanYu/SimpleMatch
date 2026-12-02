@@ -16,6 +16,7 @@ record KubernetesProfile(List<JsonNode> documents) {
   private static final Set<String> EXTRA = Set.of(
       "ConfigMap/simplematch-platform-config", "ConfigMap/simplematch-kafka-connect-config",
       "Service/kafka-headless", "Job/kafka-topic-provisioning",
+      "Job/risk-service-runtime-credentials", "ConfigMap/risk-runtime-role-sql",
       "NetworkPolicy/simplematch-java-services",
       "NetworkPolicy/simplematch-java-services-kubernetes-api",
       "NetworkPolicy/simplematch-kafka-connect");
@@ -24,15 +25,16 @@ record KubernetesProfile(List<JsonNode> documents) {
 
   private static final Set<String> TRADING_OWNERS = Set.of(
       "account-service", "risk-service", "persistence", "quickfix-gateway", "matching",
-      "kafka-connect", "kafka", "postgres", "redis", "market-data-projection",
-      "marketdata-streamer", "query-service", "market-data-connect");
+      "kafka-connect", "kafka", "postgres", "unified-market-data", "query-service");
   private static final Set<String> TRADING_EXTRA = Set.of(
       "Role/matching-partition-lease-holder", "RoleBinding/matching-partition-lease-holder",
       "Service/matching-headless", "Service/quickfix-gateway-headless",
       "Service/quickfix-gateway-owner-0", "ConfigMap/quickfix-gateway-quickfix-config",
       "ConfigMap/quickfix-gateway-fix-spec", "NetworkPolicy/simplematch-fix-ingress",
-      "ConfigMap/simplematch-market-data-connect-config",
-      "NetworkPolicy/simplematch-market-data-connect");
+      "Job/market-data-projection-flyway", "ConfigMap/market-data-projection-config",
+      "ServiceAccount/market-data-projection",
+      "Role/market-data-projection-configuration-reader",
+      "RoleBinding/market-data-projection-configuration-reader");
 
   KubernetesProfile {
     documents = List.copyOf(documents);
@@ -70,8 +72,14 @@ record KubernetesProfile(List<JsonNode> documents) {
         Set.of("Deployment", "StatefulSet").contains(document.path("kind").asText()))
         .map(document -> document.path("metadata").path("name").asText())
         .filter(Set.of("account-service", "risk-service",
-            "persistence", "quickfix-gateway", "market-data-projection",
-            "marketdata-streamer", "query-service")::contains)
+            "persistence", "quickfix-gateway", "unified-market-data", "query-service")::contains)
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+  }
+
+  /** The Local Unified workload uses the existing Projection Spring Boot image. */
+  Set<String> javaImageServices() {
+    return javaServices().stream().map(service ->
+        "unified-market-data".equals(service) ? "market-data-projection" : service)
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
   }
 
@@ -85,8 +93,10 @@ record KubernetesProfile(List<JsonNode> documents) {
   List<String> migrationJobs() {
     final var services = javaServices();
     return List.of("account-service", "risk-service", "persistence", "quickfix-gateway",
-        "market-data-projection", "marketdata-streamer", "query-service")
-        .stream().filter(services::contains).map(service -> service + "-flyway").toList();
+        "unified-market-data", "query-service")
+        .stream().filter(services::contains).map(service ->
+            ("unified-market-data".equals(service) ? "market-data-projection" : service)
+                + "-flyway").toList();
   }
 
   Set<String> platformImages() {

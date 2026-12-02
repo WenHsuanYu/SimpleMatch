@@ -48,7 +48,9 @@ final class KubernetesNamespace {
     final var metadata = current.orElseThrow().path("metadata");
     if (!runId.equals(metadata.path("labels").path(OwnedNamespace.OWNER_LABEL).asText())
         || (!uid.isEmpty() && !uid.equals(metadata.path("uid").asText()))) {
-      throw new IllegalStateException("namespace belongs to another identity; refusing adoption");
+      throw new IllegalStateException(
+          "The namespace owner label or UID differs from this run. "
+              + "The tool cannot adopt the namespace.");
     }
     return Optional.of(metadata);
   }
@@ -60,7 +62,9 @@ final class KubernetesNamespace {
     final String observed = client.read("get", "namespace", "kube-system", "-o", "json")
         .path("metadata").path("uid").asText();
     if (!clusterUid.equals(observed)) {
-      throw new IllegalStateException("cluster identity changed; refusing namespace cleanup");
+      throw new IllegalStateException(
+          "The kube-system namespace UID differs from the recorded cluster UID. "
+              + "Namespace cleanup is blocked.");
     }
     final var metadata = observedOwner();
     final List<String> volumes = new ArrayList<>();

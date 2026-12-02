@@ -19,7 +19,9 @@ record DockerIdentity(DockerContext context, String daemonId) {
     final String observed = commands.run(context.command("info", "--format", "{{.ID}}"), "",
         budget).checked().trim();
     if (!daemonId.equals(observed)) {
-      throw new IllegalStateException("Docker daemon changed; refusing deployment or cleanup");
+      throw new IllegalStateException(
+          "The Docker daemon ID differs from the recorded ID. "
+              + "The tool cannot deploy or clean up resources.");
     }
   }
 }

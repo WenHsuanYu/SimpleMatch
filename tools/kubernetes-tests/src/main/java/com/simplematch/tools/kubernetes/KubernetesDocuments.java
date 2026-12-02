@@ -3,6 +3,7 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.List;
 import java.util.Map;
 
 /** Applies run facts to canonical documents while preserving their workload policy. */
@@ -44,5 +45,20 @@ final class KubernetesDocuments {
     return new ObjectMapper().valueToTree(Map.of("apiVersion", "v1", "kind", kind,
         "metadata", Map.of("name", name), "immutable", true,
         "Secret".equals(kind) ? "stringData" : "data", values));
+  }
+
+  /** Includes the bounded memory declaration for a transient run-owned image probe. */
+  static ObjectNode imageProbe(String name, String node, String image, List<String> command) {
+    // The Paketo CNB launcher reserves JVM threads, metaspace and code cache before main().
+    // Its observed fixed 681920K reservation cannot start under the generic 512Mi probe cap.
+    final String memoryLimit = !command.isEmpty()
+        && "/cnb/lifecycle/launcher".equals(command.getFirst()) ? "1Gi" : "512Mi";
+    return new ObjectMapper().valueToTree(Map.of("apiVersion", "v1", "kind", "Pod", "metadata",
+        Map.of("name", name), "spec", Map.of("nodeName", node, "restartPolicy", "Never",
+            "activeDeadlineSeconds", 120, "automountServiceAccountToken", false,
+            "containers", List.of(Map.of("name", "probe", "image", image,
+                "imagePullPolicy", "Never", "command", command,
+                "resources", Map.of("requests", Map.of("cpu", "50m", "memory", "128Mi"),
+                    "limits", Map.of("cpu", "500m", "memory", memoryLimit)))))));
   }
 }

@@ -1,9 +1,31 @@
 import org.gradle.api.tasks.testing.Test
 import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
 import groovy.json.JsonSlurper
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 
 // Existing tasks retain scenario, resource-lifecycle and verdict ownership.
+fun requireLocalPreflightCommand(label: String, vararg command: String): String {
+    val process = try {
+        ProcessBuilder(*command).redirectErrorStream(true).start()
+    } catch (failure: IOException) {
+        throw GradleException("Complete verification requires $label; check its installation and PATH.", failure)
+    }
+    if (!process.waitFor(20, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        process.waitFor(5, TimeUnit.SECONDS)
+        throw GradleException("Complete verification $label preflight timed out after 20 seconds.")
+    }
+    val output = process.inputStream.bufferedReader().readText().trim()
+    check(process.exitValue() == 0 && output.isNotBlank()) {
+        "Complete verification requires working $label: ${output.take(200)}"
+    }
+    return output
+}
+
 val completeInvocation = gradle.startParameter.taskNames.any {
     it.substringAfterLast(':') in setOf("verifyAll", "verifyAllScope")
 }
@@ -28,6 +50,11 @@ val scope = tasks.register("verifyAllScope") {
             == "default") {
             "Complete verification requires the default Native Docker context. " +
                 "Set -PkubernetesDockerContext=default to override a stale Gradle property."
+        }
+        check(providers.gradleProperty("kubernetesMode").orElse("disposable").get()
+            == "disposable") {
+            "Complete verification requires a disposable Kubernetes mode. " +
+                "Use -PkubernetesMode=disposable; dedicated is only for explicit standalone runs."
         }
         // Gradle applies --tests filters after task configuration, so check the
         // selected task graph at execution time, before any test can run.
@@ -54,6 +81,25 @@ val scope = tasks.register("verifyAllScope") {
             "Complete verification requires committed or ignored build inputs. " +
                 "Unexpected non-ignored untracked files exist."
         }
+        val vcpkgRoot = System.getenv("VCPKG_ROOT")?.takeIf { it.isNotBlank() }
+            ?: error("Complete verification requires VCPKG_ROOT pointing to a bootstrapped vcpkg checkout.")
+        val vcpkgDirectory = Path.of(vcpkgRoot)
+        check(vcpkgDirectory.isAbsolute &&
+            Files.isRegularFile(vcpkgDirectory.resolve("scripts/buildsystems/vcpkg.cmake")) &&
+            Files.isExecutable(vcpkgDirectory.resolve("vcpkg"))) {
+            "Complete verification requires VCPKG_ROOT to be an absolute, bootstrapped vcpkg " +
+                "checkout with scripts/buildsystems/vcpkg.cmake and an executable vcpkg binary."
+        }
+        requireLocalPreflightCommand("vcpkg", vcpkgDirectory.resolve("vcpkg").toString(),
+            "version")
+        requireLocalPreflightCommand("kind", "kind", "version")
+        val dockerEndpoint = requireLocalPreflightCommand("Docker default context endpoint",
+            "docker", "context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}")
+        check(dockerEndpoint.startsWith("unix://")) {
+            "Complete verification requires the default Native Docker context to use a local Unix socket."
+        }
+        requireLocalPreflightCommand("Native Docker default context",
+            "docker", "--context", "default", "info", "--format", "{{.ID}}")
         val trackedShellPaths = providers.exec {
             commandLine("git", "ls-files", "-z", "--", "*.sh")
         }.standardOutput.asText.get().split('\u0000').filter { it.isNotEmpty() }
@@ -168,6 +214,15 @@ allprojects {
         }
         tasks.withType<Test>().configureEach {
             outputs.upToDateWhen { false }
+        }
+    }
+}
+if (gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "verifyAll" }) {
+    // A hard dependency, rather than dry-run task ordering, prevents image pulls/builds
+    // while the fast Java and static-analysis gates can still invalidate the run.
+    project(":tools:kubernetes-tests").tasks.configureEach {
+        if (name == "kubernetesBuildPreflight") {
+            dependsOn(":services:query-service:test", ":staticAnalysis")
         }
     }
 }

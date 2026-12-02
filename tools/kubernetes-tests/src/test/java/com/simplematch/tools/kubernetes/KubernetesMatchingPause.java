@@ -130,7 +130,9 @@ final class KubernetesMatchingPause implements AutoCloseable {
         .command("inspect", node), "", budget.remaining()).checked()).get(0).path("Id").asText();
     if (!nodeId.equals(currentNode)
         || inspect(budget.remaining()).path("info").path("pid").asLong() != pid) {
-      throw new IllegalStateException("Matching task or node changed; refusing signal");
+      throw new IllegalStateException(
+          "The Matching node ID or task PID differs from the recorded value. "
+              + "Sending a signal is blocked.");
     }
     commands.run(owner.docker().context().command("exec", node, "ctr", "--namespace", "k8s.io",
         "tasks", "kill", "--signal", signal, container), "", budget.remaining()).checked();

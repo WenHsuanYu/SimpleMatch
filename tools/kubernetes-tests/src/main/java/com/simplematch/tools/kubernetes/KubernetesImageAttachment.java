@@ -48,6 +48,15 @@ final class KubernetesImageAttachment {
     }
   }
 
+  static void requireEmptyConfig(JsonNode config) {
+    if (!config.isObject()) {
+      throw new IllegalStateException("containerd attachment config is not an object");
+    }
+    if (!config.isEmpty()) {
+      throw new IllegalStateException("containerd attachment has a nonempty OCI artifact config");
+    }
+  }
+
   private static boolean unlabelledPlatform(JsonNode descriptor) {
     final String os = descriptor.path("platform").path("os").asText();
     final String architecture = descriptor.path("platform").path("architecture").asText();

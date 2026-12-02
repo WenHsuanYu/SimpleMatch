@@ -103,7 +103,13 @@ final class KubernetesImageIndex {
       KubernetesImageAttachment.requireSubject(descriptor, candidates);
       final JsonNode manifest = load(descriptor.path("digest").asText(), depth + 1);
       KubernetesImageAttachment.requireManifest(descriptor, manifest);
-      KubernetesImageAttachment.requireUnknownConfig(loadImageConfig(manifest, depth + 1));
+      final JsonNode configDescriptor = manifest.path("config");
+      if ("application/vnd.oci.empty.v1+json".equals(configDescriptor.path("mediaType").asText())) {
+        KubernetesImageAttachment.requireEmptyConfig(
+            load(configDescriptor.path("digest").asText(), depth + 2));
+      } else {
+        KubernetesImageAttachment.requireUnknownConfig(loadImageConfig(manifest, depth + 1));
+      }
     }
 
     private Map<String, String> visitDescriptor(JsonNode descriptor, boolean requiredAmd64,

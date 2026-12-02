@@ -2,9 +2,11 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /** Owns a fresh business environment and its independent namespace/node cleanup boundaries. */
@@ -18,6 +20,8 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
   private KindEnvironment kind;
   private KubernetesNamespace namespace;
   private KubernetesScenarioTarget target;
+  private Optional<LocalMemoryEvidence> memory = Optional.empty();
+  private final LocalMemoryEvidence.JvmPolicy jvmPolicy;
 
   private final KubernetesFixCredentials credentials;
   private final KubernetesGatewayAdmission admission;
@@ -27,6 +31,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
     credentials = null;
     admission = null;
     queryCredentials = null;
+    jvmPolicy = LocalMemoryEvidence.JvmPolicy.STRICT;
   }
 
   KubernetesBusinessEnvironment(KubernetesFixCredentials credentials, UUID account) {
@@ -34,7 +39,13 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
   }
 
   KubernetesBusinessEnvironment(KubernetesFixCredentials credentials, UUID account, UUID seller) {
+    this(credentials, account, seller, LocalMemoryEvidence.JvmPolicy.STRICT);
+  }
+
+  KubernetesBusinessEnvironment(KubernetesFixCredentials credentials, UUID account, UUID seller,
+      LocalMemoryEvidence.JvmPolicy jvmPolicy) {
     this.credentials = java.util.Objects.requireNonNull(credentials);
+    this.jvmPolicy = java.util.Objects.requireNonNull(jvmPolicy);
     admission = new KubernetesGatewayAdmission();
     queryCredentials = new KubernetesQueryCredentials(account, seller);
   }
@@ -78,6 +89,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
         "verification_source_fingerprint", inputs.verificationFingerprint(),
         "docker_context", settings.dockerContext().name(), "mode", settings.mode().value(),
         "trading_day", settings.day().toString(),
+        "topology_profile", settings.topologyProfile().name(),
         "artifact_sha256", inputs.input().artifact().identity().contentSha256())));
     kind = new KindEnvironment(settings, run, inputs.docker());
     kind.prepare();
@@ -89,8 +101,16 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
     requireStorageClass();
     target = new KubernetesScenarioTarget(kind.client(), kind.namespace(), run,
         images.replacements(settings.tag()));
+    if (settings.topologyProfile() == MatchingTopologyProfile.LOCAL_5_400) {
+      final var plan = inputs.memoryPlan().orElseThrow();
+      Files.write(run.evidence().resolve("local-memory-planned-maximum.json"),
+          json.writeValueAsBytes(plan));
+      memory = Optional.of(new LocalMemoryEvidence(settings, target, jvmPolicy));
+    }
+    final RiskCommandDeployment.MemoryPhaseObserver phaseObserver = memory.isPresent()
+        ? memory.orElseThrow()::sample : phase -> {};
     new RiskCommandDeployment(settings, inputs, images, target,
-        KindApiEgress.controlPlaneIp(kind.client(), kind.cluster()))
+        KindApiEgress.controlPlaneIp(kind.client(), kind.cluster()), phaseObserver)
         .start(credentials, admission, queryCredentials);
     workloadImages.verify(kind.client(), run, "before-admission");
   }
@@ -128,7 +148,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
   public void cleanup(VerificationContext run) throws Exception {
     inputs.docker().requireCurrent(commands);
     final var cluster = kind == null
-        ? java.util.Optional.<OwnedKindCluster>empty() : kind.cleanupTarget();
+        ? Optional.<OwnedKindCluster>empty() : kind.cleanupTarget();
     if (cluster.isPresent() && cluster.orElseThrow().isGone()) {
       return;
     }
@@ -145,6 +165,9 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
 
   void verifyRuntime(VerificationContext run) throws Exception {
     workloadImages.verify(kind.client(), run, "after-business");
+    if (memory.isPresent()) {
+      memory.orElseThrow().sample("after-business");
+    }
     requireVerificationSource();
   }
 

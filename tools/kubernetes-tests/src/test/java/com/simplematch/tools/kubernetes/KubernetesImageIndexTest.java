@@ -15,6 +15,7 @@ class KubernetesImageIndexTest {
   private static final String INDEX_TYPE = "application/vnd.oci.image.index.v1+json";
   private static final String MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json";
   private static final String CONFIG_TYPE = "application/vnd.oci.image.config.v1+json";
+  private static final String EMPTY_CONFIG_TYPE = "application/vnd.oci.empty.v1+json";
   private static final String ROOT = digest('0');
   private static final String NESTED = digest('1');
   private static final String IMAGE = digest('2');
@@ -96,6 +97,31 @@ class KubernetesImageIndexTest {
         OTHER_IMAGE, manifest(OTHER_CONFIG),
         OTHER_CONFIG, config("unknown", "unknown"));
     assertEquals(CONFIG, KubernetesImageIndex.resolveConfig(ROOT, content::get));
+  }
+
+  @Test
+  void acceptsOnlyEmptyOciConfigForVerifiedSubjectAttachment() throws Exception {
+    final var valid = Map.of(
+        ROOT, index(List.of(descriptor(IMAGE, "linux", "amd64"),
+            containerdAttachment(OTHER_IMAGE, IMAGE))),
+        IMAGE, manifest(CONFIG),
+        CONFIG, config("linux", "amd64"),
+        OTHER_IMAGE, JSON.valueToTree(Map.of("schemaVersion", 2,
+            "mediaType", MANIFEST_TYPE,
+            "config", Map.of("digest", OTHER_CONFIG, "mediaType", EMPTY_CONFIG_TYPE))),
+        OTHER_CONFIG, JSON.valueToTree(Map.of()));
+    assertEquals(CONFIG, KubernetesImageIndex.resolveConfig(ROOT, valid::get));
+
+    final var nonempty = new java.util.HashMap<>(valid);
+    nonempty.put(OTHER_CONFIG, config("unknown", "unknown"));
+    assertThrows(IllegalStateException.class,
+        () -> KubernetesImageIndex.resolveConfig(ROOT, nonempty::get));
+
+    final var unrelated = new java.util.HashMap<>(valid);
+    unrelated.put(ROOT, index(List.of(descriptor(IMAGE, "linux", "amd64"),
+        containerdAttachment(OTHER_IMAGE, NESTED))));
+    assertThrows(IllegalStateException.class,
+        () -> KubernetesImageIndex.resolveConfig(ROOT, unrelated::get));
   }
 
   @Test

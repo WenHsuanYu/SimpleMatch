@@ -25,7 +25,7 @@ final class KubernetesImages {
     this.commands = commands;
     this.context = context;
     this.matchingRuntime = profile.runsMatching();
-    this.javaServices = profile.javaServices();
+    this.javaServices = profile.javaImageServices();
     this.identities = new LinkedHashMap<>(identities);
   }
 
@@ -41,7 +41,7 @@ final class KubernetesImages {
       inspect(commands, settings.dockerContext(), json, identities,
           repository + ":" + settings.tag());
     }
-    for (String service : profile.javaServices().stream().sorted().toList()) {
+    for (String service : profile.javaImageServices().stream().sorted().toList()) {
       inspect(commands, settings.dockerContext(), json, identities,
           "simplematch/" + service + ":" + settings.tag());
     }
@@ -153,11 +153,7 @@ final class KubernetesImages {
         .anyMatch(service -> image.startsWith("simplematch/" + service + ":"))
         ? List.of("/cnb/lifecycle/launcher", "--", "java", "-version")
         : List.of("/bin/sh", "-c", "true");
-    final var pod = json.valueToTree(Map.of("apiVersion", "v1", "kind", "Pod", "metadata",
-        Map.of("name", name), "spec", Map.of("nodeName", node, "restartPolicy", "Never",
-            "activeDeadlineSeconds", 120, "automountServiceAccountToken", false,
-            "containers", List.of(Map.of("name", "probe", "image", image,
-                "imagePullPolicy", "Never", "command", command)))));
+    final var pod = KubernetesDocuments.imageProbe(name, node, image, command);
     kind.client().create(KubernetesDocuments.relocate(
         pod, kind.namespace(), run.runId(), Map.of()));
     final long deadline = System.nanoTime() + Duration.ofSeconds(150).toNanos();

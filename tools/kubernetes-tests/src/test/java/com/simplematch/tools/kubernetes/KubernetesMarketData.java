@@ -44,8 +44,8 @@ final class KubernetesMarketData implements AutoCloseable {
     requireDeployment("marketdata-streamer");
     originalProjectionReplicas = projection.required("spec").required("replicas").asInt();
     originalRedisReplicas = redis.required("spec").required("replicas").asInt();
-    assertTrue(originalProjectionReplicas > 0, "projection must have a running replica");
-    assertEquals(1, originalRedisReplicas, "Redis must have one disposable replica");
+    assertTrue(originalProjectionReplicas > 0, "Projection must specify at least one replica");
+    assertEquals(1, originalRedisReplicas, "Redis must specify one replica");
     for (var container : projection.path("spec").path("template").path("spec")
         .path("containers")) {
       if (!"market-data-projection".equals(container.path("name").asText())) {
@@ -165,14 +165,19 @@ final class KubernetesMarketData implements AutoCloseable {
         "--entity-name", "marketdata.events", "--describe", "--all").checked();
     Files.writeString(evidence.resolve("marketdata-events-topic.txt"), topic);
     Files.writeString(evidence.resolve("marketdata-events-config.txt"), config);
-    assertTrue(topic.matches("(?s).*PartitionCount:\\s*15\\b.*"),
-        "marketdata.events must have fifteen partitions");
+    assertTrue(topic.matches("(?s).*PartitionCount:\\s*"
+        + expectedPartitions() + "\\b.*"),
+        "marketdata.events must match the selected profile partition count");
     assertTrue(topic.matches("(?s).*ReplicationFactor:\\s*3\\b.*"),
         "marketdata.events must have three replicas");
     for (String setting : List.of("cleanup.policy=delete", "retention.ms=2592000000",
         "min.insync.replicas=2")) {
       assertTrue(config.contains(setting), "marketdata.events topic setting differs: " + setting);
     }
+  }
+
+  int expectedPartitions() {
+    return KubernetesExpectedTopology.from(context).partitionCount();
   }
 
   void scale(String name, int replicas) throws Exception {

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -50,22 +51,21 @@ final class KubernetesConsumerRestart {
     final var budget = OperationBudget.start(BUDGET);
     final var beforeDeployment = deployment(budget);
     final var previous = owners(budget);
-    assertEquals(2, previous.size(), "Persistence must have two owned replicas");
+    assertEquals(1, previous.size(), "Local Persistence must have one owned replica");
     assertTrue(previous.stream().allMatch(Owner::ready), "Persistence baseline Pods must be Ready");
-    assertEquals(previous.get(0).replicaSetUid(), previous.get(1).replicaSetUid());
     requireReplicaSet(previous.get(0), beforeDeployment, budget);
     context.workloadImages().verifySelected(target.client(), target.run(),
-        "consumer-restart-before", WORKLOAD, 2);
+        "consumer-restart-before", WORKLOAD, 1);
     final var baseline = state(budget);
     final var progress = baseline.path("progress");
-    requireProgress(progress);
+    final var profile = KubernetesExpectedTopology.from(context);
+    requireProgress(progress, profile);
     assertEquals(0, baseline.path("quarantines").asInt(-1));
     final var removed = previous.get(0);
-    final var retained = previous.get(1);
     Files.write(target.run().evidence().resolve("persistence-consumer-restart-baseline.json"),
         json.writeValueAsBytes(Map.of("runId", target.run().runId(),
             "deploymentUid", beforeDeployment.path("metadata").path("uid").asText(),
-            "removed", removed, "retained", retained, "durableProgress", progress)));
+        "removed", removed, "durableProgress", progress)));
 
     target.client().execute("", budget.remaining(), "delete", "pod", removed.name(),
         "--wait=false").checked();
@@ -73,11 +73,9 @@ final class KubernetesConsumerRestart {
     while (true) {
       budget.remaining();
       final var observed = owners(budget);
-      assertTrue(observed.stream().anyMatch(owner -> owner.uid().equals(retained.uid())),
-          "the unselected Persistence Pod changed during replacement");
-      if (observed.size() == 2 && observed.stream().allMatch(Owner::ready)
+      if (observed.size() == 1 && observed.stream().allMatch(Owner::ready)
           && observed.stream().noneMatch(owner -> owner.uid().equals(removed.uid()))) {
-        replacement = requireReplacement(removed, retained, observed);
+        replacement = requireReplacement(removed, observed);
         break;
       }
       Thread.sleep(500);
@@ -86,21 +84,21 @@ final class KubernetesConsumerRestart {
     assertEquals(beforeDeployment.path("metadata").path("uid"),
         afterDeployment.path("metadata").path("uid"), "Persistence Deployment owner changed");
     context.workloadImages().verifySelected(target.client(), target.run(),
-        "consumer-restart-after", WORKLOAD, 2);
+        "consumer-restart-after", WORKLOAD, 1);
     final var after = state(budget);
-    requireProgress(after.path("progress"));
+    requireProgress(after.path("progress"), profile);
     assertEquals(progress, after.path("progress"),
         "durable consumer progress changed during the no-traffic replacement");
     assertEquals(0, after.path("quarantines").asInt(-1));
     final var live = status(replacement.name(), budget);
-    requireRestoredOffsets(after.path("progress"), live);
+    requireRestoredOffsets(after.path("progress"), live, profile);
     final var finalOwners = owners(budget);
-    assertEquals(replacement, requireReplacement(removed, retained, finalOwners),
+    assertEquals(replacement, requireReplacement(removed, finalOwners),
         "Persistence owner changed during the live HTTP progress observation");
     Files.write(target.run().evidence().resolve("persistence-consumer-restart.json"),
         json.writeValueAsBytes(Map.of("runId", target.run().runId(),
             "deploymentUid", afterDeployment.path("metadata").path("uid").asText(),
-            "removed", removed, "retained", retained, "replacement", replacement,
+        "removed", removed, "replacement", replacement,
             "durableProgressBefore", progress, "durableProgressAfter", after.path("progress"),
             "liveConsumerStatus", live)));
   }
@@ -111,12 +109,12 @@ final class KubernetesConsumerRestart {
     assertEquals(target.run().runId(), value.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText());
     assertFalse(value.path("metadata").path("uid").asText().isBlank());
-    assertEquals(2, value.path("spec").path("replicas").asInt(-1));
+    assertEquals(1, value.path("spec").path("replicas").asInt(-1));
     assertTrue(value.path("status").path("observedGeneration").asLong(-1)
         >= value.path("metadata").path("generation").asLong(Long.MAX_VALUE));
     assertEquals(target.replacements().get(IMAGE),
         value.at("/spec/template/spec/containers/0/image").asText());
-    assertEquals(2, value.path("status").path("readyReplicas").asInt(-1));
+    assertEquals(1, value.path("status").path("readyReplicas").asInt(-1));
     return value;
   }
 
@@ -196,11 +194,9 @@ final class KubernetesConsumerRestart {
     return controlling.getFirst();
   }
 
-  static Owner requireReplacement(Owner removed, Owner retained, List<Owner> observed) {
-    assertEquals(2, observed.size());
-    assertTrue(observed.contains(retained), "unselected Persistence owner changed");
-    final var replacement = observed.stream().filter(owner -> !owner.uid().equals(retained.uid()))
-        .findFirst().orElseThrow();
+  static Owner requireReplacement(Owner removed, List<Owner> observed) {
+    assertEquals(1, observed.size(), "Local Persistence replacement must have one live owner");
+    final var replacement = observed.getFirst();
     assertNotEquals(removed.uid(), replacement.uid(), "Persistence Pod UID was not replaced");
     assertEquals(removed.replicaSetUid(), replacement.replicaSetUid());
     assertTrue(replacement.ready(), "restarted Persistence Pod is not Ready");
@@ -228,21 +224,25 @@ final class KubernetesConsumerRestart {
     }
   }
 
-  private static void requireProgress(JsonNode positions) {
+  private static void requireProgress(
+      JsonNode positions, MatchingTopologyProfile profile) {
     assertTrue(positions.isArray() && !positions.isEmpty(),
         "Persistence has no prior durable matching.events traffic");
+    final var seen = new java.util.HashSet<Integer>();
     for (var row : positions) {
+      final int partition = row.path("partition_id").asInt(-1);
       assertTrue(row.path("partition_id").isIntegralNumber()
-          && row.path("partition_id").asInt(-1) >= 0
-          && row.path("partition_id").asInt(-1) < 15
+          && partition >= 0 && partition < profile.partitionCount()
+          && seen.add(partition)
           && row.path("last_processed_offset").isIntegralNumber()
           && row.path("last_processed_offset").asLong(-1) >= 0,
           "Persistence has invalid durable partition progress");
     }
   }
 
-  static void requireRestoredOffsets(JsonNode positions, JsonNode status) {
-    requireProgress(positions);
+  static void requireRestoredOffsets(
+      JsonNode positions, JsonNode status, MatchingTopologyProfile profile) {
+    requireProgress(positions, profile);
     assertFalse(status.path("quarantined").asBoolean(true), "restarted consumer is quarantined");
     final var active = status.path("committedOffsets");
     assertTrue(active.isObject(), "restarted consumer did not expose its progress");

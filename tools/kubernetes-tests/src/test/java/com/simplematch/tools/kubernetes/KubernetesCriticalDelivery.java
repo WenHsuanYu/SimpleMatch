@@ -180,7 +180,8 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
     final var current = target.client().readWithin(budget.remaining(),
         "get", "statefulset", "postgres", "-o", "json");
     if (!postgresUid.equals(current.path("metadata").path("uid").asText())) {
-      throw new IllegalStateException("PostgreSQL workload identity changed; refusing scale");
+      throw new IllegalStateException(
+          "The PostgreSQL StatefulSet UID differs from the recorded UID. Scaling is blocked.");
     }
     target.client().execute("", budget.remaining(), "scale", "statefulset/postgres",
         "--replicas=" + replicas).checked();
