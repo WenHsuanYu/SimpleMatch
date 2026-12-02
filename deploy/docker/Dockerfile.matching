@@ -1,7 +1,6 @@
-ARG SIMPLEMATCH_NATIVE_BUILDER_IMAGE=ubuntu:26.04
 # The minimal Ubuntu image has no CA bundle; seed verified HTTPS APT bootstrap.
 FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS ca-bundle
-FROM ${SIMPLEMATCH_NATIVE_BUILDER_IMAGE} AS builder
+FROM ubuntu:26.04 AS builder
 
 COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
@@ -26,17 +25,14 @@ RUN sed -i \
        build-essential ca-certificates cmake curl git ninja-build pkg-config \
        python3 unzip zip \
     && rm -rf /var/lib/apt/lists/* \
-    && if [ ! -x "$VCPKG_ROOT/vcpkg" ]; then \
-         test ! -e "$VCPKG_ROOT" \
-         && git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
-         && git -C "$VCPKG_ROOT" checkout --detach "$VCPKG_VERSION" \
-         && for attempt in 1 2 3; do \
-              if "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics; then break; fi; \
-              if [ "$attempt" = 3 ]; then exit 1; fi; \
-              sleep 3; \
-            done; \
-       fi \
+    && git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" checkout --detach "$VCPKG_VERSION" \
     && test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$VCPKG_COMMIT_SHA" \
+    && for attempt in 1 2 3; do \
+         if "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics; then break; fi; \
+         if [ "$attempt" = 3 ]; then exit 1; fi; \
+         sleep 3; \
+       done \
     && grep -Fqx "VCPKG_TOOL_RELEASE_TAG=2026-07-27" "$VCPKG_ROOT/scripts/vcpkg-tool-metadata.txt" \
     && grep -Fqx "VCPKG_GLIBC_SHA=$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/scripts/vcpkg-tool-metadata.txt" \
     && printf '%s  %s\n' "$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/vcpkg" | sha512sum --check -

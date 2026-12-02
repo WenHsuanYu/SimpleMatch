@@ -464,22 +464,6 @@ class GithubCiWorkflowContractTest {
     }
 
     @Test
-    fun `native workflows notice pinned builder recipe and tool extraction changes`() {
-        val inputs = listOf(
-            "deploy/docker/Dockerfile.vcpkg-builder",
-            "tools/ci/vcpkg_tool_image.py",
-            "tools/ci/test_vcpkg_tool_image.py",
-        )
-        for (name in listOf("ci-native.yml", "ci-native-clang-tidy.yml")) {
-            val source = Files.readString(workflows.resolve(name))
-            for (event in listOf("push", "pull_request")) {
-                val paths = eventPaths(source, event)
-                assertTrue(paths.containsAll(inputs), "$name $event does not watch builder/tool changes")
-            }
-        }
-    }
-
-    @Test
     fun `native advisory retains failure diagnostics`() {
         assertTrue(retainsFailureArtifact("ci-native-clang-tidy.yml", "native-tidy-report.json"))
     }

@@ -7,9 +7,6 @@ on:
       - main
     paths:
       - '.github/workflows/ci-native.yml'
-      - 'deploy/docker/Dockerfile.vcpkg-builder'
-      - 'tools/ci/vcpkg_tool_image.py'
-      - 'tools/ci/test_vcpkg_tool_image.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'cmake/**'
@@ -31,9 +28,6 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ci-native.yml'
-      - 'deploy/docker/Dockerfile.vcpkg-builder'
-      - 'tools/ci/vcpkg_tool_image.py'
-      - 'tools/ci/test_vcpkg_tool_image.py'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'cmake/**'

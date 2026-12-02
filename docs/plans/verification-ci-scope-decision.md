@@ -71,7 +71,7 @@ This decision does not itself retire a gate, enable Dependabot, or establish a n
   Do not retry deterministic verification failures to obtain a passing outcome.
 - Separate prerequisite acquisition, compilation/image preparation, business verification
   and cleanup in evidence. Prefer existing task interfaces and same-run reuse; measure before
-  introducing cross-job transfer or persistent tool-image publication. A genuine failure of
+  introducing cross-job transfer. A genuine failure of
   any required phase remains a failure. No production deployment or full Hosted verifyAll.
 
 ### Dependency identity and maintenance
@@ -90,8 +90,8 @@ Review critical immutable dependencies regularly and on relevant security notice
 verified values with their version and tests, not merely to satisfy a literal assertion.
 Pinning inputs does not freeze live APT indexes, all buildpack downloads or port sources,
 and does not by itself prove reproducible builds. Preserve existing checksums and locks.
-See [Dependencies](../development/dependencies.md) for the existing vcpkg promotion boundary
-and Java/Native ownership details; #294 owns evaluation of tool reuse.
+See [Dependencies](../development/dependencies.md) for the selected pinned vcpkg
+bootstrap and Java/Native ownership details; #294 retained pinned bootstrap.
 
 ### Source-pinned CI baseline for #289
 
@@ -111,9 +111,9 @@ dispatch. Dependency Submission selects master/main pushes and manual dispatch w
 | Java | Workflows/setup action, root files, Gradle/build logic, shared Java, tools/proto/services, Docker/k8s/scripts/config | manifestCheck, staticAnalysis, PmdPolicyTest, GithubCiWorkflowContractTest, root test, FIX certificationTest, Query redisSecurityTest; Java/JUnit and static-analysis reports. |
 | Flyway | Workflows/setup action, root files, Gradle/build logic, dependency/bootstrap/migration tools, scripts, shared Java/proto/services, Docker/Compose/k8s/config | dependency-tests:test and verifyPostgres; disposable PostgreSQL, per-owner bootstrap/migration suites and Query JDBC; JUnit/Flyway evidence. |
 | CDC | Workflows/setup action, dependency/bootstrap/migration/Kubernetes/recovery tools, checker, root build/settings, Gradle/build logic, Compose/k8s/config/scripts/shared Java/proto/services | manifestCheck, verifyCdc (dependency tests, live OutboxCdcIntegrationTest and recovery evidence tests); Kafka NMT and JUnit. Whole-history whitespace gate is a retirement candidate, not domain coverage. |
-| Native | Own workflow, vcpkg builder/extraction, CMake/presets, clang configuration, vcpkg manifest/config, triplets, Native source/tools, proto and shared fixtures | ci-fast configure/build/CTest; pinned tool checkout and package cache; failure logs. |
-| Native clang-tidy advisory | Own workflow, vcpkg builder/extraction, LLVM configuration, CMake/presets, vcpkg manifest/config, triplets, proto, matching-engine and Native tools | LLVM 21.1.6 verified tool/runner, full-clang-tidy-report, redacted report; retain approved advisory semantics. |
-| Local Resource Lifecycle | Root files, Gradle/build logic, workflows/setup, kind/k8s/Docker, selected scripts/docs/FIX fixtures, evidence/Kubernetes/CI tools and manifest config | Four shell lifecycle contract suites; Python capacity, tool extraction and current checker tests; command exit status. |
+| Native | Own workflow, CMake/presets, clang configuration, vcpkg manifest/config, triplets, Native source/tools, proto and shared fixtures | ci-fast configure/build/CTest; pinned tool checkout and package cache; failure logs. |
+| Native clang-tidy advisory | Own workflow, LLVM configuration, CMake/presets, vcpkg manifest/config, triplets, proto, matching-engine and Native tools | LLVM 21.1.6 verified tool/runner, full-clang-tidy-report, redacted report; retain approved advisory semantics. |
+| Local Resource Lifecycle | Root files, Gradle/build logic, workflows/setup, kind/k8s/Docker, selected scripts/docs/FIX fixtures, evidence/Kubernetes/CI tools and manifest config | Four shell lifecycle contract suites; Python host-capacity tests; command exit status. |
 | Focused Business Kubernetes | Own workflow/setup, Native and Java sources/build inputs, proto, tools/config, Docker/k8s/kind/scripts; selected documentation excluded | Pinned kind/kubectl, verifyKubernetes risk-command disposable, source-bound image receipt, actual business assertions/diagnostics/cleanup PASS, capacity evidence and redacted artifacts. |
 | Dependency Submission | All master/main pushes; manual dispatch | Gradle dependency graph publication and wrapper validation; contents: write exception for publication only. |
 
@@ -132,7 +132,7 @@ inventory requirement):
 | Trigger and task ownership | Service/Native path selection on push and PR, lifecycle selection on direct push, and selected required task assertions. Actual task execution and missing-task failures remain in the owning workflows. |
 | Token authority and immutable Actions | External reference pin shape and bounded permissions; negative fixtures reject a job-level contents: write override and an extra actions: write permission in Dependency Submission. Release provenance and composite dependencies still require #292 verification. |
 | Toolchain and image preparation | Java setup before lifecycle tests, disabled unused Paketo bindings, and the immutable builder digest assertion. Actual toolchain compatibility, verified image identity and Kubernetes execution remain the independent acceptance seams; #291 may replace incidental string assertions. |
-| Native input/cache and analyzer evidence | Both Native workflows watch the builder/extraction inputs and include prospective registry configuration in cache keys; advisory upload runs on failure. Native builds and the analyzer must retain their real exit status and diagnostics. |
+| Native input/cache and analyzer evidence | Both Native workflows include prospective registry configuration in cache keys; advisory upload runs on failure. Native builds and the analyzer must retain their real exit status and diagnostics. |
 | NMT, failure artifacts and cleanup | NMT configuration, JUnit upload on failure, host capacity sampling/finalisation and the selected-run verdict are covered by workflow assertions; lifecycle and Python evidence tests provide behavioral checks. NMT presence alone does not establish observed memory evidence. |
 
 ### Baseline risks and follow-up ownership
@@ -149,7 +149,7 @@ inventory requirement):
   and a literal Paketo digest). Review each assertion, including fixed command spelling;
   preserve effective coverage, not those incidental literals. Record retirement or replacement
   and independent behavioral coverage.
-  Independent lifecycle Python tests cover tool extraction and capacity evidence.
+  Independent lifecycle Python tests cover capacity evidence.
 - #292: remote Action references, including the external Actions called by the shared
   Java/Gradle composite action, are SHA-pinned at the baseline. The local composite
   reference follows the project checkout, not a separate SHA. No Dependabot configuration
@@ -162,7 +162,7 @@ inventory requirement):
   invocation. Java and CDC both invoke manifestCheck; do not assume jobs share evidence.
   These are candidates, not authorization to remove independent checks.
   Verify shared trigger inputs and required-check compatibility on the current source.
-- #294: both Native workflows and both Matching/vcpkg Docker recipes repeat the vcpkg checkout
+- #294: both Native workflows and the Matching Docker recipe repeat the vcpkg checkout
   revision; evaluate the smallest common authority that supports all consumers without
   a custom SHA manager. The Native workflows still acquire the CLI online. The baseline tracks vcpkg.json
   but not vcpkg-configuration.json, despite watching the latter in relevant paths/cache keys.
@@ -180,8 +180,8 @@ At the baseline inspection, shared master had uncommitted changes in the workflo
 test, Matching Dockerfile, dependency guidance and Kubernetes build script. They were excluded
 from the clean integration branch. #290 owns the checker, CDC workflow, hook and its exclusive
 test retirement; #291 owns remaining structural tests; #292 owns updater configuration and
-Action references; #293 owns workflow task/trigger changes; #294 owns Native tool acquisition,
-builder inputs and dependency guidance; #295 owns Kubernetes image preparation and source-bound
+Action references; #293 owns workflow task/trigger changes; #294 owns Native tool acquisition
+and dependency guidance; #295 owns Kubernetes image preparation and source-bound
 execution. Coordinate shared workflow/test/build files before editing, especially #294's
 overlap with #287 and #295. Recheck working-tree and branch ownership before each slice;
 do not copy or overwrite unrelated master WIP.
@@ -199,8 +199,8 @@ they do not authorize changing GitHub settings or removing a check name.
 | Java | `services/**`, `shared-java/**`, `proto/**`, `config/**`, `tools/**`, `.github/actions/setup-java-gradle/**` | `matching-engine/**` only |
 | Flyway | `tools/postgresql-bootstrap/**`, `tools/postgresql-migration/**`, `services/**`, `proto/**`, `deploy/compose/**`, `config/**` | `matching-engine/**` only |
 | CDC | `tools/recovery-evidence-verifier/**`, `tools/dependency-tests/**`, `services/**`, `proto/**`, `deploy/compose/**`, `config/**` | `matching-engine/**` only |
-| Native | `matching-engine/**`, `proto/**`, `CMakePresets.json`, `cmake/**`, `config/market-reference/approved/local/**`, `vcpkg.json`, builder/extraction tools | `services/docs/**` only |
-| LLVM advisory | `matching-engine/**`, `proto/**`, `cmake/**`, `.clang-tidy`, vcpkg builder/extraction tools | `services/docs/**` only |
+| Native | `matching-engine/**`, `proto/**`, `CMakePresets.json`, `cmake/**`, `config/market-reference/approved/local/**`, `vcpkg.json` | `services/docs/**` only |
+| LLVM advisory | `matching-engine/**`, `proto/**`, `cmake/**`, `.clang-tidy`, vcpkg manifests/triplets | `services/docs/**` only |
 | Lifecycle | `tools/ci/**`, `deploy/k8s/**`, lifecycle scripts and `docs/operations/**` | `services/docs/**` only |
 | Focused Kubernetes | `services/**`, `proto/**`, `cmake/**`, `deploy/docker/**`, `tools/**`, `.github/actions/setup-java-gradle/**` | `docs/research/**`; selected `services/docs/**/*.md` excluded |
 | Dependency submission | All `master`/`main` pushes and manual dispatch; no path filter | Pull requests do not publish a dependency graph |

@@ -100,8 +100,7 @@ they do not replace GitHub's own workflow/expression validation.
 | External Action pins and workflow authority | Retire fixed workflow count; inspect every `.yml`/`.yaml` workflow and nested composite; enforce SHA/least privilege | #292 owns upstream release provenance/Dependabot; synthetic nested mutable ref fails, SHA rotation passes |
 | Job write escalation | Retain negative fixture with semantic permissions evaluation | GitHub's effective token remains the Hosted authority |
 | Dependency publication escalation | Move the write exception to the publication job; root and unrelated jobs remain read-only | Dependency graph publication remains observable in its Hosted workflow; inheritance and job-override fixtures guard privilege boundaries |
-| Native cache invalidation | Replace exact two-key count with binary/download cache purpose and registry-config `hashFiles` input | Hosted vcpkg cache observations remain independent; #294 owns tool reuse changes |
-| Native builder/tool triggers | Retain parsed push/PR shared-input mapping | Hosted scheduling for builder/extraction changes remains independent |
+| Native cache invalidation | Replace exact two-key count with binary/download cache purpose and registry-config `hashFiles` input | Hosted vcpkg cache observations remain independent; #294 owns acquisition behavior |
 | Advisory analyzer failure artifact | Replace display-name indentation with same-step conditional upload and expected report path | The Native analyzer's exit status, report generation and Hosted artifact remain independent |
 
 The additional regression fixtures accept equivalent inline YAML maps and
