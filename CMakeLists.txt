@@ -272,7 +272,6 @@ if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
               "-j=2"
               "-source-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(src|tests)/.*[.]cpp$"
               "-header-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(include|src|tests)/"
-              "${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(src|tests)/.*[.]cpp$"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       COMMENT "Run report-only clang-tidy on handwritten Native C++ sources"
       VERBATIM)
