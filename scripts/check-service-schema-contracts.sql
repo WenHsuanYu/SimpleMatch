@@ -80,8 +80,8 @@ SELECT pg_temp.expect_rejected(
 SELECT pg_temp.expect_rejected(
     'UPDATE query_service.active_market_reference SET routing_partition = -1', '23514');
 SELECT pg_temp.expect_rejected(
-    'UPDATE query_service.active_market_reference SET routing_partition = 15', '23514');
-UPDATE query_service.active_market_reference SET routing_partition = 14;
+    'UPDATE query_service.active_market_reference SET routing_partition = 5', '23514');
+UPDATE query_service.active_market_reference SET routing_partition = 4;
 
 -- SQL's UNKNOWN value must not admit a half-present trade.
 INSERT INTO market_data_projection.instrument_market_data (
