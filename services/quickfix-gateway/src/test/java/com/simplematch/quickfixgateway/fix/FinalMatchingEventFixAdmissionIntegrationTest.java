@@ -130,7 +130,7 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
             store, new FinalMatchingEventFixDeliveryPlanner(registry), CLOCK);
     final FinalMatchingEventEnvelope rested = restedEnvelope(risk.acceptedOrderId);
     final FinalMatchingEventFixDeliveryOutcome outcome =
-        transactions.execute(ignored -> finalEvents.persist(rested, 0, 42L));
+        transactions.execute(ignored -> finalEvents.persist(rested, 0, 0L));
 
     assertThat(outcome).isEqualTo(FinalMatchingEventFixDeliveryOutcome.APPLIED);
     assertThat(store.findPending(10))

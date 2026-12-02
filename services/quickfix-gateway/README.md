@@ -381,6 +381,18 @@ command mapping, state-aware recovery, identity validation, and the separation b
 Risk outcomes and transport uncertainty. Current CI evidence belongs in execution/certification
 material rather than this README.
 
+The source-aligned `FinalMatchingEventFixConsumerTest` also checks that a Kafka offset gap
+or conflicting payload for the same EventID fails closed before an additional ACK
+or FIX delivery intent. This PostgreSQL-backed consumer test is separate from live
+FIX session restart, durable SessionID continuity, and the complete Local certification.
+When no durable Gateway matching-consumer checkpoint exists, the first physical
+`matching.events` Kafka offset must be zero. A nonzero first offset cannot create
+FIX delivery intents or a successful consumer progress row, since missing retained
+history has not been independently proven complete. Once a checkpoint exists,
+progress advances only contiguously or for an inbox-verified prior duplicate.
+Nonzero source rebuilds need a separately verified baseline; this fail-closed
+guard is not an offset-reset mechanism or proof against topic replacement.
+
 ## Scope Boundary
 
 This README describes the current Java target gateway in this repository.

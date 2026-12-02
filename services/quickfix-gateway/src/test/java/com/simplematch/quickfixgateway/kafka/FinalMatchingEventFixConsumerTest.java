@@ -3,6 +3,7 @@ package com.simplematch.quickfixgateway.kafka;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -14,6 +15,7 @@ import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.common.v2.TimeInForce;
+import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.OrderSessionRegistry;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryApplicationService;
@@ -94,10 +96,70 @@ class FinalMatchingEventFixConsumerTest {
     finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
 
     verify(acknowledgment).acknowledge();
-    verify(kafkaConsumer, never()).seek(new TopicPartition("matching.events", 0), 42L);
+    verify(kafkaConsumer, never()).seek(new TopicPartition("matching.events", 0), 0L);
     assertThat(count("matching_event_inbox")).isEqualTo(1);
     assertThat(count("fix_delivery_intents")).isEqualTo(2);
     assertThat(count("matching_consumer_progress")).isEqualTo(1);
+  }
+
+  @Test
+  void missingKafkaOffsetCannotAcknowledgeDuplicateFixDelivery() throws IOException {
+    usePostgres();
+    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
+    final Consumer<?, ?> kafkaConsumer = mockConsumer();
+    final FinalMatchingEventFixConsumer finalEventConsumer =
+        new FinalMatchingEventFixConsumer(
+            realHandler(),
+            controller(new RecordingQuarantineStore(), 2),
+            new QuickFixFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
+
+    finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
+    finalEventConsumer.onMatchingEvent(
+        new ConsumerRecord<>("matching.events", 0, 2L, EVENT_ID, nativeTradePayload()),
+        acknowledgment, kafkaConsumer);
+
+    verify(acknowledgment, times(1)).acknowledge();
+    verify(kafkaConsumer).seek(new TopicPartition("matching.events", 0), 2L);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT last_processed_offset FROM quickfix_gateway.matching_consumer_progress "
+            + "WHERE partition_id = 0", Long.class)).isEqualTo(0L);
+    assertThat(count("fix_delivery_intents")).isEqualTo(2);
+    assertThat(count("matching_event_inbox")).isEqualTo(1);
+  }
+
+  @Test
+  void conflictingEventBytesCannotAcknowledgeOrCreateAnotherFixIntent() throws IOException {
+    usePostgres();
+    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
+    final Consumer<?, ?> kafkaConsumer = mockConsumer();
+    final FinalMatchingEventFixConsumer finalEventConsumer =
+        new FinalMatchingEventFixConsumer(
+            realHandler(),
+            controller(new RecordingQuarantineStore(), 2),
+            new QuickFixFinalMatchingEventStatus(),
+            MatchingTopologyProfile.STANDARD_15_150);
+
+    final byte[] original = nativeTradePayload();
+    final MatchingEvent event = MatchingEvent.parseFrom(original);
+    final byte[] conflicting = event.toBuilder()
+        .setTradeExecuted(event.getTradeExecuted().toBuilder()
+            .setPriceUnits(event.getTradeExecuted().getPriceUnits() + 1L).build())
+        .build().toByteArray();
+    finalEventConsumer.onMatchingEvent(
+        new ConsumerRecord<>("matching.events", 0, 0L, EVENT_ID, original),
+        acknowledgment, kafkaConsumer);
+    finalEventConsumer.onMatchingEvent(
+        new ConsumerRecord<>("matching.events", 0, 1L, EVENT_ID, conflicting),
+        acknowledgment, kafkaConsumer);
+
+    verify(acknowledgment, times(1)).acknowledge();
+    verify(kafkaConsumer).seek(new TopicPartition("matching.events", 0), 1L);
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT last_processed_offset FROM quickfix_gateway.matching_consumer_progress "
+            + "WHERE partition_id=0", Long.class)).isEqualTo(0L);
+    assertThat(count("fix_delivery_intents")).isEqualTo(2);
+    assertThat(count("matching_event_inbox")).isEqualTo(1);
   }
 
   @Test
@@ -105,7 +167,7 @@ class FinalMatchingEventFixConsumerTest {
     final RecordingQuarantineStore quarantines = new RecordingQuarantineStore();
     final FinalMatchingEventFixDeliveryHandler handler = mock(FinalMatchingEventFixDeliveryHandler.class);
     final CriticalDeliveryController controller = controller(quarantines, 2);
-    final DeliveryPosition blocked = new DeliveryPosition("matching.events", 0, 42L);
+    final DeliveryPosition blocked = new DeliveryPosition("matching.events", 0, 0L);
     controller.restoreQuarantines(List.of(blocked));
     final QuickFixFinalMatchingEventStatus status = new QuickFixFinalMatchingEventStatus();
     status.recordQuarantined(blocked);
@@ -118,7 +180,7 @@ class FinalMatchingEventFixConsumerTest {
 
     finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
 
-    verify(kafkaConsumer).seek(topicPartition, 42L);
+    verify(kafkaConsumer).seek(topicPartition, 0L);
     verify(kafkaConsumer).pause(List.of(topicPartition));
     verify(acknowledgment, never()).acknowledge();
     verifyNoInteractions(handler);
@@ -142,7 +204,7 @@ class FinalMatchingEventFixConsumerTest {
     finalEventConsumer.onMatchingEvent(record, acknowledgment, kafkaConsumer);
     finalEventConsumer.onMatchingEvent(record, acknowledgment, kafkaConsumer);
 
-    verify(kafkaConsumer).seek(topicPartition, 42L);
+    verify(kafkaConsumer).seek(topicPartition, 0L);
     verify(kafkaConsumer).pause(List.of(topicPartition));
     verify(acknowledgment, never()).acknowledge();
     verifyNoInteractions(handler);
@@ -204,7 +266,7 @@ class FinalMatchingEventFixConsumerTest {
   }
 
   private ConsumerRecord<byte[], byte[]> record(byte[] key) throws IOException {
-    return new ConsumerRecord<>("matching.events", 0, 42L, key, nativeTradePayload());
+    return new ConsumerRecord<>("matching.events", 0, 0L, key, nativeTradePayload());
   }
 
   private byte[] nativeTradePayload() throws IOException {

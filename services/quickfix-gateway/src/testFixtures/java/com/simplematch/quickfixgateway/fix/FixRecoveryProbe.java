@@ -122,8 +122,8 @@ final class FixRecoveryProbe {
     evidence.put("testRequestId", testRequestId)
         .put("heartbeatTestRequestId", heartbeat.requiredField(TestReqID.FIELD));
     final Path path = environmentPath("SIMPLEMATCH_RETAINED_FIX_RECOVERY_EVIDENCE");
-    Files.createDirectories(Objects.requireNonNull(path.getParent(),
-        "FIX recovery evidence path must have a parent"));
+    Files.createDirectories(Objects.requireNonNull(path.toAbsolutePath().getParent(),
+        "FIX recovery evidence path must name a file"));
     new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(path.toFile(), evidence);
   }
 

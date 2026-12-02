@@ -84,6 +84,24 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
   }
 
   @Test
+  void missingInitialCheckpointCannotCreateFixIntentFromUnanchoredOffset() throws Exception {
+    final FinalMatchingEventFixDeliveryApplicationService service = service(completeRegistry());
+    final FinalMatchingEventEnvelope envelope = tradeEnvelope(1_000_000L);
+
+    assertThatThrownBy(() -> transactions.execute(status -> service.persist(envelope, 0, 42L)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("noncontiguous Kafka offset");
+    assertThat(count("matching_event_inbox")).isZero();
+    assertThat(count("fix_delivery_intents")).isZero();
+    assertThat(count("matching_consumer_progress")).isZero();
+
+    final FinalMatchingEventFixDeliveryOutcome first =
+        transactions.execute(status -> service.persist(envelope, 0, 0L));
+    assertThat(first).isEqualTo(FinalMatchingEventFixDeliveryOutcome.APPLIED);
+    assertThat(count("fix_delivery_intents")).isEqualTo(2);
+  }
+
+  @Test
   void storesOneInboxRowAndMakerTakerIntentsBeforeAdvancingProgress() throws Exception {
     final FinalMatchingEventFixDeliveryApplicationService service = service(completeRegistry());
 
@@ -97,7 +115,7 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
                 "SELECT last_processed_offset FROM quickfix_gateway.matching_consumer_progress "
                     + "WHERE consumer_name = 'quickfix-final-matching-events' AND partition_id = 0",
                 Long.class))
-        .isEqualTo(42L);
+        .isEqualTo(0L);
     assertThat(store.findPending(10))
         .extracting(intent -> intent.report().executionId())
         .containsExactly(TRADE_ID + "-maker", TRADE_ID + "-taker");
@@ -183,11 +201,14 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
     final FinalMatchingEventEnvelope envelope = tradeEnvelope(1_000_000L);
 
     assertThat(persist(service, envelope)).isEqualTo(FinalMatchingEventFixDeliveryOutcome.APPLIED);
+    final FinalMatchingEventFixDeliveryOutcome next =
+        transactions.execute(status -> service.persist(envelope, 0, 1L));
+    assertThat(next).isEqualTo(FinalMatchingEventFixDeliveryOutcome.DUPLICATE);
     final FinalMatchingEventFixDeliveryOutcome duplicate =
-        transactions.execute(status -> service.persist(envelope, 0, 41L));
+        transactions.execute(status -> service.persist(envelope, 0, 0L));
     assertThat(duplicate).isEqualTo(FinalMatchingEventFixDeliveryOutcome.DUPLICATE);
 
-    assertThat(store.loadLastProcessedOffsets()).containsEntry(0, 42L);
+    assertThat(store.loadLastProcessedOffsets()).containsEntry(0, 1L);
     assertThat(count("fix_delivery_intents")).isEqualTo(2);
   }
 
@@ -224,7 +245,7 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
 
   private FinalMatchingEventFixDeliveryOutcome persist(
       FinalMatchingEventFixDeliveryApplicationService service, FinalMatchingEventEnvelope envelope) {
-    return transactions.execute(status -> service.persist(envelope, 0, 42L));
+    return transactions.execute(status -> service.persist(envelope, 0, 0L));
   }
 
   private OrderSessionRegistry completeRegistry() {

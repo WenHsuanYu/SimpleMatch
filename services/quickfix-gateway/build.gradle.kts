@@ -19,6 +19,9 @@ dependencies {
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
+    testImplementation(project(":tools:postgresql-bootstrap"))
+    testImplementation(project(":tools:postgresql-migration"))
+    testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.flyway.core)
     testImplementation("org.springframework:spring-jdbc")
     testImplementation("org.springframework.kafka:spring-kafka-test")

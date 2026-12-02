@@ -42,6 +42,14 @@ public class JdbcFinalFixDeliveryStore {
         new FinalFixDeliveryKafkaPosition(kafkaPartition, kafkaOffset, observedAtUnixMs));
   }
 
+  /** Advances only a proven duplicate without regressing a previously committed offset. */
+  public void advanceDuplicateProgress(
+      int kafkaPartition, long kafkaOffset, long observedAtUnixMs) {
+    FinalFixDeliveryProgressStore.advanceDuplicate(
+        jdbcTemplate,
+        new FinalFixDeliveryKafkaPosition(kafkaPartition, kafkaOffset, observedAtUnixMs));
+  }
+
   /** Returns durable last-processed offsets for the final-event consumer. */
   public Map<Integer, Long> loadLastProcessedOffsets() {
     return FinalFixDeliveryProgressStore.loadLastProcessedOffsets(jdbcTemplate);

@@ -66,6 +66,7 @@ class FinalMatchingEventFixLifecycleIntegrationTest {
   private JdbcFinalFixDeliveryStore store;
   private FinalMatchingEventFixDeliveryHandler handler;
   private TransactionTemplate transactions;
+  private long nextPhysicalKafkaOffset;
 
   @BeforeEach
   void setUp() {
@@ -168,8 +169,9 @@ class FinalMatchingEventFixLifecycleIntegrationTest {
   }
 
   private FinalMatchingEventFixDeliveryOutcome persist(FinalMatchingEventEnvelope envelope) {
+    // Source input offsets and the output topic's physical Kafka offsets are independent.
     return transactions.execute(
-        ignored -> handler.persist(envelope, 0, envelope.event().getSourceInputOffset()));
+        ignored -> handler.persist(envelope, 0, nextPhysicalKafkaOffset++));
   }
 
   private Map<UUID, FinalFixDeliveryIntent> pendingByOrder() {

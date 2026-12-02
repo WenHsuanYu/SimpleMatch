@@ -29,7 +29,7 @@ public class FinalMatchingEventFixDeliveryApplicationService
       FinalMatchingEventEnvelope envelope, int kafkaPartition, long kafkaOffset) {
     final long receivedAtUnixMs = clock.millis();
     if (!store.claimInbox(envelope, receivedAtUnixMs)) {
-      store.advanceProgress(kafkaPartition, kafkaOffset, receivedAtUnixMs);
+      store.advanceDuplicateProgress(kafkaPartition, kafkaOffset, receivedAtUnixMs);
       return FinalMatchingEventFixDeliveryOutcome.DUPLICATE;
     }
     final List<FinalFixDeliveryIntent> intents =

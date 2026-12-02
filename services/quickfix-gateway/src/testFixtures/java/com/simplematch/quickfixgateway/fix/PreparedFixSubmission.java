@@ -86,10 +86,10 @@ public class PreparedFixSubmission {
         integerEnvironment("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS", "60", 1, 300);
 
     Files.createDirectories(stateDir);
-    Files.createDirectories(Objects.requireNonNull(evidencePath.getParent(),
-        "FIX evidence path must have a parent"));
-    Files.createDirectories(Objects.requireNonNull(readyFile.getParent(),
-        "FIX ready-file path must have a parent"));
+    Files.createDirectories(Objects.requireNonNull(evidencePath.toAbsolutePath().getParent(),
+        "FIX evidence path must name a file"));
+    Files.createDirectories(Objects.requireNonNull(readyFile.toAbsolutePath().getParent(),
+        "FIX ready path must name a file"));
     Files.deleteIfExists(readyFile);
     Files.deleteIfExists(releaseFile);
     assertThat(dictionary).exists().isRegularFile();
@@ -320,8 +320,9 @@ public class PreparedFixSubmission {
             + sentAtEpochMs
             + "\n"
             + "}\n";
-    final Path temporary = Files.createTempFile(Objects.requireNonNull(path.getParent(),
-        "FIX report evidence path must have a parent"), "submit-", ".json");
+    final Path temporary = Files.createTempFile(Objects.requireNonNull(
+        path.toAbsolutePath().getParent(), "FIX submission path must name a file"),
+        "submit-", ".json");
     Files.writeString(temporary, json);
     Files.move(
         temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

@@ -58,8 +58,8 @@ final class FixCancelProbe {
     // Final Matching reports address the original FIX order, not the cancel's admission identity.
     final ExecutionReport report = observer.await(originalId, Math.toIntExact((remaining + 999) / 1000));
     final Path path = environmentPath("SIMPLEMATCH_RETAINED_FIX_CANCEL_EVIDENCE");
-    final Path parent = Objects.requireNonNull(path.getParent(),
-        "FIX cancel evidence path must have a parent");
+    final Path parent = Objects.requireNonNull(path.toAbsolutePath().getParent(),
+        "FIX cancel evidence path must name a file");
     Files.createDirectories(parent);
     final Path temporary = Files.createTempFile(parent, "cancel-", ".json");
     new ObjectMapper().writerWithDefaultPrettyPrinter()

@@ -1,5 +1,3 @@
-CREATE SCHEMA IF NOT EXISTS quickfix_gateway;
-
 CREATE TABLE quickfix_gateway.matching_event_inbox
 (
     consumer_name       VARCHAR(64) NOT NULL,
@@ -22,12 +20,12 @@ CREATE TABLE quickfix_gateway.fix_delivery_intents
     delivery_index          SMALLINT     NOT NULL,
     source_partition        SMALLINT     NOT NULL,
     source_offset           BIGINT       NOT NULL,
-    session_id              VARCHAR(256) NOT NULL,
-    order_id                VARCHAR(36)  NOT NULL,
+    session_id              TEXT         NOT NULL,
+    order_id                VARCHAR(66)  NOT NULL,
     client_order_id         VARCHAR(64)  NOT NULL,
     symbol                  VARCHAR(12)  NOT NULL,
     side                    SMALLINT     NOT NULL,
-    order_quantity          VARCHAR(24)  NOT NULL,
+    order_quantity          BIGINT       NOT NULL,
     exec_id                 VARCHAR(80)  NOT NULL,
     exec_type               CHAR(1)      NOT NULL,
     ord_status              CHAR(1)      NOT NULL,
@@ -54,6 +52,7 @@ CREATE TABLE quickfix_gateway.fix_delivery_intents
         AND LENGTH(TRIM(exec_id)) > 0
     ),
     CONSTRAINT ck_qfg_delivery_side CHECK (side >= 1 AND side <= 2),
+    CONSTRAINT ck_qfg_delivery_order_quantity CHECK (order_quantity > 0),
     CONSTRAINT ck_qfg_delivery_quantities CHECK (
         last_quantity >= 0
         AND last_price_units >= 0
@@ -62,6 +61,10 @@ CREATE TABLE quickfix_gateway.fix_delivery_intents
         AND average_price_units >= 0
     ),
     CONSTRAINT ck_qfg_delivery_status CHECK (status = 'PENDING' OR status = 'SENT'),
+    CONSTRAINT ck_qfg_delivery_send_state CHECK (
+        (status = 'PENDING' AND sent_at_unix_ms IS NULL)
+        OR (status = 'SENT' AND sent_at_unix_ms IS NOT NULL)
+    ),
     CONSTRAINT ck_qfg_delivery_created_at CHECK (created_at_unix_ms >= 0),
     CONSTRAINT ck_qfg_delivery_sent_at CHECK (sent_at_unix_ms IS NULL OR sent_at_unix_ms >= 0)
 );
@@ -99,6 +102,10 @@ CREATE TABLE quickfix_gateway.matching_consumer_quarantines
     CONSTRAINT ck_qfg_quarantine_event_id CHECK (event_id IS NULL OR OCTET_LENGTH(event_id) = 32),
     CONSTRAINT ck_qfg_quarantine_payload_hash CHECK (OCTET_LENGTH(payload_sha256) = 32),
     CONSTRAINT ck_qfg_quarantine_status CHECK (status = 'QUARANTINED' OR status = 'RECOVERED'),
+    CONSTRAINT ck_qfg_quarantine_timestamps CHECK (
+        quarantined_at_unix_ms >= 0
+        AND (recovered_at_unix_ms IS NULL OR recovered_at_unix_ms >= 0)
+    ),
     CONSTRAINT ck_qfg_quarantine_recovered CHECK (
         (status = 'QUARANTINED' AND recovered_at_unix_ms IS NULL)
         OR (status = 'RECOVERED' AND recovered_at_unix_ms IS NOT NULL)
@@ -146,7 +153,7 @@ CREATE SEQUENCE quickfix_gateway.event_log_sequence;
 
 CREATE TABLE quickfix_gateway.event_log
 (
-    id                INTEGER DEFAULT NEXTVAL('quickfix_gateway.event_log_sequence'),
+    id                BIGINT DEFAULT NEXTVAL('quickfix_gateway.event_log_sequence'),
     time              TIMESTAMP   NOT NULL,
     beginstring       CHAR(8)     NOT NULL,
     sendercompid      VARCHAR(64) NOT NULL,
@@ -164,7 +171,7 @@ CREATE SEQUENCE quickfix_gateway.messages_log_sequence;
 
 CREATE TABLE quickfix_gateway.messages_log
 (
-    id                INTEGER DEFAULT NEXTVAL('quickfix_gateway.messages_log_sequence'),
+    id                BIGINT DEFAULT NEXTVAL('quickfix_gateway.messages_log_sequence'),
     time              TIMESTAMP   NOT NULL,
     beginstring       CHAR(8)     NOT NULL,
     sendercompid      VARCHAR(64) NOT NULL,
@@ -177,3 +184,42 @@ CREATE TABLE quickfix_gateway.messages_log
     text              TEXT        NOT NULL,
     PRIMARY KEY (id)
 );
+
+CREATE TABLE quickfix_gateway.gateway_operation_audit
+(
+    audit_id           UUID        PRIMARY KEY,
+    operation          VARCHAR(18) NOT NULL,
+    actor              VARCHAR(128) NOT NULL,
+    reason             VARCHAR(192) NOT NULL,
+    outcome            VARCHAR(8)  NOT NULL,
+    gate_state         VARCHAR(20) NOT NULL,
+    readiness          VARCHAR(18) NOT NULL,
+    recorded_at_unix_ms BIGINT     NOT NULL,
+    CONSTRAINT ck_qfg_operation_audit_operation CHECK (
+        operation = 'OPEN'
+        OR operation = 'PAUSE_NEW_ORDERS'
+        OR operation = 'INTERRUPT_MARKET'
+        OR operation = 'CLOSE_DAY'
+    ),
+    CONSTRAINT ck_qfg_operation_audit_actor CHECK (LENGTH(TRIM(actor)) > 0),
+    CONSTRAINT ck_qfg_operation_audit_reason CHECK (LENGTH(TRIM(reason)) > 0),
+    CONSTRAINT ck_qfg_operation_audit_outcome CHECK (
+        outcome = 'ACCEPTED' OR outcome = 'REJECTED'
+    ),
+    CONSTRAINT ck_qfg_operation_audit_gate_state CHECK (
+        gate_state = 'PRE_OPEN'
+        OR gate_state = 'OPEN'
+        OR gate_state = 'NEW_ORDERS_PAUSED'
+        OR gate_state = 'MARKET_INTERRUPTED'
+        OR gate_state = 'CLOSED'
+    ),
+    CONSTRAINT ck_qfg_operation_audit_readiness CHECK (
+        readiness = 'OPEN_ELIGIBLE'
+        OR readiness = 'PAUSE_REQUIRED'
+        OR readiness = 'INTERRUPT_REQUIRED'
+    ),
+    CONSTRAINT ck_qfg_operation_audit_recorded_at CHECK (recorded_at_unix_ms >= 0)
+);
+
+CREATE INDEX idx_qfg_operation_audit_recorded_at
+    ON quickfix_gateway.gateway_operation_audit (recorded_at_unix_ms, audit_id);
