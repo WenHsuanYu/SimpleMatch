@@ -43,6 +43,7 @@ import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.kafka.annotation.EnableKafka;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.listener.MessageListenerContainer;
@@ -60,7 +61,19 @@ final class RiskCdcObserverTransport {
   void verify() throws Exception {
     try (CdcEnvironment environment = new CdcEnvironment(1)) {
       environment.start();
-      final JdbcTemplate jdbc = new JdbcTemplate(environment.database);
+      final JdbcTemplate owner = new JdbcTemplate(environment.database);
+      final String runtimePassword = UUID.randomUUID().toString();
+      owner.execute(owner.queryForObject(
+          "SELECT format('ALTER ROLE risk_service_runtime PASSWORD %L', ?)",
+          String.class, runtimePassword));
+      final DriverManagerDataSource runtime = new DriverManagerDataSource(
+          environment.postgres.getJdbcUrl(), "risk_service_runtime", runtimePassword);
+      runtime.setSchema("risk_service");
+      final JdbcTemplate jdbc = new JdbcTemplate(runtime);
+      assertEquals("risk_service_runtime", jdbc.queryForObject("SELECT session_user", String.class));
+      assertEquals(false, jdbc.queryForObject(
+          "SELECT has_table_privilege(current_user, 'risk_service.outbox', 'UPDATE')",
+          Boolean.class));
       final var durable = new JdbcCdcDeliveryProgressStore(jdbc);
       final var gated = new GatedStore(durable);
       final String group = "risk-cdc-observer-" + UUID.randomUUID();
@@ -151,7 +164,7 @@ final class RiskCdcObserverTransport {
         "Risk observer did not pause before staging the callback failure");
     final UUID secondId = insertedEvent(outbox, "risk-observer-crash-window", 1);
     final Gate gate = gated.blockAfterPersist(secondId, true);
-    try {
+    withGateRelease(gate, () -> {
       final ConsumerRecord<String, byte[]> second =
           awaitPhysical(physical, secondId, partitionOffset(committed, partition));
       assertEquals(partition.partition(), second.partition());
@@ -162,8 +175,8 @@ final class RiskCdcObserverTransport {
       assertEquals(second.offset(), committedOffset(committed, partition),
           "Pre-ACK failure fixture advanced the Kafka observer group");
 
-      // The listener is stopped while its callback is still blocked after the DB commit.
-      // This is a deterministic pre-ACK callback failure, not a process SIGKILL test.
+      // Stop the listener while the callback remains blocked after the DB commit.
+      // This controlled pre-ACK failure does not simulate a process SIGKILL.
       final CountDownLatch stopped = new CountDownLatch(1);
       container.stop(stopped::countDown);
       gate.release();
@@ -180,6 +193,17 @@ final class RiskCdcObserverTransport {
       assertObservation(jdbc, secondId, partition, second.offset());
       assertEquals(1L, observationCount(jdbc, secondId),
           "Kafka replay created more than one durable observation");
+    });
+  }
+
+  @FunctionalInterface
+  interface GateOperation {
+    void run() throws Exception;
+  }
+
+  static void withGateRelease(Gate gate, GateOperation operation) throws Exception {
+    try {
+      operation.run();
     } finally {
       gate.release();
     }
@@ -419,7 +443,7 @@ final class RiskCdcObserverTransport {
     }
   }
 
-  private static final class Gate {
+  static final class Gate {
     private final UUID eventId;
     private final boolean fail;
     private final CountDownLatch persisted = new CountDownLatch(1);

@@ -79,7 +79,7 @@ tasks.test {
             entry.value.files.map { it.absolutePath }
         }))
     }
-    exclude("**/PostgresIntegrationTest.class", "**/PostgresLiveTest.class", "**/PostgresQueryPlansTest.class", "**/OutboxCdcIntegrationTest.class")
+    exclude("**/PostgresIntegrationTest.class", "**/PostgresLiveTest.class", "**/PostgresQueryPlansTest.class", "**/OutboxCdcIntegrationTest.class", "**/KafkaTransactionalFencingL2Test.class")
 }
 
 fun registerLiveTest(name: String, testClass: String) = tasks.register<Test>(name) {
@@ -97,6 +97,7 @@ postgresTest.configure {
 }
 registerLiveTest("postgresLiveTest", "PostgresLiveTest")
 registerLiveTest("queryPlanTest", "PostgresQueryPlansTest")
+registerLiveTest("txFenceTest", "KafkaTransactionalFencingL2Test")
 
 rootProject.tasks.register("verifyPostgres") {
     group = "verification"

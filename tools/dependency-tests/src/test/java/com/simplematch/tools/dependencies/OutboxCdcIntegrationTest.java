@@ -1,17 +1,24 @@
 package com.simplematch.tools.dependencies;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.simplematch.tools.recovery.CdcPublicationVerifier;
+import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
+import java.util.UUID;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.utility.MountableFile;
 
 /** Retains exact outbox publication, dependency outages and actual crash-induced redelivery. */
 class OutboxCdcIntegrationTest {
@@ -44,6 +51,62 @@ class OutboxCdcIntegrationTest {
   void riskObserverDurablyRecordsBeforeKafkaAckAndReplaysWithoutSkippingConflicts()
       throws Exception {
     new RiskCdcObserverTransport().verify();
+  }
+
+  @Test
+  @Timeout(value = 6, unit = java.util.concurrent.TimeUnit.MINUTES)
+  void riskRuntimeAppendOnlyRolePreservesRealDebeziumPublication() throws Exception {
+    try (CdcEnvironment environment = new CdcEnvironment(1)) {
+      final String password = UUID.randomUUID().toString();
+      environment.postgres.withEnv("RISK_RUNTIME_PASSWORD", password);
+      environment.start();
+      final JdbcTemplate owner = new JdbcTemplate(environment.database);
+      final Path provisioner = Path.of(System.getProperty("dependencyRepoRoot"),
+          "deploy/k8s/overlays/local/provision-risk-service-runtime-role.sql");
+      environment.postgres.copyFileToContainer(MountableFile.forHostPath(provisioner),
+          "/tmp/provision-risk-runtime.sql");
+      final var provision = environment.postgres.execInContainer("psql", "-X", "-v",
+          "ON_ERROR_STOP=1", "-U", environment.postgres.getUsername(), "-d",
+          environment.postgres.getDatabaseName(), "-f", "/tmp/provision-risk-runtime.sql");
+      assertEquals(0, provision.getExitCode(), "Local psql role bootstrap did not succeed");
+      final DriverManagerDataSource runtime = new DriverManagerDataSource(
+          environment.postgres.getJdbcUrl(), "risk_service_runtime", password);
+      runtime.setSchema("risk_service");
+      assertEquals("risk_service_runtime",
+          new JdbcTemplate(runtime).queryForObject("SELECT current_user", String.class));
+
+      try (KafkaPublication kafka = new KafkaPublication(environment.bootstrap())) {
+        kafka.assertTopology(CdcOwner.RISK, 1);
+        environment.connect.pause(CdcOwner.RISK);
+        final var baseline = kafka.baseline(CdcOwner.RISK);
+        final CdcOutbox outbox = new CdcOutbox(runtime);
+        final var insertion = outbox.insert(CdcOwner.RISK, "runtime-append-only", 1);
+        final UUID event = UUID.fromString(insertion.path("inserted_event_id").asText());
+        final var original = outbox.probe(CdcOwner.RISK, "runtime-append-only", null);
+        assertEquals(0L, owner.queryForObject(
+            "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+            Long.class, event));
+
+        try (var connection = runtime.getConnection()) {
+          for (String sql : java.util.List.of(
+              "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') WHERE event_id = ?",
+              "DELETE FROM risk_service.outbox WHERE event_id = ?")) {
+            try (var mutation = connection.prepareStatement(sql)) {
+              mutation.setObject(1, event);
+              assertEquals("42501", assertThrows(SQLException.class,
+                  mutation::executeUpdate).getSQLState());
+            }
+          }
+          try (var mutation = connection.createStatement()) {
+            assertEquals("42501", assertThrows(SQLException.class,
+                () -> mutation.execute("TRUNCATE risk_service.outbox CASCADE")).getSQLState());
+          }
+        }
+        assertEquals(original, outbox.probe(CdcOwner.RISK, "runtime-append-only", null));
+        environment.connect.resume(CdcOwner.RISK);
+        kafka.verify(original, baseline);
+      }
+    }
   }
 
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
