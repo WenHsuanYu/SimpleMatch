@@ -1,0 +1,14 @@
+# Opt in to six source/critical topics only for the Local Unified profile.
+# All existing provisioning Job env entries remain intact.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topic-provisioning
+spec:
+  template:
+    spec:
+      containers:
+        - name: topic-provisioning
+          env:
+            - name: SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA
+              value: "true"

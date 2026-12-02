@@ -142,6 +142,8 @@ simplematch_local_image_inventory_local_overlay_services() {
   for entry in "${SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}"; do
     IFS='|' read -r image_class service build_source repository <<<"$entry"
     [[ "$image_class" == verification ]] && continue
+    # The Standalone Streamer remains buildable for Standard, but is not deployed in Local Unified.
+    [[ "$service" == marketdata-streamer ]] && continue
     printf '%s\n' "$service"
   done
 }

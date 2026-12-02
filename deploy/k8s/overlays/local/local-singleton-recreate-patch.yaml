@@ -1,0 +1,41 @@
+# The four critical/read application deployments have a single owner in Local.
+# Replacing the complete strategy avoids a stale rollingUpdate field.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: account-service
+spec:
+  replicas: 1
+  strategy:
+    $patch: replace
+    type: Recreate
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-service
+spec:
+  replicas: 1
+  strategy:
+    $patch: replace
+    type: Recreate
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: persistence
+spec:
+  replicas: 1
+  strategy:
+    $patch: replace
+    type: Recreate
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: query-service
+spec:
+  replicas: 1
+  strategy:
+    $patch: replace
+    type: Recreate

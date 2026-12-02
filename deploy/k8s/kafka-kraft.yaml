@@ -96,7 +96,7 @@ data:
     inter.broker.listener.name=INTERNAL
     controller.listener.names=CONTROLLER
     log.dirs=$data_dir
-    num.partitions=15
+    num.partitions=5
     default.replication.factor=3
     min.insync.replicas=2
     offsets.topic.replication.factor=3
@@ -281,16 +281,23 @@ data:
       [ "$has_min_isr" = true ] || fail "topic $name has no minimum ISR override"
     }
 
-    ensure_topic matching.commands 15 delete
-    ensure_topic matching.events 15 delete
-    ensure_topic account.lifecycle 15 delete
-    ensure_topic marketdata.events 15 delete
+    ensure_topic matching.commands 5 delete
+    ensure_topic matching.events 5 delete
+    ensure_topic account.lifecycle 5 delete
     ensure_topic simplematch-connect-configs 1 compact
-    ensure_topic simplematch-connect-offsets 25 compact
-    ensure_topic simplematch-connect-status 3 compact
-    ensure_topic simplematch-market-data-connect-configs 1 compact
-    ensure_topic simplematch-market-data-connect-offsets 25 compact
-    ensure_topic simplematch-market-data-connect-status 3 compact
+    ensure_topic simplematch-connect-offsets 1 compact
+    ensure_topic simplematch-connect-status 1 compact
+    # The approved Local Unified service reads matching.events directly.
+    # Other profiles retain the historical CDC publication inventory.
+    case "${SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA:-false}" in
+      true) ;;
+      false)
+        ensure_topic marketdata.events 5 delete
+        ensure_topic simplematch-market-data-connect-configs 1 compact
+        ensure_topic simplematch-market-data-connect-offsets 1 compact
+        ensure_topic simplematch-market-data-connect-status 1 compact ;;
+      *) fail "SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA must be true or false" ;;
+    esac
 
     printf 'Kafka KRaft topic contract provisioned through %s.\n' "$bootstrap"
 ---
@@ -500,7 +507,7 @@ metadata:
     app.kubernetes.io/component: topic-provisioning
     app.kubernetes.io/part-of: simplematch
 spec:
-  # Six topics each require bounded describe/create/configuration operations.
+  # Ten topics each require bounded describe/create/configuration operations.
   # The 10-minute Job deadline leaves room for kind scheduling and broker
   # startup while keeping the provisioning attempt finite.
   activeDeadlineSeconds: 600

@@ -4,18 +4,21 @@ namespace: simplematch-local
 resources:
   - ../../base
   - ../../postgresql.yaml
-  - ../../redis.yaml
   - ../../kafka-kraft.yaml
   - ../../debezium-kafka-connect-local.yaml
   - kubernetes-api-network-policy.yaml
   - kafka-connect-network-policy.yaml
-  - market-data-connect.yaml
-  - market-data-projection-outbox-connector.yaml
-  - marketdata-streamer-flyway.yaml
+  - risk-runtime-credentials-job.yaml
+  - unified-market-data.yaml
 configMapGenerator:
   - name: quickfix-gateway-fix-spec
     files:
       - FIX44.xml=../../../../config/quickfix/fix-spec/FIX44.xml
+    options:
+      disableNameSuffixHash: true
+  - name: risk-runtime-role-sql
+    files:
+      - provision.sql=provision-risk-service-runtime-role.sql
     options:
       disableNameSuffixHash: true
 patches:
@@ -30,12 +33,44 @@ patches:
             market-data-projection:
               matching-events:
                 enabled: true
-              redis:
+              unified:
                 enabled: true
+                grpc:
+                  port: 50053
+              marketdata-events:
+                enabled: false
+              redis:
+                enabled: false
               rebuild:
                 http-enabled: false
+  - target:
+      kind: ConfigMap
+      name: query-service-config
+    patch: |-
+      - op: replace
+        path: /data/application.yaml
+        value: |
+          simplematch:
+            query-service:
+              matching-events:
+                enabled: true
+              account-lifecycle:
+                enabled: true
+              redis:
+                enabled: false
+              market-reference:
+                artifact-location: file:/etc/simplematch/market-reference/market_reference.json
+                checksum-location: file:/etc/simplematch/market-reference/market_reference.sha256
+                install-on-startup: true
+  - path: local-singleton-recreate-patch.yaml
+  - path: kafka-broker-nmt-verification-patch.yaml
+  - path: kafka-connect-nmt-verification-patch.yaml
+  - path: kafka-topic-provisioning-unified-patch.yaml
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml
+  - path: matching-lease-rbac-patch.yaml
+  - path: matching-retired-leases-patch.yaml
+  - path: platform-config-patch.yaml
   - path: local-runtime-patch.yaml
   - path: local-flyway-dependency-gates-patch.yaml
     target:
@@ -43,6 +78,7 @@ patches:
       version: v1
       kind: Job
       name: .*-flyway
+  - path: retired-market-data-resources-patch.yaml
 images:
   - name: simplematch/account-service
     newTag: local
@@ -51,8 +87,6 @@ images:
   - name: simplematch/persistence
     newTag: local
   - name: simplematch/market-data-projection
-    newTag: local
-  - name: simplematch/marketdata-streamer
     newTag: local
   - name: simplematch/query-service
     newTag: local

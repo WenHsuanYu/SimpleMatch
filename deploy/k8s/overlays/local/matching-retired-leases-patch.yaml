@@ -1,0 +1,59 @@
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-05
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-06
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-07
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-08
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-09
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-10
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-11
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-12
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-13
+$patch: delete
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: matching-partition-14
+$patch: delete

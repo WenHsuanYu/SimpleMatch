@@ -1,4 +1,4 @@
-# The existing native publisher creates the canonical 15 Open Barriers before RM-1 submission.
+# The existing native publisher creates one Open Barrier per selected owner before RM-1 submission.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -28,6 +28,7 @@ spec:
             - $(ARTIFACT_SHA256)
             - $(ROUTING_VERSION)
             - $(MATCHING_IMAGE_DIGEST)
+            - $(PARTITION_COUNT)
           envFrom:
             - configMapRef:
                 name: matching-open-barrier-run

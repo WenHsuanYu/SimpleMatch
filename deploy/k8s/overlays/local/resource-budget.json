@@ -2,14 +2,12 @@
   "schema_version": 1,
   "reference_host_memory_gib": 38,
   "bootstrap_platform_workloads": [
-    "Deployment/redis",
     "StatefulSet/kafka",
     "StatefulSet/postgres"
   ],
   "profiles": {
     "full": "all",
     "matching-fleet-only": [
-      "Deployment/redis",
       "Job/kafka-topic-provisioning",
       "StatefulSet/kafka",
       "StatefulSet/matching",
@@ -39,12 +37,8 @@
       "StatefulSet/matching",
       "Job/persistence-flyway",
       "Job/quickfix-gateway-flyway",
-      "Deployment/redis",
-      "Deployment/market-data-connect",
-      "Deployment/market-data-projection",
-      "Deployment/marketdata-streamer",
+      "Deployment/unified-market-data",
       "Job/market-data-projection-flyway",
-      "Job/marketdata-streamer-flyway",
       "Deployment/query-service",
       "Job/query-service-flyway"
     ]

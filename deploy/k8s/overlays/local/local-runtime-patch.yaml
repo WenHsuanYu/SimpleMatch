@@ -51,6 +51,8 @@ spec:
                 configMapKeyRef:
                   name: matching-session-config
                   key: trading_day
+            - name: SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE
+              value: LOCAL_5_400
       volumes:
         - name: market-reference
           configMap:
@@ -111,21 +113,6 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: marketdata-streamer
-spec:
-  template:
-    spec:
-      nodeSelector:
-        simplematch.io/node-pool: local-resilience
-      tolerations:
-        - key: simplematch.io/portable-workload
-          operator: Exists
-          effect: NoExecute
-          tolerationSeconds: 30
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
   name: account-service
 spec:
   template:
@@ -153,20 +140,4 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: persistence-secrets
-                  key: postgres_dsn
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: market-data-projection
-spec:
-  template:
-    spec:
-      containers:
-        - name: market-data-projection
-          env:
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: market-data-projection-secrets
                   key: postgres_dsn
