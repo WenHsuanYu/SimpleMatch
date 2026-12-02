@@ -31,16 +31,17 @@ public final class DeadlineTradingSystemObservationCollector
       return pending.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("live observation interrupted", failure);
+      throw new IllegalStateException("Live trading-system observation was interrupted", failure);
     } catch (ExecutionException failure) {
       final Throwable cause = failure.getCause();
       if (cause instanceof RuntimeException runtimeFailure) {
         throw runtimeFailure;
       }
-      throw new IllegalStateException("live observation failed", cause);
+      throw new IllegalStateException("Live trading-system observation failed", cause);
     } catch (TimeoutException failure) {
       pending.cancel(true);
-      throw new IllegalStateException("live observation exceeded its total deadline", failure);
+      throw new IllegalStateException(
+          "Live trading-system observation exceeded its deadline", failure);
     }
   }
 }

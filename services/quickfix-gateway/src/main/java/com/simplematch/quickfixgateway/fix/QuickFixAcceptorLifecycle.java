@@ -67,19 +67,19 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
       final SessionSettings settings = new SessionSettings(inputStream, variables);
       validateSessionIdentities(settings);
       validateSecureTransport(settings);
-      logger.info("{} starting...", runtime.quickfixConfigPath());
+      logger.info("Gateway starts the FIX acceptor. config={}", runtime.quickfixConfigPath());
 
       acceptor = acceptorFactory.create(application, settings);
       acceptor.start();
       running = true;
       logger.info(
-          "quickfix-gateway acceptor started env={} owner_id={} quickfix_cfg={} wal={} store=jdbc",
+          "Gateway started the FIX acceptor. env={} owner_id={} quickfix_cfg={} wal={} store=jdbc",
           runtime.env(),
           runtime.ownerId(),
           runtime.quickfixConfigPath(),
           runtime.walPath());
     } catch (Exception e) {
-      throw new IllegalStateException("failed to start QuickFix/J acceptor", e);
+      throw new IllegalStateException("Gateway could not start the QuickFIX/J acceptor", e);
     }
   }
 
@@ -91,7 +91,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
     if (!settings.isSetting(Session.SETTING_LOG_MESSAGE_WHEN_SESSION_NOT_FOUND)
         || settings.getBool(Session.SETTING_LOG_MESSAGE_WHEN_SESSION_NOT_FOUND)) {
       throw new IllegalArgumentException(
-          "FIX unknown-session raw logging must be explicitly disabled");
+          "Set LogMessageWhenSessionNotFound=N for unknown FIX sessions");
     }
     final Iterator<SessionID> sessions = settings.sectionIterator();
     while (sessions.hasNext()) {
@@ -99,7 +99,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
       if (!settings.isSetting(session, SSLSupport.SETTING_USE_SSL)
           || !settings.getBool(session, SSLSupport.SETTING_USE_SSL)
           || !SSLSupport.isNeedClientAuth(settings, session)) {
-        throw new IllegalArgumentException("FIX requires SocketUseSSL=Y and NeedClientAuth=Y");
+        throw new IllegalArgumentException("Set SocketUseSSL=Y. Set NeedClientAuth=Y for FIX");
       }
       requireTlsStore(settings, session, SSLSupport.SETTING_KEY_STORE_NAME);
       requireTlsSetting(settings, session, SSLSupport.SETTING_KEY_STORE_PWD);
@@ -113,7 +113,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
     final String value = requireTlsSetting(settings, session, name);
     final var path = java.nio.file.Path.of(value);
     if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
-      throw new IllegalArgumentException("FIX requires readable file for " + name);
+      throw new IllegalArgumentException("FIX " + name + " must name a readable regular file");
     }
   }
 
@@ -121,7 +121,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
       throws ConfigError {
     final String value = settings.isSetting(session, name) ? settings.getString(session, name) : "";
     if (value.isBlank() || value.contains("${")) {
-      throw new IllegalArgumentException("FIX requires explicit " + name);
+      throw new IllegalArgumentException("Provide a nonblank literal value for FIX " + name);
     }
     return value;
   }
@@ -171,7 +171,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
       }
     }
     running = false;
-    logger.info("quickfix-gateway acceptor stopped owner_id={}", runtime.ownerId());
+    logger.info("Gateway stopped the FIX acceptor. owner_id={}", runtime.ownerId());
   }
 
   @Override

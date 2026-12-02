@@ -36,7 +36,7 @@ final class WalRecordJsonEncoder {
       json.put("rawFix", record.rawFix());
       return objectMapper.writeValueAsString(json);
     } catch (JsonProcessingException exception) {
-      throw new WalRecordCodecException("failed to encode WAL record", exception);
+      throw new WalRecordCodecException("Gateway could not encode the WAL record", exception);
     }
   }
 

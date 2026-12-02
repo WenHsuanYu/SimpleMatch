@@ -31,11 +31,12 @@ public record QuickFixGatewayOperationsProperties(
         || staleStatusAfter.isNegative()
         || warningOldestEventAfter.isNegative()
         || pauseOldestEventAfter.isNegative()) {
-      throw new IllegalArgumentException("Gateway operational durations must be non-negative");
+      throw new IllegalArgumentException(
+          "Gateway operation durations must exist and be nonnegative");
     }
     if (pauseOldestEventAfter.compareTo(warningOldestEventAfter) < 0) {
       throw new IllegalArgumentException(
-          "pauseOldestEventAfter must not precede warningOldestEventAfter");
+          "pauseOldestEventAfter must be at least warningOldestEventAfter");
     }
     if (monitorIntervalMillis <= 0) {
       throw new IllegalArgumentException("monitorIntervalMillis must be positive");

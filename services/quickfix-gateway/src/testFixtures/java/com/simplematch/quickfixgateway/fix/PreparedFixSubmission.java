@@ -11,6 +11,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -85,8 +86,10 @@ public class PreparedFixSubmission {
         integerEnvironment("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS", "60", 1, 300);
 
     Files.createDirectories(stateDir);
-    Files.createDirectories(evidencePath.getParent());
-    Files.createDirectories(readyFile.getParent());
+    Files.createDirectories(Objects.requireNonNull(evidencePath.getParent(),
+        "FIX evidence path must have a parent"));
+    Files.createDirectories(Objects.requireNonNull(readyFile.getParent(),
+        "FIX ready-file path must have a parent"));
     Files.deleteIfExists(readyFile);
     Files.deleteIfExists(releaseFile);
     assertThat(dictionary).exists().isRegularFile();
@@ -317,7 +320,8 @@ public class PreparedFixSubmission {
             + sentAtEpochMs
             + "\n"
             + "}\n";
-    final Path temporary = Files.createTempFile(path.getParent(), "submit-", ".json");
+    final Path temporary = Files.createTempFile(Objects.requireNonNull(path.getParent(),
+        "FIX report evidence path must have a parent"), "submit-", ".json");
     Files.writeString(temporary, json);
     Files.move(
         temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

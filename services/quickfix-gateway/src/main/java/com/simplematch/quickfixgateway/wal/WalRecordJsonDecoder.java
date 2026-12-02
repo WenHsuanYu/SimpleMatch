@@ -101,7 +101,7 @@ final class WalRecordJsonDecoder {
     final boolean hasSymbol = !symbol.isBlank();
     final boolean hasSide = side != Side.SIDE_UNSPECIFIED;
     if (hasSymbol != hasSide) {
-      throw new WalRecordCodecException("cancel WAL must contain both symbol and side or neither");
+      throw new WalRecordCodecException("Cancel WAL must contain both symbol and side, or neither");
     }
     return hasSymbol ? new WalCommand.Cancel(symbol, side) : new WalCommand.Cancel();
   }
@@ -109,7 +109,7 @@ final class WalRecordJsonDecoder {
   private void requireMessageType(String actual, String expected) {
     if (!expected.equals(actual)) {
       throw new WalRecordCodecException(
-          "message_type and command_type do not form a permitted WAL command pair");
+          "WAL message_type does not match command_type");
     }
   }
 }

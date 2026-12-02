@@ -103,11 +103,12 @@ public final class WalReplayService {
   private void requireSafeResubmission(WalRecord walRecord, WalRecoveryState localState) {
     if (localState == WalRecoveryState.PENDING) {
       throw new IllegalStateException(
-          "Risk lost a locally pending admission: " + walRecord.recordId());
+          "Risk reports no admission for a locally pending command. commandId="
+              + walRecord.recordId());
     }
     if (localState != WalRecoveryState.UNKNOWN) {
       throw new IllegalStateException(
-          "unexpected local recovery state for missing Risk admission: "
+          "Local recovery state is not UNKNOWN when Risk reports no admission. commandId="
               + walRecord.recordId()
               + " state="
               + localState);
@@ -144,14 +145,15 @@ public final class WalReplayService {
             .orElseThrow(
                 () ->
                     new IllegalStateException(
-                        "cancel WAL lacks a session-owned admitted order: "
+                        "Cancel WAL has no admitted order owned by the FIX session. commandId="
                             + walRecord.recordId()));
     if (!admittedOrder.clOrdId().equals(walRecord.origClOrdId())
         || !admittedOrder.accountId().equals(walRecord.accountId())
         || !admittedOrder.symbol().equals(walRecord.symbol())
         || admittedOrder.side() != walRecord.side()) {
       throw new IllegalStateException(
-          "cancel WAL does not match its session-owned admitted order: " + walRecord.recordId());
+          "Cancel WAL does not match the admitted order owned by the FIX session. commandId="
+              + walRecord.recordId());
     }
   }
 

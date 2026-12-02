@@ -28,7 +28,8 @@ public final class WalRecoveryJournal {
         Files.createDirectories(parent);
       }
     } catch (IOException exception) {
-      throw new IllegalStateException("failed to initialize WAL recovery journal", exception);
+      throw new IllegalStateException(
+          "Gateway could not initialize the WAL recovery journal", exception);
     }
   }
 
@@ -62,7 +63,7 @@ public final class WalRecoveryJournal {
         }
       }
     } catch (IOException exception) {
-      throw new IllegalStateException("failed to append WAL recovery state", exception);
+      throw new IllegalStateException("Gateway could not append the WAL recovery state", exception);
     }
   }
 
@@ -81,7 +82,7 @@ public final class WalRecoveryJournal {
       }
       return states;
     } catch (IOException exception) {
-      throw new IllegalStateException("failed to read WAL recovery journal", exception);
+      throw new IllegalStateException("Gateway could not read the WAL recovery journal", exception);
     }
   }
 
@@ -126,7 +127,7 @@ public final class WalRecoveryJournal {
   }
 
   private static IllegalStateException invalidLine(int lineNumber, RuntimeException cause) {
-    final String message = "invalid WAL recovery journal line " + lineNumber;
+    final String message = "WAL recovery journal has an invalid line. line=" + lineNumber;
     if (cause == null) {
       return new IllegalStateException(message);
     }

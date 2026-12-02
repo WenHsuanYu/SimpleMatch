@@ -49,7 +49,7 @@ public final class WalAppender implements AutoCloseable {
               StandardOpenOption.WRITE,
               StandardOpenOption.APPEND);
     } catch (IOException exception) {
-      throw new IllegalStateException("failed to initialize WAL appender", exception);
+      throw new IllegalStateException("Gateway could not initialize the WAL appender", exception);
     }
   }
 
@@ -72,7 +72,7 @@ public final class WalAppender implements AutoCloseable {
         fileChannel.force(false);
       }
     } catch (IOException exception) {
-      throw new IllegalStateException("failed to append WAL record", exception);
+      throw new IllegalStateException("Gateway could not append the WAL record", exception);
     }
   }
 
@@ -91,7 +91,7 @@ public final class WalAppender implements AutoCloseable {
     try (InputStream inputStream = Files.newInputStream(walPath)) {
       return readRecords(inputStream);
     } catch (IOException exception) {
-      throw new IllegalStateException("failed to replay WAL records", exception);
+      throw new IllegalStateException("Gateway could not replay WAL records", exception);
     }
   }
 

@@ -85,7 +85,8 @@ public final class RiskCommandMapper {
       throw new DomainValidationException("WAL command must be a cancellation");
     }
     if (!cancel.hasOrderContext()) {
-      throw new DomainValidationException("cancel WAL requires symbol and side for v2 admission");
+      throw new DomainValidationException(
+          "Cancel WAL must include symbol and side for v2 Risk admission");
     }
     final var tradingDay = orderIdentityDeriver.tradingDay(record);
     final CancelOrderCommand mapped =

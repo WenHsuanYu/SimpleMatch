@@ -40,6 +40,8 @@ spring:
       enable-auto-commit: false
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        isolation.level: read_committed
     listener:
       ack-mode: manual_immediate
 
@@ -69,9 +71,9 @@ management:
         metrics: metrics
 
 simplematch:
+  environment: local
   matching:
     topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:STANDARD_15_150}
-  environment: local
   quickfix-gateway:
     data-plane-enabled: true
     replay-enabled: true

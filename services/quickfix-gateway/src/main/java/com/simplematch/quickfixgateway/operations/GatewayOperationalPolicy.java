@@ -28,7 +28,7 @@ public record GatewayOperationalPolicy(
     sessionCloseTime = OperationalStatusValidation.required(sessionCloseTime, "sessionCloseTime");
     if (pauseOldestEventAfter.compareTo(warningOldestEventAfter) < 0) {
       throw new IllegalArgumentException(
-          "pauseOldestEventAfter must not precede warningOldestEventAfter");
+          "pauseOldestEventAfter must be at least warningOldestEventAfter");
     }
   }
 }

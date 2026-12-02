@@ -44,7 +44,7 @@ class QuickFixGatewayStartupLifecycleTest {
 
     assertThatThrownBy(lifecycle::start)
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("startup recovery failed");
+        .hasMessageContaining("startup WAL recovery failed");
 
     assertThat(startupState.phase()).isEqualTo(QuickFixGatewayStartupState.Phase.FAILED);
     assertThat(startupState.failureMessage()).contains("boom");

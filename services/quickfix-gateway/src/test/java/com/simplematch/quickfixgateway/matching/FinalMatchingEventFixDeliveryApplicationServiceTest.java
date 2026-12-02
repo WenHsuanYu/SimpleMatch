@@ -178,6 +178,20 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
   }
 
   @Test
+  void replayedEarlierDuplicateCannotRegressDurableFixConsumerProgress() throws Exception {
+    final FinalMatchingEventFixDeliveryApplicationService service = service(completeRegistry());
+    final FinalMatchingEventEnvelope envelope = tradeEnvelope(1_000_000L);
+
+    assertThat(persist(service, envelope)).isEqualTo(FinalMatchingEventFixDeliveryOutcome.APPLIED);
+    final FinalMatchingEventFixDeliveryOutcome duplicate =
+        transactions.execute(status -> service.persist(envelope, 0, 41L));
+    assertThat(duplicate).isEqualTo(FinalMatchingEventFixDeliveryOutcome.DUPLICATE);
+
+    assertThat(store.loadLastProcessedOffsets()).containsEntry(0, 42L);
+    assertThat(count("fix_delivery_intents")).isEqualTo(2);
+  }
+
+  @Test
   void conflictingRawBytesWithTheSameEventIdentityFailClosed() throws Exception {
     final FinalMatchingEventFixDeliveryApplicationService service = service(completeRegistry());
 

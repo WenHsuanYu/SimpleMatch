@@ -59,7 +59,7 @@ final class WalJsonDocument {
     final JsonNode value = json.get(fieldName);
     if (value == null || !value.isIntegralNumber() || !value.canConvertToLong()) {
       throw new WalRecordCodecException(
-          fieldName + " must be an integer JSON number in the signed 64-bit range");
+          fieldName + " must be a JSON integer in the signed 64-bit range");
     }
     return value.longValue();
   }
@@ -77,7 +77,7 @@ final class WalJsonDocument {
   void requirePlaceholder(String fieldName, String expected) {
     if (!expected.equals(optionalText(fieldName))) {
       throw new WalRecordCodecException(
-          "WAL field " + fieldName + " must use the placeholder " + expected);
+          "WAL field " + fieldName + " must equal the placeholder value: '" + expected + "'");
     }
   }
 
@@ -91,7 +91,7 @@ final class WalJsonDocument {
       }
     }
     if (!unknown.isEmpty()) {
-      throw new WalRecordCodecException("unsupported WAL fields: " + unknown);
+      throw new WalRecordCodecException("WAL contains unsupported fields: " + unknown);
     }
   }
 }

@@ -34,14 +34,15 @@ public final class JdkStatusDocumentClient implements StatusDocumentClient {
           httpClient.send(request, HttpResponse.BodyHandlers.ofString());
       if (response.statusCode() != 200) {
         throw new IllegalStateException(
-            "status endpoint returned HTTP " + response.statusCode() + ": " + endpoint);
+            "Status endpoint returned HTTP " + response.statusCode() + ". endpoint=" + endpoint);
       }
       return parse(response.body(), endpoint);
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("status request interrupted: " + endpoint, failure);
+      throw new IllegalStateException(
+          "Status request was interrupted. endpoint=" + endpoint, failure);
     } catch (IOException failure) {
-      throw new IllegalStateException("status request failed: " + endpoint, failure);
+      throw new IllegalStateException("Status request failed. endpoint=" + endpoint, failure);
     }
   }
 
@@ -49,11 +50,13 @@ public final class JdkStatusDocumentClient implements StatusDocumentClient {
     try {
       final JsonNode document = objectMapper.readTree(body);
       if (!document.isObject()) {
-        throw new IllegalStateException("status document is not an object: " + endpoint);
+        throw new IllegalStateException(
+            "Status document must be a JSON object. endpoint=" + endpoint);
       }
       return document;
     } catch (JsonProcessingException failure) {
-      throw new IllegalStateException("status document is malformed: " + endpoint, failure);
+      throw new IllegalStateException(
+          "Status document contains invalid JSON. endpoint=" + endpoint, failure);
     }
   }
 }

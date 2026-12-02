@@ -20,7 +20,7 @@ final class WalValidation {
     }
     if (value.length() > maximumLength) {
       throw new IllegalArgumentException(
-          fieldName + " must be <= " + maximumLength + " characters");
+          fieldName + " must contain at most " + maximumLength + " characters");
     }
     return value;
   }
@@ -39,7 +39,7 @@ final class WalValidation {
   static String optionalText(String value, String fieldName) {
     final String normalized = Objects.requireNonNullElse(value, "");
     if (normalized.length() > MAX_TEXT_LENGTH) {
-      throw new IllegalArgumentException(fieldName + " must be <= 64 characters");
+      throw new IllegalArgumentException(fieldName + " must contain at most 64 characters");
     }
     return normalized;
   }

@@ -124,7 +124,7 @@ class AdminKafkaAdmissionClientTest {
         Map.of(new TopicPartition(COMMANDS, 1), new OffsetAndMetadata(3)));
 
     assertThatThrownBy(() -> client().observe()).isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("another partition");
+        .hasMessageContaining("committed an unexpected partition");
   }
 
   @Test

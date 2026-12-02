@@ -178,10 +178,11 @@ public final class GatewayLiveStatusClient {
         return 0;
       }
       throw new IllegalStateException(
-          "committed progress is incomplete for partition " + partition);
+          "Kafka committed offset is missing for nonempty partition " + partition);
     }
     if (offset < 0) {
-      throw new IllegalStateException("committed offset is negative for partition " + partition);
+      throw new IllegalStateException(
+          "Kafka committed offset is negative for partition " + partition);
     }
     return offset;
   }
@@ -189,7 +190,8 @@ public final class GatewayLiveStatusClient {
   private static long requiredOffset(Map<Integer, Long> offsets, int partition) {
     final Long offset = offsets.get(partition);
     if (offset == null || offset < 0) {
-      throw new IllegalStateException("Kafka end offset is missing for partition " + partition);
+      throw new IllegalStateException(
+          "Kafka end offset is missing or negative for partition " + partition);
     }
     return offset;
   }

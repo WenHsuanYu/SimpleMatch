@@ -197,7 +197,7 @@ class WalReplayServiceTest {
   }
 
   @Test
-  void notFoundManagedCommandIsResubmittedWithSameCommandIdentity() throws Exception {
+  void notFoundUnknownCommandIsSubmittedWithSameCommandIdentity() throws Exception {
     try (WalAppender wal = wal("not-found")) {
       final WalRecoveryJournal states = states(wal);
       wal.appendAndFlush(newOrder());
@@ -247,14 +247,14 @@ class WalReplayServiceTest {
                           new OrderSessionRegistry())
                       .replayAll())
           .isInstanceOf(IllegalStateException.class)
-          .hasMessageContaining("lost a locally pending admission");
+          .hasMessageContaining("Risk reports no admission for a locally pending command");
 
       verifyNoInteractions(risk);
     }
   }
 
   @Test
-  void notFoundManagedCancelRetainsOrderContextDuringResubmission() throws Exception {
+  void notFoundUnknownCancelRetainsOrderContextDuringSubmission() throws Exception {
     try (WalAppender wal = wal("cancel")) {
       final WalRecoveryJournal states = states(wal);
       final String cancelCommandId = UUID.randomUUID().toString();

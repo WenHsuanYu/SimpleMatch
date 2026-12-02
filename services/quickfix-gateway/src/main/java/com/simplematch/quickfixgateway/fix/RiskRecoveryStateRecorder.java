@@ -23,7 +23,7 @@ final class RiskRecoveryStateRecorder {
           walRecord.recordId(), WalRecoveryState.fromSubmission(submission));
     } catch (RuntimeException failure) {
       logger.error(
-          "failed to persist WAL recovery state command_id={} order_id={} outcome={}",
+          "Gateway could not save the WAL recovery state. command_id={} order_id={} outcome={}",
           walRecord.recordId(),
           walRecord.orderId(),
           submission.outcome(),

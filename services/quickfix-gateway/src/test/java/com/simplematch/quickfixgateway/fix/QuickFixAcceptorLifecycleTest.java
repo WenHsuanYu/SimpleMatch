@@ -74,7 +74,7 @@ class QuickFixAcceptorLifecycleTest {
   void refusesPlaintextBeforeConstructingTheAcceptor() throws Exception {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     assertThatThrownBy(lifecycle(settings("SocketUseSSL=N"), loaded)::start)
-        .hasRootCauseMessage("FIX requires SocketUseSSL=Y and NeedClientAuth=Y");
+        .hasRootCauseMessage("Set SocketUseSSL=Y. Set NeedClientAuth=Y for FIX");
     assertThat(loaded.get()).isNull();
   }
 
@@ -90,7 +90,7 @@ class QuickFixAcceptorLifecycleTest {
       throws Exception {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     assertThatThrownBy(lifecycle(settings(setting + "="), loaded)::start)
-        .hasRootCauseMessage("FIX requires explicit " + setting);
+        .hasRootCauseMessage("Provide a nonblank literal value for FIX " + setting);
     assertThat(loaded.get()).isNull();
   }
 
@@ -98,7 +98,7 @@ class QuickFixAcceptorLifecycleTest {
   void refusesDisablingClientCertificateAuthenticationForAnIndividualSession() throws Exception {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     assertThatThrownBy(lifecycle(settings("NeedClientAuth=N"), loaded)::start)
-        .hasRootCauseMessage("FIX requires SocketUseSSL=Y and NeedClientAuth=Y");
+        .hasRootCauseMessage("Set SocketUseSSL=Y. Set NeedClientAuth=Y for FIX");
     assertThat(loaded.get()).isNull();
   }
 
@@ -112,7 +112,7 @@ class QuickFixAcceptorLifecycleTest {
                 "LogMessageWhenSessionNotFound=N\n",
                 explicit ? "LogMessageWhenSessionNotFound=Y\n" : "");
     assertThatThrownBy(lifecycle(config, loaded)::start)
-        .hasRootCauseMessage("FIX unknown-session raw logging must be explicitly disabled");
+        .hasRootCauseMessage("Set LogMessageWhenSessionNotFound=N for unknown FIX sessions");
     assertThat(loaded.get()).isNull();
   }
 
@@ -122,7 +122,7 @@ class QuickFixAcceptorLifecycleTest {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     assertThatThrownBy(
             lifecycle(settings(setting + "=" + directory.resolve("missing.p12")), loaded)::start)
-        .hasRootCauseMessage("FIX requires readable file for " + setting);
+        .hasRootCauseMessage("FIX " + setting + " must name a readable regular file");
     assertThat(loaded.get()).isNull();
   }
 

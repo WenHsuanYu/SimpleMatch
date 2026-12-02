@@ -38,13 +38,13 @@ public final class QuickFixGatewayStartupLifecycle implements SmartLifecycle {
       startupState.markReady(replayedRecords);
       running = true;
       logger.info(
-          "quickfix-gateway startup recovery completed owner_id={} replayed_wal_records={}",
+          "Gateway completed startup WAL recovery. owner_id={} replayed_wal_records={}",
           ownerId,
           replayedRecords);
     } catch (Exception e) {
       startupState.markFailed(e);
       throw new IllegalStateException(
-          "quickfix-gateway startup recovery failed owner_id=" + ownerId, e);
+          "Gateway startup WAL recovery failed. owner_id=" + ownerId, e);
     }
   }
 

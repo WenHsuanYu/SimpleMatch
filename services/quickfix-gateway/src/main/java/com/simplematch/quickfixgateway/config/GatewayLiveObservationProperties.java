@@ -26,7 +26,9 @@ public record GatewayLiveObservationProperties(
         || collectionTimeout.isNegative()
         || collectionTimeout.compareTo(requestTimeout) <= 0
         || intervalMillis <= 0) {
-      throw new IllegalArgumentException("live observation timing must be positive");
+      throw new IllegalArgumentException(
+          "Observation timeouts and interval must be positive. "
+              + "Collection timeout must exceed request timeout");
     }
   }
 
@@ -46,7 +48,8 @@ public record GatewayLiveObservationProperties(
       account = required(account, "account");
       persistence = required(persistence, "persistence");
       if (!matchingTemplate.contains("%d")) {
-        throw new IllegalArgumentException("matchingTemplate must contain a partition placeholder");
+        throw new IllegalArgumentException(
+            "matchingTemplate must contain a decimal partition placeholder");
       }
     }
   }

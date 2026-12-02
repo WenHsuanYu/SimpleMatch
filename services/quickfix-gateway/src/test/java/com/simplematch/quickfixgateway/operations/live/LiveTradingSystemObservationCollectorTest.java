@@ -97,7 +97,7 @@ class LiveTradingSystemObservationCollectorTest {
 
     assertThatThrownBy(() -> fixture.collector().collect())
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("progress is incomplete");
+        .hasMessageContaining("Kafka committed offset is missing for nonempty partition");
   }
 
   @Test
@@ -165,7 +165,7 @@ class LiveTradingSystemObservationCollectorTest {
 
     assertThatThrownBy(() -> fixture.collector().collect())
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("committed progress is incomplete");
+        .hasMessageContaining("Kafka committed offset is missing for nonempty partition");
   }
 
   @Test

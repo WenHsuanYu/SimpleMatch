@@ -105,9 +105,9 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
           clock.instant());
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw new IllegalStateException("Kafka admission observation interrupted", failure);
+      throw new IllegalStateException("Kafka admission observation was interrupted", failure);
     } catch (ExecutionException | TimeoutException failure) {
-      throw new IllegalStateException("Kafka admission observation unavailable", failure);
+      throw new IllegalStateException("Kafka admission observation is unavailable", failure);
     }
   }
 
@@ -134,7 +134,8 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       final Map<Integer, Long> offsets = committedOffsets(
           group.getValue().get(timeout.toMillis(), TimeUnit.MILLISECONDS), commandsTopic);
       if (offsets.keySet().stream().anyMatch(observedPartition -> observedPartition != partition)) {
-        throw new IllegalStateException("Matching group committed another partition: " + partition);
+        throw new IllegalStateException(
+            "Matching consumer group committed an unexpected partition. expected=" + partition);
       }
       final Long offset = offsets.get(partition);
       if (offset != null) {
@@ -161,7 +162,8 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
           normalized.put(partition.partition(), result.offset());
         });
     if (normalized.size() != description.partitions().size()) {
-      throw new IllegalStateException("Kafka end offsets are incomplete for " + topic);
+      throw new IllegalStateException(
+          "Kafka end-offset count does not match the partition count for " + topic);
     }
     return Map.copyOf(normalized);
   }
@@ -187,7 +189,7 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       Map<String, TopicDescription> descriptions, String topic) {
     final TopicDescription description = descriptions.get(topic);
     if (description == null || description.partitions().isEmpty()) {
-      throw new IllegalStateException("Kafka topic description is missing: " + topic);
+      throw new IllegalStateException("Kafka topic description is missing or empty: " + topic);
     }
     return description;
   }

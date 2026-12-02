@@ -28,7 +28,7 @@ class DeadlineTradingSystemObservationCollectorTest {
 
       assertThatThrownBy(collector::collect)
           .isInstanceOf(IllegalStateException.class)
-          .hasMessageContaining("total deadline");
+          .hasMessageContaining("exceeded its deadline");
       release.countDown();
     }
   }

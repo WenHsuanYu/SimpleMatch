@@ -308,13 +308,19 @@ class QuickFixCertificationEvidenceTest {
       assertThat(initiatorApplication.awaitLogout()).isTrue();
       acceptorLifecycle.stop();
 
-      assertLogContains(output, "quickfix-gateway session created: FIX.4.4:SIMPLEMATCH->CLIENT");
-      assertLogContains(output, "quickfix-gateway logon: FIX.4.4:SIMPLEMATCH->CLIENT");
       assertLogContains(
-          output, "fromApp QuickFIX message accepted for session=FIX.4.4:SIMPLEMATCH->CLIENT");
-      assertLogContains(output, "quickfix-gateway logout: FIX.4.4:SIMPLEMATCH->CLIENT");
-      assertLogContains(output, "quickfix-gateway acceptor started env=test");
-      assertLogContains(output, "quickfix-gateway acceptor stopped");
+          output, "Gateway created a FIX session. session=FIX.4.4:SIMPLEMATCH->CLIENT");
+      assertLogContains(
+          output,
+          "Gateway authenticated FIX Logon and claimed the session. "
+              + "session=FIX.4.4:SIMPLEMATCH->CLIENT");
+      assertLogContains(
+          output,
+          "Gateway received a FIX application message. session=FIX.4.4:SIMPLEMATCH->CLIENT");
+      assertLogContains(
+          output, "Gateway ended the FIX session. session=FIX.4.4:SIMPLEMATCH->CLIENT");
+      assertLogContains(output, "Gateway started the FIX acceptor. env=test");
+      assertLogContains(output, "Gateway stopped the FIX acceptor");
     } finally {
       safeStop(initiator);
       acceptorLifecycle.stop();

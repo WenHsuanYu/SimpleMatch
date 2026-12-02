@@ -16,7 +16,8 @@ final class StatusDocumentFields {
         .forEach(
             entry -> {
               if (!entry.getValue().canConvertToLong()) {
-                throw new IllegalStateException(field + " contains a non-integer value");
+                throw new IllegalStateException(
+                    field + " cannot convert to a signed 64-bit integer");
               }
               result.put(Integer.parseInt(entry.getKey()), entry.getValue().longValue());
             });
@@ -26,7 +27,7 @@ final class StatusDocumentFields {
   static JsonNode requiredObject(JsonNode root, String field) {
     final JsonNode value = root.get(field);
     if (value == null || !value.isObject()) {
-      throw new IllegalStateException("required object is missing: " + field);
+      throw new IllegalStateException("Status field must be a JSON object: " + field);
     }
     return value;
   }
@@ -34,7 +35,7 @@ final class StatusDocumentFields {
   static String requiredText(JsonNode root, String field) {
     final JsonNode value = root.get(field);
     if (value == null || !value.isTextual() || value.textValue().isBlank()) {
-      throw new IllegalStateException("required text is missing: " + field);
+      throw new IllegalStateException("Status field must be a nonblank JSON string: " + field);
     }
     return value.textValue();
   }
@@ -42,7 +43,7 @@ final class StatusDocumentFields {
   static boolean requiredBoolean(JsonNode root, String field) {
     final JsonNode value = root.get(field);
     if (value == null || !value.isBoolean()) {
-      throw new IllegalStateException("required boolean is missing: " + field);
+      throw new IllegalStateException("Status field must be a JSON boolean: " + field);
     }
     return value.booleanValue();
   }
@@ -50,7 +51,8 @@ final class StatusDocumentFields {
   static int requiredInt(JsonNode root, String field) {
     final JsonNode value = root.get(field);
     if (value == null || !value.canConvertToInt()) {
-      throw new IllegalStateException("required integer is missing: " + field);
+      throw new IllegalStateException(
+          "Status field must convert to a signed 32-bit integer: " + field);
     }
     return value.intValue();
   }
@@ -58,7 +60,8 @@ final class StatusDocumentFields {
   static long requiredLong(JsonNode root, String field) {
     final JsonNode value = root.get(field);
     if (value == null || !value.canConvertToLong()) {
-      throw new IllegalStateException("required long is missing: " + field);
+      throw new IllegalStateException(
+          "Status field must convert to a signed 64-bit integer: " + field);
     }
     return value.longValue();
   }
@@ -67,7 +70,8 @@ final class StatusDocumentFields {
     try {
       return Instant.parse(requiredText(root, field));
     } catch (RuntimeException failure) {
-      throw new IllegalStateException("required timestamp is invalid: " + field, failure);
+      throw new IllegalStateException(
+          "Status field must be an ISO-8601 timestamp: " + field, failure);
     }
   }
 }

@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import quickfix.Message;
@@ -121,7 +122,8 @@ final class FixRecoveryProbe {
     evidence.put("testRequestId", testRequestId)
         .put("heartbeatTestRequestId", heartbeat.requiredField(TestReqID.FIELD));
     final Path path = environmentPath("SIMPLEMATCH_RETAINED_FIX_RECOVERY_EVIDENCE");
-    Files.createDirectories(path.getParent());
+    Files.createDirectories(Objects.requireNonNull(path.getParent(),
+        "FIX recovery evidence path must have a parent"));
     new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(path.toFile(), evidence);
   }
 

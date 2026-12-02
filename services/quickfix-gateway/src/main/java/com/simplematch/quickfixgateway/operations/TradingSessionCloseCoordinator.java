@@ -63,7 +63,7 @@ final class TradingSessionCloseCoordinator {
     complete = true;
     if (retryFailureReported) {
       log.info(
-          "Risk accepted trading-session close after retry: tradingSessionId={}, attempts={}",
+          "Risk accepted the trading-session close after a retry. tradingSessionId={}, attempts={}",
           tradingSessionId,
           attempts);
     }
@@ -75,7 +75,7 @@ final class TradingSessionCloseCoordinator {
     if (attempts >= MAX_ATTEMPTS) {
       failed = true;
       log.error(
-          "Risk trading-session close exhausted bounded retries: "
+          "Risk trading-session close failed after all retry attempts. "
               + "tradingSessionId={}, attempts={}",
           tradingSessionId,
           attempts,
@@ -91,7 +91,7 @@ final class TradingSessionCloseCoordinator {
       return;
     }
     log.warn(
-        "Risk trading-session close is pending; Gateway admission remains closed: "
+        "Risk trading-session close is pending. Gateway admission remains closed. "
             + "tradingSessionId={}, attempt={}",
         tradingSessionId,
         attempts,
@@ -102,7 +102,7 @@ final class TradingSessionCloseCoordinator {
   private void recordPermanentFailure(RuntimeException permanentFailure) {
     failed = true;
     log.error(
-        "Risk trading-session close failed permanently; Gateway admission remains closed: "
+        "Risk trading-session close failed permanently. Gateway admission remains closed. "
             + "tradingSessionId={}",
         tradingSessionId,
         permanentFailure);

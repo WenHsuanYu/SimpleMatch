@@ -19,6 +19,7 @@ final class FinalFixDeliveryProgressStore {
         ON CONFLICT (consumer_name, partition_id) DO UPDATE SET
           last_processed_offset = EXCLUDED.last_processed_offset,
           updated_at_unix_ms = EXCLUDED.updated_at_unix_ms
+        WHERE matching_consumer_progress.last_processed_offset < EXCLUDED.last_processed_offset
         """,
         CONSUMER_NAME,
         position.partition(),

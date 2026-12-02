@@ -157,7 +157,7 @@ class WalAppenderTest {
       assertThat(failure.lineNumber()).isEqualTo(2);
       assertThat(failure)
           .hasMessageContaining(
-              "createdAtUnixMs must be an integer JSON number in the signed 64-bit range");
+              "createdAtUnixMs must be a JSON integer in the signed 64-bit range");
       assertThat(Files.readAllBytes(walPath)).isEqualTo(originalBytes);
     }
   }
@@ -390,7 +390,7 @@ class WalAppenderTest {
           assertThrows(WalReplayException.class, walAppender::readAll);
 
       assertThat(failure.lineNumber()).isEqualTo(2);
-      assertThat(failure).hasMessageContaining("message_type and command_type");
+      assertThat(failure).hasMessageContaining("WAL message_type does not match command_type");
       assertThat(Files.readAllBytes(walPath)).isEqualTo(bytesBeforeReplay);
     }
   }

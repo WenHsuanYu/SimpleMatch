@@ -55,7 +55,8 @@ public final class FixSessionAccess {
     final String username = FixInboundFieldValues.optionalString(logon, Username.FIELD);
     final String password = FixInboundFieldValues.optionalString(logon, Password.FIELD);
     if (counterparty == null || !counterparty.authenticates(username, password)) {
-      logger.warn("rejected FIX Logon authentication for session={}", sessionId);
+      logger.warn(
+          "Gateway rejected FIX Logon because authentication failed. session={}", sessionId);
       throw new RejectLogon("FIX authentication failed");
     }
     pending.put(sessionId, counterparty);
@@ -74,7 +75,9 @@ public final class FixSessionAccess {
   void authorize(Message message, SessionID sessionId) throws FieldNotFound, IncorrectTagValue {
     final FixCounterparty counterparty = authenticated.get(sessionId);
     if (counterparty == null) {
-      logger.warn("rejected unauthenticated FIX application message for session={}", sessionId);
+      logger.warn(
+          "Gateway rejected a FIX application message from an unauthenticated session. session={}",
+          sessionId);
       throw new IncorrectTagValue(MsgType.FIELD, "FIX authentication required");
     }
     final UUID accountId;
@@ -85,7 +88,9 @@ public final class FixSessionAccess {
       return;
     }
     if (!counterparty.authorizes(accountId)) {
-      logger.warn("rejected FIX account authorization for session={}", sessionId);
+      logger.warn(
+          "Gateway rejected a FIX message because its account is not authorized. session={}",
+          sessionId);
       throw new IncorrectTagValue(Account.FIELD, "FIX account is not authorized");
     }
   }
