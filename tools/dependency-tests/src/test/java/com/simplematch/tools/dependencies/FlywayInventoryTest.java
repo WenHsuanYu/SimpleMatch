@@ -47,7 +47,9 @@ class FlywayInventoryTest {
             "quickfix-gateway",
             "quickFixGateway",
             "risk-service",
-            "riskService");
+            "riskService",
+            "unified-market-data",
+            "unifiedMarketData");
     assertEquals(
         String.join("\n", new TreeSet<>(prefixes.keySet())),
         invoke("flyway_known_services", "").text());

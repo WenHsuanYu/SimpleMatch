@@ -1,0 +1,137 @@
+package com.simplematch.unifiedmarketdata.store;
+
+import com.simplematch.config.PostgresJdbcUrl;
+import com.simplematch.unifiedmarketdata.store.JdbcUnifiedSourceLedger.Generation;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Local-only entry point for one restricted, source-backed Unified Market Data owner. */
+public final class UnifiedMarketDataApplication {
+  private static final String RUNTIME_ROLE = "unified_market_data_runtime";
+  private static final Duration STARTUP_TIMEOUT = Duration.ofMinutes(2);
+
+  private UnifiedMarketDataApplication() {}
+
+  /** Exits on a source failure instead of leaving an unaudited public stream running. */
+  public static void main(String[] args) throws Exception {
+    final var config = Config.from(System.getenv());
+    try (var database = openRuntimeDatabase(config.postgresDsn())) {
+      try (var identity = database.getConnection()) {
+        requireRuntimePrincipal(identity);
+      }
+      try (var runtime = UnifiedMarketDataRuntime.start(config.source(), config.listener(),
+          database, STARTUP_TIMEOUT)) {
+        final var shutdown = Thread.ofPlatform()
+            .name("unified-market-data-shutdown").unstarted(runtime::close);
+        Runtime.getRuntime().addShutdownHook(shutdown);
+        runtime.awaitTermination();
+      }
+    }
+  }
+
+  private static HikariDataSource openRuntimeDatabase(String dsn) {
+    final var parsed = PostgresJdbcUrl.parse(dsn);
+    final var pool = new HikariConfig();
+    pool.setJdbcUrl(parsed.jdbcUrl());
+    if (parsed.username() != null) {
+      pool.setUsername(parsed.username());
+    }
+    if (parsed.password() != null) {
+      pool.setPassword(parsed.password());
+    }
+    pool.setSchema("unified_market_data");
+    pool.setMaximumPoolSize(4);
+    pool.setMinimumIdle(0);
+    pool.setConnectionTimeout(2_000);
+    pool.setPoolName("unified-market-data-hikari");
+    return new HikariDataSource(pool);
+  }
+
+  static void requireRuntimePrincipal(Connection connection) throws SQLException {
+    try (var query = connection.prepareStatement("SELECT session_user, current_user")) {
+      query.setQueryTimeout(2);
+      try (var identity = query.executeQuery()) {
+        if (!identity.next() || !RUNTIME_ROLE.equals(identity.getString(1))
+            || !RUNTIME_ROLE.equals(identity.getString(2))) {
+          throw new IllegalStateException(
+              "Unified Market Data requires its dedicated non-migrator runtime principal");
+        }
+      }
+    }
+  }
+
+  /** Validated, Local-only startup identity; hides the secret DSN from record toString. */
+  static final class Config {
+    private final String postgresDsn;
+    private final UnifiedMarketDataRuntime.Source source;
+    private final UnifiedMarketDataRuntime.Listener listener;
+
+    private Config(String postgresDsn, UnifiedMarketDataRuntime.Source source,
+        UnifiedMarketDataRuntime.Listener listener) {
+      this.postgresDsn = postgresDsn;
+      this.source = source;
+      this.listener = listener;
+    }
+
+    static Config from(Map<String, String> environment) {
+      Objects.requireNonNull(environment, "environment");
+      if (!"local".equals(required(environment, "SPRING_PROFILES_ACTIVE"))) {
+        throw new IllegalArgumentException("Unified runtime is authorized for Local only");
+      }
+      if (!"true".equalsIgnoreCase(
+          required(environment, "SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED"))) {
+        throw new IllegalArgumentException("Unified runtime requires mutual TLS");
+      }
+      final var generation = new Generation(
+          UUID.fromString(required(environment, "SIMPLEMATCH_UNIFIED_GENERATION_ID")),
+          required(environment, "SIMPLEMATCH_TRADING_SESSION_ID"),
+          LocalDate.parse(required(environment, "SIMPLEMATCH_TRADING_DAY")),
+          required(environment, "SIMPLEMATCH_MARKET_REFERENCE_SHA256"),
+          required(environment, "SIMPLEMATCH_ROUTING_ALGORITHM_VERSION"));
+      final var source = new UnifiedMarketDataRuntime.Source(
+          required(environment, "SIMPLEMATCH_UNIFIED_KAFKA_BOOTSTRAP"),
+          required(environment, "SIMPLEMATCH_UNIFIED_KAFKA_GROUP_ID"), generation,
+          required(environment, "SIMPLEMATCH_MATCHING_IMAGE_DIGEST"),
+          Duration.ofSeconds(30));
+      final var port = Integer.parseInt(
+          required(environment, "SIMPLEMATCH_UNIFIED_GRPC_PORT"));
+      if (port == 0) {
+        throw new IllegalArgumentException("Unified Local gRPC port cannot be zero");
+      }
+      final var listener = new UnifiedMarketDataRuntime.Listener(port,
+          Path.of(required(environment, "SIMPLEMATCH_GRPC_SECURITY_CERTIFICATE_PATH")),
+          Path.of(required(environment, "SIMPLEMATCH_GRPC_SECURITY_PRIVATE_KEY_PATH")),
+          Path.of(required(environment, "SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH")),
+          32, 64);
+      return new Config(required(environment, "SIMPLEMATCH_POSTGRES_DSN"), source, listener);
+    }
+
+    String postgresDsn() {
+      return postgresDsn;
+    }
+
+    UnifiedMarketDataRuntime.Source source() {
+      return source;
+    }
+
+    UnifiedMarketDataRuntime.Listener listener() {
+      return listener;
+    }
+
+    private static String required(Map<String, String> environment, String key) {
+      final var value = environment.get(key);
+      if (value == null || value.isBlank()) {
+        throw new IllegalArgumentException("Missing required Local configuration: " + key);
+      }
+      return value;
+    }
+  }
+}

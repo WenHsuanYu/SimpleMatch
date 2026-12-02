@@ -37,7 +37,13 @@ not prerequisites to claiming a correctly verified Local-only scope.
 - [Persistence service](../persistence/docs/README.md)
 - [Query service](query-service/README.md)
 - [Native Matching](../../matching-engine/README.md)
-- [Unified Market Data](../market-data-projection/docs/README.md)
+- [Unified Market Data](../unified-market-data/README.md)
+
+The [new Unified PostgreSQL Flyway owner](../unified-market-data/README.md)
+has an independently tested fresh V1 schema and restricted role contract.
+Its isolated Kafka/gRPC and Local manifest candidates are implemented, but
+run-owned credentials, manifest integration and live acceptance still require
+#282/#284/#285; this owner is not yet a deployed service.
 
 The [Market Reference offline builder](../../config/market-reference/README.md)
 is a CLI capability, not a continuously running market-data service.
@@ -61,7 +67,7 @@ domain has an independent owner, recovery procedure, or unverified gate.
 | Gateway admission and recovery | [Operations](platform/gateway-admission-operations.md) and [consistency policy](platform/consistency-recovery-identity-and-errors.md) | Operator gate, durable WAL/sidecar and reconciliation have distinct owners |
 | Matching Lease and storage recovery | [Fleet recovery](platform/matching-fleet-recovery.md) | Native Lease fencing and CSI/RWOP target; cross-worker failover is unverified |
 | Query projection recovery | [Query rebuild](platform/query-service-rebuild.md) | [Query reset controller](../query-service/src/main/java/com/simplematch/queryservice/runtime/QueryProjectionRebuildController.java); reset only Query-owned state |
-| Unified Market Data recovery | [Local Unified runbook](platform/unified-market-data-local.md) | [Unified service owner](../market-data-projection/docs/README.md); verify the exact Local source revision before execution; no legacy CDC or offset-reset shortcut |
+| Unified Market Data recovery | [Local Unified runbook](platform/unified-market-data-local.md) | [Unified service owner](../unified-market-data/README.md); verify the exact Local source revision before execution; no legacy CDC or offset-reset shortcut |
 | PostgreSQL roles, schema and publication | [Database architecture](platform/database-architecture.md) | [ADR-0019](../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md) and its unfinished service Flyway/grant/CDC acceptance |
 | Local transaction and phase-gate policy | [Transaction policy](../../docs/reference/transaction-and-consistency-policy.md) | Database commit/rollback/concurrency proof is separate from gRPC outcome and Gateway recovery rules |
 | Deployment and verification | [Deployment](platform/deployment.md), [test-layer policy](platform/testing.md) and [complete Local runbook](../../docs/verification/local-production-like-certification.md) | [Gradle verifyAll selection](../../gradle/complete-verification.gradle.kts); rendered manifests and focused tests cannot establish a current full Local PASS |

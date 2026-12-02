@@ -49,6 +49,7 @@ case "$service_id" in
   query-service) task="queryServiceFlywayMigrate" ;;
   quickfix-gateway) task="quickFixGatewayFlywayMigrate" ;;
   risk-service) task="riskServiceFlywayMigrate" ;;
+  unified-market-data) task="unifiedMarketDataFlywayMigrate" ;;
   *)
     printf 'Unknown Flyway service: %s\n' "$service_id" >&2
     exit 2

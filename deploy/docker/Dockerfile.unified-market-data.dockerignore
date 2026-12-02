@@ -1,0 +1,16 @@
+**/.git
+**/.gradle
+**/.env
+**/.env.*
+**/.secret
+**/.secret.*
+**/secrets
+**/secrets/**
+**/.scratch
+**/.scratch/**
+**/build
+**/build/**
+out
+out/**
+graphify-out
+graphify-out/**

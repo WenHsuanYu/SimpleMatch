@@ -110,6 +110,27 @@
       }
     ]
   },
+  "unified-market-data": {
+    "tables": [
+      "unified_generation",
+      "unified_partition_progress",
+      "unified_source_inbox",
+      "unified_order_book_entries",
+      "unified_instrument_latest"
+    ],
+    "plans": [
+      {
+        "description": "unified physical source offset lookup",
+        "index": "unified_source_inbox_pkey",
+        "sql": "SELECT event_id FROM unified_market_data.unified_source_inbox WHERE partition_id = 0 AND offset_value = 0"
+      },
+      {
+        "description": "unified current book top-five",
+        "index": "unified_order_book_top_five_idx",
+        "sql": "SELECT price_units FROM unified_market_data.unified_order_book_entries WHERE venue_mic = 'XTAI' AND symbol = '2330' AND side = 'B' ORDER BY price_units DESC LIMIT 5"
+      }
+    ]
+  },
   "risk-service": {
     "tables": [
       "admission_journal",

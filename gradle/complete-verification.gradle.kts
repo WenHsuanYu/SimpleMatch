@@ -130,6 +130,7 @@ val complete = tasks.register("verifyAll") {
             ":services:quickfix-gateway" to "test",
             ":services:quickfix-gateway" to "certificationTest",
             ":services:market-data-projection" to "test",
+            ":services:unified-market-data" to "test",
             ":services:marketdata-streamer" to "test",
             ":services:query-service" to "test",
             ":services:query-service" to "redisSecurityTest",

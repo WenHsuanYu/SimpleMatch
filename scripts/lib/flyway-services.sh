@@ -8,12 +8,13 @@ flyway_known_services() {
     'persistence' \
     'query-service' \
     'quickfix-gateway' \
-    'risk-service'
+    'risk-service' \
+    'unified-market-data'
 }
 
 flyway_service_exists() {
   case "$1" in
-    account-service|market-data-projection|marketdata-streamer|persistence|query-service|quickfix-gateway|risk-service)
+    account-service|market-data-projection|marketdata-streamer|persistence|query-service|quickfix-gateway|risk-service|unified-market-data)
       return 0
       ;;
     *)
@@ -45,6 +46,9 @@ flyway_service_project_path() {
     risk-service)
       printf '%s\n' ':services:risk-service'
       ;;
+    unified-market-data)
+      printf '%s\n' ':services:unified-market-data'
+      ;;
     *)
       return 1
       ;;
@@ -73,6 +77,9 @@ flyway_service_task_prefix() {
       ;;
     risk-service)
       printf '%s\n' 'riskService'
+      ;;
+    unified-market-data)
+      printf '%s\n' 'unifiedMarketData'
       ;;
     *)
       return 1
@@ -103,6 +110,9 @@ flyway_service_env_prefix() {
     risk-service)
       printf '%s\n' 'RISK_SERVICE'
       ;;
+    unified-market-data)
+      printf '%s\n' 'UNIFIED_MARKET_DATA'
+      ;;
     *)
       return 1
       ;;
@@ -132,6 +142,9 @@ flyway_service_schema() {
     risk-service)
       printf '%s\n' 'risk_service'
       ;;
+    unified-market-data)
+      printf '%s\n' 'unified_market_data'
+      ;;
     *)
       return 1
       ;;
@@ -140,7 +153,7 @@ flyway_service_schema() {
 
 flyway_service_migration_dir() {
   case "$1" in
-    account-service|market-data-projection|marketdata-streamer|persistence|query-service|quickfix-gateway|risk-service)
+    account-service|market-data-projection|marketdata-streamer|persistence|query-service|quickfix-gateway|risk-service|unified-market-data)
       printf '%s\n' "services/$1/src/main/resources/db/migration/$1"
       ;;
     *)
@@ -171,6 +184,9 @@ flyway_service_smoke_tables() {
       ;;
     risk-service)
       printf '%s\n' admission_journal outbox local_resilience_marker
+      ;;
+    unified-market-data)
+      printf '%s\n' unified_generation unified_partition_progress unified_source_inbox unified_order_book_entries unified_instrument_latest
       ;;
     *)
       return 1

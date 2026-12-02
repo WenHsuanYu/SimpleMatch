@@ -1,0 +1,14 @@
+# syntax=docker/dockerfile:1
+# The Java 25 application distribution is separate from the legacy Projection Boot image.
+FROM eclipse-temurin:25-jdk AS build
+WORKDIR /workspace
+COPY . /workspace/
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    ./gradlew --no-daemon :services:unified-market-data:installDist
+
+FROM eclipse-temurin:25-jre
+COPY --from=build --chown=10001:10001 \
+  /workspace/services/unified-market-data/build/install/unified-market-data/ /app/
+ENV HOME=/tmp
+USER 10001:10001
+ENTRYPOINT ["/app/bin/unified-market-data"]

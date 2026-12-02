@@ -34,6 +34,8 @@ class PostgresIntegrationTest {
           POSTGRES, directory, "flywayMigrateAll", "flywayValidateAll");
       for (String owner : owners.keySet()) {
         assertTrue(FlywayOwners.connect(owner, source).info().applied().length > 0, owner);
+        PostgresContracts.tables(connection, owner);
+        PostgresContracts.plans(connection, owner);
       }
       PostgresContracts.constraints(connection);
     }
