@@ -3,36 +3,23 @@ package com.simplematch.persistence.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
+import com.simplematch.persistence.support.PersistenceTestDatabase;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
 import com.simplematch.tools.postgresql.PostgresMigration.Owner;
-import com.simplematch.tools.postgresql.PostgresMigration.TablePrivilege;
-import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.time.Duration;
-import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Authenticates Persistence's current V1 schema and least-privilege runtime policy. */
 class PersistenceRestrictedRuntimeIntegrationTest {
   @Test
   @Timeout(120)
   void runtimeWritesCurrentFactsButCannotRewriteImmutableFactsOrOwnSchemas() throws Exception {
-    try (var fixture = new IsolatedDatabase();
+    try (var fixture = new PersistenceTestDatabase();
         var administrator = fixture.administrator();
         var runtime = fixture.connect(Principal.PERSISTENCE_RUNTIME)) {
-      assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
-      assertThat(fixture.install(administrator, runtime)).isZero();
+      assertThat(fixture.install()).isEqualTo(1);
+      assertThat(fixture.install()).isZero();
       assertThat(Owner.PERSISTENCE.schema()).isEqualTo("persistence");
 
       try (var accountMigrator = fixture.connect(Principal.ACCOUNT_MIGRATOR);
@@ -109,97 +96,5 @@ class PersistenceRestrictedRuntimeIntegrationTest {
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("42501");
-  }
-
-  private static PostgresMigration.Policy policy() {
-    return new PostgresMigration.Policy(
-        List.of(
-            grant("matching_event_inbox", TablePrivilege.SELECT, TablePrivilege.INSERT),
-            grant("trades", TablePrivilege.SELECT, TablePrivilege.INSERT),
-            grant("order_fills", TablePrivilege.SELECT, TablePrivilege.INSERT),
-            grant("matching_order_projections", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE),
-            grant("matching_consumer_progress", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE),
-            grant("matching_consumer_quarantines", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE)),
-        List.of(), List.of());
-  }
-
-  private static PostgresMigration.TableGrant grant(
-      String name, TablePrivilege first, TablePrivilege... additional) {
-    final Set<TablePrivilege> privileges = java.util.EnumSet.of(first, additional);
-    return new PostgresMigration.TableGrant(name, privileges);
-  }
-
-  private static final class IsolatedDatabase implements AutoCloseable {
-    private final UUID runId = UUID.randomUUID();
-    private final String database = "simplematch_run_" + runId.toString().replace("-", "");
-    private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18.4")
-        .withDatabaseName(database)
-        .withLabel("simplematch.issue", "279")
-        .withLabel("simplematch.run", runId.toString())
-        .withCommand("postgres", "-c", "cluster_name=" + database)
-        .withStartupTimeout(Duration.ofSeconds(90));
-    private final EnumMap<Principal, char[]> passwords = new EnumMap<>(Principal.class);
-    private final String systemIdentifier;
-
-    private IsolatedDatabase() throws Exception {
-      try {
-        postgres.start();
-        for (Principal principal : Principal.values()) {
-          passwords.put(principal, ("test-279-" + UUID.randomUUID()).toCharArray());
-        }
-        try (var admin = administrator();
-            var statement = admin.createStatement();
-            var result = statement.executeQuery(
-                "SELECT system_identifier::text FROM pg_control_system()")) {
-          assertThat(result.next()).isTrue();
-          systemIdentifier = result.getString(1);
-          PostgresBootstrap.provision(admin, ownership(),
-              principal -> passwords.get(principal).clone());
-        }
-      } catch (Exception | Error failure) {
-        try {
-          close();
-        } catch (RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-        throw failure;
-      }
-    }
-
-    private RunOwnership ownership() {
-      return new RunOwnership(runId, database, systemIdentifier);
-    }
-
-    private Connection administrator() throws SQLException {
-      return DriverManager.getConnection(postgres.getJdbcUrl(),
-          postgres.getUsername(), postgres.getPassword());
-    }
-
-    private Connection connect(Principal principal) throws SQLException {
-      return DriverManager.getConnection(postgres.getJdbcUrl(), principal.role(),
-          new String(passwords.get(principal)));
-    }
-
-    private int install(Connection admin, Connection runtime) throws SQLException {
-      final var migrator = new DriverManagerDataSource();
-      migrator.setDriverClassName("org.postgresql.Driver");
-      migrator.setUrl(postgres.getJdbcUrl());
-      migrator.setUsername(Principal.PERSISTENCE_MIGRATOR.role());
-      migrator.setPassword(new String(passwords.get(Principal.PERSISTENCE_MIGRATOR)));
-      return PostgresMigration.install(admin, ownership(), migrator, runtime,
-          Owner.PERSISTENCE, "classpath:db/migration/persistence", policy());
-    }
-
-    @Override
-    public void close() {
-      try {
-        postgres.close();
-      } finally {
-        passwords.values().forEach(password -> Arrays.fill(password, '\0'));
-      }
-    }
   }
 }

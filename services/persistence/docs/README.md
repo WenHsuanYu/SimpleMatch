@@ -46,9 +46,18 @@ checkpoint，已確認同 EventID/相同 payload 的重播不得倒退 checkpoin
 非連續 offset 拒絕並使本次 application transaction rollback。
 Offset 0 是 fail-closed 的起始條件，不單獨證明 retained source 或 topic identity。
 
-**TARGET — ADR-0018/0019：**獨立 schema owner、非 owner Runtime、
-精確 grants 與跨 schema/PUBLIC
-權限拒絕測試；移除最終 source 的 Standard 15-partition selector，
+**CURRENT — isolated authorization and consumer verification:** PostgreSQL migration
+工具提供 `PersistenceRuntimeGrants.current()`，由獨立 migrator 安裝 fresh V1
+及精確 Runtime grants。受限 Runtime 整合測試使用真正 PostgreSQL、Kafka broker、
+Spring listener 與 application transaction proxy，驗證後段 SQL 失敗時五張
+業務／進度表原子 rollback、Kafka offset 不推進、同 group 重播、duplicate
+及 identity conflict。交易實際 commit 後、listener ACK 前，以獨立連線檢查
+PostgreSQL durable state 與 broker committed-next。
+此為隔離元件驗證，不代表 Local Pod 的 credential、pool 或部署啟動已驗收。
+
+**TARGET — ADR-0018/0019：**將獨立 schema owner、非 owner Runtime、
+精確 grants 與跨 schema/PUBLIC 權限拒絕落實於 Local deployment；
+移除最終 source 的 Standard 15-partition selector，
 仍維持五分區來源身份、連續 checkpoint、重播與 fail-closed。
 通用 PostgreSQL 工具測試及歷史 consumer PASS 不能取代目前 Local 驗證。
 權威來源：`services/persistence/src/main/`、ADR-0018/0019。
