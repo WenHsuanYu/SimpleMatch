@@ -1,0 +1,26 @@
+---
+id: java-kafka-consumer-auto-commit
+valid:
+  - 'class Example { void run() { properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false); } }'
+  - 'class Example { void run() { properties.setProperty("enable.auto.commit", "false"); } }'
+  - 'class Example { Object config() { return Map.of("enable.auto.commit", false, "other", true); } }'
+  - 'class Example { void run() { assertThat(properties).containsEntry("enable.auto.commit", true); } }'
+invalid:
+  - 'class Example { void run() { properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true); } }'
+  - 'class Example { void run() { properties.setProperty("enable.auto.commit", "TRUE"); } }'
+  - 'class Example { void run() { properties.put(ENABLE_AUTO_COMMIT_CONFIG, Boolean.TRUE); } }'
+  - 'class Example { Object config() { return Map.of("x", 1, ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true, "y", 2); } }'
+  - 'class Example { Object config() { return java.util.Map.of("enable.auto.commit", "true"); } }'
+  - 'class Example { Object config() { return Map.ofEntries(Map.entry("enable.auto.commit", true)); } }'
+---
+id: cpp-kafka-consumer-auto-commit
+valid:
+  - 'void run() { set_required_configuration(config, "enable.auto.commit", "false"); }'
+  - 'void run() { config->set("enable.auto.commit", "false", error); }'
+  - 'void run() { rd_kafka_conf_set(config, "another.property", "true", error, size); }'
+invalid:
+  - 'void run() { set_required_configuration(config, "enable.auto.commit", "true"); }'
+  - 'void run() { set_configuration(config, "enable.auto.commit", "true"); }'
+  - 'void run() { config->set("enable.auto.commit", "true", error); }'
+  - 'void run() { config.set("enable.auto.commit", "true", error); }'
+  - 'void run() { rd_kafka_conf_set(config, "enable.auto.commit", "true", error, size); }'

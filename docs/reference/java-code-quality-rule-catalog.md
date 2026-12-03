@@ -11,10 +11,87 @@ requires per-change human approval under `AGENTS.md`; this catalog does **not** 
 runs the configured PMD, Checkstyle, and SpotBugs analyses on handwritten production source.
 The Gradle conventions live in `SimpleMatchJavaConventionsPlugin.kt` and
 `SimpleMatchJavaQualityPlugin.kt`; Java CI calls `staticAnalysis` in `.github/workflows/ci-java.yml`.
+The pinned ast-grep 0.45.0 source-contract scan is **local-only**, invoked explicitly
+through `./gradlew sourceLint`. It uses `config/ast-grep/sgconfig.yml` with rule
+fixtures under `config/ast-grep/tests/`; it is not selected by hosted Java CI,
+`staticAnalysis` or `verifyAll`. Java CI does not select Matching C++ changes as
+Java-specific inputs. This is distinct from the PMD/Checkstyle
+quality policy and does not attempt generic dataflow or type inference. It bans the
+deprecated Kafka `MockConsumer(OffsetResetStrategy)` constructor forms (including
+common raw, fully qualified and mixed-qualification syntax), the Testcontainers 2 legacy PostgreSQLContainer
+import/constructor and legacy-package wildcard import, and Jackson 3 `asText()` and
+`asText(defaultValue)`
+only where a matching `tools.jackson.databind` import is present. Jackson 2-only `com.fasterxml` calls are not
+deprecated under this contract; mixed Jackson 2/3 imports in one source file can
+produce false positives because ast-grep does not resolve the receiver type.
+The Kafka consumer anti-pattern rules also reject literal `enable.auto.commit=true`
+in the selected Java map/property calls and Native librdkafka configuration calls.
+This protects explicit ACK ordering; it is not a proof of effective runtime config,
+arbitrary indirection, all deprecated APIs, or transaction/ACK ordering. The explicit
+local source lint check requires **ast-grep 0.45.0 and Python 3** (standard library only);
+Gradle runs the Python diagnostic-precision verifier as part of `sourceLintFixtures`,
+not through an ast-grep plugin. Install the pinned tool once, then run:
+
+```sh
+cargo install --locked ast-grep --version 0.45.0
+./gradlew sourceLint
+```
+
+The `java-no-package-qualified-type`, `java-no-package-qualified-annotation`,
+`java-no-package-qualified-static-type-access`, and
+`java-no-single-package-qualified-static-field` rules require imported, short type names in all
+handwritten `.java` files (production, test, and test fixtures). They cover type declarations,
+generic arguments, constructors, casts, `instanceof`, class literals, marker and valued
+annotations, static fields/methods, and method references. Java package and import declarations
+remain valid, as do qualified **nested type** names beginning with an uppercase class name,
+such as `Map.Entry` or `Thread.State`. Java module directives (`uses` and `provides`) are
+excluded deliberately; their qualified names belong to module declarations, outside ordinary
+Java code. Code comments, Javadocs, and strings such as reflection/configuration class names
+are not AST type references and are left alone. Generated Java under ignored build directories
+is not scanned.
+
+The additional `java-no-package-qualified-record-pattern` rule covers qualified Java record
+deconstruction in `switch` labels. The pinned ast-grep Java parser reads these qualified
+patterns as method invocations, so the rule is scoped to switch labels and uppercase record
+names; `instanceof` record patterns are already covered by the qualified-type rule.
+The local `sourceLintFixtures` task also runs `sourceLintPrecisionFixtures`, which checks
+the exact rule IDs, match counts, and byte offsets for generic type arguments, explicitly
+parameterized method/constructor references, and record deconstruction. The precision cases
+are in `config/ast-grep/tests/java-fqn-precise-matches.json`. These tests use
+`scripts/verify-ast-grep-java-fqn.py` to invoke ast-grep and compare its complete JSON
+diagnostics; ast-grep does not execute the Python script itself.
+
+**Precision boundary:** Java's parser does not resolve a dotted expression to a package, type,
+or instance field. The expression rule consequently requires at least two lowercase package
+segments, or a single lowercase package followed by a mixed-case type and selected static
+members. It may miss single-segment package references with acronym/single-letter type names
+(`p.URL` or `p.T` in an expression) or lowercase static fields (`p.Type.value`), or flag
+unconventional instance-member chains that resemble package
+and class names. The type and annotation rules use a lowercase leading segment, consistent
+with Java package naming conventions. Packages that begin with uppercase characters are outside
+this syntactic rule. Where two API types have the same simple name and Java cannot import both,
+resolve that naming collision explicitly in source/design review; there is no implicit linter
+exemption for in-code FQNs. No AST-only rule can guarantee semantic identification of every
+fully qualified expression.
+
+**Rollout observation (2026-12-03, live dirty worktree):** the full scan reported 659
+FQN diagnostics across 231 Java files (248 type references, 6 annotation names, 405 static
+access expressions). These existing usages require source remediation before the blocking
+`sourceLint` can pass; this no longer blocks the independent `staticAnalysis` or
+`verifyAll` tasks. The count is a point-in-time baseline, not a persistent suppression
+list or evidence that the source has already been migrated. The rules have
+`severity: error`, and the explicit `ast-grep scan --error` returns code 1
+when diagnostics remain; Gradle propagates that code as a failed `sourceLint`
+task. Removing `--error` alone would not resolve error-level findings.
+Some source locations have
+conflicting type names (for example Kafka and JDK `TimeoutException`); Java has no
+import aliases, so those sites need deliberate source/design resolution rather than
+a blind import replacement. Do not disable `--error` or silently exempt existing sources.
+
 Error Prone currently makes `MissingOverride`, `EqualsGetClass`, and
 `FutureReturnValueIgnored` errors. Checkstyle is configured with `maxWarnings = 0`.
-The PMD `CyclomaticComplexity` rule is already blocking. There is no established ast-grep Java
-CI gate in the inspected Gradle conventions and Java workflow; do not assume its presence.
+The PMD `CyclomaticComplexity` rule is already blocking. The ast-grep scan detects only
+the specified syntactic forms; semantic contracts still require behavioral tests.
 
 | Smell ID | Observed defect or limitation | Design owner / remedy | Enforcement decision |
 |---|---|---|---|
@@ -69,7 +146,7 @@ ban on `getDescription` would incorrectly reject legitimate internal diagnostics
 enforcement would require explicit trust-level/taint tracking across the RPC/domain/protobuf
 boundary or a much narrower verified API contract. The former entails substantial maintenance
 and false-positive risk across multiple services; the latter is currently owned by regression
-tests. **No blocking custom ast-grep, PMD, Error Prone, Checkstyle, or SpotBugs rule was added.**
+tests. **No custom taint or privacy-flow rule was added.** The separate deprecated-API ast-grep gate above does not claim to enforce this boundary.
 
 Candidate rule identity: `JQ-RISK-001-TAINT` (proposal only). Source: untrusted
 `io.grpc.Status.getDescription()` returned by an upstream RPC. Sink: externally serialized

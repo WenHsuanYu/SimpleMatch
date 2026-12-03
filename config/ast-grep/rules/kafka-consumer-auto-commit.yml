@@ -1,0 +1,29 @@
+---
+id: java-kafka-consumer-auto-commit
+language: Java
+severity: error
+message: Do not enable Kafka consumer auto-commit; acknowledge only after the required processing/transaction completes.
+rule:
+  all:
+    - any:
+        - pattern: $MAP.put($$$ARGS)
+        - pattern: $MAP.setProperty($$$ARGS)
+        - pattern: $MAP.putIfAbsent($$$ARGS)
+        - pattern: $MAP.replace($$$ARGS)
+        - pattern: Map.of($$$ARGS)
+        - pattern: java.util.Map.of($$$ARGS)
+        - pattern: Map.entry($$$ARGS)
+        - pattern: java.util.Map.entry($$$ARGS)
+    - regex: '(?:\(|,)\s*(?:(?:org\.apache\.kafka\.clients\.consumer\.)?ConsumerConfig\.ENABLE_AUTO_COMMIT_CONFIG|ENABLE_AUTO_COMMIT_CONFIG|"enable\.auto\.commit")\s*,\s*(?:true|"(?i:true)"|(?:java\.lang\.)?Boolean\.TRUE)\s*(?:,|\))'
+---
+id: cpp-kafka-consumer-auto-commit
+language: Cpp
+severity: error
+message: Do not enable Kafka consumer auto-commit; preserve the explicit ACK/offset contract.
+rule:
+  any:
+    - pattern: set_required_configuration($CONFIG, "enable.auto.commit", "true")
+    - pattern: set_configuration($CONFIG, "enable.auto.commit", "true")
+    - pattern: $CONFIG->set("enable.auto.commit", "true", $ERROR)
+    - pattern: $CONFIG.set("enable.auto.commit", "true", $ERROR)
+    - pattern: rd_kafka_conf_set($CONFIG, "enable.auto.commit", "true", $$$ERROR)

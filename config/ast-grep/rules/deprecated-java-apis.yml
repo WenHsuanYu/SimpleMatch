@@ -1,0 +1,93 @@
+---
+id: deprecated-kafka-mock-consumer-explicit
+language: Java
+severity: error
+message: Use MockConsumer("earliest"/"latest") instead of deprecated OffsetResetStrategy.
+rule:
+  pattern: new MockConsumer<$K, $V>(OffsetResetStrategy.$MODE)
+---
+id: deprecated-kafka-mock-consumer-diamond
+language: Java
+severity: error
+message: Use MockConsumer(String) instead of deprecated OffsetResetStrategy.
+rule:
+  pattern: new MockConsumer<>(OffsetResetStrategy.$MODE)
+---
+id: deprecated-kafka-mock-consumer-qualified
+language: Java
+severity: error
+message: Use MockConsumer(String) instead of deprecated OffsetResetStrategy.
+rule:
+  pattern: new org.apache.kafka.clients.consumer.MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.$MODE)
+---
+id: deprecated-kafka-mock-consumer-raw
+language: Java
+severity: error
+message: Use MockConsumer(String) instead of deprecated OffsetResetStrategy.
+rule:
+  pattern: new MockConsumer(OffsetResetStrategy.$MODE)
+---
+id: deprecated-kafka-mock-consumer-qualified-explicit
+language: Java
+severity: error
+message: Use MockConsumer(String) instead of deprecated OffsetResetStrategy.
+rule:
+  pattern: new org.apache.kafka.clients.consumer.MockConsumer<$K, $V>(OffsetResetStrategy.$MODE)
+---
+id: deprecated-kafka-mock-consumer-qualified-raw
+language: Java
+severity: error
+message: Use MockConsumer(String) instead of deprecated OffsetResetStrategy.
+rule:
+  pattern: new org.apache.kafka.clients.consumer.MockConsumer(org.apache.kafka.clients.consumer.OffsetResetStrategy.$MODE)
+---
+id: deprecated-kafka-mock-consumer-mixed-qualification
+language: Java
+severity: error
+message: Use MockConsumer(String) instead of deprecated OffsetResetStrategy, including fully qualified enum arguments.
+rule:
+  any:
+    - pattern: new MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.$MODE)
+    - pattern: new MockConsumer<$K, $V>(org.apache.kafka.clients.consumer.OffsetResetStrategy.$MODE)
+    - pattern: new MockConsumer(org.apache.kafka.clients.consumer.OffsetResetStrategy.$MODE)
+    - pattern: new org.apache.kafka.clients.consumer.MockConsumer<>(OffsetResetStrategy.$MODE)
+    - pattern: new org.apache.kafka.clients.consumer.MockConsumer<$K, $V>(org.apache.kafka.clients.consumer.OffsetResetStrategy.$MODE)
+    - pattern: new org.apache.kafka.clients.consumer.MockConsumer(OffsetResetStrategy.$MODE)
+---
+id: deprecated-testcontainers-postgres
+language: Java
+severity: error
+message: Import org.testcontainers.postgresql.PostgreSQLContainer (Testcontainers 2).
+rule:
+  pattern: import org.testcontainers.containers.PostgreSQLContainer;
+---
+id: deprecated-testcontainers-postgres-wildcard
+language: Java
+severity: error
+message: Do not import Testcontainers' deprecated org.testcontainers.containers package using a wildcard.
+rule:
+  pattern: import org.testcontainers.containers.*;
+---
+id: deprecated-testcontainers-postgres-qualified
+language: Java
+severity: error
+message: Use org.testcontainers.postgresql.PostgreSQLContainer (Testcontainers 2).
+rule:
+  pattern: new org.testcontainers.containers.PostgreSQLContainer($IMAGE)
+---
+id: deprecated-jackson3-as-text
+language: Java
+severity: error
+message: Jackson 3 JsonNode.asText() is deprecated; use asString().
+rule:
+  all:
+    - any:
+        - pattern: $NODE.asText()
+        - pattern: $NODE.asText($DEFAULT)
+    - inside:
+        pattern: $ROOT
+        has:
+          any:
+            - pattern: import tools.jackson.databind.json.JsonMapper;
+            - pattern: import tools.jackson.databind.JsonNode;
+        stopBy: end

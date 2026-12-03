@@ -1,0 +1,76 @@
+---
+id: deprecated-kafka-mock-consumer-explicit
+valid:
+  - 'class Example { Object f() { return new MockConsumer<String, Object>("earliest"); } }'
+invalid:
+  - 'class Example { Object f() { return new MockConsumer<String, Object>(OffsetResetStrategy.EARLIEST); } }'
+---
+id: deprecated-kafka-mock-consumer-diamond
+valid:
+  - 'class Example { Object f() { return new MockConsumer<>("earliest"); } }'
+invalid:
+  - 'class Example { Object f() { return new MockConsumer<>(OffsetResetStrategy.EARLIEST); } }'
+---
+id: deprecated-kafka-mock-consumer-qualified
+valid:
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<>("earliest"); } }'
+invalid:
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST); } }'
+---
+id: deprecated-kafka-mock-consumer-raw
+valid:
+  - 'class Example { Object f() { return new MockConsumer("earliest"); } }'
+invalid:
+  - 'class Example { Object f() { return new MockConsumer(OffsetResetStrategy.EARLIEST); } }'
+---
+id: deprecated-kafka-mock-consumer-qualified-explicit
+valid:
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<String, Object>("latest"); } }'
+invalid:
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<String, Object>(OffsetResetStrategy.LATEST); } }'
+---
+id: deprecated-kafka-mock-consumer-qualified-raw
+valid:
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer("latest"); } }'
+invalid:
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST); } }'
+---
+id: deprecated-kafka-mock-consumer-mixed-qualification
+valid:
+  - 'class Example { Object f() { return new MockConsumer<>("earliest"); } }'
+  - 'class Example { Object f() { return new Other<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST); } }'
+invalid:
+  - 'class Example { Object f() { return new MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST); } }'
+  - 'class Example { Object f() { return new MockConsumer<String, Object>(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST); } }'
+  - 'class Example { Object f() { return new MockConsumer(org.apache.kafka.clients.consumer.OffsetResetStrategy.NONE); } }'
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<>(OffsetResetStrategy.EARLIEST); } }'
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<String, Object>(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST); } }'
+  - 'class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer(OffsetResetStrategy.NONE); } }'
+---
+id: deprecated-testcontainers-postgres
+valid:
+  - 'import org.testcontainers.postgresql.PostgreSQLContainer; class Example {}'
+invalid:
+  - 'import org.testcontainers.containers.PostgreSQLContainer; class Example {}'
+---
+id: deprecated-testcontainers-postgres-wildcard
+valid:
+  - 'import org.testcontainers.containers.GenericContainer; class Example {}'
+invalid:
+  - 'import org.testcontainers.containers.*; class Example {}'
+---
+id: deprecated-testcontainers-postgres-qualified
+valid:
+  - 'class Example { Object f() { return new org.testcontainers.postgresql.PostgreSQLContainer("postgres:18"); } }'
+invalid:
+  - 'class Example { Object f() { return new org.testcontainers.containers.PostgreSQLContainer("postgres:18"); } }'
+---
+id: deprecated-jackson3-as-text
+valid:
+  - 'import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asString(); } }'
+  - 'import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asString("fallback"); } }'
+  - 'import com.fasterxml.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText("fallback"); } }'
+invalid:
+  - 'import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText(); } }'
+  - 'import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText("fallback"); } }'
+  - 'import tools.jackson.databind.json.JsonMapper; class Example { String f() { return new JsonMapper().readTree("{}").asText(); } }'

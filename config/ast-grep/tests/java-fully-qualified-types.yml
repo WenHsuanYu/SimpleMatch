@@ -1,0 +1,98 @@
+---
+id: java-no-package-qualified-type
+valid:
+  - 'package com.example; import java.util.Map; import static java.util.Map.entry; class Example { Map.Entry<String, String> entry; }'
+  - 'class Example { Outer.Inner nested; Thread.State state; Map.Entry<String, String> entry; }'
+  - 'class Example { Map /* nested */ .Entry<String, String> entry; }'
+  - 'class Example { Class<?> type = String.class; String literal = "java.util.Map"; /* java.util.List */ }'
+  - 'module com.example.api { uses com.example.Service; provides com.example.Service with com.example.Impl; }'
+invalid:
+  - 'class Example { java.util.Map<String, String> field; }'
+  - 'class Example { java.util.Map.Entry<String, String> field; }'
+  - 'class Example { java.util.List<java.time.Instant> values; }'
+  - 'class Example { p.Outer<java.time.Instant>.Inner nested; }'
+  - 'class Example { p.Outer<java.time.Instant> parameterized; }'
+  - 'class Example { Object f() { return new java.util.ArrayList<String>(); } }'
+  - 'class Example extends com.example.Base implements org.example.Contract {}'
+  - 'class Example { void run() throws java.io.IOException { throw new java.io.IOException(); } }'
+  - 'class Example { Object f(Object o) { return (org.example.Widget) o; } }'
+  - 'class Example { Class<?> type = java.util.Map.class; }'
+  - 'class Example { p.Foo field; }'
+  - 'class Example { boolean f(Object value) { return value instanceof java.util.List<?>; } }'
+  - 'class Example { java .util.List<String> field; }'
+  - 'class Example { java /* path */ .util.List<String> field; }'
+  - 'record Example(java.time.Instant created) {}'
+  - 'class Example { boolean matches(Object value) { return value instanceof com.example.Point(int x, int y); } }'
+---
+id: java-no-package-qualified-annotation
+valid:
+  - 'package com.example; import org.junit.jupiter.api.Test; @Test class Example {}'
+  - '@Outer.Inner class Example {}'
+  - '@Outer.Inner(value = "test") class Example {}'
+  - 'class Example { String name = "@org.example.Mark"; }'
+invalid:
+  - '@org.springframework.beans.factory.annotation.Autowired class Example {}'
+  - '@org.junit.jupiter.api.Timeout(value = 1) class Example {}'
+  - 'class Example { @com.example.Nullable String name; }'
+  - '@org /* path */ .example.Mark class Example {}'
+  - '@org .example.Named(value = "x") class Example {}'
+  - 'class Example { java.util.List<@org.example.Nullable String> names; }'
+---
+id: java-no-package-qualified-static-type-access
+valid:
+  - 'class Example { Object f() { return Map.of("key", 1); } }'
+  - 'class Example { Object f() { return Map.Entry.comparingByKey(); } }'
+  - 'class Example { Object f() { return service.state.getValue(); } }'
+  - 'class Example { Object f() { return service.state().result.VALUE; } }'
+  - 'class Example { Object f() { return service.states[0].result.VALUE; } }'
+  - 'class Example { Object f() { return object.CONSTANT; } }'
+  - 'class Example { Object f() { return object.CONSTANT.value; } }'
+  - 'class Example { Object f() { return object.CONSTANT.value(); } }'
+  - 'class Example { Object f() { return consume(object.Constant); } }'
+  - 'class Example { Object f() { return consume(pkg.Type.FIELD); } }'
+  - 'class Example { Object f() { return object.CONSTANT.FIELD; } }'
+  - 'class Example { String f() { return "java.util.Map.of"; } }'
+invalid:
+  - 'class Example { Object f() { return java.util.Map.of("key", 1); } }'
+  - 'class Example { Object f() { return org.example.Constants.KEY; } }'
+  - 'class Example { Object f() { return java.util.concurrent.TimeUnit.MINUTES; } }'
+  - 'class Example { void f() { java.lang.System.out.println("x"); } }'
+  - 'class Example { Object f() { return java.util.Map::of; } }'
+  - 'class Example { Object f() { return pkg.Type.create(); } }'
+  - 'class Example { Object f() { return pkg.Type::create; } }'
+  - 'class Example { Object f() { return pkg.Type.<String>create(); } }'
+  - 'class Example { Object f() { return consume(pkg.Type.create()); } }'
+  - 'class Example { Object f() { return java .util.Map.of("key", 1); } }'
+  - 'class Example { Object f() { return org /* path */ .example.Constants.KEY; } }'
+  - 'class Example { Object f() { return java.util.Map .Entry.comparingByKey(); } }'
+  - |
+    class Example { Object f() { return com.example.Type
+      .FIELD; } }
+  - 'class Example { Object f() { return pkg.Type ::create; } }'
+  - 'class Example { Object f() { return pkg.Type::new; } }'
+  - 'class Example { Object f() { return pkg.Type::<String>create; } }'
+  - 'class Example { Object f() { return pkg.Type::<String>new; } }'
+  - 'class Example { Object f() { return com.example.Type::<String>create; } }'
+  - 'class Example { Object f() { return com.example.Type::<String>new; } }'
+---
+id: java-no-package-qualified-record-pattern
+valid:
+  - 'record Point(int x, int y) {} class Example { int value(Object o) { return switch (o) { case Point(int x, int y) -> x; default -> 0; }; } }'
+  - 'class Example { int value(Object o) { return switch (o) { case Outer.Point(int x, int y) -> x; default -> 0; }; } }'
+  - 'class Example { int value(Object o) { return switch (o) { case Point(int x, int y) when service.state.Check() -> x; default -> 0; }; } }'
+invalid:
+  - 'class Example { int value(Object o) { return switch (o) { case com.example.Point(int x, int y) -> x; default -> 0; }; } }'
+  - 'class Example { int value(Object o) { return switch (o) { case p.Point(int x, int y) -> x; default -> 0; }; } }'
+  - 'class Example { int value(Object o) { return switch (o) { case p.URL.Point(int x, int y) -> x; default -> 0; }; } }'
+  - 'class Example { int value(Object o) { return switch (o) { case Box(com.example.Point(int x, int y)) -> x; default -> 0; }; } }'
+  - 'class Example { int value(Object o) { return switch (o) { case Box(var value) when (switch (value) { case com.example.Point(int x, int y) -> true; default -> false; }) -> 1; default -> 0; }; } }'
+---
+id: java-no-single-package-qualified-static-field
+valid:
+  - 'class Example { Object f() { return object.CONSTANT.FIELD; } }'
+  - 'class Example { Object f() { return object.CONSTANT.value; } }'
+  - 'class Example { Object f() { return Type.CONSTANT; } }'
+invalid:
+  - 'class Example { Object f() { return pkg.Type.CONSTANT; } }'
+  - 'class Example { Object f() { return pkg.Type.CONSTANT.property; } }'
+  - 'class Example { Object f() { return pkg.Outer.Inner.CONSTANT; } }'
