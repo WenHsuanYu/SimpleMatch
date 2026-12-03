@@ -40,11 +40,19 @@ class CompleteLocalVerificationContractTest {
             println('COMPLETE_LOCAL_JAVA_GATE_PRESENT')
           }
         }
+        gradle.taskGraph.whenReady { graph ->
+          if (graph.allTasks.any { it.name == 'sourceLint' ||
+              it.name == 'sourceLintFixtures' }) {
+            throw new GradleException('Complete Local verification must not implicitly run ast-grep')
+          }
+          println('COMPLETE_LOCAL_AST_GREP_OPT_IN')
+        }
         """);
     final var result = run("graph", "verifyAll", "--dry-run", "--init-script",
         graphCheck.toString());
     assertEquals(0, result.exitCode(), result.output());
     assertTrue(result.output().contains("COMPLETE_LOCAL_JAVA_GATE_PRESENT"), result.output());
+    assertTrue(result.output().contains("COMPLETE_LOCAL_AST_GREP_OPT_IN"), result.output());
   }
 
   @Test
