@@ -44,8 +44,18 @@ These instructions apply to the whole repository.
   Review ownership, protocol behavior, and hot-path costs.
 - For dependency lock issues, use [`--update-locks`](docs/development/dependencies.md#updating-dependency-locks) for the affected dependencies.
   Treat catalog or BOM version changes as separate dependency changes.
-- Follow the [PMD quality policy](docs/reference/pmd-quality-policy.md) for ruleset and parameter-count changes.
-  Obtain explicit approval from the responsible human developer for each exact change before editing.
+- Checkstyle, PMD and clang-tidy rules are not frozen. Obtain explicit authorization from the responsible
+  human developer for each proposed rule, setting, scope or severity change before editing; follow the
+  [PMD quality policy](docs/reference/pmd-quality-policy.md) and [Native static analysis](docs/reference/native-static-analysis.md).
+  Record the approval, rationale and positive/negative validation in the owning Issue or ADR.
+  Preserve existing required gates and coverage; never change a rule merely to make a failing build pass.
+- Turn confirmed, mechanically detectable anti-patterns and deprecated APIs into explicitly authorized,
+  project-wide custom linter rules (Checkstyle, PMD, clang-tidy or ast-grep, as appropriate). Use existing
+  checks where sufficient; test rejected and permitted examples, scan applicable handwritten sources,
+  wire blocking CI checks for the existing CI analyzers, and keep ast-grep as an explicit,
+  local-only check (not a dependency of CI `staticAnalysis` or `verifyAll`). Document coverage
+  limits. Use behavioral tests for semantic invariants
+  that static analysis cannot reliably prove.
 - Resolve static-analysis findings in source when feasible. Verify the fix with tests.
   Use `@SuppressWarnings` only when no viable source fix exists and the user explicitly approves it.
   Limit the annotation to the affected code and record the reason locally.
