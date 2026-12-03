@@ -75,13 +75,22 @@ fill 的本地交易；Matching Event consumer/inbox 負責 idempotent 更新、
 durable checkpoint，資料庫提交先於來源 Kafka ACK。
 程式與測試存在不代表目前部署、故障恢復或完整 Local 認證通過。
 
-**TARGET — ADR-0018/0019：**從空白 database 建立服務專屬
-`account_service` Flyway V1；owner-scoped migration、非 owner
-Runtime grant 與 PostgreSQL 實際權限 negative test 不得省略。
-Critical Outbox 仍與業務交易原子提交，Account CDC 的命名 publication
-及獨立 replication 身分須先於 Connect 建立。
-將舊 15-partition profile 清出最終 source/configuration，
-保留五分區 EventID、offset continuity、重播及帳務一致性。
-通用 T01/T02 成果不構成此服務 V1/CDC/部署的 PASS。
+**CURRENT — T05 fresh Schema 原始碼：**單一正式
+`db/migration/account-service/V1__create_account_service_tables.sql`
+由 #274 建立的空白 `account_service` schema 與獨立 Migrator 安裝，
+直接建立最終 UUID、交易日、Limits、Positions、Reservations、Outbox、
+Execution Inbox、Matching Event Inbox、Progress 及 Quarantine 約束；
+沒有歷史資料回填或 cluster-role DDL。
+`AccountRuntimeGrants.current()` 定義非 owner Runtime 所需的 table-level
+權限，Outbox 僅有 `SELECT, INSERT`；不得 UPDATE/DELETE/TRUNCATE。
+disposable PostgreSQL 18.4 測試驗證正式應用服務 Reservation、冪等重送、
+持久化 Outbox、權限拒絕、交易回滾與 Matching Event Inbox／Checkpoint。
+Critical CDC fixture 以同一 V1 和 Grants 後才建立命名 Publication，
+並以受限 Debezium Login 驗證 Kafka 捕捉及重播。
+
+**TARGET — 尚未驗收：**#278 正式 Standards／Spec 雙軸審查、
+完整來源鎖定檢查，以及 #285 的 Local bootstrap／Flyway／Secrets／Connect
+實際啟動順序與失敗拒絕。舊 15 分區 profile 的全專案退出仍由
+#283/#284 擁有；現階段不能以 source/test PASS 當作完整 Local Gate。
 權威來源：`services/account-service/src/main/`、ADR-0018/0019、
 `proto/account_v2.proto`。
