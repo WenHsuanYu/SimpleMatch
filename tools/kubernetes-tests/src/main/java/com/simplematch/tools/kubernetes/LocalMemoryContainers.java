@@ -8,7 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Reads exact CRI container identities and corresponding kernel/JVM resource evidence. */
+/** Reads exact CRI container identities and corresponding kernel resource evidence. */
 final class LocalMemoryContainers {
   private static final Duration COMMAND = Duration.ofSeconds(20);
   private final KubernetesOwnership ownership;
@@ -54,7 +54,7 @@ final class LocalMemoryContainers {
       if (!LocalMemoryContainerInventory.validLiveContainer(status, names)) {
         samples.add(unverified(owner, name, id, "container runtime identity is unavailable"));
       } else {
-        samples.add(sampleContainer(pod, owner, declared, status, node));
+        samples.add(sampleContainer(owner, declared, status, node));
       }
     }
     if (!names.isEmpty()) {
@@ -72,7 +72,7 @@ final class LocalMemoryContainers {
     }
   }
 
-  private LocalMemoryEvidence.ContainerMemory sampleContainer(JsonNode pod,
+  private LocalMemoryEvidence.ContainerMemory sampleContainer(
       LocalMemoryBudget.PodMemory owner, JsonNode declared, JsonNode status, String node)
       throws Exception {
     final String name = status.path("name").asText();
@@ -92,12 +92,8 @@ final class LocalMemoryContainers {
       }
       final var process = LocalMemoryLinuxMetrics.processMemory(
           nodeCommand(node, "cat", "/proc/" + pid + "/status"));
-      final String workload = pod.at("/metadata/labels/app.kubernetes.io~1name").asText();
-      final var jvm = jvmReport(node, runtime, workload);
       return new LocalMemoryEvidence.ContainerMemory(owner.name(), owner.uid(), owner.node(),
-          name, id, "UNVERIFIED".equals(jvm.status()) ? "UNVERIFIED" : "MEASURED",
-          jvm.limitation(), cgroup, process, jvm.status(),
-          jvm.heap(), jvm.nativeMemory());
+          name, id, "MEASURED", "", cgroup, process, "NOT_APPLICABLE", "", "");
     } catch (LocalMemoryBudget.ActualFailure actual) {
       throw actual;
     } catch (Exception unreadable) {
@@ -113,25 +109,6 @@ final class LocalMemoryContainers {
         nodeCommand(node, "cat", path + "/memory.peak"),
         nodeCommand(node, "cat", path + "/memory.max"),
         nodeCommand(node, "cat", path + "/memory.events"));
-  }
-
-  private JvmReport jvmReport(String node, String runtime, String workload) throws Exception {
-    if (!LocalMemoryContainerInventory.requiresJvmEvidence(workload)) {
-      return new JvmReport("NOT_APPLICABLE", "", "", "");
-    }
-    try {
-      final String heap = nodeCommand(node, "crictl", "exec", runtime,
-          "jcmd", "1", "GC.heap_info");
-      final String nativeInfo = nodeCommand(node, "crictl", "exec", runtime,
-          "jcmd", "1", "VM.native_memory", "summary");
-      final boolean observed = !heap.isBlank() && !nativeInfo.isBlank()
-          && !nativeInfo.contains("Native memory tracking is not enabled");
-      return new JvmReport(observed ? "MEASURED" : "UNVERIFIED",
-          observed ? "" : "JVM heap/native indicators unavailable",
-          DiagnosticText.redact(heap), DiagnosticText.redact(nativeInfo));
-    } catch (Exception unavailable) {
-      return new JvmReport("UNVERIFIED", DiagnosticText.failure(unavailable), "", "");
-    }
   }
 
   private String nodeId(String node) throws Exception {
@@ -168,8 +145,6 @@ final class LocalMemoryContainers {
   private static LocalMemoryEvidence.ContainerMemory unverified(
       LocalMemoryBudget.PodMemory owner, String name, String id, String why) {
     return new LocalMemoryEvidence.ContainerMemory(owner.name(), owner.uid(), owner.node(),
-        name, id, "UNVERIFIED", why, null, null, "UNVERIFIED", "", "");
+        name, id, "UNVERIFIED", why, null, null, "NOT_APPLICABLE", "", "");
   }
-
-  private record JvmReport(String status, String limitation, String heap, String nativeMemory) {}
 }

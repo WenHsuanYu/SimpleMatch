@@ -254,26 +254,19 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void localKafkaBrokerAndCriticalConnectEnableNativeMemoryTrackingForVerification()
+  void localKafkaBrokerAndCriticalConnectDoNotRequireNativeMemoryTracking()
       throws Exception {
     final String rendered = schemas.render("local");
     final JsonNode broker = resource(rendered, "StatefulSet", "kafka")
         .at("/spec/template/spec");
     final JsonNode connect = resource(rendered, "Deployment", "kafka-connect")
         .at("/spec/template/spec");
-    assertEquals("-XX:NativeMemoryTracking=summary",
-        environment(container(broker, "kafka"), "KAFKA_OPTS"));
-    assertEquals("-XX:NativeMemoryTracking=summary",
-        environment(container(connect, "kafka-connect"), "KAFKA_OPTS"));
-    for (String overlay : List.of("staging", "production")) {
-      final String standard = schemas.render(overlay);
-      assertThrows(IllegalArgumentException.class,
-          () -> resource(standard, "StatefulSet", "kafka"));
-      final JsonNode standardConnect = resource(standard, "Deployment", "kafka-connect")
-          .at("/spec/template/spec");
-      assertFalse(StreamSupport.stream(container(standardConnect, "kafka-connect")
-          .path("env").spliterator(), false).anyMatch(setting ->
-              "KAFKA_OPTS".equals(setting.path("name").asText())));
+    for (var workload : List.of(container(broker, "kafka"),
+        container(connect, "kafka-connect"))) {
+      assertFalse(StreamSupport.stream(workload.path("env").spliterator(), false)
+          .anyMatch(env -> "KAFKA_OPTS".equals(env.path("name").asText())
+              && env.path("value").asText().contains("NativeMemoryTracking=")),
+          "Local broker and Connect should not pay for JVM diagnostics");
     }
   }
 

@@ -21,7 +21,6 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
   private KubernetesNamespace namespace;
   private KubernetesScenarioTarget target;
   private Optional<LocalMemoryEvidence> memory = Optional.empty();
-  private final LocalMemoryEvidence.JvmPolicy jvmPolicy;
 
   private final KubernetesFixCredentials credentials;
   private final KubernetesGatewayAdmission admission;
@@ -31,7 +30,6 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
     credentials = null;
     admission = null;
     queryCredentials = null;
-    jvmPolicy = LocalMemoryEvidence.JvmPolicy.STRICT;
   }
 
   KubernetesBusinessEnvironment(KubernetesFixCredentials credentials, UUID account) {
@@ -39,13 +37,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
   }
 
   KubernetesBusinessEnvironment(KubernetesFixCredentials credentials, UUID account, UUID seller) {
-    this(credentials, account, seller, LocalMemoryEvidence.JvmPolicy.STRICT);
-  }
-
-  KubernetesBusinessEnvironment(KubernetesFixCredentials credentials, UUID account, UUID seller,
-      LocalMemoryEvidence.JvmPolicy jvmPolicy) {
     this.credentials = java.util.Objects.requireNonNull(credentials);
-    this.jvmPolicy = java.util.Objects.requireNonNull(jvmPolicy);
     admission = new KubernetesGatewayAdmission();
     queryCredentials = new KubernetesQueryCredentials(account, seller);
   }
@@ -108,7 +100,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
       final var plan = inputs.memoryPlan().orElseThrow();
       Files.write(run.evidence().resolve("local-memory-planned-maximum.json"),
           json.writeValueAsBytes(plan));
-      memory = Optional.of(new LocalMemoryEvidence(settings, target, jvmPolicy));
+      memory = Optional.of(new LocalMemoryEvidence(settings, target));
     }
     final RiskCommandDeployment.MemoryPhaseObserver phaseObserver = memory.isPresent()
         ? memory.orElseThrow()::sample : phase -> {};

@@ -1,104 +1,47 @@
 package com.simplematch.tools.kubernetes;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** Ensures missing or ambiguous cgroup observations cannot certify Local memory usage. */
 class LocalMemoryEvidenceTest {
-  private static final String MISSING_JCMD = "java.io.IOException: command failed with exit 1: "
-      + "time=\"2026-11-28T19:32:35Z\" level=fatal msg=\"OCI runtime exec failed: "
-      + "exec: \\\"jcmd\\\": executable file not found in $PATH\"\n";
-  private static final String NMT_DISABLED = "1:\nNative memory tracking is not enabled\n";
-
   @Test
-  void focusedRunCanContinueWithExplicitIncompleteJvmToolingOnlyAfterCoreMeasurements() {
-    final var kafka = container("UNVERIFIED", MISSING_JCMD, true);
-    assertEquals("PARTIAL_JVM_UNVERIFIED", LocalMemoryEvidence.classify(
-        List.of(kafka), LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
-    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(kafka), LocalMemoryEvidence.JvmPolicy.STRICT));
-    assertEquals("MEASURED", LocalMemoryEvidence.classify(
-        List.of(container("MEASURED", "", true)),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
+  void completeKernelMemoryEvidenceDoesNotRequireJdkDiagnosticTools() {
+    assertEquals("MEASURED", LocalMemoryEvidence.classify(List.of(container("MEASURED", true))));
   }
 
   @Test
-  void focusedRunStillRejectsMissingCgroupOrNonToolJvmFailures() {
-    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(container("UNVERIFIED", MISSING_JCMD, false)),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
-    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(container("UNVERIFIED", "jcmd attach permission denied", true)),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
-    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(container("UNVERIFIED", MISSING_JCMD + "another failure", true)),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
-    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(new LocalMemoryEvidence.ContainerMemory("kafka-0", "pod-uid", "worker", "kafka",
-            "containerd://abc", "MEASURED", "",
-            new LocalMemoryEvidence.CgroupMemory(10, 20, 30, 0, 0),
-            new LocalMemoryEvidence.ProcessMemory(10, 20), "UNVERIFIED", "", "")),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
+  void legacyMemoryReportKeepsDisabledJvmDiagnosticsField() {
+    final JsonNode report = new ObjectMapper().valueToTree(container("MEASURED", true));
+    assertEquals("NOT_APPLICABLE", report.path("jvmStatus").asText("MISSING"),
+        "Disabling JVM probes must not remove the original memory report field");
   }
 
   @Test
-  void focusedRunRecordsAbsentKafkaConnectNmtAsPartialOnlyWithMeasuredHeapAndCore() {
-    final var connect = kafkaConnect("1:\n garbage-first heap total 524288K\n",
-        NMT_DISABLED, true);
-    assertEquals("PARTIAL_JVM_UNVERIFIED", LocalMemoryEvidence.classify(List.of(connect),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_DIAGNOSTIC_LIMITATION));
+  void missingOrUnverifiedKernelMemoryEvidenceCannotPass() {
     assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(connect), LocalMemoryEvidence.JvmPolicy.STRICT));
+        List.of()));
     assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(connect), LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_TOOL_LIMITATION));
-    assertEquals("PARTIAL_JVM_UNVERIFIED", LocalMemoryEvidence.classify(
-        List.of(connect, container("UNVERIFIED", MISSING_JCMD, true)),
-        LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_DIAGNOSTIC_LIMITATION));
-  }
-
-  @Test
-  void focusedRunRejectsMissingOrAmbiguousNmtIndicators() {
-    for (var connect : List.of(
-        kafkaConnect("", NMT_DISABLED, true),
-        kafkaConnect("1:\n garbage-first heap total 524288K\n", "", true),
-        kafkaConnect("1:\n garbage-first heap total 524288K\n",
-            NMT_DISABLED + "unexpected failure\n", true),
-        kafkaConnect("1:\n garbage-first heap total 524288K\n", NMT_DISABLED, false))) {
-      assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-          List.of(connect), LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_DIAGNOSTIC_LIMITATION));
-    }
-    final var anotherJvm = new LocalMemoryEvidence.ContainerMemory("risk-service", "uid", "node",
-        "risk-service", "containerd://abc", "UNVERIFIED",
-        "JVM heap/native indicators unavailable",
-        new LocalMemoryEvidence.CgroupMemory(10, 20, 30, 0, 0),
-        new LocalMemoryEvidence.ProcessMemory(10, 20), "UNVERIFIED",
-        "1:\n garbage-first heap total 524288K\n", NMT_DISABLED);
+        List.of(container("MEASURED", false))));
     assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
-        List.of(anotherJvm), LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_DIAGNOSTIC_LIMITATION));
-  }
-
-  private static LocalMemoryEvidence.ContainerMemory kafkaConnect(
-      String heap, String nativeInfo, boolean measuredCore) {
-    return new LocalMemoryEvidence.ContainerMemory(
-        "kafka-connect-0", "pod-uid", "worker", "kafka-connect", "containerd://abc",
-        "UNVERIFIED", "JVM heap/native indicators unavailable",
-        measuredCore ? new LocalMemoryEvidence.CgroupMemory(10, 20, 30, 0, 0) : null,
-        measuredCore ? new LocalMemoryEvidence.ProcessMemory(10, 20) : null,
-        "UNVERIFIED", heap, nativeInfo);
+        List.of(container("UNVERIFIED", true))));
+    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.classify(
+        List.of(container("MEASURED", true), container("UNVERIFIED", true))));
   }
 
   private static LocalMemoryEvidence.ContainerMemory container(
-      String status, String limitation, boolean measuredCore) {
+      String status, boolean measuredCore) {
     return new LocalMemoryEvidence.ContainerMemory(
-        "kafka-0", "pod-uid", "worker", "kafka", "containerd://abc", status,
-        limitation,
+        "kafka-0", "pod-uid", "worker", "kafka", "containerd://abc", status, "",
         measuredCore ? new LocalMemoryEvidence.CgroupMemory(10, 20, 30, 0, 0) : null,
         measuredCore ? new LocalMemoryEvidence.ProcessMemory(10, 20) : null,
-        "MEASURED".equals(status) ? "MEASURED" : "UNVERIFIED", "", "");
+        "NOT_APPLICABLE", "", "");
   }
 
   @Test

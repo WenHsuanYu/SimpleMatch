@@ -74,10 +74,11 @@ export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
 For every Kafka-involving project verification, preserve existing
 `KAFKA_OPTS` and enable Native Memory Tracking in the **invoking host shell**
 as required by `AGENTS.md`. This host export does **not** reach Kubernetes
-Pods: the selected Local broker and critical Connect verification workloads
-configure NMT independently through their explicit Local overlay patches.
-Inspect actual NMT availability, RSS/cgroup/peak/OOM and resource limits
-separately; the JVM flag alone is not a memory or full-local PASS receipt.
+Pods. Local broker and critical Connect use their JRE runtimes without a
+separate NMT overlay; `jcmd` and NMT are **not** prerequisites for Local memory
+verification. The verifier still requires run-owned cgroup limits/current/
+peak/OOM and process RSS, failing closed on absent or inconsistent kernel
+evidence. Host-side NMT is a separate CDC diagnostic, not a memory PASS receipt.
 
 This task selects the Java, static analysis, native CTest, Flyway/dependency,
 QuickFIX and run-owned Kubernetes `resting-buy` owners. Its `verifyAllScope`

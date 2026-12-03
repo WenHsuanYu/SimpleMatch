@@ -40,8 +40,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
     final UUID seller = UUID.randomUUID();
     try (var credentials = KubernetesFixCredentials.create(
         privateFiles.resolve("fix"), buyer, seller)) {
-      final var environment = new KubernetesBusinessEnvironment(credentials, buyer, seller,
-          LocalMemoryEvidence.JvmPolicy.FOCUSED_JVM_DIAGNOSTIC_LIMITATION);
+      final var environment = new KubernetesBusinessEnvironment(credentials, buyer, seller);
       VerificationRun.verify(environment.request(), environment, run -> {
         final var context = environment.publicOrder();
         assertEquals(KindMode.DISPOSABLE, context.settings().mode(),

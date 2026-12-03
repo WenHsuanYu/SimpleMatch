@@ -43,8 +43,6 @@ patches:
                 checksum-location: file:/etc/simplematch/market-reference/market_reference.sha256
                 install-on-startup: true
   - path: local-singleton-recreate-patch.yaml
-  - path: kafka-broker-nmt-verification-patch.yaml
-  - path: kafka-connect-nmt-verification-patch.yaml
   - path: kafka-topic-provisioning-unified-patch.yaml
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml

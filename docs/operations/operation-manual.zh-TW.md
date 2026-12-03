@@ -582,10 +582,10 @@ export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
 
 依 `AGENTS.md`，任何涉及 Kafka 的專案驗證，都須先在**實際執行
 Gradle 的 shell** 保留既有 `KAFKA_OPTS` 並設定 Native Memory Tracking。
-Host export **不會傳入 Kubernetes Pods**；現行 Local broker 與 critical
-Connect Pod 另由 overlay 的 `kafka-broker-nmt-verification-patch.yaml`、
-`kafka-connect-nmt-verification-patch.yaml` 設定。需獨立記錄實際 NMT
-可用性、RSS/cgroup/peak/OOM、resource limits；旗標本身不是記憶體驗收證據。
+Host export **不會傳入 Kubernetes Pods**。Local broker 與 critical Connect
+不再強制啟用 NMT，也不要求 JRE 提供 `jcmd`；避免額外 JVM 診斷成本。
+Local 記憶體驗收仍要求來源及資源所有權、cgroup current/peak/OOM、
+RSS 與 resource limits；核心測量缺失時一律拒絕 PASS。
 
 執行前先完成[部署測試預檢](../development/development-workflow.md#deployment-tests)，
 並提交所有追蹤來源碼。`verifyAllScope` 會拒絕未追蹤的非私人建置輸入、
@@ -1003,7 +1003,7 @@ export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
   -PkubernetesDockerContext=default -PkubernetesMode=disposable \
   -PkubernetesTradingDay=2026-08-17
 
-# 5. 核對由本次驗證產生的 cleanup receipt、來源與映像身分、NMT/RSS/cgroup/OOM 證據
+# 5. 核對 cleanup receipt、來源與映像身分、RSS/cgroup/OOM 證據；JVM NMT 非 Local gate
 ```
 
 `-PkubernetesDockerContext=default` 明確覆蓋使用者層級 Gradle properties 可能留存的

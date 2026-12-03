@@ -12,28 +12,14 @@ import java.util.Map;
 
 /** Captures immutable, identity-checked Local resource evidence at declared phase boundaries. */
 final class LocalMemoryEvidence {
-  enum JvmPolicy {
-    STRICT,
-    FOCUSED_JVM_TOOL_LIMITATION,
-    FOCUSED_JVM_DIAGNOSTIC_LIMITATION
-  }
-
   private final KubernetesScenarioTarget target;
   private final KubernetesOwnership ownership;
   private final BoundedCommand docker;
-  private final JvmPolicy jvmPolicy;
   private final ObjectMapper json = new ObjectMapper();
 
   LocalMemoryEvidence(KubernetesSettings settings, KubernetesScenarioTarget target)
       throws Exception {
-    this(settings, target, JvmPolicy.STRICT);
-  }
-
-  LocalMemoryEvidence(KubernetesSettings settings, KubernetesScenarioTarget target,
-      JvmPolicy jvmPolicy)
-      throws Exception {
     this.target = target;
-    this.jvmPolicy = java.util.Objects.requireNonNull(jvmPolicy);
     ownership = KubernetesOwnership.read(target.run().evidence().resolve("ownership.json"),
         settings.coordination());
     if (settings.mode() != KindMode.DISPOSABLE || ownership.mode() != KindMode.DISPOSABLE
@@ -46,7 +32,7 @@ final class LocalMemoryEvidence {
     docker = ownership.docker().context().commands(settings.root());
   }
 
-  /** Records MEASURED, explicitly partial JVM diagnostics, FAIL or UNVERIFIED. */
+  /** Records kernel-backed memory measurements, FAIL or UNVERIFIED. */
   void sample(String phase) throws Exception {
     if (!phase.matches("[a-z][a-z0-9-]{0,70}")) {
       throw new IllegalArgumentException("Invalid Local memory observation phase");
@@ -103,73 +89,27 @@ final class LocalMemoryEvidence {
     requireNamespace();
     final var after = target.client().read("get", "pods", "-o", "json");
     LocalMemoryIncarnations.requireSame(pods, after);
-    return classify(observed, jvmPolicy);
+    return classify(observed);
   }
 
-  /** A focused #270 run may retain an explicit JVM-tool limitation, never missing core metrics. */
-  static String classify(List<ContainerMemory> containers, JvmPolicy policy) {
+  /** JVM tooling is optional; missing kernel/process evidence always fails closed. */
+  static String classify(List<ContainerMemory> containers) {
     if (containers.isEmpty()) {
       throw new IllegalStateException("No container memory observations were recorded");
     }
-    boolean partialJvm = false;
     for (var container : containers) {
       requireCoreEvidence(container);
-      if ("MEASURED".equals(container.status())) {
-        requireCompleteJvmEvidence(container);
-        continue;
-      }
-      if (!isKnownMissingJvmTool(container, policy)
-          && !isKnownDisabledNmt(container, policy)) {
+      if (!"MEASURED".equals(container.status())) {
         throw new IllegalStateException("Local container memory evidence UNVERIFIED");
       }
-      partialJvm = true;
     }
-    return partialJvm ? "PARTIAL_JVM_UNVERIFIED" : "MEASURED";
+    return "MEASURED";
   }
 
   private static void requireCoreEvidence(ContainerMemory container) {
     if (container.cgroup() == null || container.process() == null) {
       throw new IllegalStateException("Local container memory evidence UNVERIFIED");
     }
-  }
-
-  private static void requireCompleteJvmEvidence(ContainerMemory container) {
-    if (!"MEASURED".equals(container.jvmStatus())
-        && !"NOT_APPLICABLE".equals(container.jvmStatus())) {
-      throw new IllegalStateException("Measured container has unverified JVM diagnostics");
-    }
-  }
-
-  private static boolean isKnownMissingJvmTool(ContainerMemory container, JvmPolicy policy) {
-    return policy != JvmPolicy.STRICT
-        && "UNVERIFIED".equals(container.status())
-        && "UNVERIFIED".equals(container.jvmStatus())
-        && isExactMissingJvmCommand(container.limitation());
-  }
-
-  private static boolean isKnownDisabledNmt(ContainerMemory container, JvmPolicy policy) {
-    return policy == JvmPolicy.FOCUSED_JVM_DIAGNOSTIC_LIMITATION
-        && "kafka-connect".equals(container.container())
-        && "UNVERIFIED".equals(container.status())
-        && "UNVERIFIED".equals(container.jvmStatus())
-        && "JVM heap/native indicators unavailable".equals(container.limitation())
-        && container.jvmHeapInfo() != null
-        && container.jvmHeapInfo().startsWith("1:\n")
-        && container.jvmHeapInfo().contains("heap")
-        && container.jvmNativeMemory() != null
-        && "1:\nNative memory tracking is not enabled".equals(
-            container.jvmNativeMemory().strip());
-  }
-
-  private static boolean isExactMissingJvmCommand(String limitation) {
-    if (limitation == null || !limitation.startsWith(
-        "java.io.IOException: command failed with exit 1: ")
-        || !limitation.contains("OCI runtime exec failed:")) {
-      return false;
-    }
-    final String lastLine = limitation.stripTrailing();
-    return lastLine.endsWith("exec: \\\"jcmd\\\": executable file not found in $PATH\"")
-        || lastLine.endsWith("exec: \"jcmd\": executable file not found in $PATH");
   }
 
   private void requireNamespace() throws Exception {

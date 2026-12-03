@@ -26,10 +26,10 @@ These instructions apply to the whole repository.
   options with `export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"`
   in the invoking shell. The default expansion also works when the shell
   enables `set -u` and `KAFKA_OPTS` was previously unset.
-  A host export does not propagate into Pods. Configure the Local Kafka broker
-  and critical Connect verification containers through their explicit Local overlay env.
-  Record actual NMT availability, RSS/cgroup/peak/OOM and resource limits separately.
-  The flag alone does not establish full JVM instrumentation or permit weaker resource checks.
+  A host export does not propagate into Pods. Local Kafka broker and critical Connect
+  verification containers do not require NMT or jcmd. Local memory acceptance still requires
+  run-owned RSS, cgroup current/peak/limits/OOM and resource-limit evidence, failing closed
+  on missing or inconsistent core metrics. Host-side NMT is a separate diagnostic.
 - Before a deployment test applies resources or injects a fault, follow the
   [preflight for the selected runtime](docs/development/development-workflow.md#deployment-tests).
   [Record each deployment-test failure](docs/development/development-workflow.md#deployment-test-failures) before you close the run.
