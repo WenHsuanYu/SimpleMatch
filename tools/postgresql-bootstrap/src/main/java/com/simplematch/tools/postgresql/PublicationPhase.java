@@ -25,11 +25,16 @@ final class PublicationPhase {
       PublicationCatalog.requireExactPublications(administrator);
       PublicationRights.verifyTables(administrator, true);
       administrator.commit();
-    } catch (SQLException | RuntimeException failure) {
-      rejectWithRollback(administrator, failure);
-    } finally {
-      administrator.setAutoCommit(true);
+    } catch (SQLException failure) {
+      final SQLException rejected = redactedFailure("PostgreSQL publication rejected", failure);
+      rollbackAndRestore(administrator, rejected);
+      throw rejected;
+    } catch (RuntimeException failure) {
+      final var rejected = new IllegalStateException("PostgreSQL publication rejected", failure);
+      rollbackAndRestore(administrator, rejected);
+      throw rejected;
     }
+    restoreAutoCommit(administrator);
   }
 
   private static void installOrVerify(Connection admin, boolean provision) throws SQLException {
@@ -56,18 +61,32 @@ final class PublicationPhase {
     }
   }
 
-  private static void rejectWithRollback(Connection admin, Exception failure)
-      throws SQLException {
+  private static void rollbackAndRestore(Connection admin, Exception failure) {
     try {
       admin.rollback();
     } catch (SQLException rollbackFailure) {
-      failure.addSuppressed(new SQLException("Publication rollback failed (SQLSTATE "
-          + rollbackFailure.getSQLState() + ")", rollbackFailure.getSQLState()));
+      failure.addSuppressed(redactedFailure("Publication rollback failed", rollbackFailure));
+      // JDBC may commit pending work when auto-commit is enabled. Leave the failed
+      // connection for the caller to discard instead of restoring an uncertain transaction.
+      return;
     }
-    if (failure instanceof SQLException sql) {
-      throw new SQLException("PostgreSQL publication rejected (SQLSTATE "
-          + sql.getSQLState() + ")", sql.getSQLState());
+    try {
+      restoreAutoCommit(admin);
+    } catch (SQLException restoreFailure) {
+      failure.addSuppressed(restoreFailure);
     }
-    throw new IllegalStateException("PostgreSQL publication rejected", failure);
+  }
+
+  private static void restoreAutoCommit(Connection admin) throws SQLException {
+    try {
+      admin.setAutoCommit(true);
+    } catch (SQLException failure) {
+      throw redactedFailure("Publication auto-commit restore failed", failure);
+    }
+  }
+
+  private static SQLException redactedFailure(String message, SQLException failure) {
+    return new SQLException(message + " (SQLSTATE " + failure.getSQLState() + ")",
+        failure.getSQLState());
   }
 }

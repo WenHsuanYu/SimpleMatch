@@ -21,7 +21,8 @@ public final class PostgresPublications {
    *
    * <p>Only an attested, run-owned database can be changed. Exact reentry is
    * idempotent; partial or drifted state fails without changing existing
-   * replication slots or other publication identities.
+   * replication slots or other publication identities. Discard the administrator connection
+   * after any rollback or auto-commit restoration failure; its transaction state is uncertain.
    *
    * @param administrator superuser connection to the attested disposable database
    * @param ownership independently recorded run and server identity
@@ -34,6 +35,7 @@ public final class PostgresPublications {
 
   /**
    * Verifies the complete critical publication and CDC authorization gate without creating it.
+   * Discard the administrator connection after any rollback or auto-commit restoration failure.
    *
    * @param administrator superuser connection to the attested disposable database
    * @param ownership independently recorded run and server identity
