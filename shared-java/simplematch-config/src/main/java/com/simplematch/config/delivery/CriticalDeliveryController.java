@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 
 /** Enforces in-place retry, partition pause, and same-offset recovery for critical consumers. */
 public final class CriticalDeliveryController {
@@ -152,10 +153,10 @@ public final class CriticalDeliveryController {
   }
 
   /** Returns the exact offset that blocks a partition, when one exists. */
-  public synchronized java.util.OptionalLong pausedOffset(
+  public synchronized OptionalLong pausedOffset(
       DeliveryPosition.TopicPartition topicPartition) {
     final Long offset = pausedOffsets.get(topicPartition);
-    return offset == null ? java.util.OptionalLong.empty() : java.util.OptionalLong.of(offset);
+    return offset == null ? OptionalLong.empty() : OptionalLong.of(offset);
   }
 
   private String failureMessage(Throwable failure) {

@@ -3,6 +3,7 @@ package com.simplematch.config.delivery;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Tags;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -28,7 +29,7 @@ public final class MicrometerDeliveryMetrics implements DeliveryMetrics {
             .description("Delivery policy outcomes")
             .tags(
                 Tags.of(
-                    "metric", metric.name().toLowerCase(java.util.Locale.ROOT),
+                    "metric", metric.name().toLowerCase(Locale.ROOT),
                     "component", component,
                     "topic", position.topic(),
                     "partition", Integer.toString(position.partition())))
@@ -49,7 +50,7 @@ public final class MicrometerDeliveryMetrics implements DeliveryMetrics {
               registry.gauge(
                   "simplematch.delivery.observations",
                   Tags.of(
-                      "metric", metric.name().toLowerCase(java.util.Locale.ROOT),
+                      "metric", metric.name().toLowerCase(Locale.ROOT),
                       "component", component),
                   valueHolder);
               return valueHolder;

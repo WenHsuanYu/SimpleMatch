@@ -2,6 +2,7 @@ package com.simplematch.config.delivery;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -83,5 +84,5 @@ public final class NonCriticalDeliveryController {
   }
 
   /** Records the next delayed retry deadline without changing authoritative consumer state. */
-  public record NonCriticalDeliveryResult(DeliveryDecision decision, java.time.Instant retryAt) {}
+  public record NonCriticalDeliveryResult(DeliveryDecision decision, Instant retryAt) {}
 }
