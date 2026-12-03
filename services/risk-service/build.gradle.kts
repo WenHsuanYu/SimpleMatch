@@ -16,6 +16,9 @@ dependencies {
 
     testImplementation(project(":services:account-service"))
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
+    testImplementation(project(":tools:postgresql-bootstrap"))
+    testImplementation(project(":tools:postgresql-migration"))
+    testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.flyway.core)
 }
 

@@ -1,0 +1,214 @@
+package com.simplematch.riskservice.store;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.simplematch.riskservice.outbox.OutboxRecord;
+import com.simplematch.tools.postgresql.PostgresBootstrap;
+import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
+import com.simplematch.tools.postgresql.PostgresMigration;
+import com.simplematch.tools.postgresql.RiskRuntimeGrants;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** Verifies pre-observation Outbox authority through an authenticated Risk runtime login. */
+class RiskOutboxPreObservationAuthorizationTest {
+  @Test
+  @DisplayName("restricted Risk runtime commits Outbox but cannot mutate it before CDC observation")
+  void runtimeCanCommitButCannotRewriteUnobservedOutbox() throws Exception {
+    try (var fixture = new RiskDatabase(); var admin = fixture.admin();
+        var runtime = fixture.login(Principal.RISK_RUNTIME)) {
+      assertThat(PostgresMigration.install(admin, fixture.ownership(),
+          fixture.source(Principal.RISK_MIGRATOR), runtime, PostgresMigration.Owner.RISK,
+          "classpath:db/migration/risk-service", RiskRuntimeGrants.current())).isEqualTo(1);
+      assertThat(PostgresMigration.install(admin, fixture.ownership(),
+          fixture.source(Principal.RISK_MIGRATOR), runtime, PostgresMigration.Owner.RISK,
+          "classpath:db/migration/risk-service", RiskRuntimeGrants.current())).isZero();
+
+      final DataSource runtimeSource = fixture.source(Principal.RISK_RUNTIME);
+      final JdbcTemplate writer = new JdbcTemplate(runtimeSource);
+      final JdbcTemplate auditor = new JdbcTemplate(fixture.source(Principal.RISK_MIGRATOR));
+      final TransactionTemplate transaction =
+          new TransactionTemplate(new DataSourceTransactionManager(runtimeSource));
+      final UUID eventId = UUID.randomUUID();
+      final UUID commandId = UUID.randomUUID();
+      final OutboxRecord record = outboxRecord(eventId);
+      transaction.executeWithoutResult(ignored -> {
+        appendJournal(writer, commandId);
+        new JdbcOutboxRepository(writer).insert(record);
+      });
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
+          Integer.class, commandId)).isOne();
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+          Integer.class, eventId)).isZero();
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.flyway_schema_history WHERE success",
+          Integer.class)).isOne();
+
+      final String sourceFingerprint = auditor.queryForObject("""
+          SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
+          FROM risk_service.outbox o WHERE event_id = ?
+          """, String.class, eventId);
+      assertDenied(runtime, "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') "
+          + "WHERE event_id = ?", eventId);
+      assertDenied(runtime, "DELETE FROM risk_service.outbox WHERE event_id = ?", eventId);
+      assertDenied(runtime, "TRUNCATE risk_service.outbox CASCADE", null);
+      assertDenied(runtime, "ALTER TABLE risk_service.outbox ADD COLUMN unauthorized integer", null);
+      assertDenied(runtime, "SET ROLE risk_service_migrator", null);
+
+      assertThat(auditor.queryForObject("""
+          SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
+          FROM risk_service.outbox o WHERE event_id = ?
+          """, String.class, eventId)).isEqualTo(sourceFingerprint);
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+          Integer.class, eventId)).isZero();
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.outbox WHERE event_id = ?",
+          Integer.class, eventId)).isOne();
+
+      final UUID rolledBackEvent = UUID.randomUUID();
+      final UUID rolledBackCommand = UUID.randomUUID();
+      transaction.executeWithoutResult(status -> {
+        appendJournal(writer, rolledBackCommand);
+        new JdbcOutboxRepository(writer).insert(outboxRecord(rolledBackEvent));
+        assertThat(writer.queryForObject(
+            "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
+            Integer.class, rolledBackCommand)).isOne();
+        assertThat(writer.queryForObject(
+            "SELECT count(*) FROM risk_service.outbox WHERE event_id = ?",
+            Integer.class, rolledBackEvent)).isOne();
+        assertThatThrownBy(() -> writer.update(
+            "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') WHERE event_id = ?",
+            rolledBackEvent)).rootCause().isInstanceOfSatisfying(SQLException.class,
+                failure -> assertThat(failure.getSQLState()).isEqualTo("42501"));
+        status.setRollbackOnly();
+      });
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.outbox WHERE event_id = ?",
+          Integer.class, rolledBackEvent)).isZero();
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
+          Integer.class, rolledBackCommand)).isZero();
+    }
+  }
+
+  private static void assertDenied(Connection runtime, String query, UUID eventId)
+      throws SQLException {
+    try (var statement = runtime.prepareStatement(query)) {
+      if (eventId != null) {
+        statement.setObject(1, eventId);
+      }
+      assertThatThrownBy(statement::execute)
+          .isInstanceOf(SQLException.class)
+          .satisfies(error ->
+              assertThat(((SQLException) error).getSQLState()).isEqualTo("42501"));
+    }
+  }
+
+  private static OutboxRecord outboxRecord(UUID eventId) {
+    return OutboxRecord.create(
+        new OutboxRecord.EventInfo(eventId.toString(), 123L),
+        OutboxRecord.Routing.withPartition("matching.commands", eventId.toString(), 0),
+        new OutboxRecord.PayloadEnvelope(new byte[] {1, 2, 3}, "event", "{}"),
+        new OutboxRecord.AggregateRef("order_admission", eventId.toString()));
+  }
+
+  private static void appendJournal(JdbcTemplate writer, UUID commandId) {
+    writer.update("""
+        INSERT INTO risk_service.admission_journal (
+          command_id, order_id, account_id, symbol, venue_mic, side, quantity,
+          limit_price_units, order_type, tif, trading_day, sender_comp_id, target_comp_id,
+          cl_ord_id, routing_snapshot_id, routing_partition, state, version,
+          created_at_unix_ms, updated_at_unix_ms, artifact_trading_day,
+          artifact_content_sha256, routing_algorithm_version
+        ) VALUES (?, ?, ?, '2330', 'XTAI', 'SIDE_BUY', 1, 100, 'ORDER_TYPE_LIMIT',
+          'TIME_IN_FORCE_ROD', DATE '2026-12-01', 'S', 'T', ?, ?, 0, 'PENDING', 0,
+          123, 123, DATE '2026-12-01', repeat('a', 64), 'v1')
+        """, commandId, UUID.randomUUID(), UUID.randomUUID(), commandId.toString(),
+        UUID.randomUUID());
+  }
+
+  private static final class RiskDatabase implements AutoCloseable {
+    private final UUID runId = UUID.randomUUID();
+    private final String database = "simplematch_run_" + runId.toString().replace("-", "");
+    private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18.4")
+        .withDatabaseName(database)
+        .withLabel("simplematch.issue", "271")
+        .withLabel("simplematch.run", runId.toString())
+        .withCommand("postgres", "-c", "cluster_name=" + database)
+        .withStartupTimeout(Duration.ofSeconds(90));
+    private final EnumMap<Principal, char[]> passwords = new EnumMap<>(Principal.class);
+    private final String systemIdentifier;
+
+    private RiskDatabase() throws Exception {
+      try {
+        postgres.start();
+        for (var principal : Principal.values()) {
+          passwords.put(principal, ("test-271-" + UUID.randomUUID()).toCharArray());
+        }
+        try (var admin = admin(); var statement = admin.createStatement();
+            var result = statement.executeQuery(
+                "SELECT system_identifier::text FROM pg_control_system()")) {
+          assertThat(result.next()).isTrue();
+          systemIdentifier = result.getString(1);
+          PostgresBootstrap.provision(admin, ownership(),
+              principal -> passwords.get(principal).clone());
+        }
+      } catch (Exception | Error failure) {
+        try {
+          close();
+        } catch (RuntimeException cleanupFailure) {
+          failure.addSuppressed(cleanupFailure);
+        }
+        throw failure;
+      }
+    }
+
+    private RunOwnership ownership() {
+      return new RunOwnership(runId, database, systemIdentifier);
+    }
+
+    private Connection admin() throws SQLException {
+      return DriverManager.getConnection(postgres.getJdbcUrl(),
+          postgres.getUsername(), postgres.getPassword());
+    }
+
+    private Connection login(Principal principal) throws SQLException {
+      return DriverManager.getConnection(postgres.getJdbcUrl(),
+          principal.role(), new String(passwords.get(principal)));
+    }
+
+    private DataSource source(Principal principal) {
+      final var result = new DriverManagerDataSource(postgres.getJdbcUrl(),
+          principal.role(), new String(passwords.get(principal)));
+      result.setSchema("risk_service");
+      return result;
+    }
+
+    @Override
+    public void close() {
+      try {
+        postgres.close();
+      } finally {
+        passwords.values().forEach(password -> Arrays.fill(password, '\0'));
+      }
+    }
+  }
+}

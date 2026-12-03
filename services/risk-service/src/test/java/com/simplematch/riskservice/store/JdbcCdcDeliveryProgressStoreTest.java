@@ -277,47 +277,6 @@ class JdbcCdcDeliveryProgressStoreTest {
   }
 
   @Test
-  @DisplayName("migration preserves earlier observations and backfills their first-envelope evidence")
-  void migrationBackfillsExistingCdcObservations() {
-    final DriverManagerDataSource oldDataSource = PostgresTestDatabase.create("risk-service");
-    Flyway.configure().dataSource(oldDataSource).schemas("risk_service")
-        .defaultSchema("risk_service").locations("classpath:db/migration/risk-service")
-        .target("15").load().migrate();
-    final JdbcTemplate prior = new JdbcTemplate(oldDataSource);
-    prior.update(
-        "INSERT INTO risk_service.outbox (event_id, topic, message_key, kafka_partition_id, "
-            + "payload, payload_type, headers_json, created_at_unix_ms, aggregate_type, "
-            + "aggregate_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        DELIVERED, "matching.commands", DELIVERED.toString(), 2, PAYLOAD,
-        PAYLOAD_TYPE, HEADERS_JSON, 1_000L, "risk_submission", DELIVERED.toString(),
-        Timestamp.from(Instant.ofEpochMilli(1_000L)));
-    prior.update(
-        "INSERT INTO risk_service.cdc_delivery_observation "
-            + "(event_id, topic, partition_id, kafka_offset, observed_at_unix_ms) "
-            + "VALUES (?, ?, ?, ?, ?)",
-        DELIVERED, "matching.commands", 2, 14L, 3_000L);
-
-    Flyway.configure().dataSource(oldDataSource).schemas("risk_service")
-        .defaultSchema("risk_service").locations("classpath:db/migration/risk-service")
-        .load().migrate();
-    assertThat(prior.queryForObject(
-            "SELECT octet_length(envelope_sha256) FROM risk_service.cdc_delivery_observation "
-                + "WHERE event_id = ?", Integer.class, DELIVERED))
-        .isEqualTo(32);
-    final JdbcCdcDeliveryProgressStore migrated = new JdbcCdcDeliveryProgressStore(prior);
-    assertThat(migrated.observe(observation(DELIVERED, 2, 19L, 1_000L, 4_000L)))
-        .isEqualTo(CdcDeliveryObservationResult.ALREADY_RECORDED);
-
-    prior.update("UPDATE risk_service.outbox SET payload = ? WHERE event_id = ?",
-        new byte[] {9, 8, 7}, DELIVERED);
-    final CdcDeliveryObservation changedDelivery = new CdcDeliveryObservation(
-        new CdcDeliveryEnvelope(DELIVERED, DELIVERED.toString(), new byte[] {9, 8, 7},
-            PAYLOAD_TYPE, HEADERS_JSON, 1_000L),
-        new DeliveryPosition("matching.commands", 2, 20L), 5_000L);
-    assertThat(migrated.observe(changedDelivery)).isEqualTo(CdcDeliveryObservationResult.CONFLICT);
-  }
-
-  @Test
   @DisplayName("rejects a duplicate event whose payload changed")
   void rejectsDuplicateEventWhosePayloadChanged() {
     insertOutbox(DELIVERED, 1_000L, 2);
