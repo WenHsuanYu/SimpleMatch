@@ -1,6 +1,8 @@
 package com.simplematch.gradle
 
 import net.ltgt.gradle.errorprone.errorprone
+import java.io.File
+import java.util.regex.Pattern
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.artifacts.ExternalModuleDependency
@@ -53,7 +55,11 @@ class SimpleMatchJavaConventionsPlugin : Plugin<Project> {
             options.errorprone {
                 allErrorsAsWarnings.set(false)
                 disableWarningsInGeneratedCode.set(true)
-                excludedPaths.set(".*/(?:build/)?generated(?:/.*)?")
+                val root = project.rootProject.projectDir.canonicalPath.replace(File.separatorChar, '/')
+                excludedPaths.set(
+                    "^(?!${Pattern.quote(root)}/).*|" +
+                        "^${Pattern.quote(root)}/(?:[^/]+/)*(?:build|out|\\.gradle|generated|vendor|third_party|third-party)/.*"
+                )
                 enabled.set(name != "compileGeneratedJava")
                 errorproneArgs.addAll(
                     listOf(

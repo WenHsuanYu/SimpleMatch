@@ -5,10 +5,45 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.gradle.testkit.runner.GradleRunner
 import org.gradle.testkit.runner.TaskOutcome
 
 class ErrorPronePolicyTest {
+    @Test
+    fun `suggested fixes are emitted as a patch without rewriting source`() {
+        val sourcePath = "src/main/java/fixture/MissingOverrideFixture.java"
+        val original = missingOverrideSource()
+        withFixture(sourcePath = sourcePath, source = original) { runner ->
+            val fixture = runner.projectDir.toPath()
+            val buildFile = fixture.resolve("build.gradle.kts")
+            Files.writeString(
+                buildFile,
+                "import net.ltgt.gradle.errorprone.errorprone\n" + Files.readString(buildFile) +
+                    """
+
+                    tasks.named<org.gradle.api.tasks.compile.JavaCompile>("compileJava") {
+                        options.errorprone {
+                            errorproneArgs.add("-XepPatchChecks:MissingOverride")
+                            errorproneArgs.add("-XepPatchLocation:${fixture.toGradlePath()}")
+                        }
+                    }
+                    """.trimIndent()
+            )
+
+            val result = runner.withArguments("compileJava", "--rerun-tasks", "--stacktrace").build()
+            assertEquals(TaskOutcome.SUCCESS, result.task(":compileJava")?.outcome)
+
+            val patch = fixture.resolve("error-prone.patch")
+            assertTrue(Files.isRegularFile(patch), "MissingOverride must produce a reviewable patch")
+            val preview = Files.readString(patch)
+            assertContains(preview, "src/main/java/fixture/MissingOverrideFixture.java")
+            assertContains(preview, "+    @Override")
+            assertEquals(original, Files.readString(fixture.resolve(sourcePath)),
+                "Patch preview must never modify a project source file")
+        }
+    }
+
     @Test
     fun `error prone finding fails the static analysis lifecycle`() {
         withFixture(
@@ -22,6 +57,52 @@ class ErrorPronePolicyTest {
             assertContains(result.output, "MissingOverride")
             assertContains(result.output, ":compileJava FAILED")
             assertContains(result.output, "Compilation failed")
+        }
+    }
+
+    @Test
+    fun `handwritten test source is checked by error prone`() {
+        withFixture(
+            sourcePath = "src/test/java/fixture/MissingOverrideFixture.java",
+            source = missingOverrideSource()
+        ) { runner ->
+            val result = runner.withArguments("staticAnalysis", "--stacktrace").buildAndFail()
+            assertContains(result.output, "MissingOverride")
+            assertContains(result.output, ":compileTestJava FAILED")
+        }
+    }
+
+    @Test
+    fun `vendored Java is excluded from error prone compilation checks`() {
+        withFixture(
+            sourcePath = "src/test/java/vendor/MissingOverrideFixture.java",
+            source = missingOverrideSource()
+        ) { runner ->
+            val result = runner.withArguments("testClasses", "--stacktrace").build()
+            assertEquals(TaskOutcome.SUCCESS, result.task(":compileTestJava")?.outcome)
+        }
+    }
+
+    @Test
+    fun `Java source rooted outside this repository is excluded from error prone`() {
+        val outside = Files.createTempDirectory("third-party-java")
+        try {
+            Files.writeString(outside.resolve("MissingOverrideFixture.java"), missingOverrideSource())
+            withFixture(
+                sourcePath = "src/test/java/fixture/Allowed.java",
+                source = "package fixture; class Allowed {}"
+            ) { runner ->
+                val buildFile = runner.projectDir.toPath().resolve("build.gradle.kts")
+                Files.writeString(
+                    buildFile,
+                    Files.readString(buildFile) +
+                        "\nsourceSets.getByName(\"test\").java.srcDir(\"${outside.toGradlePath()}\")\n"
+                )
+                val result = runner.withArguments("testClasses", "--stacktrace").build()
+                assertEquals(TaskOutcome.SUCCESS, result.task(":compileTestJava")?.outcome)
+            }
+        } finally {
+            outside.toFile().deleteRecursively()
         }
     }
 
@@ -51,7 +132,7 @@ class ErrorPronePolicyTest {
         try {
             verification(runner(projectDirectory))
         } finally {
-            projectDirectory.toFile().deleteRecursively()
+            projectDirectory.parent.toFile().deleteRecursively()
         }
     }
 
@@ -60,7 +141,10 @@ class ErrorPronePolicyTest {
         source: String,
         registerGeneratedCompileTask: Boolean = false
     ): Path {
-        val projectDirectory = Files.createTempDirectory("simplematch-error-prone-fixture")
+        // An excluded directory in the checkout's ancestry must not suppress owned sources.
+        val projectDirectory = Files.createDirectories(
+            Files.createTempDirectory("simplematch-error-prone-fixture").resolve("vendor")
+        )
         val sourceFile = projectDirectory.resolve(sourcePath)
         Files.createDirectories(sourceFile.parent)
         Files.writeString(sourceFile, source)
