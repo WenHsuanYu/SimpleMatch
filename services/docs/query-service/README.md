@@ -138,8 +138,9 @@ Account summary, and active market-reference tables. The final reference routing
 is restricted to 0–4 for the accepted five-owner topology; PostgreSQL rejects partition 5.
 Each source fact claims its exact event
 identity and payload hash, applies the read-model update, and advances its partition checkpoint in
-one local transaction. A non-contiguous offset records `GAP_DETECTED` and is acknowledged only after
-that durable state is recorded; operators reset the reconstructible state with
+one local transaction. A non-contiguous offset records `GAP_DETECTED`. The Matching listener
+stops without acknowledging the failed offset; the Account lifecycle listener acknowledges
+only after recording the gap. Operators reset the reconstructible state with
 `QueryProjectionRebuildService.resetForReplay()` and replay both consumer groups from the approved
 source offsets.
 
@@ -155,9 +156,15 @@ day. Production opts into that install after migrations; local and test profiles
 是 **HISTORICAL**，不是現行 Local 整體認證。Query 不得成為
 Risk admission 或 Matching 的同步前置依賴。
 
-**TARGET — ADR-0018/0019：**fresh `query_service` Flyway V1、
-獨立 owner/migrator 與非 owner Runtime 的最小 grants，實際
-PostgreSQL negative authorization tests；完成 Standard 15-owner
+**CURRENT — isolated Runtime verification:** fresh `query_service` Flyway V1
+與 `QueryRuntimeGrants.current()` 由專屬 migrator 安裝。現有 JDBC
+projection suite 在實際 restricted Runtime 下驗證 Matching、Account、market
+reference、replay 與 rollback；rebuild service 以相同權限清除六張 reconstructible
+tables，inbox UPDATE、DDL、跨 schema 與 Flyway history access 皆拒絕。
+此為 isolated component evidence，不代表 Local deployment 已驗收。
+
+**TARGET — ADR-0018/0019：**將獨立 owner/migrator 與非 owner Runtime 的最小 grants
+落實於 Local deployment；完成 Standard 15-owner
 profile 清退但不能削弱各 source group 的 offset/inbox/rebuild 契約。
 Query security plan 的外部 transport、授權生命週期、cache 與
 整合驗收仍各自 gated，Local Lab 不自動證明 Production ready。

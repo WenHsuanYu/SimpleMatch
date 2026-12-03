@@ -3,27 +3,17 @@ package com.simplematch.queryservice.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
+import com.simplematch.queryservice.runtime.NoopQueryReadCache;
+import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
 import com.simplematch.tools.postgresql.PostgresMigration.Owner;
-import com.simplematch.tools.postgresql.PostgresMigration.TablePrivilege;
-import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.time.Duration;
-import java.util.Arrays;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Set;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Tests the real fresh Query V1 as non-owner migrator and restricted Runtime. */
 class QueryRestrictedRuntimeIntegrationTest {
@@ -32,11 +22,11 @@ class QueryRestrictedRuntimeIntegrationTest {
   @Test
   @Timeout(120)
   void runtimeCanMaintainCurrentModelsButCannotOwnOrAlterSchema() throws Exception {
-    try (var fixture = new IsolatedQueryDatabase();
+    try (var fixture = new QueryRuntimeTestDatabase();
         var administrator = fixture.administrator();
         var runtime = fixture.login(Principal.QUERY_RUNTIME)) {
-      assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
-      assertThat(fixture.install(administrator, runtime)).isZero();
+      assertThat(fixture.install()).isEqualTo(1);
+      assertThat(fixture.install()).isZero();
       assertThat(OWNER.schema()).isEqualTo("query_service");
       assertThat(OWNER.runtimeRole()).isEqualTo("query_service_runtime");
 
@@ -85,19 +75,23 @@ class QueryRestrictedRuntimeIntegrationTest {
         assertDenied(statement, "CREATE TABLE query_service.illegal (id integer)");
         assertDenied(statement, "ALTER TABLE query_service.order_read_model ADD COLUMN illegal integer");
         assertDenied(statement, "TRUNCATE query_service.projection_inbox");
+        assertDenied(statement, "UPDATE query_service.projection_inbox SET offset_value=1");
         assertDenied(statement, "SELECT * FROM query_service.flyway_schema_history");
         assertDenied(statement, "SET ROLE query_service_migrator");
         assertDenied(statement, "SELECT * FROM account_service.owned_data");
         assertDenied(statement, "INSERT INTO account_service.owned_data VALUES (2)");
       }
 
-      new JdbcQueryProjectionStore(new JdbcTemplate(
-          new SingleConnectionDataSource(runtime, true))).resetForReplay();
-      try (var statement = runtime.createStatement();
-          var result = statement.executeQuery(
-              "SELECT COUNT(*) FROM query_service.projection_inbox")) {
-        assertThat(result.next()).isTrue();
-        assertThat(result.getInt(1)).isZero();
+      final var dataSource = fixture.source(Principal.QUERY_RUNTIME);
+      final var jdbc = new JdbcTemplate(dataSource);
+      new QueryProjectionRebuildService(new JdbcQueryProjectionStore(jdbc),
+          new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
+          new NoopQueryReadCache()).resetForReplay();
+      for (String table : List.of("projection_inbox", "projection_checkpoint",
+          "order_read_model", "execution_read_model", "account_summary_read_model",
+          "active_market_reference")) {
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM query_service." + table, Long.class))
+            .as("reset %s", table).isZero();
       }
       try (var statement = administrator.createStatement();
           var result = statement.executeQuery(
@@ -116,100 +110,5 @@ class QueryRestrictedRuntimeIntegrationTest {
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())
         .isEqualTo("42501");
-  }
-
-  private static PostgresMigration.Policy runtimePolicy() {
-    return new PostgresMigration.Policy(
-        List.of(
-            grant("projection_inbox", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.DELETE),
-            grant("projection_checkpoint", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE),
-            grant("order_read_model", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE),
-            grant("execution_read_model", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE),
-            grant("account_summary_read_model", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE),
-            grant("active_market_reference", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE)),
-        List.of(), List.of());
-  }
-
-  private static PostgresMigration.TableGrant grant(
-      String name, TablePrivilege first, TablePrivilege... rest) {
-    final Set<TablePrivilege> permissions = java.util.EnumSet.of(first, rest);
-    return new PostgresMigration.TableGrant(name, permissions);
-  }
-
-  private static final class IsolatedQueryDatabase implements AutoCloseable {
-    private final UUID runId = UUID.randomUUID();
-    private final String database = "simplematch_run_" + runId.toString().replace("-", "");
-    private final PostgreSQLContainer container = new PostgreSQLContainer("postgres:18.4")
-        .withDatabaseName(database)
-        .withCommand("postgres", "-c", "cluster_name=" + database)
-        .withStartupTimeout(Duration.ofSeconds(90))
-        .withLabel("simplematch.issue", "280")
-        .withLabel("simplematch.run", runId.toString());
-    private final EnumMap<Principal, char[]> passwords = new EnumMap<>(Principal.class);
-    private final String systemIdentifier;
-
-    private IsolatedQueryDatabase() throws Exception {
-      try {
-        container.start();
-        for (Principal principal : Principal.values()) {
-          passwords.put(principal, ("test-280-" + UUID.randomUUID()).toCharArray());
-        }
-        try (var admin = administrator();
-            var statement = admin.createStatement();
-            var result = statement.executeQuery(
-                "SELECT system_identifier::text FROM pg_control_system()")) {
-          assertThat(result.next()).isTrue();
-          systemIdentifier = result.getString(1);
-          PostgresBootstrap.provision(admin, ownership(),
-              principal -> passwords.get(principal).clone());
-        }
-      } catch (Exception | Error failure) {
-        try {
-          close();
-        } catch (RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-        throw failure;
-      }
-    }
-
-    private RunOwnership ownership() {
-      return new RunOwnership(runId, database, systemIdentifier);
-    }
-
-    private Connection administrator() throws SQLException {
-      return DriverManager.getConnection(container.getJdbcUrl(),
-          container.getUsername(), container.getPassword());
-    }
-
-    private Connection login(Principal principal) throws SQLException {
-      return DriverManager.getConnection(container.getJdbcUrl(), principal.role(),
-          new String(passwords.get(principal)));
-    }
-
-    private int install(Connection administrator, Connection runtime) throws SQLException {
-      final var migrator = new DriverManagerDataSource();
-      migrator.setDriverClassName("org.postgresql.Driver");
-      migrator.setUrl(container.getJdbcUrl());
-      migrator.setUsername(Principal.QUERY_MIGRATOR.role());
-      migrator.setPassword(new String(passwords.get(Principal.QUERY_MIGRATOR)));
-      return PostgresMigration.install(administrator, ownership(), migrator, runtime, OWNER,
-          "classpath:db/migration/query-service", runtimePolicy());
-    }
-
-    @Override
-    public void close() {
-      try {
-        container.close();
-      } finally {
-        passwords.values().forEach(password -> Arrays.fill(password, '\0'));
-      }
-    }
   }
 }

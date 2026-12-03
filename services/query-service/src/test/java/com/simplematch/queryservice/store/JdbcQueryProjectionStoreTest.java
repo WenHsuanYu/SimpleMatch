@@ -27,12 +27,16 @@ import com.simplematch.marketreference.MarketReferenceArtifactCodec;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import com.simplematch.queryservice.model.QueryFreshness;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
+import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.io.InputStream;
 import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.aop.framework.ProxyFactory;
@@ -45,6 +49,7 @@ import org.springframework.transaction.annotation.AnnotationTransactionAttribute
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
 
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JdbcQueryProjectionStoreTest {
   private static final String ORDER_ID =
       "0198a001-0000-7000-8000-000000000002";
@@ -59,11 +64,38 @@ class JdbcQueryProjectionStoreTest {
   private JdbcTemplate jdbc;
   private DataSourceTransactionManager transactionManager;
   private TransactionStatus fixtureTransaction;
+  private QueryRuntimeTestDatabase database;
+
+  @BeforeAll
+  void startRuntimeDatabase() throws Exception {
+    database = new QueryRuntimeTestDatabase();
+    try {
+      assertThat(database.install()).isEqualTo(1);
+    } catch (Exception | Error failure) {
+      try {
+        database.close();
+      } catch (RuntimeException cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      } finally {
+        database = null;
+      }
+      throw failure;
+    }
+  }
+
+  @AfterAll
+  void closeRuntimeDatabase() {
+    if (database != null) {
+      database.close();
+    }
+  }
 
   @BeforeEach
   void setUp() {
-    final DriverManagerDataSource dataSource = QueryProjectionTestDatabase.open();
+    final DriverManagerDataSource dataSource = database.source(Principal.QUERY_RUNTIME);
     jdbc = new JdbcTemplate(dataSource);
+    assertThat(jdbc.queryForObject("SELECT current_user", String.class))
+        .isEqualTo(Principal.QUERY_RUNTIME.role());
     store = new JdbcQueryProjectionStore(jdbc);
     transactionManager = new DataSourceTransactionManager(dataSource);
     fixtureTransaction = transactionManager.getTransaction(new DefaultTransactionDefinition());
@@ -212,25 +244,33 @@ class JdbcQueryProjectionStoreTest {
   void applicationTransactionRollsBackInboxAndModelWhenCheckpointWriteFails() {
     // The production interceptor must own this transaction, including its real rollback.
     transactionManager.rollback(fixtureTransaction);
-    jdbc.execute("ALTER TABLE query_service.projection_checkpoint "
+    final var migrator = new JdbcTemplate(database.source(Principal.QUERY_MIGRATOR));
+    migrator.execute("ALTER TABLE query_service.projection_checkpoint "
         + "ADD CONSTRAINT query_jdbc_test_checkpoint_failure "
         + "CHECK (source_topic <> 'rollback-test')");
+    final String dropConstraint = "ALTER TABLE query_service.projection_checkpoint "
+        + "DROP CONSTRAINT query_jdbc_test_checkpoint_failure";
     try {
       final QueryProjectionApplicationService application = transactionalApplicationService();
 
       assertThatThrownBy(() -> application.projectMatching(
           matchingEvent(FIRST_COMMAND_ID, 0L), source("rollback-test", 0, 0L, 100L)))
           .isInstanceOf(DataIntegrityViolationException.class)
-          .hasMessageContaining("projection_checkpoint");
+          .hasMessageContaining("query_jdbc_test_checkpoint_failure");
 
       assertThat(store.findOrder(ORDER_ID)).isEmpty();
       assertThat(store.freshness().partitions()).isEmpty();
       assertThat(jdbc.queryForObject(
           "SELECT COUNT(*) FROM query_service.projection_inbox", Long.class)).isZero();
-    } finally {
-      jdbc.execute("ALTER TABLE query_service.projection_checkpoint "
-          + "DROP CONSTRAINT query_jdbc_test_checkpoint_failure");
+    } catch (RuntimeException | Error failure) {
+      try {
+        migrator.execute(dropConstraint);
+      } catch (RuntimeException cleanupFailure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+      throw failure;
     }
+    migrator.execute(dropConstraint);
   }
 
   @Test
