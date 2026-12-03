@@ -1,6 +1,9 @@
 # Spec: Evidence-Gated PMD Design Policy Expansion
 
 Status: Skill-reviewed and locally committed (`051c15e2`); Hosted CI pending.
+Historical specification: its prohibition of category-wide PMD rules was superseded by
+the maintainer's 2026-12-03 category-import decision recorded in
+[ADR 0001](../adr/0001-pmd-quality-policy.md#maintainer-authorized-category-policy-and-fqn-source-lint-retirement-2026-12-03).
 Date: 2026-11-16 (Asia/Taipei).
 Method: `to-spec` for requirements and testing seams, `codebase-design` for module boundaries,
 `code-review` for Standards/Spec review, and `research-with-sources` for PMD rule semantics.

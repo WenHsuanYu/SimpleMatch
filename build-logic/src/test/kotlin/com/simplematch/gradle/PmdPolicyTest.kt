@@ -17,8 +17,8 @@ class PmdPolicyTest {
             fixture,
             """
             <ruleset xmlns="http://pmd.sourceforge.net/ruleset/2.0.0" xmlns:foreign="urn:untrusted">
-              <rule ref="category/java/design.xml/ExcessiveParameterList"/>
-              <foreign:rule ref="category/java/design.xml/MutableStaticState"/>
+              <rule ref="category/java/design.xml"/>
+              <foreign:rule ref="category/java/errorprone.xml"/>
             </ruleset>
             """.trimIndent()
         )
@@ -26,7 +26,7 @@ class PmdPolicyTest {
     }
 
     @Test
-    fun `canonical ruleset contains unique Java rule references without a fixed count`() {
+    fun `canonical ruleset imports Java categories rather than individual rules`() {
         assertCanonicalStructure(Path.of("../config/pmd/simplematch-design.xml"))
     }
 
@@ -44,12 +44,33 @@ class PmdPolicyTest {
         val everyRule = (0 until descendants.length).count { descendants.item(it).localName == "rule" }
         assertEquals(everyRule, rules.length, "all rule elements must use the canonical PMD namespace")
         val references = (0 until rules.length).map { index -> rules.item(index).attributes.getNamedItem("ref")?.nodeValue }
-        val explicitJavaRule = Regex("""category/java/[^/]+\.xml/[^/]+""")
+        val javaCategory = Regex("""category/java/[a-z]+\.xml""")
 
-        assertTrue(references.isNotEmpty())
+        val expectedCategories = setOf(
+            "errorprone", "bestpractices", "multithreading", "performance",
+            "security", "codestyle", "design"
+        ).map { "category/java/$it.xml" }.toSet()
         assertEquals(references.size, references.toSet().size)
-        assertTrue(references.all { it != null && explicitJavaRule.matches(it) })
-        assertTrue(references.contains("category/java/design.xml/ExcessiveParameterList"))
+        assertTrue(references.all { it != null && javaCategory.matches(it) })
+        assertEquals(expectedCategories, references.toSet())
+        val authorizedExclusions = mapOf(
+            "category/java/codestyle.xml" to setOf("CommentDefaultAccessModifier", "UseExplicitTypes"),
+            "category/java/design.xml" to setOf("LawOfDemeter", "InvalidJavaBean", "LoosePackageCoupling")
+        )
+        for (index in 0 until rules.length) {
+            val rule = rules.item(index)
+            val ref = rule.attributes.getNamedItem("ref")?.nodeValue
+            val exceptions = mutableSetOf<String>()
+            for (childIndex in 0 until rule.childNodes.length) {
+                val child = rule.childNodes.item(childIndex)
+                if (child.nodeType != org.w3c.dom.Node.ELEMENT_NODE) continue
+                assertEquals(namespace, child.namespaceURI)
+                assertEquals("exclude", child.localName, "individual rule overrides are not authorized")
+                val exclusion = child.attributes.getNamedItem("name")?.nodeValue
+                assertTrue(exclusion != null && exceptions.add(exclusion), "duplicate or unnamed exclusion")
+            }
+            assertEquals(authorizedExclusions[ref].orEmpty(), exceptions, "unexpected PMD exclusion")
+        }
     }
 
 }
