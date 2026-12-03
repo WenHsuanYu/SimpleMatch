@@ -25,7 +25,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
-import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
@@ -151,7 +150,7 @@ class UnifiedSourceBoundaryVerifierTest {
 
   private static MockConsumer<Object, Object> consumer(
       String topic, Map<Integer, Long> beginnings) {
-    final var consumer = new MockConsumer<Object, Object>(OffsetResetStrategy.EARLIEST);
+    final var consumer = new MockConsumer<Object, Object>("earliest");
     final List<PartitionInfo> partitions = new ArrayList<>();
     final Map<TopicPartition, Long> earliest = new HashMap<>();
     final Map<TopicPartition, Long> latest = new HashMap<>();

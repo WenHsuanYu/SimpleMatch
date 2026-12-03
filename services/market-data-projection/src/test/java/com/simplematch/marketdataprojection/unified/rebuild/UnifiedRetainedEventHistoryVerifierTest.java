@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
-import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 
@@ -114,7 +113,7 @@ class UnifiedRetainedEventHistoryVerifierTest {
 
   private static MockConsumer<Object, Object> source(
       Map<Integer, Long> endings, Map<Integer, Long> beginnings) {
-    final var consumer = new MockConsumer<Object, Object>(OffsetResetStrategy.EARLIEST);
+    final var consumer = new MockConsumer<Object, Object>("earliest");
     final Map<TopicPartition, Long> starts = new HashMap<>();
     final Map<TopicPartition, Long> ends = new HashMap<>();
     for (int id = 0; id < 5; id++) {

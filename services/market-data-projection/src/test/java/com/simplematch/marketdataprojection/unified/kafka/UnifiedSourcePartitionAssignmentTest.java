@@ -7,7 +7,6 @@ import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.List;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.MockConsumer;
-import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 
@@ -48,7 +47,7 @@ class UnifiedSourcePartitionAssignmentTest {
   @Test
   void rejectsAnyAssignmentOutsideLocalFivePartitionHistory() {
     final TopicPartition invalid = new TopicPartition("matching.events", 5);
-    try (var broker = new MockConsumer<Object, Object>(OffsetResetStrategy.EARLIEST)) {
+    try (var broker = new MockConsumer<Object, Object>("earliest")) {
       broker.updateBeginningOffsets(Map.of(invalid, 0L));
       broker.updateEndOffsets(Map.of(invalid, 0L));
       broker.assign(List.of(invalid));
@@ -79,7 +78,7 @@ class UnifiedSourcePartitionAssignmentTest {
   }
 
   private static MockConsumer<Object, Object> broker(long earliest, long end) {
-    final var result = new MockConsumer<Object, Object>(OffsetResetStrategy.EARLIEST);
+    final var result = new MockConsumer<Object, Object>("earliest");
     result.updateBeginningOffsets(Map.of(SOURCE, earliest));
     result.updateEndOffsets(Map.of(SOURCE, end));
     result.assign(List.of(SOURCE));
