@@ -22,7 +22,7 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
         project.extensions.getByType<CheckstyleExtension>().apply {
             toolVersion = catalog.findVersion("checkstyle").get().requiredVersion
             configDirectory.set(project.rootProject.layout.projectDirectory.dir("config/checkstyle"))
-            configProperties["checkstyle.suppressions.file"] =
+            configProperties["org.checkstyle.google.suppressionfilter.config"] =
                 project.rootProject.layout.projectDirectory
                     .file("config/checkstyle/suppressions.xml")
                     .asFile
