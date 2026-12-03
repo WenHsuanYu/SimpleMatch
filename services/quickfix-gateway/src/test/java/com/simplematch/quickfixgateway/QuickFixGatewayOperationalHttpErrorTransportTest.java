@@ -68,7 +68,7 @@ class QuickFixGatewayOperationalHttpErrorTransportTest {
         .contains("application/json");
     final var body = json.readTree(response.body());
     assertThat(body.get("status").asInt()).isEqualTo(status);
-    assertThat(body.get("path").asText()).isEqualTo(path);
+    assertThat(body.get("path").asString()).isEqualTo(path);
     assertThat(body.has("message")).isFalse();
     assertThat(body.has("detail")).isFalse();
     assertThat(response.body())

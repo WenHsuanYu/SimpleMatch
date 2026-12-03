@@ -269,7 +269,7 @@ class MarketDataSnapshotBroadcasterTest {
     public void onCompleted() {}
 
     boolean await(int expected) throws InterruptedException {
-      long deadline = System.nanoTime() + Duration.ofSeconds(1).toNanos();
+      final long deadline = System.nanoTime() + Duration.ofSeconds(1).toNanos();
       while (values.size() < expected && System.nanoTime() < deadline) {
         Thread.sleep(5);
       }
