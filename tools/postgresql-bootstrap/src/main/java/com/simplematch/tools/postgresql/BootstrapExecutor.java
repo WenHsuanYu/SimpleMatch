@@ -65,16 +65,45 @@ final class BootstrapExecutor {
         BootstrapCatalog.verifyExisting(admin, ownership, passwords);
       }
       admin.commit();
-    } catch (SQLException | RuntimeException exception) {
-      admin.rollback();
-      if (exception instanceof SQLException sql) {
-        throw new SQLException("PostgreSQL bootstrap rejected (SQLSTATE "
-            + sql.getSQLState() + ")", sql.getSQLState());
-      }
-      throw new IllegalStateException("PostgreSQL bootstrap rejected");
-    } finally {
-      admin.setAutoCommit(true);
+    } catch (SQLException failure) {
+      final SQLException rejected = redactedFailure("PostgreSQL bootstrap rejected", failure);
+      rollbackAndRestore(admin, rejected);
+      throw rejected;
+    } catch (RuntimeException failure) {
+      // The original driver message may contain a credential or SQL parameter.
+      final var rejected = new IllegalStateException("PostgreSQL bootstrap rejected");
+      rollbackAndRestore(admin, rejected);
+      throw rejected;
     }
+    restoreAutoCommit(admin);
+  }
+
+  private static void rollbackAndRestore(Connection admin, Exception failure) {
+    try {
+      admin.rollback();
+    } catch (SQLException rollbackFailure) {
+      failure.addSuppressed(redactedFailure("Bootstrap rollback failed", rollbackFailure));
+      // Restoring auto-commit could commit the still-unresolved transaction.
+      return;
+    }
+    try {
+      restoreAutoCommit(admin);
+    } catch (SQLException restoreFailure) {
+      failure.addSuppressed(restoreFailure);
+    }
+  }
+
+  private static void restoreAutoCommit(Connection admin) throws SQLException {
+    try {
+      admin.setAutoCommit(true);
+    } catch (SQLException failure) {
+      throw redactedFailure("Bootstrap auto-commit restore failed", failure);
+    }
+  }
+
+  private static SQLException redactedFailure(String message, SQLException failure) {
+    return new SQLException(message + " (SQLSTATE " + failure.getSQLState() + ")",
+        failure.getSQLState());
   }
 
   private static void rejectJdbcTracing() {

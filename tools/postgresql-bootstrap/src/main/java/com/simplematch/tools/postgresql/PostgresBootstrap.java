@@ -80,6 +80,8 @@ public final class PostgresBootstrap {
    * <p>The caller establishes exclusive lifecycle ownership of the database instance before
    * invoking this method. Cluster and database IDs are checked, but Docker ownership is not.
    * Object grants and publications are handled by subsequent authorization stages.
+   * Discard the administrator connection after a failed rollback or auto-commit restoration;
+   * the transaction state is uncertain and must not be reused.
    *
    * @param admin superuser connection to the run-owned database
    * @param ownership the run and cluster identifier from the independent resource owner
