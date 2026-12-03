@@ -1,5 +1,7 @@
 package com.simplematch.gradle
 
+import com.github.spotbugs.snom.Confidence
+import com.github.spotbugs.snom.Effort
 import com.github.spotbugs.snom.SpotBugsExtension
 import com.github.spotbugs.snom.SpotBugsTask
 import org.gradle.api.Plugin
@@ -37,9 +39,14 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
         }
         project.extensions.getByType<SpotBugsExtension>().apply {
             toolVersion.set(catalog.findVersion("spotbugs-tool").get().requiredVersion)
+            effort.set(Effort.MAX)
+            reportLevel.set(Confidence.MEDIUM)
             showProgress.set(false)
             excludeFilter.set(project.rootProject.layout.projectDirectory.file("config/spotbugs/exclude.xml"))
         }
+
+        // Load the FindSecBugs detectors through SpotBugs native plugin configuration.
+        project.dependencies.add("spotbugsPlugins", catalog.findLibrary("findsecbugs-plugin").get())
 
         project.tasks.withType(Checkstyle::class.java).configureEach {
             source =

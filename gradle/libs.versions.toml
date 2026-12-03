@@ -8,6 +8,7 @@ protobuf-protoc = "4.34.2"
 flyway-gradle-plugin = "12.4.0"
 spotbugs-gradle-plugin = "6.5.9"
 spotbugs-tool = "4.10.3"
+findsecbugs = "1.14.0"
 errorprone-gradle-plugin = "5.1.0"
 errorprone = "2.50.0"
 checkstyle = "14.1.0"
@@ -49,6 +50,7 @@ spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies"
 spring-cloud-bom = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
 spotbugs-gradle-plugin = { module = "com.github.spotbugs.snom:spotbugs-gradle-plugin", version.ref = "spotbugs-gradle-plugin" }
 spotbugs-annotations = { module = "com.github.spotbugs:spotbugs-annotations", version.ref = "spotbugs-tool" }
+findsecbugs-plugin = { module = "com.h3xstream.findsecbugs:findsecbugs-plugin", version.ref = "findsecbugs" }
 testcontainers-core = { module = "org.testcontainers:testcontainers" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
