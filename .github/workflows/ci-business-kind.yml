@@ -148,6 +148,7 @@ jobs:
             out/kubernetes-build/ci-${{ github.run_id }}-${{ github.run_attempt }}/inputs.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/run-id
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/local-memory-*.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/preflight.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/image-identities.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/image-import.log
