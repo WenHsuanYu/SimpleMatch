@@ -33,6 +33,7 @@ record KubernetesPrerequisites(DockerIdentity docker, KubernetesInput input,
         ? KubernetesProfile.restingBuy(settings.root(), commands)
         : KubernetesProfile.render(settings.root(), commands);
     requireSelectedTopology(profile.documents(), settings.topologyProfile());
+    RiskCommandDeployment.requireSourceIdentityAndCredentials(profile);
     final Optional<LocalMemoryBudget.Plan> memoryPlan;
     if (settings.topologyProfile() == MatchingTopologyProfile.LOCAL_5_400) {
       final var yaml = new ObjectMapper(new YAMLFactory());

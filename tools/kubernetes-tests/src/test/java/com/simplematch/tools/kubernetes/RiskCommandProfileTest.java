@@ -1,6 +1,7 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -9,6 +10,22 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class RiskCommandProfileTest {
+  @Test
+  void rejectsLegacyRoleBootstrapBeforeBuildingImages() throws Exception {
+    final Path root = Path.of(System.getProperty("verificationRepoRoot"));
+    final var commands = new BoundedCommand(root, java.util.Map.of());
+    final var profile = KubernetesProfile.render(root, commands);
+    final var failure = assertThrows(IllegalStateException.class,
+        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(profile));
+    assertTrue(failure.getMessage().contains("risk-service-runtime-credentials"));
+    final var noLegacyJob = new KubernetesProfile(profile.documents().stream()
+        .filter(document -> !"risk-service-runtime-credentials".equals(
+            document.at("/metadata/name").asText())).toList());
+    final var missingBootstrap = assertThrows(IllegalStateException.class,
+        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(noLegacyJob));
+    assertTrue(missingBootstrap.getMessage().contains("PostgreSQL bootstrap"));
+  }
+
   @Test
   void rendersTheCanonicalRm1DependenciesWithoutTheUnobservedMatchingFleet() throws Exception {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));

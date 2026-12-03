@@ -87,6 +87,37 @@ final class RiskCommandDeployment {
               + "PostgreSQL identities, mTLS and pinned source generation; refusing the "
               + "legacy shared database credentials before deployment");
     }
+    requireDatabaseBootstrap(profile);
+  }
+
+  static void requireDatabaseBootstrap(KubernetesProfile profile) {
+    if (profile.documents().stream().anyMatch(document ->
+        "Job".equals(document.path("kind").asText())
+            && "risk-service-runtime-credentials".equals(
+                document.at("/metadata/name").asText()))) {
+      throw new IllegalStateException(
+          "Local PostgreSQL bootstrap is incomplete (#285): risk-service-runtime-credentials "
+              + "assumes a role created by the retired Risk V17 migration. "
+              + "Require attested per-owner bootstrap, migration and grants before deployment.");
+    }
+    for (String name : profile.migrationJobs()) {
+      final var job = profile.documents().stream().filter(document ->
+          "Job".equals(document.path("kind").asText())
+              && name.equals(document.at("/metadata/name").asText()))
+          .findFirst().orElseThrow(() -> new IllegalStateException(
+              "Local PostgreSQL bootstrap is incomplete (#285): missing owner Flyway Job"));
+      for (var container : job.at("/spec/template/spec/containers")) {
+        for (var environment : container.path("env")) {
+          if ("SIMPLEMATCH_POSTGRES_DSN".equals(environment.path("name").asText())
+              && "simplematch-flyway-secrets".equals(
+                  environment.at("/valueFrom/secretKeyRef/name").asText())) {
+            throw new IllegalStateException(
+                "Local PostgreSQL bootstrap is incomplete (#285): owner Flyway Jobs "
+                    + "still use shared privileged PostgreSQL credentials");
+          }
+        }
+      }
+    }
   }
 
   private void createInfrastructure() throws Exception {

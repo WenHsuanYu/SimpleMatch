@@ -65,8 +65,6 @@ class RestingBuyProfileTest {
     final var rejection = Assertions.assertThrows(IllegalStateException.class,
         () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(trading));
     assertTrue(rejection.getMessage().contains("runtime/migrator"));
-    Assertions.assertDoesNotThrow(() -> RiskCommandDeployment.requireSourceIdentityAndCredentials(
-        KubernetesProfile.render(root, commands)));
   }
 
   @Test
