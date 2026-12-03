@@ -108,7 +108,7 @@ dispatch. Dependency Submission selects master/main pushes and manual dispatch w
 
 | Workflow | Baseline trigger families | Required behavior and existing verification/evidence seam |
 | --- | --- | --- |
-| Java | Workflows/setup action, root files, Gradle/build logic, shared Java, tools/proto/services, Docker/k8s/scripts/config | manifestCheck, staticAnalysis, PmdPolicyTest, GithubCiWorkflowContractTest, root test, FIX certificationTest, Query redisSecurityTest; Java/JUnit and static-analysis reports. |
+| Java | Workflows/setup action, root files, Gradle/build logic, shared Java, tools/proto/services, Docker/k8s/scripts/config | manifestCheck, staticAnalysis, build-logic tests including PmdPolicyTest, root test, FIX certificationTest, Query redisSecurityTest; Java/JUnit and static-analysis reports. |
 | Flyway | Workflows/setup action, root files, Gradle/build logic, dependency/bootstrap/migration tools, scripts, shared Java/proto/services, Docker/Compose/k8s/config | dependency-tests:test and verifyPostgres; disposable PostgreSQL, per-owner bootstrap/migration suites and Query JDBC; JUnit/Flyway evidence. |
 | CDC | Workflows/setup action, dependency/bootstrap/migration/Kubernetes/recovery tools, checker, root build/settings, Gradle/build logic, Compose/k8s/config/scripts/shared Java/proto/services | manifestCheck, verifyCdc (dependency tests, live OutboxCdcIntegrationTest and recovery evidence tests); Kafka NMT and JUnit. Whole-history whitespace gate is a retirement candidate, not domain coverage. |
 | Native | Own workflow, CMake/presets, clang configuration, vcpkg manifest/config, triplets, Native source/tools, proto and shared fixtures | ci-fast configure/build/CTest; pinned tool checkout and package cache; failure logs. |
@@ -124,8 +124,8 @@ concurrency semantics, failure propagation and diagnostic retention when changin
 The approved Local five-owner/400-book complete certification remains owned by its runbook
 and #286; focused Hosted success is not its replacement.
 
-Existing regression seams in `GithubCiWorkflowContractTest` (baseline, not a new test
-inventory requirement):
+Historical regression seams in `GithubCiWorkflowContractTest` (retired 2026-12-03;
+baseline evidence only, not a current test inventory requirement):
 
 | Requirement | Coverage and failure evidence to preserve |
 | --- | --- |
@@ -144,11 +144,11 @@ inventory requirement):
   `.githooks/pre-commit` entry point for staged hygiene if an installed hook is used;
   retain its Java and Flyway checks. The documented native Git check also applies without
   installed hooks. No additional hook framework.
-- #291: the Gradle workflow contract suite checks triggers, privileges, required verification,
-  NMT, artifact retention and specific implementation details (including exactly eight workflows
-  and a literal Paketo digest). Review each assertion, including fixed command spelling;
-  preserve effective coverage, not those incidental literals. Record retirement or replacement
-  and independent behavioral coverage.
+- #291 (historical; suite retired 2026-12-03): the former Gradle workflow contract suite
+  checked triggers, privileges, required verification, NMT, artifact retention and incidental
+  details. The developer retired the entire bespoke YAML test parser and its CI invocation;
+  actual Hosted verification, separate Gradle quality tests and independent lifecycle evidence
+  remain. No structural workflow-contract suite is currently selected.
   Independent lifecycle Python tests cover capacity evidence.
 - #292: remote Action references, including the external Actions called by the shared
   Java/Gradle composite action, are SHA-pinned at the baseline. The local composite

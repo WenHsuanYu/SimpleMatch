@@ -37,7 +37,6 @@ dependencies {
     compileOnly("javax.inject:javax.inject:1")
     testImplementation(gradleTestKit())
     testImplementation(kotlin("test"))
-    testImplementation(libs.snakeyaml)
 }
 
 tasks.withType<Test>().configureEach {

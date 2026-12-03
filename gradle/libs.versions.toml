@@ -44,7 +44,6 @@ protobuf-gradle-plugin = { module = "com.google.protobuf:protobuf-gradle-plugin"
 protobuf-protoc = { module = "com.google.protobuf:protoc", version.ref = "protobuf-protoc" }
 quickfixj-core = { module = "org.quickfixj:quickfixj-core", version.ref = "quickfixj" }
 quickfixj-messages-fix44 = { module = "org.quickfixj:quickfixj-messages-fix44", version.ref = "quickfixj" }
-snakeyaml = { module = "org.yaml:snakeyaml" }
 spring-boot-gradle-plugin = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-cloud-bom = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }

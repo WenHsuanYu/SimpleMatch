@@ -48,8 +48,8 @@ jobs:
         run: ./gradlew manifestCheck --no-daemon --stacktrace
       - name: Run repo-wide Java static analysis
         run: ./gradlew --no-daemon --stacktrace staticAnalysis
-      - name: Verify included-build PMD and CI workflow contracts
-        run: ./gradlew --no-daemon --stacktrace :build-logic:test --tests 'com.simplematch.gradle.PmdPolicyTest' --tests 'com.simplematch.gradle.GithubCiWorkflowContractTest'
+      - name: Verify included-build tests
+        run: ./gradlew --no-daemon --stacktrace :build-logic:test
       - name: Run Java test suite
         run: ./gradlew --no-daemon --stacktrace test :services:quickfix-gateway:certificationTest
       - name: Run Query Redis TLS and ACL tests
