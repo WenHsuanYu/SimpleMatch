@@ -1,10 +1,10 @@
 # ADR-0018: One five-owner Matching topology and one Unified Market Data service
 
-Status: **accepted design decision (2026-11-30); global topology and legacy
-retirement not implemented or certified**. PostgreSQL foundation T01/T02
+Status: **accepted design decision (2026-11-30), scope amended 2026-12-02;
+partial implementation, not certified**. PostgreSQL foundation T01/T02
 source has been committed separately; that does not implement this decision.
-Scope: Project-wide source, tests and deployment **configuration**. Runtime
-deployment and full acceptance remain **Local-only** until separately authorized.
+Scope: Shared application source and tests, **Local-only** configuration,
+deployment and acceptance. Staging/Production-specific work is deferred.
 Successor specification:
 [PostgreSQL and Flyway Baseline Consolidation](../plans/postgresql-flyway-baseline-consolidation-spec.md).
 
@@ -35,15 +35,17 @@ Market Data runtime. Give Unified Market Data its own PostgreSQL
 Retire the `STANDARD_15_150` code/config/test selection path, legacy Market
 Data Projection and Streamer, retired CDC publication/slot/Connect topology,
 old second Kafka topic and historic service schemas **from the final
-application architecture**. The shared Kotlin/Java/C++ source and all three
-Kubernetes overlays must reflect this one architecture after implementation.
-No historical business data migration is required.
+application architecture**. The shared Kotlin/Java/C++ source and Local
+Kubernetes overlay must reflect this one architecture after implementation.
+Fresh run-owned databases are the installation target; no historical business
+data migration, old Flyway checksum compatibility or dual-running is required.
 
-`Local`, `Staging`, and `Production` remain names for distinct **deployment
-environments**. Their TLS, Secret, NetworkPolicy, scheduling, resource and
-operational policies must not be downgraded as a shortcut to matching Local.
-This decision permits changing **Staging/Production configuration files and
-their static tests**, not deployment to those environments.
+`Local` is the sole current acceptance environment. Staging/Production
+templates are deferred historical configuration inputs, not executable
+alternatives or acceptance targets; do not keep obsolete application modules
+to support them. Preserve current Local TLS/mTLS, Secret, NetworkPolicy,
+scheduling, resource and operational requirements. Do not deploy externally
+or weaken existing security settings.
 
 The five-partition profile may be represented by one immutable configuration
 or a single canonical code constant. Avoid keeping a pointless two-value
@@ -76,15 +78,16 @@ that compatibility has no present customer value. Selecting one topology
 trades away a ready-to-use fifteen-partition demonstration; throughput scaling
 can be studied separately without carrying a duplicate Market Data design.
 
-Do not silently transform environment-specific security, failure and resource
-policies into Local policies. Cross-service compile, replay, image and
+Cross-service compile, replay, image and
 manifest-contract tests must identify every old profile/legacy caller before
 removal; broad source refactors should be decomposed into verifiable slices.
 
 ## Relationship to earlier decisions and verification
 
-This ADR **supersedes ADR-0015 only where ADR-0015 limited UMD to Local and
-preserved Standard/legacy Market Data outside Local**. Its other Local
+This ADR **supersedes ADR-0015 where it preserved Standard/legacy Market
+Data as an alternative application architecture**. The 2026-12-02 owner
+amendment supersedes the earlier all-overlay configuration acceptance scope.
+ADR-0015's other Local
 correctness and memory acceptance rules remain applicable. ADR-0013 and the
 old Market Data CDC tickets remain historical records, **not** evidence that
 the final Unified design already passes.

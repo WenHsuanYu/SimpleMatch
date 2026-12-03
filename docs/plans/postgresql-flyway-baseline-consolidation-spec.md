@@ -2,14 +2,13 @@
 
 Status: **APPROVED DESIGN / PARTIAL IMPLEMENTATION** — owner approved
 database-role separation, Q1–Q3 and retirement of the second topology on
-2026-11-30. The original decision envisioned source/configuration convergence
-across all environments, but **the current deployment and acceptance scope is Local-only**.
-Staging/Production deployment, promotion and environment-specific security
-certification are deferred rather than automatic prerequisites of Local acceptance.
-This does **not** remove the already selected `manifestCheck` static renders
-of all three overlays or the accepted ADR-0018 global-source/configuration
-target; changing the selected static test scope requires separate source-backed
-review and verification, not skipped tests or an assumed PASS.
+2026-11-30. The owner amended the scope on 2026-12-02:
+**Local-only development, configuration, deployment and acceptance**.
+Shared application source converges on one architecture. Staging/Production
+templates are deferred and must not require obsolete application compatibility.
+The current `manifestCheck` validates Local and its verification workloads,
+with strict schema and workload checks retained. Fresh run-owned databases
+are the target, not upgrades of historical data or Flyway checksums.
 T01 PostgreSQL bootstrap source is committed in `4d7a1ecf`; T02 isolated
 Flyway and runtime grants tooling is committed in `d5b9cab6`, with follow-up
 ACL hardening in `030137a2`. The T02 V1 migrations are **test fixtures only**;
@@ -52,9 +51,9 @@ end-to-end operational contract tests. Standardize on **five fixed Matching
 owners / 400 Order Books per owner**, with the source-backed Unified Market
 Data service as the single Market Data implementation. Retire
 `STANDARD_15_150`, legacy Market Data Projection, Streamer and their
-second-topic/CDC pipeline across source and all environment overlays.
-Retain distinct Local/Staging/Production deployment environments and their
-environment-specific security, capacity and operations policies; do not deploy.
+second-topic/CDC pipeline across active shared source and Local configuration.
+External templates are deferred. Preserve current Local security, capacity
+and operational requirements; do not deploy externally.
 
 ## User Stories
 
@@ -102,14 +101,11 @@ environment-specific security, capacity and operations policies; do not deploy.
     to pass source-aligned Local verification, so that the old migration
     sequence is no longer needed for confidence.
 17. As a portfolio maintainer, I want one fixed five-owner Matching topology
-    across Local, Staging and Production configuration, so that verification
-    does not maintain two conflicting business architectures.
-18. As an operator, I want the same Unified Market Data component across
-    all environment manifests, so that an obsolete second Kafka topic and
-    two retired services never reappear outside Local.
-19. As a security reviewer, I want staging/production TLS, credentials and
-    network restrictions retained while their business topology changes, so
-    that simplification does not accidentally import Local development defaults.
+    across active shared source and Local configuration.
+18. As a Local operator, I want only Unified Market Data, without the retired
+    second Kafka topic or legacy services.
+19. As a security reviewer, I want actual Local TLS/mTLS, credentials,
+    network and workload security enforced.
 
 ## Historical Current State Inventory (read-only findings at design baseline)
 
@@ -284,9 +280,9 @@ https://www.postgresql.org/docs/18/logical-replication-security.html.
    publications/roles pass; verify WAL capture, replay, original publication and
    slot identity. Start business workloads only after their own schema and
    credential gates succeed.
-7. Standardize topology and Unified Market Data across source, test fixtures
-   and all three *rendered* environment overlays. Ensure environment-specific
-   security policies are not weakened to match Local.
+7. Standardize topology and Unified Market Data across active shared source,
+   test fixtures and the rendered Local overlay. Retain Local security and
+   resource controls.
 8. Run targeted contract tests, `verifyPostgres`, `verifyCdc`, static
    analysis and finally source-aligned Local `verifyAll` with run-owned cleanup.
 
@@ -316,9 +312,9 @@ No Kafka offset/slot/PVC resets or restoration of unrelated resources.
 | Persistence | One V1 with `trades`, `order_fills`, `matching_order_projections`, Event inbox/progress/quarantine | Never create and drop the obsolete `orders`, `executions`, `inbox` tables |
 | Query | One V1 with final read models, inbox/checkpoints and active reference constraints | Fold V2/V3 ALTER operations into CREATE definitions, preserve rebuild and mixed-source identities |
 | QuickFIX Gateway | One V1 with durable FIX session/delivery/audit schemas, current ID sizes and business checks | Avoid original narrow FIX OrderID + later widen; retain restart and replay semantics |
-| Unified Market Data | One current-schema V1 under its **own** `unified_market_data` schema and Flyway owner, with generation, five exact-partition progress records, source inbox, Book and latest snapshots | Move the active `unified_*` tables from the old Projection schema, preserve gRPC and source-based replay guarantees |
-| Legacy Market Data Projection | **Retired**: no final schema or Flyway owner | Remove historic projection/CDC/Redis fields and obsolete migration tests across all environment configurations after their consumers are replaced |
-| Market Data Streamer | **Retired**: no final schema or Flyway owner | Remove streamer, snapshot-identity store, stale Connect/topic/slot and deployment references across all overlays |
+| Unified Market Data | One current-schema V1 under its **own** `unified_market_data` schema and Flyway owner, with generation, five exact-partition progress records, source inbox, Book and latest snapshots | Create final tables directly from empty; preserve gRPC and source-based replay guarantees, not old Projection rows |
+| Legacy Market Data Projection | **Retired**: no final schema or Flyway owner | Remove retired projection/CDC/Redis fields and obsolete tests from active shared source and Local configuration |
+| Market Data Streamer | **Retired**: no final schema or Flyway owner | Remove streamer, snapshot-identity store and stale Connect/topic/slot references from active shared source and Local manifests |
 
 V1 is a *preferred initial migration*, not a requirement that every owner must
 have exactly one file. No historical-data preservation/backfill is required.
@@ -350,11 +346,10 @@ independent owner. Only run-owned disposable databases are rebuilt.
   restricted Debezium login, Kafka, normal and failure-path capture. Test that
   connector startup fails when publication/privileges are missing and does not
   grant itself schema or table ownership.
-- For all three Kubernetes overlays, render and statically validate the same
-  fixed five-partition Matching topology and **only** Unified Market Data.
-  Verify Staging and Production preserve their own TLS, Secret, NetworkPolicy,
-  scheduling and publication-security policies. No deploy tests or runtime
-  claims about those environments are authorized.
+- Render and statically validate Local with five Matching partitions and
+  only Unified Market Data, including required Local TLS/mTLS, Secret,
+  NetworkPolicy, scheduling and publication-security policies. External
+  template checks are not current acceptance criteria.
 - Existing schema contract, Plan/EXPLAIN, Kubernetes manifest, real CDC,
   recovery and Local `verifyAll` tests remain the verification owners for
   **current behavior**. Tests exclusively demonstrating superseded upgrade
@@ -365,10 +360,10 @@ independent owner. Only run-owned disposable databases are rebuilt.
 
 ## Risks and Open Architecture Decisions
 
-1. **Scope transition:** ADR-0015 approved Local-only UMD; its Local-only
-   boundary is **superseded for this new design** by the owner's 2026-11-30
-   project-wide decision. Retain the historical ADR, record the successor and
-   update deployment acceptance tests before implementing global retirement.
+1. **Scope transition:** the 2026-12-02 owner amendment supersedes the
+   all-overlay configuration target. Keep one five-owner/UMD shared-source
+   architecture, retire obsolete Local callers, and maintain current-contract
+   verification owners as the implementation changes.
 2. **Unified Market Data identity:** a distinct runtime Pod currently reuses
    a Projection image/schema. Give it a dedicated schema and migration owner;
    decide whether a dedicated service module is needed based on the benefit
@@ -400,10 +395,10 @@ independent owner. Only run-owned disposable databases are rebuilt.
 - Retaining, repairing or migrating old PostgreSQL business data or Flyway
   checksums from existing shared databases; changing any such database is
   prohibited in the design phase.
-- **Actual deployment** to Staging or Production; their *source-level
-  Kubernetes overlays and validation tests* are explicitly in scope for
-  unification. Preserve environment-specific security and operational
-  configuration; do not run or certify either environment.
+- Staging/Production-specific configuration, rendering, deployment, promotion,
+  capacity or security certification. Dormant templates must not require
+  obsolete compatibility modules; do not weaken security or claim they remain
+  deployable without future redesign.
 - Rewriting Kafka identity, Matching transactions, Lease ownership,
   gRPC public Protobuf values or FIX wire contracts. The obsolete profile
   selector and its source/test callers **are** in scope; preserve the
@@ -418,52 +413,53 @@ independent owner. Only run-owned disposable databases are rebuilt.
 
 These are independent acceptance slices, approved in direction by the owner
 and published under [GitHub specification #273](https://github.com/WenHsuanYu/SimpleMatch/issues/273).
-Each issue has a native GitHub **blocked-by** relation; verification queried
-the relations after publication. Existing #271 is now blocked by both #272
-and the new Flyway authority prerequisite #275. Neither existing Issue has
-been closed or treated as accepted.
+GitHub native **blocked-by** relations are the executable source of truth.
+As amended on 2026-12-02, #277 implements final Risk V1/grants, #271
+independently accepts that evidence, and #285 consumes it. #272 and #275
+are closed. Do not duplicate implementation or automatically close #271.
 
 | ID | GitHub | Ticket / directly verifiable delivery | Blocked by |
 | --- | --- | --- | --- |
 | T01 | [#274](https://github.com/WenHsuanYu/SimpleMatch/issues/274) | Fresh PostgreSQL bootstrap with distinct migrator, runtime and CDC credentials; unauthorized role/membership DDL negative tests | None |
 | T02 | [#275](https://github.com/WenHsuanYu/SimpleMatch/issues/275) | Per-owner Flyway + post-migration grants, isolated history, runtime catalog and actual permission test harness | T01 |
 | T03 | [#276](https://github.com/WenHsuanYu/SimpleMatch/issues/276) | Dedicated named Risk/Account publications and minimal Debezium capture credentials; full pgoutput/Kafka probe | T02 |
-| T04 | [#277](https://github.com/WenHsuanYu/SimpleMatch/issues/277) | Risk current-schema V1 retaining first-observation and Outbox append-only CDC behavior; do not duplicate #271/#272 | T02, T03, #271 |
+| T04 | [#277](https://github.com/WenHsuanYu/SimpleMatch/issues/277) | Risk fresh V1 and actual grants; #271 independently accepts its evidence; preserve #272 | T02, T03 |
 | T05 | [#278](https://github.com/WenHsuanYu/SimpleMatch/issues/278) | Account current-schema V1 and durable Outbox/Matching reservation consumer verification | T02, T03 |
 | T06 | [#279](https://github.com/WenHsuanYu/SimpleMatch/issues/279) | Persistence current-schema V1 and replay/offset/transaction verification | T02 |
 | T07 | [#280](https://github.com/WenHsuanYu/SimpleMatch/issues/280) | Query current-schema V1 and read-model/rebuild/index verification | T02 |
 | T08 | [#281](https://github.com/WenHsuanYu/SimpleMatch/issues/281) | QuickFIX Gateway current-schema V1 and durable FIX identity/session audit verification | T02 |
 | T09 | [#282](https://github.com/WenHsuanYu/SimpleMatch/issues/282) | Unified Market Data as an independent schema/owner with source-backed V1 and gRPC/replay verification | T02 |
 | T10 | [#283](https://github.com/WenHsuanYu/SimpleMatch/issues/283) | Consolidate Matching into one fixed five-partition topology across C++, Java, events, artifacts and Kafka | T09 |
-| T11 | [#284](https://github.com/WenHsuanYu/SimpleMatch/issues/284) | Retire legacy Projection/Streamer, second-topic/CDC, their Flyway owners and stale callers globally | T09, T10 |
-| T12 | [#285](https://github.com/WenHsuanYu/SimpleMatch/issues/285) | Local/Staging/Production source-level manifest alignment; Local bootstrap, grants, negative startup gates and security assertions | T03, T04–T11 |
-| T13 | [#286](https://github.com/WenHsuanYu/SimpleMatch/issues/286) | Source-aligned complete Local `verifyAll`, resource/cleanup evidence, Standards/Spec and retrospective | T12 |
+| T11 | [#284](https://github.com/WenHsuanYu/SimpleMatch/issues/284) | Retire legacy Projection/Streamer, second-topic/CDC, Flyway owners and active shared-source/Local callers | T09, T10 |
+| T12 | [#285](https://github.com/WenHsuanYu/SimpleMatch/issues/285) | Local manifest alignment, fresh bootstrap, grants, negative startup gates and security assertions | T03, T04–T11, #271 |
+| T13 | [#286](https://github.com/WenHsuanYu/SimpleMatch/issues/286) | Final Local delivery audit reusing exact-source Gate 4/5/6 receipts | T12, #269 |
 
-**Current Local-only acceptance boundary:** the T11/T12 rows above preserve the
-original global-source retirement design. Only Local application manifests, actual
-bootstrap/grant/publication startup behavior, scoped negative tests and Local
-recovery/certification are under current execution review. Stage/Production
-promotion/template convergence is separately deferred, not a Local blocker.
-The current `manifestCheck` implementation still includes non-Local static tests;
-a documented scope change alone does not make those tests disappear or pass.
-Do not weaken, skip, or label existing failed tests PASS to enforce this boundary.
+**Current Local-only acceptance boundary:** T11/T12 retain the one shared
+application architecture, Local startup and negative authorization evidence.
+`manifestCheck` retains strict Local validation; external profile renders are
+rejected. Existing aggregate service test owners remain required until T09–T12
+replace their current-contract coverage. Do not skip them to obtain a PASS.
+#267 follows #285, then #268 and #269; #286 audits their matching evidence
+without requiring a duplicate identical workload.
 
 T01/T02 source milestones have been committed (`4d7a1ecf`, `d5b9cab6` and
 `030137a2` for follow-up ACL guards). Their issue acceptance and downstream
 integration remain independently governed; these commits do not certify T03–T13
 or complete Local verification. T02's V1 files are fixture migrations under
 `tools/postgresql-migration/src/test/resources/pg275/`, not business schemas.
-Issue-state check (2026-12-01): [#274](https://github.com/WenHsuanYu/SimpleMatch/issues/274)
-and [#272](https://github.com/WenHsuanYu/SimpleMatch/issues/272) are CLOSED;
-[#275](https://github.com/WenHsuanYu/SimpleMatch/issues/275) and
-[#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271) remain OPEN.
+Issue-state check (2026-12-02): [#274](https://github.com/WenHsuanYu/SimpleMatch/issues/274),
+[#275](https://github.com/WenHsuanYu/SimpleMatch/issues/275), and
+[#272](https://github.com/WenHsuanYu/SimpleMatch/issues/272) are CLOSED;
+[#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271),
+[#276](https://github.com/WenHsuanYu/SimpleMatch/issues/276), and
+[#277](https://github.com/WenHsuanYu/SimpleMatch/issues/277) remain OPEN.
 The two closed Issue bodies still have unchecked AC boxes, but their acceptance
 comments contain independent, scope-limited evidence: #274 documents a source-identical
 PostgreSQL 18.4 bootstrap run (**32/32 integration PASS**, Standards/Spec P0/P1=0),
 while #272 documents isolated source-aligned V16 first-observation/Risk CDC
 acceptance, 235/235 Risk and 5/5 CDC tests, plus a separate dirty-worktree
 `verifyCdc` supplemental run (**8/8** CDC tests) with its own provenance limits.
-Those scoped acceptances do **not** prove #271 V17, #275 grants, T03–T13,
+Those scoped acceptances do **not** prove #271's fresh-schema authorization, T03–T13,
 production transport or a clean-source complete Local `verifyAll`.
 
 ### Per-ticket acceptance boundaries
@@ -486,9 +482,9 @@ production transport or a clean-source complete Local `verifyAll`.
   `publication.autocreate.mode=disabled`. Prove successful Kafka delivery,
   preserved slot/publication identity, and refusal to start on absent
   publication or inadequate privileges.
-- **T04** — After #271's separately owned append-only guarantee has been
-  delivered (while preserving #272's first-observation guarantee), create
-  the Risk current-state schema from empty without V8/V16
+- **T04** — Implement final Risk V1 and grants for independent #271
+  acceptance while preserving closed #272's first-observation guarantee.
+  Create the Risk current-state schema from empty without V8/V16
   historical data backfills or cluster-role DDL. With the actual restricted
   login, exercise normal admission transaction and Outbox INSERT; require
   SQLSTATE `42501` for UPDATE/DELETE/TRUNCATE **before** observation; prove
@@ -511,7 +507,7 @@ production transport or a clean-source complete Local `verifyAll`.
 - **T08** — Install final durable FIX delivery, session/log and audit tables
   without narrow-to-wide ID conversions. Verify actual FIX session identity,
   committed-next and replay behavior, live JDBC insertion and least-privilege
-  login; remove tests that only assert obsolete column width.
+  login; retire obsolete upgrade tests, retaining final-schema ID range checks.
 - **T09** — Initialize the source-backed Unified Market Data tables as the
   sole owner of a dedicated `unified_market_data` schema/Gradle Flyway
   service and preferably a dedicated Java service module.
@@ -537,24 +533,37 @@ production transport or a clean-source complete Local `verifyAll`.
   No unused second profile remains.
 - **T11** — Remove legacy Projection/Streamer services, schemas/Flyway
   owners, CDC publication/slot/Connect group, second topic, and active
-  source/deployment/test callers. Render Unified Market Data for Local,
-  Staging and Production without relaxing their security policy. Retire
+  shared-source/Local deployment/test callers. Render Unified Market Data
+  for Local with its required security; external templates are deferred. Retire
   old tests only after current-behavior verification ownership is mapped.
 - **T12** — A new Local run installs PostgreSQL, identities, schemas, grants
   and publications in a declared dependency order. Inject missing/mismatched
   credentials, role membership, publication, SQL migration failure and
   privilege regression; assert downstream Kafka Connect and service workload
   startup fails closed. Read Kubernetes Secret references without exposing
-  contents; no shared database, slot or PVC is modified. Render all three
-  overlays to verify one fixed topology, one Market Data implementation and
-  no weakening of environment-specific TLS, credential and network security.
+  contents; no shared database, slot or PVC is modified. Render Local to
+  verify one fixed topology, one Market Data implementation and its required
+  TLS, credential and network security.
+  Owner decision (2026-12-03): migrate the retained Spring JDBC applications
+  to Spring Boot's native DataSource auto-configuration and pool properties
+  within T12. Prefer standard connection properties where the Local Secret
+  and bootstrap contracts can be changed together; retain a connection-details
+  adapter only where a current consumer actually needs the canonical DSN.
+  No historical database or old configuration compatibility layer is required.
+  Verify actual restricted logins, schema identity, TLS, configuration
+  precedence, transaction/ACK ordering and fail-closed startup before
+  removing the custom factories. Flyway remains independently provisioned.
+  The Unified application framework choice is still under discussion;
+  preserve its physical session ownership and source transaction invariants
+  regardless of framework lifecycle.
 - **T13** — Pin one exact source revision and environment, run all currently
   required focused and broad suites, `verifyPostgres`, `verifyCdc`,
   staticAnalysis and `verifyAll`. Record proof of source/build/manifest
   provenance, complete run-owned resource cleanup, live OOM/MemoryPressure
   measurements and independently signed Standards/Spec findings. A partial
   or failed run remains NOT PASS; close no external Issue without owner
-  authorization.
+  authorization. Reuse exact-source/run receipts from #267/#268/#269 where
+  they satisfy these requirements.
 
 Within each implementation ticket: RED→GREEN→REFACTOR, static/source checks,
 independent Standards and Spec review; do not commit/push, open PR or modify
@@ -577,7 +586,10 @@ At the original design baseline these three files were uncommitted; subsequent
 source commits implement only the T01/T02 foundation. Full architecture delivery
 and Local certification remain independently gated.
 
-## Design Interview Frontier
+## Historical design interview (2026-11-30)
+
+The 2026-12-02 scope amendment supersedes the all-overlay acceptance
+language in this historical decision record.
 
 Decisions **approved by the owner on 2026-11-30**:
 

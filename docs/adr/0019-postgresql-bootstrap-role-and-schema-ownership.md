@@ -5,8 +5,9 @@ T01 PostgreSQL bootstrap (#274, `4d7a1ecf`) and T02 owner-scoped Flyway/grant
 tooling (#275, `d5b9cab6`) have committed source. Critical CDC publication,
 business-schema V1 migrations, startup wiring and complete Local acceptance
 remain unimplemented or unverified.
-Scope: Fresh disposable PostgreSQL environments; configuration and contracts
-for all services. Local-only execution/verification; no external deployment.
+Scope: Fresh run-owned Local PostgreSQL; configuration and contracts
+for all active services. No historical data or Flyway checksum migration,
+external environment configuration or deployment acceptance (2026-12-02).
 Successor specification:
 [PostgreSQL and Flyway Baseline Consolidation](../plans/postgresql-flyway-baseline-consolidation-spec.md).
 
