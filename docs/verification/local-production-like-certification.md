@@ -3,12 +3,13 @@
 This document records the Phase 1 local verification and external promotion boundaries.
 Issue #202 S5 retired the separate Shell aggregate. `./gradlew verifyAll` now selects
 complete-local verification. `verifyAllScope` checks source, profile, and Shell limits.
-The staging and production sequence remains a separately rendered promotion template.
+The staging and production sequence is a deferred historical promotion template;
+it is not a required render or acceptance target (2026-12-02).
 A local pass is never reported as an external production certification.
 
 Use the complete-local section for the executable repository-owned workflow. The production target and
-later staging/production instructions define the environment and promotion template an operator
-must supply and execute separately. Selected-scenario or focused diagnostic results retain their
+later staging/production instructions are historical references requiring future
+redesign before external use. Selected-scenario or focused diagnostic results retain their
 own scope and cannot substitute for an aggregate `full-local` PASS.
 
 For the 2026-10-20 historical development baseline, aggregate manifest, and
@@ -90,7 +91,9 @@ regardless of the selected topology profile. `dedicated` requires an explicit
 Before the full run, review the selected Gradle tasks, source revision, and image inputs.
 Use the normal Gradle and image-builder caches.
 Before complete-local certification, export an absolute `VCPKG_ROOT` pointing to a
-bootstrapped checkout and ensure `kind` is on `PATH`. Run
+bootstrapped checkout and ensure `kind` is on `PATH`. The pinned ast-grep 0.45.0
+is an optional, explicit local developer check (`./gradlew sourceLint`), not a
+prerequisite or dependency of `staticAnalysis` or `verifyAll`. Run
 `./gradlew --no-daemon verifyAllScope -PkubernetesMode=disposable` to check those
 prerequisites, the reachable Docker `default` context with a local Unix socket,
 and committed source before
@@ -98,14 +101,18 @@ the full invocation. The complete `verifyAll` task requires `disposable` even
 when standalone Kubernetes verification explicitly selects `dedicated`. Query
 JUnit and static analysis must pass before Kubernetes image acquisition begins;
 all other complete-local test owners and cleanup assertions remain required.
+`manifestCheck` selects strict Local renders and verification workload schemas;
+it rejects non-Local profiles. This scope amendment does not disable any
+current runtime or source correctness gate.
 The current `gradle/complete-verification.gradle.kts` retained-owner matrix still
 requires `:services:marketdata-streamer:test` and
 `:services:query-service:redisSecurityTest`. These source-selected suites do
 **not** imply that the current Local overlay deploys Streamer or enables
 Redis-backed Query business reads, nor do they prove ADR-0018's final global
 legacy-source retirement. Do not skip them to claim a complete Local PASS.
-Any change to the retained test-owner matrix requires a separately reviewed
-source and acceptance-scope decision.
+Replace retired owners in the same reviewed T09–T12 source changes that
+establish current-contract regression coverage; see #282–#285. Do not skip
+or remove still-active owner tests merely to obtain a green aggregate.
 The 2026-11-06 R11–R22 selected Live PASS remains historical and cannot
 substitute for final-source P6. A fresh complete-local `verifyAll` on
 `1a3fa704f37873acacab54415ce794171fd4456a` passed on 2026-11-08:
