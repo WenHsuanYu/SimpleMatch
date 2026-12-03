@@ -11,12 +11,13 @@ import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.QuarantineEvidence;
 import com.simplematch.config.delivery.QuarantineStore;
-import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.common.v2.TimeInForce;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.simplematch.quickfixgateway.config.QuickFixGatewayFinalMatchingEventConfiguration;
+import com.simplematch.quickfixgateway.fix.FixSessionMessageSender;
 import com.simplematch.quickfixgateway.fix.OrderSessionRegistry;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryApplicationService;
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryHandler;
@@ -24,6 +25,7 @@ import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryOut
 import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryPlanner;
 import com.simplematch.quickfixgateway.matching.QuickFixFinalMatchingEventStatus;
 import com.simplematch.quickfixgateway.store.JdbcFinalFixDeliveryStore;
+import com.simplematch.quickfixgateway.support.QuickFixGatewayTestDatabase;
 import com.simplematch.quickfixgateway.wal.FixSessionIdentity;
 import com.simplematch.quickfixgateway.wal.RawFixMessage;
 import com.simplematch.quickfixgateway.wal.WalCommand;
@@ -31,29 +33,59 @@ import com.simplematch.quickfixgateway.wal.WalMetadata;
 import com.simplematch.quickfixgateway.wal.WalOrderReference;
 import com.simplematch.quickfixgateway.wal.WalOrderTerms;
 import com.simplematch.quickfixgateway.wal.WalRecord;
+import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
-import org.flywaydb.core.Flyway;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.support.Acknowledgment;
+import org.springframework.kafka.test.EmbeddedKafkaBroker;
+import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionExecution;
+import org.springframework.transaction.TransactionExecutionListener;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 import quickfix.SessionID;
 
 /** Verifies native final-event bytes reach QuickFIX's real application transaction. */
+@EmbeddedKafka(partitions = 5, topics = "matching.events")
 class FinalMatchingEventFixConsumerTest {
   private static final Clock CLOCK =
       Clock.fixed(Instant.parse("2026-08-11T00:00:00Z"), ZoneOffset.UTC);
@@ -64,46 +96,255 @@ class FinalMatchingEventFixConsumerTest {
   private static final String MAKER_ORDER_ID = "0198a001-0000-7000-8000-000000000011";
   private static final String TAKER_ORDER_ID = "0198a001-0000-7000-8000-000000000012";
 
-  private DriverManagerDataSource dataSource;
+  private QuickFixGatewayTestDatabase directTestDatabase;
   private JdbcTemplate jdbcTemplate;
   private TransactionTemplate transactions;
 
-  private void usePostgres() {
-    dataSource = PostgresTestDatabase.create("quickfix-gateway");
-    Flyway.configure()
-        .dataSource(dataSource)
-        .schemas("quickfix_gateway")
-        .defaultSchema("quickfix_gateway")
-        .locations("classpath:db/migration/quickfix-gateway")
-        .load()
-        .migrate();
+  private void usePostgres() throws Exception {
+    directTestDatabase = new QuickFixGatewayTestDatabase();
+    assertThat(directTestDatabase.install()).isEqualTo(1);
+    final var dataSource = directTestDatabase.source(Principal.QUICKFIX_RUNTIME);
     jdbcTemplate = new JdbcTemplate(dataSource);
     transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
   }
 
-  @Test
-  void nativeTradeReachesTheRealDeliveryApplicationBeforeKafkaCommit() throws IOException {
-    usePostgres();
-    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
-    final Consumer<?, ?> kafkaConsumer = mockConsumer();
-    final FinalMatchingEventFixConsumer finalEventConsumer =
-        new FinalMatchingEventFixConsumer(
-            realHandler(),
-            controller(new RecordingQuarantineStore(), 2),
-            new QuickFixFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
-
-    finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
-
-    verify(acknowledgment).acknowledge();
-    verify(kafkaConsumer, never()).seek(new TopicPartition("matching.events", 0), 0L);
-    assertThat(count("matching_event_inbox")).isEqualTo(1);
-    assertThat(count("fix_delivery_intents")).isEqualTo(2);
-    assertThat(count("matching_consumer_progress")).isEqualTo(1);
+  @AfterEach
+  void closeDirectTestDatabase() {
+    if (directTestDatabase != null) {
+      directTestDatabase.close();
+    }
   }
 
   @Test
-  void missingKafkaOffsetCannotAcknowledgeDuplicateFixDelivery() throws IOException {
+  // Includes the disposable database startup budget as well as individual Kafka deadlines.
+  @Timeout(240)
+  void nativeTradeRollbackAndReplayCommitOnlyAfterPostgres(EmbeddedKafkaBroker broker)
+      throws Exception {
+    final var partition = new TopicPartition("matching.events", 0);
+    final String group = "quickfix-test-" + UUID.randomUUID();
+    final byte[] payload = nativeTradePayload();
+    try (var database = new QuickFixGatewayTestDatabase();
+        var producer = new KafkaProducer<>(
+            Map.of("bootstrap.servers", broker.getBrokersAsString()),
+            new ByteArraySerializer(), new ByteArraySerializer());
+        var inspector = new KafkaConsumer<>(Map.of(
+            "bootstrap.servers", broker.getBrokersAsString(),
+            "group.id", group, "enable.auto.commit", false),
+            new ByteArrayDeserializer(), new ByteArrayDeserializer())) {
+      assertThat(database.install()).isEqualTo(1);
+      final var runtime = database.source(Principal.QUICKFIX_RUNTIME);
+      final var observer = new JdbcTemplate(database.source(Principal.QUICKFIX_RUNTIME));
+      assertThat(observer.queryForObject("SELECT current_user", String.class))
+          .isEqualTo(Principal.QUICKFIX_RUNTIME.role());
+      final var migrator = new JdbcTemplate(database.source(Principal.QUICKFIX_MIGRATOR));
+      migrator.execute("""
+          ALTER TABLE quickfix_gateway.matching_consumer_progress
+          ADD CONSTRAINT fixture_reject_progress CHECK (last_processed_offset > 0)
+          """);
+      assertThat(producer.send(new ProducerRecord<>(
+          partition.topic(), partition.partition(), EVENT_ID, payload))
+          .get(10, TimeUnit.SECONDS).offset()).isZero();
+      listenerContext(broker, group, runtime, new DataSourceTransactionManager(runtime))
+          .run(context -> {
+            assertThat(context).hasNotFailed();
+            final var position = new DeliveryPosition(partition.topic(), partition.partition(), 0);
+            final var status = context.getBean(QuickFixFinalMatchingEventStatus.class);
+            await("rollback quarantine at offset 0",
+                () -> status.quarantinePosition().filter(position::equals).isPresent());
+            assertThat(committedOffset(inspector, partition)).isEqualTo(-1);
+            assertThat(quarantineReason(observer, 0)).contains("fixture_reject_progress");
+            assertFactCounts(observer, 0, 0, 0);
+            context.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers()
+                .forEach(container -> container.stop());
+            migrator.execute("""
+                ALTER TABLE quickfix_gateway.matching_consumer_progress
+                DROP CONSTRAINT fixture_reject_progress
+                """);
+            context.getBean(FinalMatchingEventFixConsumer.class).resume(position, CLOCK.millis());
+          });
+
+      final var gates = List.of(new CommitGate(), new CommitGate());
+      final var commits = new AtomicInteger();
+      final var manager = new DataSourceTransactionManager(runtime);
+      manager.setTransactionExecutionListeners(List.of(new TransactionExecutionListener() {
+        @Override
+        public void afterCommit(TransactionExecution transaction, Throwable failure) {
+          if (failure == null) {
+            final int index = commits.getAndIncrement();
+            if (index < gates.size()) {
+              gates.get(index).observe();
+            }
+          }
+        }
+      }));
+      listenerContext(broker, group, runtime, manager).run(context -> {
+        final List<Map<String, Object>> intents;
+        try {
+          assertThat(context).hasNotFailed();
+          gates.getFirst().awaitCommit();
+          assertCommittedTrade(observer, 0);
+          intents = deliveryFacts(observer);
+          assertThat(intents).hasSize(2);
+          assertThat(intents).extracting(row -> row.get("delivery_id")).doesNotHaveDuplicates();
+          assertThat(intents).extracting(row -> row.get("recipient_order_id"))
+              .containsExactly(MAKER_ORDER_ID, TAKER_ORDER_ID);
+          assertThat(intents).extracting(row -> row.get("exec_id")).doesNotHaveDuplicates();
+          assertThat(committedOffset(inspector, partition)).isEqualTo(-1);
+          gates.getFirst().release();
+          await("Kafka committed-next 1", () -> committedOffset(inspector, partition) == 1);
+          assertThat(producer.send(new ProducerRecord<>(
+              partition.topic(), partition.partition(), EVENT_ID, payload))
+              .get(10, TimeUnit.SECONDS).offset()).isEqualTo(1);
+          gates.getLast().awaitCommit();
+          assertCommittedTrade(observer, 1);
+          assertThat(deliveryFacts(observer)).isEqualTo(intents);
+          assertThat(committedOffset(inspector, partition)).isEqualTo(1);
+          gates.getLast().release();
+          await("Kafka committed-next 2", () -> committedOffset(inspector, partition) == 2);
+        } finally {
+          gates.forEach(CommitGate::release);
+        }
+        final var original = MatchingEvent.parseFrom(payload);
+        final byte[] conflicting = original.toBuilder().setTradeExecuted(
+            original.getTradeExecuted().toBuilder()
+                .setPriceUnits(original.getTradeExecuted().getPriceUnits() + 1))
+            .build().toByteArray();
+        assertThat(producer.send(new ProducerRecord<>(
+            partition.topic(), partition.partition(), EVENT_ID, conflicting))
+            .get(10, TimeUnit.SECONDS).offset()).isEqualTo(2);
+        final var conflict = new DeliveryPosition(partition.topic(), partition.partition(), 2);
+        final var status = context.getBean(QuickFixFinalMatchingEventStatus.class);
+        await("conflict quarantine at offset 2",
+            () -> status.quarantinePosition().filter(conflict::equals).isPresent());
+        assertThat(committedOffset(inspector, partition)).isEqualTo(2);
+        assertCommittedTrade(observer, 1);
+        assertThat(deliveryFacts(observer)).isEqualTo(intents);
+        assertThat(quarantineReason(observer, 2))
+            .contains("matching event identity has conflicting payload bytes");
+        assertThat(commits).hasValue(2);
+      });
+    }
+  }
+
+  private ApplicationContextRunner listenerContext(
+      EmbeddedKafkaBroker broker, String group, DriverManagerDataSource runtime,
+      DataSourceTransactionManager manager) {
+    return new ApplicationContextRunner()
+        .withInitializer(context -> {
+          context.getBeanFactory()
+              .setConversionService(ApplicationConversionService.getSharedInstance());
+          try {
+            for (var source : new YamlPropertySourceLoader().load(
+                "quickfix-config", new ClassPathResource("application.yaml"))) {
+              context.getEnvironment().getPropertySources().addLast(source);
+            }
+          } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+          }
+        })
+        .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
+        .withUserConfiguration(QuickFixGatewayFinalMatchingEventConfiguration.class,
+            TransactionConfiguration.class)
+        .withPropertyValues(
+            "spring.kafka.bootstrap-servers=" + broker.getBrokersAsString(),
+            "simplematch.quickfix-gateway.final-matching-events.consumer-group=" + group,
+            "simplematch.quickfix-gateway.final-matching-events.enabled=true",
+            "simplematch.quickfix-gateway.final-matching-events.maximum-attempts=1")
+        .withBean(JdbcTemplate.class, () -> new JdbcTemplate(runtime))
+        .withBean(Clock.class, () -> CLOCK)
+        .withBean(MatchingTopologyProfile.class, () -> MatchingTopologyProfile.LOCAL_5_400)
+        .withBean(OrderSessionRegistry.class, this::orderRegistry)
+        // Isolate the listener's durable acceptance from asynchronous FIX socket dispatch.
+        .withBean(TaskScheduler.class, () -> mock(TaskScheduler.class))
+        .withBean(FixSessionMessageSender.class, () -> mock(FixSessionMessageSender.class))
+        .withBean(PlatformTransactionManager.class, () -> manager);
+  }
+
+  @Configuration(proxyBeanMethods = false)
+  @EnableTransactionManagement
+  static class TransactionConfiguration {}
+
+  private static long committedOffset(KafkaConsumer<byte[], byte[]> inspector,
+      TopicPartition partition) {
+    final var offset = inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition);
+    return offset == null ? -1 : offset.offset();
+  }
+
+  private static void await(String description, BooleanSupplier condition)
+      throws InterruptedException {
+    final long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+    while (System.nanoTime() < deadline) {
+      if (condition.getAsBoolean()) {
+        return;
+      }
+      Thread.sleep(50);
+    }
+    assertThat(condition.getAsBoolean()).as(description).isTrue();
+  }
+
+  private static final class CommitGate {
+    private final CountDownLatch committed = new CountDownLatch(1);
+    private final CountDownLatch released = new CountDownLatch(1);
+
+    void observe() {
+      committed.countDown();
+      try {
+        if (!released.await(20, TimeUnit.SECONDS)) {
+          throw new IllegalStateException("Commit observation was not released");
+        }
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("Interrupted commit observation", interrupted);
+      }
+    }
+
+    void awaitCommit() throws InterruptedException {
+      assertThat(committed.await(15, TimeUnit.SECONDS))
+          .as("physical PostgreSQL commit observed before listener returns").isTrue();
+    }
+
+    void release() {
+      released.countDown();
+    }
+  }
+
+  private static String quarantineReason(JdbcTemplate observer, long offset) {
+    return observer.queryForObject("""
+        SELECT reason FROM quickfix_gateway.matching_consumer_quarantines
+        WHERE partition_id=0 AND offset_value=? AND status='QUARANTINED'
+        """, String.class, offset);
+  }
+
+  private static List<Map<String, Object>> deliveryFacts(JdbcTemplate observer) {
+    return observer.queryForList("""
+        SELECT encode(delivery_id, 'hex') AS delivery_id,
+          recipient_order_id::text AS recipient_order_id, exec_id, session_id,
+          source_offset, last_price_units, status
+        FROM quickfix_gateway.fix_delivery_intents ORDER BY delivery_index
+        """);
+  }
+
+  private static void assertCommittedTrade(JdbcTemplate observer, long offset) {
+    assertFactCounts(observer, 1, 2, 1);
+    assertThat(observer.queryForObject(
+        "SELECT last_processed_offset FROM quickfix_gateway.matching_consumer_progress", Long.class))
+        .isEqualTo(offset);
+  }
+
+  private static void assertFactCounts(JdbcTemplate observer, int inbox, int intents, int progress) {
+    assertThat(observer.queryForObject(
+        "SELECT COUNT(*) FROM quickfix_gateway.matching_event_inbox", Integer.class))
+        .isEqualTo(inbox);
+    assertThat(observer.queryForObject(
+        "SELECT COUNT(*) FROM quickfix_gateway.fix_delivery_intents", Integer.class))
+        .isEqualTo(intents);
+    assertThat(observer.queryForObject(
+        "SELECT COUNT(*) FROM quickfix_gateway.matching_consumer_progress", Integer.class))
+        .isEqualTo(progress);
+  }
+
+  @Test
+  void missingKafkaOffsetCannotAcknowledgeDuplicateFixDelivery() throws Exception {
     usePostgres();
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
@@ -129,7 +370,7 @@ class FinalMatchingEventFixConsumerTest {
   }
 
   @Test
-  void conflictingEventBytesCannotAcknowledgeOrCreateAnotherFixIntent() throws IOException {
+  void conflictingEventBytesCannotAcknowledgeOrCreateAnotherFixIntent() throws Exception {
     usePostgres();
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
@@ -214,9 +455,7 @@ class FinalMatchingEventFixConsumerTest {
   }
 
   private FinalMatchingEventFixDeliveryHandler realHandler() {
-    final OrderSessionRegistry registry = new OrderSessionRegistry();
-    register(registry, MAKER_ORDER_ID, Side.SIDE_SELL, "M-1");
-    register(registry, TAKER_ORDER_ID, Side.SIDE_BUY, "T-1");
+    final OrderSessionRegistry registry = orderRegistry();
     final FinalMatchingEventFixDeliveryApplicationService service =
         new FinalMatchingEventFixDeliveryApplicationService(
             new JdbcFinalFixDeliveryStore(jdbcTemplate),
@@ -224,6 +463,13 @@ class FinalMatchingEventFixConsumerTest {
             CLOCK);
     return (envelope, partition, offset) ->
         transactions.execute(status -> service.persist(envelope, partition, offset));
+  }
+
+  private OrderSessionRegistry orderRegistry() {
+    final OrderSessionRegistry registry = new OrderSessionRegistry();
+    register(registry, MAKER_ORDER_ID, Side.SIDE_SELL, "M-1");
+    register(registry, TAKER_ORDER_ID, Side.SIDE_BUY, "T-1");
+    return registry;
   }
 
   private void register(

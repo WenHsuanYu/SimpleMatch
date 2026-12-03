@@ -78,9 +78,12 @@ ledger 做重送與冪等回報。same-owner restart 不等於 standby failover�
 overlay 已指定 `LOCAL_5_400`，focused tests 亦覆蓋五 owner。
 但真實部署的 fail-closed readiness 與必須手動 `open`，仍須
 以現行 Local runtime／完整驗收證據確認，不能把 source 測試當作 PASS。
-後續須以 fresh `quickfix_gateway` Flyway V1、schema owner 與非 owner
-Runtime grants 保存 FIX session、message 與交付狀態，實測拒絕
-未授權 DDL/DML。T01/T02 工具驗證與歷史 Gateway 測試都不能當成
-已完成五 owner cutover 或 Local `verifyAll`。
+**CURRENT — isolated PostgreSQL/Kafka integration:** fresh `quickfix_gateway`
+Flyway V1 已由獨立 migrator 安裝，非 owner Runtime 的實際 JDBC
+Store/Log、交付 ledger、交易回滾及 commit-before-ACK 均有整合測試。
+QuickFIX/J 中斷於 message 持久化與 sender sequence 更新之間時，
+重試需要 `messages.UPDATE`；其他 inbox、audit 與 log 權限維持原政策。
+部署時的 restricted principal wiring、live FIX session restart、
+五 owner cutover 及 Local `verifyAll` 仍須各自驗證。
 權威來源：`services/quickfix-gateway/src/main/`、
 `services/quickfix-gateway/README.md`、ADR-0018/0019。

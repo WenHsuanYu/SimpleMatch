@@ -2,11 +2,11 @@ package com.simplematch.quickfixgateway.fix;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.common.v2.TimeInForce;
 import com.simplematch.quickfixgateway.store.JdbcFinalFixDeliveryStore;
+import com.simplematch.quickfixgateway.support.QuickFixGatewayTestDatabase;
 import com.simplematch.quickfixgateway.test.FixMessageSnapshot;
 import com.simplematch.quickfixgateway.wal.FixSessionIdentity;
 import com.simplematch.quickfixgateway.wal.RawFixMessage;
@@ -15,15 +15,17 @@ import com.simplematch.quickfixgateway.wal.WalMetadata;
 import com.simplematch.quickfixgateway.wal.WalOrderReference;
 import com.simplematch.quickfixgateway.wal.WalOrderTerms;
 import com.simplematch.quickfixgateway.wal.WalRecord;
+import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import quickfix.Message;
 import quickfix.SessionID;
@@ -35,21 +37,16 @@ class FinalFixDeliveryDispatcherTest {
   private static final UUID ORDER_ID = UUID.fromString("0198a001-0000-7000-8000-000000000011");
 
   private DriverManagerDataSource dataSource;
+  private QuickFixGatewayTestDatabase database;
   private JdbcFinalFixDeliveryStore store;
   private OrderSessionRegistry registry;
 
   @BeforeEach
-  void setUp() {
-    dataSource = PostgresTestDatabase.create("quickfix-gateway");
-    Flyway.configure()
-        .dataSource(dataSource)
-        .schemas("quickfix_gateway")
-        .defaultSchema("quickfix_gateway")
-        .locations("classpath:db/migration/quickfix-gateway")
-        .load()
-        .migrate();
-    store =
-        new JdbcFinalFixDeliveryStore(new org.springframework.jdbc.core.JdbcTemplate(dataSource));
+  void setUp() throws Exception {
+    database = new QuickFixGatewayTestDatabase();
+    assertThat(database.install()).isEqualTo(1);
+    dataSource = database.source(Principal.QUICKFIX_RUNTIME);
+    store = new JdbcFinalFixDeliveryStore(new JdbcTemplate(dataSource));
     registry = new OrderSessionRegistry();
     registry.registerAcceptedOrder(
         sessionId(),
@@ -70,18 +67,27 @@ class FinalFixDeliveryDispatcherTest {
         'A');
   }
 
+  @AfterEach
+  void closeDatabase() {
+    if (database != null) {
+      database.close();
+    }
+  }
+
   @Test
   void failedSendRemainsPendingAndReplayUsesTheSameStableExecId() {
     store.recordDeliveryIntents(List.of(intent()));
     final List<Message> sent = new ArrayList<>();
+    final List<SessionID> recipients = new ArrayList<>();
     final int[] attempts = {0};
     final FixSessionMessageSender sender =
         (sessionId, message) -> {
           attempts[0] += 1;
+          recipients.add(sessionId);
+          sent.add(message);
           if (attempts[0] == 1) {
             throw new IllegalStateException("socket outcome is uncertain");
           }
-          sent.add(message);
         };
     final FinalFixDeliveryDispatcher dispatcher =
         new FinalFixDeliveryDispatcher(
@@ -89,13 +95,21 @@ class FinalFixDeliveryDispatcherTest {
 
     dispatcher.dispatchPending();
     assertThat(store.pendingIntentCount()).isEqualTo(1L);
+    assertThat(store.findPending(1).getFirst().identity()).isEqualTo(intent().identity());
 
-    dispatcher.dispatchPending();
+    final var reopenedStore = new JdbcFinalFixDeliveryStore(new JdbcTemplate(dataSource));
+    final var recoveredDispatcher = new FinalFixDeliveryDispatcher(
+        reopenedStore, new FinalFixExecutionReportMapper(), sender, registry, CLOCK, 10);
+    recoveredDispatcher.dispatchPending();
 
-    assertThat(store.pendingIntentCount()).isZero();
+    assertThat(reopenedStore.pendingIntentCount()).isZero();
     assertThat(attempts[0]).isEqualTo(2);
-    assertThat(FixMessageSnapshot.snapshot(sent.getFirst(), 35, 17, 150, 39, 38, 151, 14, 6, 32, 31))
-        .isEqualTo("35=8|17=trade-id-maker|150=F|39=2|38=100|151=0|14=100|6=100|32=100|31=100");
+    assertThat(recipients).containsExactly(sessionId(), sessionId());
+    assertThat(sent).hasSize(2).allSatisfy(message -> assertThat(
+        FixMessageSnapshot.snapshot(message, 35, 17, 150, 39, 38, 151, 14, 6, 32, 31))
+        .isEqualTo("35=8|17=trade-id-maker|150=F|39=2|38=100|151=0|14=100|6=100|32=100|31=100"));
+    assertThat(new JdbcTemplate(dataSource).queryForObject(
+        "SELECT COUNT(*) FROM quickfix_gateway.fix_delivery_intents", Integer.class)).isEqualTo(1);
     assertThat(registry.find(ORDER_ID.toString()).orElseThrow().lifecycle().currentOrdStatus())
         .isEqualTo('2');
   }

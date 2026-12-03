@@ -4,33 +4,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
+import com.simplematch.quickfixgateway.fix.CredentialRedactingFixLogFactory;
+import com.simplematch.quickfixgateway.support.QuickFixGatewayTestDatabase;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
-import com.simplematch.tools.postgresql.PostgresMigration.SequenceGrant;
-import com.simplematch.tools.postgresql.PostgresMigration.SequencePrivilege;
-import com.simplematch.tools.postgresql.PostgresMigration.TableGrant;
-import com.simplematch.tools.postgresql.PostgresMigration.TablePrivilege;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.time.Duration;
-import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import quickfix.JdbcLogFactory;
+import quickfix.JdbcStoreFactory;
+import quickfix.SessionID;
+import quickfix.SessionSettings;
 
 /** Verifies the real QuickFIX V1 through the restricted #274/#275 PostgreSQL installer. */
 class QuickFixGatewayRestrictedMigrationIntegrationTest {
   @Test
   void freshV1InstallsWithoutDatabaseCreateAndRuntimeCannotEscalate() throws Exception {
-    try (var fixture = new GatewayDatabase();
-        var admin = fixture.loginAdmin();
+    try (var fixture = new QuickFixGatewayTestDatabase();
+        var admin = fixture.administrator();
         var runtime = fixture.login(Principal.QUICKFIX_RUNTIME)) {
       try (var migrator = fixture.login(Principal.QUICKFIX_MIGRATOR)) {
         assertThat(scalar(migrator, "SELECT current_user"))
@@ -40,14 +31,8 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
             .isFalse();
       }
 
-      final var policy = currentRuntimePolicy();
-      final var migratorSource = fixture.migratorDataSource();
-      assertEquals(1, PostgresMigration.install(admin, fixture.ownership(),
-          migratorSource, runtime, PostgresMigration.Owner.QUICKFIX,
-          "classpath:db/migration/quickfix-gateway", policy));
-      assertEquals(0, PostgresMigration.install(admin, fixture.ownership(),
-          migratorSource, runtime, PostgresMigration.Owner.QUICKFIX,
-          "classpath:db/migration/quickfix-gateway", policy));
+      assertEquals(1, fixture.install());
+      assertEquals(0, fixture.install());
 
       try (var migrator = fixture.login(Principal.QUICKFIX_MIGRATOR)) {
         assertThat(scalar(migrator,
@@ -71,37 +56,87 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
       assertDenied(runtime, "SET ROLE quickfix_gateway_migrator");
       assertDenied(runtime, "SELECT * FROM quickfix_gateway.flyway_schema_history");
       assertDenied(runtime, "SELECT * FROM account_service.private_fixture");
+      assertDenied(runtime, "INSERT INTO account_service.private_fixture VALUES (1)");
+      assertDenied(runtime, "ALTER TABLE quickfix_gateway.messages ADD COLUMN illegal integer");
+      assertDenied(runtime, "TRUNCATE quickfix_gateway.matching_event_inbox");
       assertDenied(runtime, "UPDATE quickfix_gateway.matching_event_inbox "
           + "SET received_at_unix_ms = 20");
       assertDenied(runtime, "DELETE FROM quickfix_gateway.fix_delivery_intents");
+      assertDenied(runtime, "UPDATE quickfix_gateway.event_log SET text='changed'");
+      assertDenied(runtime, "DELETE FROM quickfix_gateway.messages_log");
+      assertDenied(runtime, "UPDATE quickfix_gateway.gateway_operation_audit SET reason='changed'");
     }
   }
 
-  private static PostgresMigration.Policy currentRuntimePolicy() {
-    return new PostgresMigration.Policy(
-        List.of(
-            table("matching_event_inbox", TablePrivilege.SELECT, TablePrivilege.INSERT),
-            table("fix_delivery_intents", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE),
-            table("matching_consumer_progress", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE),
-            table("matching_consumer_quarantines", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE),
-            table("gateway_operation_audit", TablePrivilege.INSERT),
-            table("sessions", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE),
-            table("messages", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.DELETE),
-            table("event_log", TablePrivilege.INSERT),
-            table("messages_log", TablePrivilege.INSERT)),
-        List.of(
-            new SequenceGrant("event_log_sequence", Set.of(SequencePrivilege.USAGE)),
-            new SequenceGrant("messages_log_sequence", Set.of(SequencePrivilege.USAGE))),
-        List.of());
-  }
+  @Test
+  void runtimeReopensAndPersistsMessageInterruptedBeforeSequenceAdvance() throws Exception {
+    try (var fixture = new QuickFixGatewayTestDatabase()) {
+      assertEquals(1, fixture.install());
+      final var session = new SessionID("FIX.4.4", "SIMPLEMATCH", "SUB", "LOC",
+          "CLIENT", "TARGET-SUB", "TARGET-LOC", "PRIMARY");
+      final var otherSession = new SessionID("FIX.4.4", "SIMPLEMATCH", "SUB", "LOC",
+          "CLIENT", "TARGET-SUB", "TARGET-LOC", "SECONDARY");
+      final var settings = new SessionSettings();
+      settings.setString(session, "PersistMessages", "Y");
+      settings.setString(otherSession, "PersistMessages", "Y");
+      final var factory = new JdbcStoreFactory(settings);
+      factory.setDataSource(fixture.source(Principal.QUICKFIX_RUNTIME));
+      final String message = "8=FIX.4.4\u000135=8\u000134=1\u000117=E-1\u0001";
 
-  private static TableGrant table(String name, TablePrivilege... privileges) {
-    return new TableGrant(name, Set.copyOf(Arrays.asList(privileges)));
+      final var original = factory.create(session);
+      assertThat(original.getNextSenderMsgSeqNum()).isEqualTo(1);
+      assertThat(original.set(1, message)).isTrue();
+      // QuickFIX/J persists the message before incrementing the sender sequence.
+      final var reopened = factory.create(session);
+      assertThat(reopened.getNextSenderMsgSeqNum()).isEqualTo(1);
+      assertThat(reopened.set(1, message)).isTrue();
+      reopened.incrNextSenderMsgSeqNum();
+      reopened.setNextTargetMsgSeqNum(4);
+      final var recovered = factory.create(session);
+      assertThat(recovered.getNextSenderMsgSeqNum()).isEqualTo(2);
+      assertThat(recovered.getNextTargetMsgSeqNum()).isEqualTo(4);
+      final var messages = new ArrayList<String>();
+      recovered.get(1, 1, messages);
+      assertThat(messages).containsExactly(message);
+
+      final var other = factory.create(otherSession);
+      assertThat(other.getNextSenderMsgSeqNum()).isEqualTo(1);
+      assertThat(other.set(1, "other-session-message")).isTrue();
+      other.incrNextSenderMsgSeqNum();
+      final var logFactory = new JdbcLogFactory(settings);
+      logFactory.setDataSource(fixture.source(Principal.QUICKFIX_RUNTIME));
+      final var log = new CredentialRedactingFixLogFactory(logFactory).create(session);
+      log.onEvent("session-recovered");
+      log.onOutgoing(message);
+      log.onIncoming("8=FIX.4.4\u000135=0\u0001");
+      try (var migrator = fixture.login(Principal.QUICKFIX_MIGRATOR)) {
+        // The Runtime log permissions are insert-only: inspect durable facts independently.
+        final String identity = "trim(beginstring)='FIX.4.4' AND sendercompid='SIMPLEMATCH' "
+            + "AND sendersubid='SUB' AND senderlocid='LOC' AND targetcompid='CLIENT' "
+            + "AND targetsubid='TARGET-SUB' AND targetlocid='TARGET-LOC' "
+            + "AND session_qualifier='PRIMARY'";
+        assertThat(scalar(migrator, "SELECT COUNT(*) FROM quickfix_gateway.sessions WHERE "
+            + identity + " AND incoming_seqnum=4 AND outgoing_seqnum=2")).isEqualTo("1");
+        assertThat(scalar(migrator, "SELECT COUNT(*) FROM quickfix_gateway.messages WHERE "
+            + identity + " AND msgseqnum=1")).isEqualTo("1");
+        assertThat(scalar(migrator, "SELECT text FROM quickfix_gateway.event_log WHERE "
+            + identity + " AND id>0")).isEqualTo("session-recovered");
+        assertThat(scalar(migrator, "SELECT COUNT(*) FROM quickfix_gateway.messages_log WHERE "
+            + identity + " AND id>0")).isEqualTo("2");
+      }
+
+      recovered.reset();
+      final var reset = factory.create(session);
+      assertThat(reset.getNextSenderMsgSeqNum()).isEqualTo(1);
+      assertThat(reset.getNextTargetMsgSeqNum()).isEqualTo(1);
+      messages.clear();
+      reset.get(1, 1, messages);
+      assertThat(messages).isEmpty();
+      final var independent = factory.create(otherSession);
+      assertThat(independent.getNextSenderMsgSeqNum()).isEqualTo(2);
+      independent.get(1, 1, messages);
+      assertThat(messages).containsExactly("other-session-message");
+    }
   }
 
   private static void assertCurrentBusinessDml(Connection runtime) throws SQLException {
@@ -154,28 +189,6 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
           VALUES (gen_random_uuid(), 'OPEN', 'operator', 'ready',
             'ACCEPTED', 'OPEN', 'OPEN_ELIGIBLE', 12)
           """));
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.sessions
-            (beginstring, sendercompid, sendersubid, senderlocid, targetcompid,
-              targetsubid, targetlocid, session_qualifier, creation_time,
-              incoming_seqnum, outgoing_seqnum)
-          VALUES ('FIX.4.4', 'SIMPLEMATCH', '', '', 'CLIENT', '', '', '',
-            CURRENT_TIMESTAMP, 1, 1)
-          """));
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.messages
-            (beginstring, sendercompid, sendersubid, senderlocid, targetcompid,
-              targetsubid, targetlocid, session_qualifier, msgseqnum, message)
-          VALUES ('FIX.4.4', 'SIMPLEMATCH', '', '', 'CLIENT', '', '', '', 1, 'message')
-          """));
-      for (String table : List.of("event_log", "messages_log")) {
-        assertEquals(1, sql.executeUpdate("INSERT INTO quickfix_gateway." + table + """
-            (time, beginstring, sendercompid, sendersubid, senderlocid, targetcompid,
-              targetsubid, targetlocid, session_qualifier, text)
-            VALUES (CURRENT_TIMESTAMP, 'FIX.4.4', 'SIMPLEMATCH', '', '', 'CLIENT',
-              '', '', '', 'persisted')
-            """));
-      }
     }
   }
 
@@ -200,66 +213,4 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
     }
   }
 
-  private static final class GatewayDatabase implements AutoCloseable {
-    private final UUID runId = UUID.randomUUID();
-    private final String databaseName = "simplematch_run_" + runId.toString().replace("-", "");
-    private final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18.4")
-        .withDatabaseName(databaseName)
-        .withCommand("postgres", "-c", "cluster_name=" + databaseName)
-        .withLabel("simplematch.issue", "281")
-        .withLabel("simplematch.run", runId.toString())
-        .withStartupTimeout(Duration.ofSeconds(90));
-    private final EnumMap<Principal, char[]> passwords = new EnumMap<>(Principal.class);
-    private final RunOwnership ownership;
-
-    GatewayDatabase() throws Exception {
-      try {
-        postgres.start();
-        for (var principal : Principal.values()) {
-          passwords.put(principal, UUID.randomUUID().toString().toCharArray());
-        }
-        try (var admin = loginAdmin()) {
-          ownership = new RunOwnership(runId, databaseName,
-              scalar(admin, "SELECT system_identifier::text FROM pg_control_system()"));
-          PostgresBootstrap.provision(admin, ownership,
-              principal -> passwords.get(principal).clone());
-        }
-      } catch (Exception | Error failure) {
-        try {
-          close();
-        } catch (RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-        throw failure;
-      }
-    }
-
-    RunOwnership ownership() {
-      return ownership;
-    }
-
-    Connection loginAdmin() throws SQLException {
-      return DriverManager.getConnection(postgres.getJdbcUrl(),
-          postgres.getUsername(), postgres.getPassword());
-    }
-
-    Connection login(Principal principal) throws SQLException {
-      return DriverManager.getConnection(postgres.getJdbcUrl(), principal.role(),
-          new String(passwords.get(principal)));
-    }
-
-    DriverManagerDataSource migratorDataSource() {
-      return new DriverManagerDataSource(postgres.getJdbcUrl(),
-          Principal.QUICKFIX_MIGRATOR.role(),
-          new String(passwords.get(Principal.QUICKFIX_MIGRATOR)));
-    }
-
-    @Override
-    public void close() {
-      for (char[] password : passwords.values()) {
-        Arrays.fill(password, '\0');
-      }
-      postgres.close();
-    }
-  }
 }
