@@ -3,25 +3,17 @@ package com.simplematch.unifiedmarketdata.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
 import com.simplematch.tools.postgresql.PostgresMigration.Owner;
-import com.simplematch.tools.postgresql.PostgresMigration.TablePrivilege;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
-import java.time.Duration;
+import java.sql.Statement;
+import java.time.LocalDate;
 import java.util.Arrays;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Set;
 import java.util.UUID;
+import org.apache.kafka.common.Uuid;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.postgresql.ds.PGSimpleDataSource;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Authenticates the dedicated Unified Flyway and Runtime principals against the real V1. */
 class UnifiedMarketDataOwnerAuthorizationTest {
@@ -31,7 +23,7 @@ class UnifiedMarketDataOwnerAuthorizationTest {
   @Test
   @Timeout(120)
   void runtimeCannotRewriteVerifiedKafkaSourceIdentity() throws Exception {
-    try (var fixture = new IsolatedOwnerDatabase();
+    try (var fixture = new UnifiedMarketDataTestDatabase();
         var administrator = fixture.connectAdministrator();
         var runtime = fixture.connect(Principal.UNIFIED_RUNTIME)) {
       assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
@@ -39,17 +31,30 @@ class UnifiedMarketDataOwnerAuthorizationTest {
           .isInstanceOf(IllegalStateException.class)
           .hasMessageContaining("dedicated non-migrator runtime principal");
       UnifiedMarketDataApplication.requireRuntimePrincipal(runtime);
+      // Preserve the driver's existing URL-query precedence over URI userinfo.
+      // These credentials are generated exclusively for this disposable fixture.
+      final var mixedDsn = fixture.jdbcDsn(Principal.UNIFIED_RUNTIME)
+          .replace("jdbc:postgresql://", "postgresql://wrong-user:wrong-password@");
+      try (var pool = UnifiedMarketDataApplication.openRuntimeDatabase(mixedDsn);
+          var pooled = pool.getConnection();
+          var direct = pool.getDataSource().getConnection()) {
+        UnifiedMarketDataApplication.requireRuntimePrincipal(pooled);
+        UnifiedMarketDataApplication.requireRuntimePrincipal(direct);
+        assertThat(pooled.getCatalog()).isEqualTo(runtime.getCatalog());
+        assertThat(direct.getCatalog()).isEqualTo(runtime.getCatalog());
+        assertThat(pooled.getSchema()).isEqualTo(SCHEMA);
+      }
       final var generation = new JdbcUnifiedSourceLedger.Generation(
-          UUID.randomUUID(), "2026-12-01-regular", java.time.LocalDate.of(2026, 12, 1),
+          UUID.randomUUID(), "2026-12-01-regular", LocalDate.of(2026, 12, 1),
           "a".repeat(64), "stable-least-loaded-v1");
       runtime.setAutoCommit(false);
       try {
         new JdbcUnifiedSourceLedger().pinVerifiedGeneration(runtime, new VerifiedSourceBoundary(
             generation, "sha256:" + "b".repeat(64), new long[5],
-            org.apache.kafka.common.Uuid.randomUuid(),
-            org.apache.kafka.common.Uuid.randomUuid(), new byte[32]));
+            Uuid.randomUuid(),
+            Uuid.randomUuid(), new byte[32]));
         runtime.commit();
-      } catch (Exception failure) {
+      } catch (SQLException | RuntimeException failure) {
         runtime.rollback();
         throw failure;
       }
@@ -68,22 +73,22 @@ class UnifiedMarketDataOwnerAuthorizationTest {
   @Test
   @Timeout(120)
   void restrictedRuntimeSerializesCrossPartitionDuplicateEventIds() throws Exception {
-    try (var fixture = new IsolatedOwnerDatabase();
+    try (var fixture = new UnifiedMarketDataTestDatabase();
         var administrator = fixture.connectAdministrator();
         var first = fixture.connect(Principal.UNIFIED_RUNTIME);
         var second = fixture.connect(Principal.UNIFIED_RUNTIME)) {
       assertThat(fixture.install(administrator, first)).isEqualTo(1);
       final var ledger = new JdbcUnifiedSourceLedger();
       final var generation = new JdbcUnifiedSourceLedger.Generation(
-          UUID.randomUUID(), "2026-12-01-regular", java.time.LocalDate.of(2026, 12, 1),
+          UUID.randomUUID(), "2026-12-01-regular", LocalDate.of(2026, 12, 1),
           "a".repeat(64), "stable-least-loaded-v1");
       first.setAutoCommit(false);
       second.setAutoCommit(false);
       try {
         ledger.pinVerifiedGeneration(first, new VerifiedSourceBoundary(
             generation, "sha256:" + "b".repeat(64), new long[5],
-            org.apache.kafka.common.Uuid.randomUuid(),
-            org.apache.kafka.common.Uuid.randomUuid(), new byte[32]));
+            Uuid.randomUuid(),
+            Uuid.randomUuid(), new byte[32]));
         first.commit();
         // Defensive ledger-level collision: transport validation prohibits this wire
         // identity across partitions, but PG must still serialize its business dedup.
@@ -115,10 +120,12 @@ class UnifiedMarketDataOwnerAuthorizationTest {
         try (var sql = first.createStatement();
             var rows = sql.executeQuery(
                 "SELECT count(*) FROM unified_market_data.unified_source_inbox")) {
-          assertThat(rows.next()).isTrue();
+          if (!rows.next()) {
+            throw new AssertionError("Expected a PostgreSQL result row");
+          }
           assertThat(rows.getLong(1)).isEqualTo(2L);
         }
-      } catch (Exception failure) {
+      } catch (SQLException | RuntimeException failure) {
         first.rollback();
         second.rollback();
         throw failure;
@@ -129,7 +136,7 @@ class UnifiedMarketDataOwnerAuthorizationTest {
   @Test
   @Timeout(120)
   void actualRestrictedRuntimeCanCommitAndVerifySourceLedger() throws Exception {
-    try (var fixture = new IsolatedOwnerDatabase();
+    try (var fixture = new UnifiedMarketDataTestDatabase();
         var administrator = fixture.connectAdministrator();
         var runtime = fixture.connect(Principal.UNIFIED_RUNTIME)) {
       assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
@@ -139,13 +146,13 @@ class UnifiedMarketDataOwnerAuthorizationTest {
         final var source = new JdbcUnifiedSourceLedger.SourceRecord(
             new JdbcUnifiedSourceLedger.Generation(
                 UUID.randomUUID(), "2026-12-01-regular",
-                java.time.LocalDate.of(2026, 12, 1),
+                LocalDate.of(2026, 12, 1),
                 "a".repeat(64), "stable-least-loaded-v1"),
             4, 0, new byte[32], new byte[32], 0, 100);
         ledger.pinVerifiedGeneration(runtime, new VerifiedSourceBoundary(
             source.generation(), "sha256:" + "b".repeat(64), new long[5],
-            org.apache.kafka.common.Uuid.randomUuid(),
-            org.apache.kafka.common.Uuid.randomUuid(), new byte[32]));
+            Uuid.randomUuid(),
+            Uuid.randomUuid(), new byte[32]));
         assertThat(ledger.append(runtime, source))
             .isEqualTo(JdbcUnifiedSourceLedger.Outcome.APPENDED);
         runtime.commit();
@@ -160,7 +167,9 @@ class UnifiedMarketDataOwnerAuthorizationTest {
       try (var sql = runtime.createStatement();
           var rows = sql.executeQuery(
               "SELECT count(*) FROM unified_market_data.unified_source_inbox")) {
-        assertThat(rows.next()).isTrue();
+        if (!rows.next()) {
+          throw new AssertionError("Expected a PostgreSQL result row");
+        }
         assertThat(rows.getLong(1)).isEqualTo(1L);
       }
     }
@@ -169,7 +178,7 @@ class UnifiedMarketDataOwnerAuthorizationTest {
   @Test
   @Timeout(120)
   void freshUnifiedV1MigratesOnlyAsOwnerAndRuntimeCannotEscalate() throws Exception {
-    try (var fixture = new IsolatedOwnerDatabase();
+    try (var fixture = new UnifiedMarketDataTestDatabase();
         var administrator = fixture.connectAdministrator();
         var runtime = fixture.connect(Principal.UNIFIED_RUNTIME)) {
       assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
@@ -196,8 +205,8 @@ class UnifiedMarketDataOwnerAuthorizationTest {
           """)) {
         sql.setObject(1, generation);
         sql.setString(2, "a".repeat(64));
-        sql.setString(3, org.apache.kafka.common.Uuid.randomUuid().toString());
-        sql.setString(4, org.apache.kafka.common.Uuid.randomUuid().toString());
+        sql.setString(3, Uuid.randomUuid().toString());
+        sql.setString(4, Uuid.randomUuid().toString());
         sql.setBytes(5, new byte[32]);
         assertThat(sql.executeUpdate()).isEqualTo(1);
       }
@@ -247,51 +256,16 @@ class UnifiedMarketDataOwnerAuthorizationTest {
           VALUES ('XTAI', '2330', 1, ?, ?, 0, 0, ?, 100)
           """, new byte[] {1}, new byte[32], generation);
 
-      try (var sql = runtime.createStatement()) {
-        assertDenied(sql, "UPDATE unified_market_data.unified_generation "
-            + "SET created_at_unix_ms=101");
-        assertThat(sql.executeUpdate(
-            """
-            UPDATE unified_market_data.unified_partition_progress
-            SET updated_at_unix_ms = 101 WHERE partition_id = 0
-            """)).isEqualTo(1);
-        try (var rows = sql.executeQuery(
-            "SELECT count(*) FROM unified_market_data.unified_source_inbox")) {
-          assertThat(rows.next()).isTrue();
-          assertThat(rows.getInt(1)).isEqualTo(1);
-        }
-        assertThat(sql.executeUpdate(
-            """
-            UPDATE unified_market_data.unified_order_book_entries
-            SET leaves_quantity_shares=49
-            """)).isEqualTo(1);
-        assertThat(sql.executeUpdate(
-            """
-            UPDATE unified_market_data.unified_instrument_latest
-            SET updated_at_unix_ms=101
-            """)).isEqualTo(1);
-        assertDenied(sql, "DELETE FROM unified_market_data.unified_partition_progress "
-            + "WHERE partition_id = 4");
-        assertDenied(sql, "UPDATE unified_market_data.unified_source_inbox "
-            + "SET received_at_unix_ms=101");
-        assertDenied(sql, "TRUNCATE unified_market_data.unified_source_inbox");
-        assertDenied(sql, "SELECT * FROM unified_market_data.flyway_schema_history");
-        assertDenied(sql, "CREATE TABLE unified_market_data.unauthorized (id integer)");
-        assertDenied(sql, "SET ROLE unified_market_data_migrator");
-        assertDenied(sql, "SELECT * FROM account_service.owner_only");
-        assertThat(sql.executeUpdate(
-            "DELETE FROM unified_market_data.unified_order_book_entries")).isEqualTo(1);
-        assertThat(sql.executeUpdate(
-            "DELETE FROM unified_market_data.unified_instrument_latest")).isEqualTo(1);
-        assertDenied(sql, "DELETE FROM unified_market_data.unified_source_inbox");
-      }
+      assertRuntimeWritesAndDenials(runtime);
       try (var sql = administrator.createStatement();
           var rows = sql.executeQuery(
               """
               SELECT rolreplication, rolcreaterole, rolcreatedb, rolsuper
               FROM pg_roles WHERE rolname='unified_market_data_runtime'
               """)) {
-        assertThat(rows.next()).isTrue();
+        if (!rows.next()) {
+          throw new AssertionError("Expected a PostgreSQL result row");
+        }
         for (int index = 1; index <= 4; index++) {
           assertThat(rows.getBoolean(index)).isFalse();
         }
@@ -299,7 +273,51 @@ class UnifiedMarketDataOwnerAuthorizationTest {
     }
   }
 
-  private static void assertDenied(java.sql.Statement sql, String statement) {
+  private static void assertRuntimeWritesAndDenials(Connection runtime) throws SQLException {
+    try (var sql = runtime.createStatement()) {
+      assertDenied(sql, "UPDATE unified_market_data.unified_generation "
+          + "SET created_at_unix_ms=101");
+      assertDenied(sql, "DELETE FROM unified_market_data.unified_generation");
+      assertThat(sql.executeUpdate(
+          """
+          UPDATE unified_market_data.unified_partition_progress
+          SET updated_at_unix_ms = 101 WHERE partition_id = 0
+          """)).isEqualTo(1);
+      try (var rows = sql.executeQuery(
+          "SELECT count(*) FROM unified_market_data.unified_source_inbox")) {
+        if (!rows.next()) {
+          throw new AssertionError("Expected a PostgreSQL result row");
+        }
+        assertThat(rows.getInt(1)).isEqualTo(1);
+      }
+      assertThat(sql.executeUpdate(
+          """
+          UPDATE unified_market_data.unified_order_book_entries
+          SET leaves_quantity_shares=49
+          """)).isEqualTo(1);
+      assertThat(sql.executeUpdate(
+          """
+          UPDATE unified_market_data.unified_instrument_latest
+          SET updated_at_unix_ms=101
+          """)).isEqualTo(1);
+      assertDenied(sql, "DELETE FROM unified_market_data.unified_partition_progress "
+          + "WHERE partition_id = 4");
+      assertDenied(sql, "UPDATE unified_market_data.unified_source_inbox "
+          + "SET received_at_unix_ms=101");
+      assertDenied(sql, "TRUNCATE unified_market_data.unified_source_inbox");
+      assertDenied(sql, "SELECT * FROM unified_market_data.flyway_schema_history");
+      assertDenied(sql, "CREATE TABLE unified_market_data.unauthorized (id integer)");
+      assertDenied(sql, "SET ROLE unified_market_data_migrator");
+      assertDenied(sql, "SELECT * FROM account_service.owner_only");
+      assertThat(sql.executeUpdate(
+          "DELETE FROM unified_market_data.unified_order_book_entries")).isEqualTo(1);
+      assertThat(sql.executeUpdate(
+          "DELETE FROM unified_market_data.unified_instrument_latest")).isEqualTo(1);
+      assertDenied(sql, "DELETE FROM unified_market_data.unified_source_inbox");
+    }
+  }
+
+  private static void assertDenied(Statement sql, String statement) {
     assertThatThrownBy(() -> sql.execute(statement))
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())
@@ -316,92 +334,4 @@ class UnifiedMarketDataOwnerAuthorizationTest {
     }
   }
 
-  private static PostgresMigration.Policy runtimePolicy() {
-    return new PostgresMigration.Policy(
-        List.of(
-            grant("unified_generation", TablePrivilege.SELECT, TablePrivilege.INSERT),
-            grant("unified_partition_progress", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE),
-            grant("unified_source_inbox", TablePrivilege.SELECT, TablePrivilege.INSERT),
-            grant("unified_order_book_entries", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE),
-            grant("unified_instrument_latest", TablePrivilege.SELECT, TablePrivilege.INSERT,
-                TablePrivilege.UPDATE, TablePrivilege.DELETE)),
-        List.of(), List.of());
-  }
-
-  private static PostgresMigration.TableGrant grant(
-      String table, TablePrivilege first, TablePrivilege... other) {
-    final Set<TablePrivilege> privileges = java.util.EnumSet.of(first, other);
-    return new PostgresMigration.TableGrant(table, privileges);
-  }
-
-  private static final class IsolatedOwnerDatabase implements AutoCloseable {
-    private final UUID runId = UUID.randomUUID();
-    private final String database = "simplematch_run_" + runId.toString().replace("-", "");
-    private final PostgreSQLContainer container = new PostgreSQLContainer("postgres:18.4")
-        .withDatabaseName(database)
-        .withCommand("postgres", "-c", "cluster_name=" + database)
-        .withStartupTimeout(Duration.ofSeconds(90))
-        .withLabel("simplematch.issue", "282")
-        .withLabel("simplematch.run", runId.toString());
-    private final EnumMap<Principal, char[]> passwords = new EnumMap<>(Principal.class);
-    private final String systemIdentifier;
-
-    private IsolatedOwnerDatabase() throws Exception {
-      try {
-        container.start();
-        for (Principal principal : Principal.values()) {
-          passwords.put(principal, ("test-282-" + UUID.randomUUID()).toCharArray());
-        }
-        try (var administrator = connectAdministrator();
-            var sql = administrator.createStatement();
-            var rows = sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
-          assertThat(rows.next()).isTrue();
-          systemIdentifier = rows.getString(1);
-          PostgresBootstrap.provision(administrator, ownership(),
-              principal -> passwords.get(principal).clone());
-        }
-      } catch (Exception | Error failure) {
-        try {
-          close();
-        } catch (RuntimeException cleanupFailure) {
-          failure.addSuppressed(cleanupFailure);
-        }
-        throw failure;
-      }
-    }
-
-    private RunOwnership ownership() {
-      return new RunOwnership(runId, database, systemIdentifier);
-    }
-
-    private Connection connectAdministrator() throws SQLException {
-      return DriverManager.getConnection(container.getJdbcUrl(),
-          container.getUsername(), container.getPassword());
-    }
-
-    private Connection connect(Principal principal) throws SQLException {
-      return DriverManager.getConnection(container.getJdbcUrl(), principal.role(),
-          new String(passwords.get(principal)));
-    }
-
-    private int install(Connection administrator, Connection runtime) throws SQLException {
-      final var migrator = new PGSimpleDataSource();
-      migrator.setUrl(container.getJdbcUrl());
-      migrator.setUser(Principal.UNIFIED_MIGRATOR.role());
-      migrator.setPassword(new String(passwords.get(Principal.UNIFIED_MIGRATOR)));
-      return PostgresMigration.install(administrator, ownership(), migrator,
-          runtime, OWNER, "classpath:db/migration/unified-market-data", runtimePolicy());
-    }
-
-    @Override
-    public void close() {
-      try {
-        container.close();
-      } finally {
-        passwords.values().forEach(password -> Arrays.fill(password, '\0'));
-      }
-    }
-  }
 }

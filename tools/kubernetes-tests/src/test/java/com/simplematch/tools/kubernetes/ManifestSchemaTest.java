@@ -1,10 +1,12 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -34,6 +36,14 @@ class ManifestSchemaTest {
   @BeforeAll
   void preparePinnedInputs() throws Exception {
     schemas = ManifestSchemas.prepare(root);
+  }
+
+  @Test
+  void localKustomizationRejectsDuplicateYamlKeys() {
+    final var strict = YAMLFactory.builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
+    assertDoesNotThrow(() -> new ObjectMapper(strict).readTree(
+        root.resolve("deploy/k8s/overlays/local/kustomization.yaml").toFile()));
   }
 
   @ParameterizedTest
@@ -213,7 +223,7 @@ class ManifestSchemaTest {
     final var unified = resource(rendered, "Deployment", "unified-market-data");
     assertEquals(1, unified.at("/spec/replicas").asInt());
     assertEquals("Recreate", unified.at("/spec/strategy/type").asText());
-    assertEquals("simplematch/market-data-projection:local",
+    assertEquals("simplematch/unified-market-data:local",
         unified.at("/spec/template/spec/containers/0/image").asText());
     final var criticalConnect = resource(rendered, "Deployment", "kafka-connect");
     assertEquals(2, criticalConnect.at("/spec/replicas").asInt());

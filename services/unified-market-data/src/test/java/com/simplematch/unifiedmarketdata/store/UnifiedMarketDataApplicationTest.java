@@ -3,6 +3,9 @@ package com.simplematch.unifiedmarketdata.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.io.StringReader;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -10,6 +13,16 @@ import org.junit.jupiter.api.Test;
 
 /** The executable Local entry point must never accept a missing identity or TLS downgrade. */
 class UnifiedMarketDataApplicationTest {
+  @Test
+  void offlineOperationRejectsExtraArgumentsBeforeTouchingInfrastructure() {
+    try (var output = new PrintStream(OutputStream.nullOutputStream())) {
+      assertThatThrownBy(() -> UnifiedMarketDataApplication.run(
+          new String[]{"rebuild", "--force"}, Map.of(), new StringReader(""), output))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("Usage");
+    }
+  }
+
   @Test
   void localBootstrapRequiresCompletePinnedIdentityRestrictedDatabaseAndMutualTls() {
     final var env = new HashMap<>(Map.ofEntries(

@@ -1,0 +1,65 @@
+# #285: requires an independently provisioned, non-superuser UMD migrator DSN.
+# Execution ordering and post-migration grants remain a separate Local startup gate.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: unified-market-data-flyway
+  labels:
+    app.kubernetes.io/name: unified-market-data-flyway
+    app.kubernetes.io/component: migration
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      serviceAccountName: unified-market-data
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: flyway
+          image: simplematch/flyway-runner:local
+          imagePullPolicy: IfNotPresent
+          command: ["/app/run-flyway"]
+          env:
+            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
+              value: unified-market-data
+            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+              value: unified_market_data
+            - name: GRADLE_USER_HOME
+              value: /tmp/gradle
+            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
+              value: /tmp/gradle-project
+            - name: SIMPLEMATCH_POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: unified-market-data-migrator-secrets
+                  key: postgres_dsn
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
+            - name: build-output
+              mountPath: /workspace/build
+      volumes:
+        - name: runtime-tmp
+          emptyDir: {}
+        - name: build-output
+          emptyDir: {}

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Applies run facts to canonical documents while preserving their workload policy. */
 final class KubernetesDocuments {
@@ -60,5 +61,19 @@ final class KubernetesDocuments {
                 "imagePullPolicy", "Never", "command", command,
                 "resources", Map.of("requests", Map.of("cpu", "50m", "memory", "128Mi"),
                     "limits", Map.of("cpu", "500m", "memory", memoryLimit)))))));
+  }
+
+  /** Proves the dedicated Temurin runtime executes Java, not a no-op shell. */
+  static List<String> executionProbeCommand(String image) {
+    if (image.startsWith("simplematch/unified-market-data:")) {
+      return List.of("/opt/java/openjdk/bin/java", "-version");
+    }
+    // CNB's direct strategy avoids requiring Bash in the tiny Spring run images.
+    return Set.of(
+        "account-service", "risk-service", "persistence", "quickfix-gateway",
+        "market-data-projection", "marketdata-streamer", "query-service").stream()
+        .anyMatch(service -> image.startsWith("simplematch/" + service + ":"))
+        ? List.of("/cnb/lifecycle/launcher", "--", "java", "-version")
+        : List.of("/bin/sh", "-c", "true");
   }
 }

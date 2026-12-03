@@ -49,11 +49,14 @@ events. A dedicated raw consumer repeats the complete history check on every
 Kafka partition reassignment **before** source seek, and rejects missing
 retention, checkpoints beyond broker end and same-length but different source
 history. The PostgreSQL cold proof uses a transaction-local 2-second lock
-timeout, independently verified against a blocked progress-table read.
-This does not bound the complete Inbox scan or database network failure.
-A full 30-day retained journal has not been load-calibrated against
-Kafka rebalance/max.poll.interval latency; that remains an availability
-evidence gap rather than permission to weaken the fail-closed source proof.
+timeout and the caller's proof timeout for statement and transaction execution.
+Both limits are verified against a blocked progress-table read. They bound
+server-side execution, not database network failure or the entire source proof.
+Representative Local retained-history replay has not been load-calibrated against
+Kafka rebalance/max.poll.interval latency. Record actual bytes, records and elapsed
+time at the existing Local workload gate; a production-sized 30-day replay is not
+an extra Local gate. Existing configured retention/capacity and complete-history
+proof are unchanged; no source gap may be skipped.
 
 Each newly committed visible snapshot prompts a best-effort **complete**
 five-level protobuf notification, immediately and without a second Kafka
@@ -69,19 +72,41 @@ version. Public sink errors are isolated and do not prevent source ACK.
 Subscriber configuration is additionally bounded to 262,144 total allocated
 queue-reference slots; this is not a measured Local memory-cap certification.
 
-## Rebuild and failure response — TARGET, not yet executable
+## Rebuild and failure response — component command, deployment procedure pending
 
 The dedicated #282 Java application performs fresh generation pinning only
 when all five `matching.events` histories are empty, and ordinary restart
 against the unchanged PostgreSQL generation and complete retained history.
-It has **no** operator-controlled rebuild endpoint or proven generation
-rotation. The former #270 Projection rebuild controller is historical and
-must not be invoked against the dedicated `unified_market_data` schema.
+The `installDist` binary now supports exactly one offline subcommand,
+`/app/bin/unified-market-data rebuild`. It uses existing Local source configuration,
+the **restricted migrator** DSN and the three independent run-owned PostgreSQL
+bootstrap attestation fields (`RUN_ID`, `DATABASE`, `SYSTEM_IDENTIFIER` under
+`SIMPLEMATCH_BOOTSTRAP_`), plus a private bounded capture. Those identity fields
+must be supplied by the future run-owned deployment controller, not re-read
+from the DSN. The command displays the verified disposable database,
+PostgreSQL instance ID and old generation before requiring the typed
+`rebuild <database> <system-identifier> <old-generation-uuid>` confirmation. It
+reports captured records/bytes, proof/replay elapsed and the committed new generation.
+The internal `UnifiedGenerationRebuild` module performs an atomic semantic
+replacement under the dedicated migrator's physical advisory-lock session.
+Actual Kafka/PostgreSQL/mTLS component tests cover the stopped runtime, rebuilt
+latest, mixed visible/nonvisible retained history, rollback after late semantic
+failure and an injected capture-file cleanup failure. They do **not** establish
+old-process exclusion in a real Kubernetes deployment. The former #270 Projection
+rebuild controller is historical and must not be invoked against the dedicated
+`unified_market_data` schema.
 
-A future accepted rebuild requires operator-controlled writer quiescence,
+A future deployed rebuild procedure requires operator-controlled writer quiescence,
 termination of old gRPC streams, complete source reconstruction proof, an
 atomic Unified-only generation transition and a fresh verified startup. If
 any precondition fails, preserve PostgreSQL/Kafka evidence and remain stopped.
+The Java command is callable but **not safe as a standalone deployed operation**:
+confirmation attests prior process termination; the Java process cannot prove it.
+Its current fixed disk/transaction budgets are not five-owner capacity-certified.
+The deployed procedure must stop the controller, verify actual old-process exit,
+hold maintenance admission through replacement, update the generation configuration,
+and allow a new verified start only after success. This deployment control flow
+is still a target, not implemented or certified by the new Java subcommand.
 Never reset Kafka offsets, delete connector slots, reuse the retired
 CDC/Streamer rebuild workflow or reopen trading admission.
 Market Data remains an optional consumer and is not part of Gateway admission
@@ -132,6 +157,7 @@ retained-source proof 與 mTLS gRPC，但尚未部署 Local；Open Barrier Job �
 Projection、Streamer、Redis 與獨立 Market Data CDC，改用
 `unified_market_data` fresh V1、專屬 Flyway Job 與 Runtime Secret
 contract。但實際 runtime/migrator 權限佈建、來源身分、
-Matching 五分區一致性、operator rebuild、30 天 retained-source
-load、五 owner 壓測、故障恢復與 `verifyAll` 尚未 PASS。
+Matching 五分區一致性、operator rebuild、具代表性的 Local retained-source
+load、五 owner 壓測、故障恢復與 `verifyAll` 尚未 PASS。完整 30 天 production
+replay 與維運 SLA 不列為額外 Local gate；既有 Kafka retention/capacity 契約不變。
 不可新增每版 gRPC 必達承諾，也不可讓 Market Data 阻擋 admission。

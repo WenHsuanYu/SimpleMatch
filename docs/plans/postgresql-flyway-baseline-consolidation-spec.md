@@ -518,7 +518,17 @@ production transport or a clean-source complete Local `verifyAll`.
   Prove five physical partition offsets, replay idempotency, PostgreSQL
   source/instrument history atomicity, latest Snapshot bootstrap and bounded
   gRPC delivery; no dependency on the old Projection schema or publication
-  Outbox. Preserve source completeness and consumer ACK contract.
+  Outbox. Preserve source completeness and consumer ACK contract. Ordinary
+  restart preserves committed state. Operator-controlled rebuild must prove
+  complete retained source, quiesce the writer, close old streams, fence the
+  new generation atomically and reconnect to rebuilt latest; incomplete
+  history fails closed. No historical Projection data migration.
+  The Local-only operational interface and test obligations are clarified in
+  [UMD-06](local-unified-market-data-spec.md#2-acceptance-criteria-and-independent-oracles).
+  T09 owns a documented callable offline entry and restricted integration proof;
+  T12 and Local recovery gates own deployed process exclusion and restart proof.
+  No separate production maintenance controller, production-sized retained-history
+  benchmark or maintenance SLA is required for T09.
 - **T10** — Consolidate the Matching topology onto five fixed partitions
   with up to 400 books per owner, retaining event and replay authority.
   Update native C++ ownership/partition checks, Java consumers, Market

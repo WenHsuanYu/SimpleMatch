@@ -53,6 +53,27 @@ class KubernetesSourceTest {
   }
 
   @Test
+  void unifiedSourceAndMigrationChangesInvalidateRuntimeAndVerificationIdentities()
+      throws Exception {
+    final var commands = new BoundedCommand(repository, Map.of());
+    commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();
+    for (String name : List.of(
+        "services/unified-market-data/src/main/java/com/simplematch/unifiedmarketdata/Owner.java",
+        "services/unified-market-data/src/main/resources/db/migration/unified-market-data/"
+            + "V1__create_unified_market_data.sql")) {
+      final Path file = repository.resolve(name);
+      Files.createDirectories(file.getParent());
+      final String runtimeBefore = KubernetesSource.fingerprint(repository, commands);
+      final String verificationBefore = KubernetesSource.verificationFingerprint(repository,
+          commands);
+      Files.writeString(file, "changed Unified runtime input");
+      assertNotEquals(runtimeBefore, KubernetesSource.fingerprint(repository, commands), name);
+      assertNotEquals(verificationBefore,
+          KubernetesSource.verificationFingerprint(repository, commands), name);
+    }
+  }
+
+  @Test
   void recordsHostScenarioChangesWithoutInvalidatingUnchangedRuntimeBuildInputs() throws Exception {
     final var commands = new BoundedCommand(repository, Map.of());
     commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();

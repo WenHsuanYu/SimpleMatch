@@ -294,7 +294,51 @@ binary payload by that field. Application polling settings `marketdata-events.en
 The Local deployment must establish the capture boundary before enabling projection writes.
 No staging or production CDC configuration is certified by this change.
 
-The Local Streamer owns `marketdata_streamer.accepted_market_data_snapshot` and
+### Unified Market Data Local runtime and offline rebuild (#282)
+
+The dedicated Java 25 `unified-market-data` application consumes the five retained
+`matching.events` partitions directly and serves committed complete snapshots over
+client-authenticated gRPC. It is a separate runtime from the retired Projection and
+Streamer. Its standalone process requires `SPRING_PROFILES_ACTIVE=local` and the
+following values; startup fails closed if the source identity or credentials are
+absent or inconsistent:
+
+- `SIMPLEMATCH_POSTGRES_DSN`: runtime-only Secret DSN authenticated as
+  `unified_market_data_runtime`, never the Flyway migrator or shared schema owner.
+- `SIMPLEMATCH_UNIFIED_KAFKA_BOOTSTRAP` and
+  `SIMPLEMATCH_UNIFIED_KAFKA_GROUP_ID`: retained Matching Kafka source and consumer
+  group. A committed PostgreSQL next offset, not the group's offset, determines seek.
+- `SIMPLEMATCH_UNIFIED_GENERATION_ID`, `SIMPLEMATCH_TRADING_SESSION_ID`,
+  `SIMPLEMATCH_TRADING_DAY`, `SIMPLEMATCH_MARKET_REFERENCE_SHA256`,
+  `SIMPLEMATCH_ROUTING_ALGORITHM_VERSION`, and `SIMPLEMATCH_MATCHING_IMAGE_DIGEST`:
+  immutable, operator-pinned generation and source identity. The SHA-256 and Matching
+  digest are not interchangeable.
+- `SIMPLEMATCH_UNIFIED_GRPC_PORT`, `SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED=true`,
+  `SIMPLEMATCH_GRPC_SECURITY_CERTIFICATE_PATH`,
+  `SIMPLEMATCH_GRPC_SECURITY_PRIVATE_KEY_PATH`, and
+  `SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH`: bounded mTLS listener and
+  server/client-trust files. The certificate and key are mounted from a run-owned Secret.
+
+The `unified-market-data rebuild` offline subcommand requires the existing Local
+source identity, but **replaces** the runtime DSN with the separate restricted
+`unified_market_data_migrator` Secret DSN. It additionally requires
+`SIMPLEMATCH_BOOTSTRAP_RUN_ID`, `SIMPLEMATCH_BOOTSTRAP_DATABASE`, and
+`SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER` from an independently attested disposable
+Local run, not inferred from the DSN. It compares the actual PostgreSQL identity and
+persisted source generation before requiring a typed confirmation. This command
+does not stop a controller, prove termination of old processes and streams, publish
+a replacement ConfigMap, or restart a Pod; deployed exclusion and startup sequencing
+belong to #285/#268. These prerequisites may not be bypassed to make Local CI pass.
+See the [dedicated owner contract](../../services/unified-market-data/README.md)
+and [Local operation guide](../../services/docs/platform/unified-market-data-local.md).
+
+### Retired Streamer configuration (historical; not the Unified runtime)
+
+The following settings describe the retained legacy implementation and do **not**
+apply to the accepted #282 Unified Market Data service or its Local manifest.
+They must not be used to enable a second publication, Streamer or Projection.
+
+The historical Local Streamer owns `marketdata_streamer.accepted_market_data_snapshot` and
 `marketdata_streamer.snapshot_identity_fingerprint` in PostgreSQL.
 It uses the existing `simplematch.postgres.dsn` and shared datasource configuration, with a
 four-connection pool. Run the owner Flyway migration before enabling the Streamer; runtime

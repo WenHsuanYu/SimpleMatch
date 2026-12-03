@@ -73,6 +73,9 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
           "selected Jupiter scenario differs from the build profile");
     }
     inputs = KubernetesPrerequisites.observe(settings);
+    // A Local-only UMD candidate cannot consume the old shared PostgreSQL
+    // superuser fixture. Refuse before image loading or kind creation.
+    RiskCommandDeployment.requireSourceIdentityAndCredentials(inputs.profile());
     images = KubernetesImages.observe(settings, inputs.profile());
     KubernetesBuildInputs.requireCurrent(inputs, images);
     return "docker:" + inputs.daemonId();

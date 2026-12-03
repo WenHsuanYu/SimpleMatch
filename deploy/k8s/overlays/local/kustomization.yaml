@@ -10,6 +10,7 @@ resources:
   - kafka-connect-network-policy.yaml
   - risk-runtime-credentials-job.yaml
   - unified-market-data.yaml
+  - unified-market-data-flyway.yaml
 configMapGenerator:
   - name: quickfix-gateway-fix-spec
     files:
@@ -22,27 +23,6 @@ configMapGenerator:
     options:
       disableNameSuffixHash: true
 patches:
-  - target:
-      kind: ConfigMap
-      name: market-data-projection-config
-    patch: |-
-      - op: replace
-        path: /data/application.yaml
-        value: |
-          simplematch:
-            market-data-projection:
-              matching-events:
-                enabled: true
-              unified:
-                enabled: true
-                grpc:
-                  port: 50053
-              marketdata-events:
-                enabled: false
-              redis:
-                enabled: false
-              rebuild:
-                http-enabled: false
   - target:
       kind: ConfigMap
       name: query-service-config
@@ -86,7 +66,7 @@ images:
     newTag: local
   - name: simplematch/persistence
     newTag: local
-  - name: simplematch/market-data-projection
+  - name: simplematch/unified-market-data
     newTag: local
   - name: simplematch/query-service
     newTag: local

@@ -5,10 +5,11 @@ import java.util.Objects;
 import org.apache.kafka.common.Uuid;
 
 /**
- * Opaque evidence that all five retained Kafka Open Barriers and empty event logs were checked.
+ * Opaque identity of the verified five retained Kafka Open Barriers and source topic instances.
  *
- * <p>Only the source verifier in this package can mint production evidence. PostgreSQL pinning
- * accepts this value, never a caller-supplied generation identity alone.
+ * <p>Initial pinning additionally requires empty event logs; replacement requires a complete
+ * retained-history capture and atomic replay. PostgreSQL pinning accepts this value, never a
+ * caller-supplied generation identity alone.
  */
 public final class VerifiedSourceBoundary {
   private final JdbcUnifiedSourceLedger.Generation generation;

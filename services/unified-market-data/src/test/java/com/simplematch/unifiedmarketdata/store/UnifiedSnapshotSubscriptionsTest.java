@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.contracts.marketdata.runtime.v1.MarketDataSnapshot;
 import io.grpc.stub.StreamObserver;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -22,17 +23,17 @@ class UnifiedSnapshotSubscriptionsTest {
     final var release = new CountDownLatch(1);
     final var received = new ArrayBlockingQueue<MarketDataSnapshot>(4);
     try (var subscriptions = new UnifiedSnapshotSubscriptions(2, 2, () -> {
-          loading.countDown();
-          try {
-            if (!release.await(4, TimeUnit.SECONDS)) {
-              throw new IllegalStateException("PG snapshot load did not resume");
-            }
-          } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("PG snapshot bootstrap interrupted", interrupted);
-          }
-          return List.of(snapshot("XTAI", "2330", 3), snapshot("XTAI", "2317", 9));
-        })) {
+      loading.countDown();
+      try {
+        if (!release.await(4, TimeUnit.SECONDS)) {
+          throw new IllegalStateException("PG snapshot load did not resume");
+        }
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("PG snapshot bootstrap interrupted", interrupted);
+      }
+      return List.of(snapshot("XTAI", "2330", 3), snapshot("XTAI", "2317", 9));
+    })) {
       final var registration = subscriptions.subscribe(Set.of("XTAI:2330"),
           observer(received));
       try {
@@ -58,7 +59,7 @@ class UnifiedSnapshotSubscriptionsTest {
     final var failure = new AtomicReference<Throwable>();
     final var fast = new ArrayBlockingQueue<MarketDataSnapshot>(4);
     try (var subscriptions = new UnifiedSnapshotSubscriptions(1, 2, List::of);
-        var slow = subscriptions.subscribe(Set.of(), new StreamObserver<MarketDataSnapshot>() {
+        var _ = subscriptions.subscribe(Set.of(), new StreamObserver<MarketDataSnapshot>() {
           @Override
           public void onNext(MarketDataSnapshot value) {
             entered.countDown();
@@ -78,7 +79,7 @@ class UnifiedSnapshotSubscriptionsTest {
           @Override
           public void onCompleted() {}
         });
-        var healthy = subscriptions.subscribe(Set.of(), observer(fast))) {
+        var _ = subscriptions.subscribe(Set.of(), observer(fast))) {
       subscriptions.publish(snapshot("XTAI", "2330", 1));
       assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
       assertThat(fast.poll(3, TimeUnit.SECONDS)).isEqualTo(snapshot("XTAI", "2330", 1));
@@ -95,7 +96,7 @@ class UnifiedSnapshotSubscriptionsTest {
   }
 
   @Test
-  void failingAStaleSourceTerminatesSubscribersWithErrorForReconnection()
+  void staleSourceFailureTerminatesSubscribersWithErrorForReconnection()
       throws Exception {
     final var failed = new CountDownLatch(1);
     final var observedFailure = new AtomicReference<Throwable>();
@@ -118,6 +119,46 @@ class UnifiedSnapshotSubscriptionsTest {
     assertThat(observedFailure.get()).hasMessageContaining("Source generation");
     assertThatThrownBy(() -> subscriptions.subscribe(Set.of(), observer(
         new ArrayBlockingQueue<>(2)))).isInstanceOf(IllegalStateException.class);
+  }
+
+  @Test
+  void cancelledStreamRemainsOwnedUntilItsTerminalCallbackReturns() throws Exception {
+    final var terminalEntered = new CountDownLatch(1);
+    final var terminalRelease = new CountDownLatch(1);
+    final var subscriptions = new UnifiedSnapshotSubscriptions(2, 1, List::of);
+    final var stream = subscriptions.subscribe(Set.of(), new StreamObserver<>() {
+      @Override
+      public void onNext(MarketDataSnapshot value) {}
+
+      @Override
+      public void onError(Throwable cause) {}
+
+      @Override
+      public void onCompleted() {
+        terminalEntered.countDown();
+        try {
+          terminalRelease.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    });
+    try {
+      stream.close();
+      assertThat(terminalEntered.await(2, TimeUnit.SECONDS)).isTrue();
+      // Cancellation alone must not release a subscriber slot or prove quiescence.
+      assertThatThrownBy(() -> subscriptions.subscribe(Set.of(),
+          observer(new ArrayBlockingQueue<>(2)))).isInstanceOf(IllegalStateException.class);
+      subscriptions.close();
+      assertThatThrownBy(() -> subscriptions.awaitTermination(Duration.ofMillis(100)))
+          .isInstanceOf(IllegalStateException.class).hasMessageContaining("terminate");
+    } finally {
+      terminalRelease.countDown();
+      subscriptions.close();
+      subscriptions.awaitTermination(Duration.ofSeconds(3));
+    }
+    assertThatThrownBy(() -> subscriptions.subscribe(Set.of(),
+        observer(new ArrayBlockingQueue<>(2)))).isInstanceOf(IllegalStateException.class);
   }
 
   private static StreamObserver<MarketDataSnapshot> observer(

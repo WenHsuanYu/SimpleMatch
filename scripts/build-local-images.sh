@@ -136,6 +136,12 @@ while IFS='|' read -r image_class service build_source repository; do
   source_image="${repository}:${image_tag}"
 
   case "$image_class" in
+    java)
+      run_command docker build \
+        --file "$repo_root/$build_source" \
+        --tag "$source_image" \
+        "$repo_root"
+      ;;
     spring)
       [[ "$skip_spring" == false ]] || continue
       gradle_image_args=(

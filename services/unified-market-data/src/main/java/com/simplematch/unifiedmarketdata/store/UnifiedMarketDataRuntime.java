@@ -1,6 +1,7 @@
 package com.simplematch.unifiedmarketdata.store;
 
 import com.simplematch.unifiedmarketdata.store.JdbcUnifiedSourceLedger.Generation;
+import com.zaxxer.hikari.HikariDataSource;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
@@ -10,7 +11,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import javax.sql.DataSource;
+import org.apache.kafka.common.errors.WakeupException;
+import org.postgresql.ds.PGSimpleDataSource;
 
 /**
  * Owns the single Kafka poll thread, committed Snapshot subscriptions, and mTLS listener.
@@ -51,25 +53,34 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   }
 
   private static final Duration POLL_TIMEOUT = Duration.ofMillis(250);
-  private static final long STOP_TIMEOUT_MILLIS = 10_000L;
+  // Allow the in-flight PG transaction (10s), transport shutdown (10s), and
+  // Kafka's default close budget (30s) to finish before rejecting quiescence.
+  private static final Duration STOP_TIMEOUT = Duration.ofSeconds(60);
   private final Source source;
   private final Listener listener;
-  private final DataSource database;
+  private final HikariDataSource database;
+  private final PGSimpleDataSource ownershipDatabase;
   private final AtomicBoolean stopping = new AtomicBoolean();
   private final AtomicReference<UnifiedKafkaSourceReader> activeReader = new AtomicReference<>();
   private final CompletableFuture<Integer> readyPort = new CompletableFuture<>();
   private final Thread thread = Thread.ofVirtual()
       .name("unified-market-data-source").unstarted(this::run);
   private volatile Throwable failure;
+  private boolean cleanShutdown;
 
-  private UnifiedMarketDataRuntime(Source source, Listener listener, DataSource database) {
+  private UnifiedMarketDataRuntime(Source source, Listener listener, HikariDataSource database) {
     this.source = Objects.requireNonNull(source, "source");
     this.listener = Objects.requireNonNull(listener, "listener");
     this.database = Objects.requireNonNull(database, "runtime PostgreSQL DataSource");
+    if (!(database.getDataSource() instanceof PGSimpleDataSource direct)) {
+      throw new IllegalArgumentException(
+          "Unified runtime requires a direct PostgreSQL pool source");
+    }
+    this.ownershipDatabase = direct;
   }
 
-  /** Starts only after source history and exclusive five-partition ownership are proven. */
-  static UnifiedMarketDataRuntime start(Source source, Listener listener, DataSource database,
+  /** Starts after lifetime admission, retained source proof and exclusive Kafka assignment. */
+  static UnifiedMarketDataRuntime start(Source source, Listener listener, HikariDataSource database,
       Duration startupTimeout) {
     if (Objects.requireNonNull(startupTimeout, "startup timeout").isZero()
         || startupTimeout.isNegative()) {
@@ -111,18 +122,26 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   private void run() {
     UnifiedSnapshotSubscriptions subscriptions = null;
     try {
-      UnifiedSourceStartup.verifyOrPin(source.bootstrap(), database,
-          source.generation(), source.matchingImage(), source.proofTimeout());
-      if (stopping.get()) {
-        return;
+      try (var ownership = UnifiedRuntimeOwnership.acquire(ownershipDatabase)) {
+        try {
+          UnifiedSourceStartup.verifyOrPin(source.bootstrap(), database,
+              source.generation(), source.matchingImage(), source.proofTimeout());
+          if (stopping.get()) {
+            return;
+          }
+          subscriptions = new UnifiedSnapshotSubscriptions(listener.queueCapacity(),
+              listener.maximumSubscribers(),
+              new UnifiedCommittedSnapshots(database, source.generation())::load);
+          runReader(subscriptions, ownership);
+          ownership.requireAlive();
+        } finally {
+          Thread.interrupted();
+        }
       }
-      subscriptions = new UnifiedSnapshotSubscriptions(listener.queueCapacity(),
-          listener.maximumSubscribers(),
-          new UnifiedCommittedSnapshots(database, source.generation())::load);
-      runReader(subscriptions);
-    } catch (Exception failed) {
+      cleanShutdown = true;
+    } catch (Exception | Error failed) {
+      failure = failed;
       if (!stopping.get()) {
-        failure = failed;
         readyPort.completeExceptionally(failed);
         if (subscriptions != null) {
           subscriptions.fail(failed);
@@ -137,35 +156,51 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
     }
   }
 
-  private void runReader(UnifiedSnapshotSubscriptions subscriptions) throws Exception {
+  private void runReader(UnifiedSnapshotSubscriptions subscriptions,
+      UnifiedRuntimeOwnership ownership) throws Exception {
     final var reader = new UnifiedKafkaSourceReader(source.bootstrap(), source.groupId(),
         database, source.generation(), source.proofTimeout(), subscriptions);
     try (reader) {
       activeReader.set(reader);
-      reader.start();
-      UnifiedMarketDataGrpcServer grpc = null;
       try {
+        reader.start();
         boolean verified = false;
         while (!stopping.get() && !verified) {
           verified = reader.prepareVerifiedAssignment(POLL_TIMEOUT);
         }
         if (!stopping.get()) {
-          grpc = UnifiedMarketDataGrpcServer.start(listener.port(), listener.certificate(),
-              listener.privateKey(), listener.clientTrust(), subscriptions);
-          readyPort.complete(grpc.port());
+          ownership.requireAlive();
+          serveVerifiedReader(reader, subscriptions, ownership);
         }
-        while (!stopping.get()) {
-          reader.pollAndApply(POLL_TIMEOUT);
+      } catch (WakeupException cancelled) {
+        // Never treat a concurrent publication or cleanup failure as a clean cancellation.
+        if (!stopping.get() || cancelled.getSuppressed().length != 0) {
+          throw cancelled;
         }
       } finally {
-        if (grpc != null) {
-          grpc.close();
-        }
-        // A cancelled poll may leave the worker interrupt flag set; Kafka close must run.
+        // Cancellation must not interrupt Kafka close.
         Thread.interrupted();
       }
     } finally {
       activeReader.set(null);
+    }
+  }
+
+  private void serveVerifiedReader(UnifiedKafkaSourceReader reader,
+      UnifiedSnapshotSubscriptions subscriptions, UnifiedRuntimeOwnership ownership)
+      throws Exception {
+    try (var grpc = UnifiedMarketDataGrpcServer.start(listener.port(), listener.certificate(),
+        listener.privateKey(), listener.clientTrust(), subscriptions)) {
+      try {
+        readyPort.complete(grpc.port());
+        while (!stopping.get()) {
+          ownership.requireAlive();
+          reader.pollAndApply(POLL_TIMEOUT);
+        }
+      } finally {
+        // try-with-resources preserves the source failure if transport cleanup also fails.
+        Thread.interrupted();
+      }
     }
   }
 
@@ -179,6 +214,17 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
     thread.join();
     if (failure != null) {
       throw new IllegalStateException("Unified source stopped after a fatal failure", failure);
+    }
+  }
+
+  /**
+   * Positively confirms this runtime's writer and streams have terminated.
+   * The operator must also prevent other runtime instances from starting during rebuild.
+   */
+  void quiesceForRebuild() {
+    close();
+    if (!cleanShutdown) {
+      throw new IllegalStateException("Cannot prove Unified runtime quiescence", failure);
     }
   }
 
@@ -196,8 +242,7 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
       return;
     }
     try {
-      thread.join(STOP_TIMEOUT_MILLIS);
-      if (thread.isAlive()) {
+      if (!thread.join(STOP_TIMEOUT)) {
         throw new IllegalStateException("Unified source worker did not terminate after stop");
       }
     } catch (InterruptedException interrupted) {

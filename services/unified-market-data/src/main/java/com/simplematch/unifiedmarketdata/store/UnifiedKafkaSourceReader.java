@@ -5,6 +5,7 @@ import com.simplematch.unifiedmarketdata.store.JdbcUnifiedSourceLedger.Generatio
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -74,7 +75,7 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
     started = true;
     consumer.subscribe(List.of(EVENTS), new ConsumerRebalanceListener() {
       @Override
-      public void onPartitionsRevoked(java.util.Collection<TopicPartition> partitions) {
+      public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
         if (verifiedAssignment && !partitions.isEmpty()) {
           verifiedAssignment = false;
           failed = true;
@@ -84,7 +85,7 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
       }
 
       @Override
-      public void onPartitionsAssigned(java.util.Collection<TopicPartition> partitions) {
+      public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
         try {
           seekVerifiedAssignment(partitions);
         } catch (SQLException sqlFailure) {
@@ -95,11 +96,11 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
     });
   }
 
-  private void seekVerifiedAssignment(java.util.Collection<TopicPartition> partitions)
+  private void seekVerifiedAssignment(Collection<TopicPartition> partitions)
       throws SQLException {
     requireExclusiveAssignment(partitions);
     new KafkaRetainedHistoryVerifier().verify(bootstrap, database, proofTimeout);
-    final var pinned = JdbcPinnedSourceSnapshot.read(database);
+    final var pinned = JdbcPinnedSourceSnapshot.read(database, proofTimeout);
     if (!generation.equals(pinned.boundary().generation())) {
       throw new IllegalStateException("Kafka assignment belongs to a stale generation");
     }
@@ -110,7 +111,7 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
   }
 
   private static void requireExclusiveAssignment(
-      java.util.Collection<TopicPartition> partitions) {
+      Collection<TopicPartition> partitions) {
     if (partitions.size() != PARTITIONS) {
       throw new IllegalStateException(
           "Unified runtime requires exclusive five-partition ownership");

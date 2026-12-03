@@ -38,7 +38,7 @@
       "Job/persistence-flyway",
       "Job/quickfix-gateway-flyway",
       "Deployment/unified-market-data",
-      "Job/market-data-projection-flyway",
+      "Job/unified-market-data-flyway",
       "Deployment/query-service",
       "Job/query-service-flyway"
     ]

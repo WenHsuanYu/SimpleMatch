@@ -112,8 +112,10 @@ require(!focusedUnifiedVerification || scenario == "resting-buy") {
 }
 val javaServices = if (scenario == "resting-buy")
     listOf("account-service", "risk-service", "persistence", "quickfix-gateway",
-        "market-data-projection", "query-service")
+        "unified-market-data", "query-service")
 else listOf("account-service", "risk-service")
+// Unified is a Java application with its own pinned Dockerfile, not a Spring Boot bootJar.
+val bootServices = javaServices.filterNot { it == "unified-market-data" }
 
 // Local verification uses the Native Docker Engine. Do not inherit a stale
 // Docker Desktop context from a shell or an earlier workstation session.
@@ -215,7 +217,7 @@ preflight.configure { dependsOn(manifestTest) }
 val platformImages = registerBuildInputs("acquireKubernetesPlatformImages", "pull")
 platformImages.configure { dependsOn(preflight) }
 var previous: TaskProvider<out Task> = platformImages
-for (service in javaServices) {
+for (service in bootServices) {
     evaluationDependsOn(":services:$service")
     val owner = project(":services:$service")
     val predecessor = previous
@@ -265,7 +267,12 @@ for (image in auxiliaryImages) {
         it.replaceFirstChar(Char::uppercaseChar)
     } + "Image", listOf("-f", "deploy/docker/Dockerfile.$image", "-t", "simplematch/$image:$imageTag"))
 }
-for (service in javaServices) {
+if (scenario == "resting-buy") {
+    dockerBuild("buildKubernetesUnifiedMarketDataImage",
+        listOf("-f", "deploy/docker/Dockerfile.unified-market-data",
+            "-t", "simplematch/unified-market-data:$imageTag"))
+}
+for (service in bootServices) {
     dockerBuild("normalizeKubernetes" + service.substringBefore('-').replaceFirstChar(Char::uppercaseChar),
         listOf("-f", "deploy/docker/Dockerfile.kind-normalized", "--build-arg",
             "SOURCE_IMAGE=simplematch/$service:$imageTag-boot", "-t", "simplematch/$service:$imageTag"))

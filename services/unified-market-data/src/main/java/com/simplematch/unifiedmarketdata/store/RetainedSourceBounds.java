@@ -1,6 +1,7 @@
 package com.simplematch.unifiedmarketdata.store;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -8,7 +9,38 @@ import org.apache.kafka.common.TopicPartition;
 
 /** Physical source-boundary policy shared by fresh-empty and retained-history proofs. */
 final class RetainedSourceBounds {
+  private static final int PARTITIONS = 5;
+
   private RetainedSourceBounds() {}
+
+  static List<TopicPartition> physicalPartitions(
+      KafkaConsumer<byte[], byte[]> consumer, String topic, Duration timeout) {
+    final var partitions = consumer.partitionsFor(topic, timeout);
+    if (partitions == null || partitions.size() != PARTITIONS) {
+      throw new IllegalStateException("Source topic must have exactly five physical partitions: "
+          + topic);
+    }
+    final List<TopicPartition> result = new ArrayList<>(PARTITIONS);
+    for (int partition = 0; partition < PARTITIONS; partition++) {
+      final int expected = partition;
+      if (partitions.stream().noneMatch(info -> info.partition() == expected)) {
+        throw new IllegalStateException("Missing physical source partition " + expected);
+      }
+      result.add(new TopicPartition(topic, partition));
+    }
+    return List.copyOf(result);
+  }
+
+  static void requireZeroCommandBeginnings(KafkaConsumer<byte[], byte[]> consumer,
+      Duration timeout) {
+    final var commands = physicalPartitions(consumer, "matching.commands", timeout);
+    final var beginnings = consumer.beginningOffsets(commands, timeout);
+    for (var partition : commands) {
+      if (!Long.valueOf(0).equals(beginnings.get(partition))) {
+        throw new IllegalStateException("Retained Open Barrier source was truncated");
+      }
+    }
+  }
 
   static void requireInitial(List<TopicPartition> commands,
       List<TopicPartition> events, Map<TopicPartition, Long> commandBegins,

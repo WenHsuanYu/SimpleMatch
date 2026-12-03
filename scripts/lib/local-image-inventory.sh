@@ -14,6 +14,7 @@ SIMPLEMATCH_LOCAL_IMAGE_INVENTORY=(
   'spring|account-service|:services:account-service|simplematch/account-service'
   'spring|risk-service|:services:risk-service|simplematch/risk-service'
   'spring|persistence|:services:persistence|simplematch/persistence'
+  'java|unified-market-data|deploy/docker/Dockerfile.unified-market-data|simplematch/unified-market-data'
   'spring|market-data-projection|:services:market-data-projection|simplematch/market-data-projection'
   'spring|marketdata-streamer|:services:marketdata-streamer|simplematch/marketdata-streamer'
   'spring|query-service|:services:query-service|simplematch/query-service'
@@ -57,7 +58,7 @@ simplematch_local_image_inventory_validate() {
       return 1
     }
     case "$image_class" in
-      spring|flyway|verification|native) ;;
+      spring|java|flyway|verification|native) ;;
       *)
         printf 'unsupported local image class %s for service %s\n' "$image_class" "$service" >&2
         return 1
@@ -142,8 +143,8 @@ simplematch_local_image_inventory_local_overlay_services() {
   for entry in "${SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}"; do
     IFS='|' read -r image_class service build_source repository <<<"$entry"
     [[ "$image_class" == verification ]] && continue
-    # The Standalone Streamer remains buildable for Standard, but is not deployed in Local Unified.
-    [[ "$service" == marketdata-streamer ]] && continue
+    # Retired Market Data owners remain buildable but are not deployed in Local Unified.
+    [[ "$service" == market-data-projection || "$service" == marketdata-streamer ]] && continue
     printf '%s\n' "$service"
   done
 }

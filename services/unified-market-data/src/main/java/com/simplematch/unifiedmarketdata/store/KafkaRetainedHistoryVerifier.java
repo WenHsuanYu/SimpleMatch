@@ -3,12 +3,13 @@ package com.simplematch.unifiedmarketdata.store;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,7 @@ import java.util.Properties;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -41,8 +43,28 @@ public final class KafkaRetainedHistoryVerifier {
   /** Reconciles all five broker-owned physical histories with an already pinned durable source. */
   public void verify(String bootstrapServers, DataSource database, Duration timeout)
       throws SQLException {
+    scan(bootstrapServers, database, timeout, ignored -> {});
+  }
+
+  /** Captures verified physical records for a separate, offline rebuild transaction. */
+  VerifiedRetainedReplay capture(String bootstrapServers, DataSource database,
+      Duration timeout, Path directory, long maximumBytes) throws SQLException, IOException {
+    try (var capture = new VerifiedRetainedReplay.Capture(directory, maximumBytes)) {
+      return capture.complete(scan(bootstrapServers, database, timeout, capture::append));
+    }
+  }
+
+  record History(JdbcPinnedSourceSnapshot original,
+                 List<JdbcUnifiedSourceLedger.Checkpoint> retained) {
+    History {
+      retained = List.copyOf(retained);
+    }
+  }
+
+  private History scan(String bootstrapServers, DataSource database, Duration timeout,
+      Consumer<ConsumerRecord<byte[], byte[]>> records) throws SQLException {
     Objects.requireNonNull(database, "PostgreSQL source owner");
-    final JdbcPinnedSourceSnapshot pinned = JdbcPinnedSourceSnapshot.read(database);
+    final JdbcPinnedSourceSnapshot pinned = JdbcPinnedSourceSnapshot.read(database, timeout);
     final var source = pinned.boundary();
     final var observed = new KafkaRetainedSourceVerifier().verifyHistoryBoundary(
         bootstrapServers, source.generation(), source.matchingImageDigest(), timeout);
@@ -57,13 +79,15 @@ public final class KafkaRetainedHistoryVerifier {
     settings.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none");
     settings.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
     settings.put(ConsumerConfig.CLIENT_ID_CONFIG, "unified-retained-history-verification");
+    final PartitionDigest[] digests;
     try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrapServers));
         var consumer = new KafkaConsumer<byte[], byte[]>(settings)) {
       requireTopicIds(admin, source, timeout);
-      final List<TopicPartition> partitions = physicalPartitions(consumer, timeout);
+      final List<TopicPartition> partitions =
+          RetainedSourceBounds.physicalPartitions(consumer, EVENTS, timeout);
       final Map<TopicPartition, Long> begins = consumer.beginningOffsets(partitions, timeout);
       final Map<TopicPartition, Long> ends = consumer.endOffsets(partitions, timeout);
-      final PartitionDigest[] digests = initialDigests(pinned, partitions, begins, ends);
+      digests = initialDigests(pinned, partitions, begins, ends, records);
       consumer.assign(partitions);
       for (var partition : partitions) {
         consumer.seek(partition, 0);
@@ -74,10 +98,11 @@ public final class KafkaRetainedHistoryVerifier {
       }
       requireNotShortened(consumer.endOffsets(partitions, timeout), ends, partitions);
       requireTopicIds(admin, source, timeout);
-      requireZeroCommandBeginnings(consumer, timeout);
+      RetainedSourceBounds.requireZeroCommandBeginnings(consumer, timeout);
     }
     // This is a new short transaction, not a PG lock held while scanning the broker.
-    pinned.requireUnchanged(JdbcPinnedSourceSnapshot.read(database));
+    pinned.requireUnchanged(JdbcPinnedSourceSnapshot.read(database, timeout));
+    return new History(pinned, Arrays.stream(digests).map(PartitionDigest::retained).toList());
   }
 
   private static void requireSameSource(
@@ -91,26 +116,9 @@ public final class KafkaRetainedHistoryVerifier {
     }
   }
 
-  private static List<TopicPartition> physicalPartitions(
-      KafkaConsumer<byte[], byte[]> consumer, Duration timeout) {
-    final var descriptions = consumer.partitionsFor(EVENTS, timeout);
-    if (descriptions == null || descriptions.size() != PARTITIONS) {
-      throw new IllegalStateException("Retained source must have five physical event partitions");
-    }
-    final List<TopicPartition> result = new ArrayList<>(PARTITIONS);
-    for (int partition = 0; partition < PARTITIONS; partition++) {
-      final int actual = partition;
-      if (descriptions.stream().noneMatch(info -> info.partition() == actual)) {
-        throw new IllegalStateException("Retained source physical partition is missing");
-      }
-      result.add(new TopicPartition(EVENTS, partition));
-    }
-    return List.copyOf(result);
-  }
-
   private static PartitionDigest[] initialDigests(JdbcPinnedSourceSnapshot pinned,
       List<TopicPartition> partitions, Map<TopicPartition, Long> begins,
-      Map<TopicPartition, Long> ends) {
+      Map<TopicPartition, Long> ends, Consumer<ConsumerRecord<byte[], byte[]>> records) {
     final PartitionDigest[] digests = new PartitionDigest[PARTITIONS];
     for (int partition = 0; partition < PARTITIONS; partition++) {
       final var topicPartition = partitions.get(partition);
@@ -120,7 +128,7 @@ public final class KafkaRetainedHistoryVerifier {
         throw new IllegalStateException(
             "Retained matching.events prefix is truncated or lacks PostgreSQL progress");
       }
-      digests[partition] = new PartitionDigest(pinned.checkpoint(partition));
+      digests[partition] = new PartitionDigest(pinned.checkpoint(partition), records);
     }
     return digests;
   }
@@ -170,19 +178,6 @@ public final class KafkaRetainedHistoryVerifier {
     }
   }
 
-  private static void requireZeroCommandBeginnings(
-      KafkaConsumer<byte[], byte[]> consumer, Duration timeout) {
-    final List<TopicPartition> commands = new ArrayList<>(PARTITIONS);
-    for (int partition = 0; partition < PARTITIONS; partition++) {
-      commands.add(new TopicPartition(COMMANDS, partition));
-    }
-    for (long start : consumer.beginningOffsets(commands, timeout).values()) {
-      if (start != 0) {
-        throw new IllegalStateException("Retained Open Barrier source was truncated");
-      }
-    }
-  }
-
   private static void requireTopicIds(
       Admin admin, VerifiedSourceBoundary source, Duration timeout) {
     try {
@@ -204,12 +199,15 @@ public final class KafkaRetainedHistoryVerifier {
 
   private static final class PartitionDigest {
     private final JdbcUnifiedSourceLedger.Checkpoint checkpoint;
+    private final Consumer<ConsumerRecord<byte[], byte[]>> records;
     private long nextOffset;
     private byte[] prefix = new byte[32];
     private byte[] provenance = new byte[32];
 
-    private PartitionDigest(JdbcUnifiedSourceLedger.Checkpoint checkpoint) {
+    private PartitionDigest(JdbcUnifiedSourceLedger.Checkpoint checkpoint,
+        Consumer<ConsumerRecord<byte[], byte[]>> records) {
       this.checkpoint = checkpoint;
+      this.records = records;
       if (checkpoint.expectedNextOffset() == 0) {
         requireDurableMatch();
       }
@@ -230,6 +228,12 @@ public final class KafkaRetainedHistoryVerifier {
       if (nextOffset == checkpoint.expectedNextOffset()) {
         requireDurableMatch();
       }
+      records.accept(record);
+    }
+
+    private JdbcUnifiedSourceLedger.Checkpoint retained() {
+      return new JdbcUnifiedSourceLedger.Checkpoint(
+          nextOffset, prefix, provenance, checkpoint.generationId());
     }
 
     private static FinalMatchingEventEnvelope validatedEnvelope(

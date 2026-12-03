@@ -4,6 +4,7 @@ import com.simplematch.unifiedmarketdata.store.JdbcUnifiedSourceLedger.Checkpoin
 import com.simplematch.unifiedmarketdata.store.JdbcUnifiedSourceLedger.Generation;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,26 +30,16 @@ final class JdbcPinnedSourceSnapshot {
     this.checkpoints = List.copyOf(checkpoints);
   }
 
-  static JdbcPinnedSourceSnapshot read(DataSource database) throws SQLException {
+  static JdbcPinnedSourceSnapshot read(DataSource database, Duration timeout) throws SQLException {
+    final var deadline = new UnifiedTransactionDeadline(timeout);
     try (var transaction = database.getConnection()) {
       transaction.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
       transaction.setAutoCommit(false);
       try {
-        try (var bounds = transaction.createStatement()) {
-          bounds.execute("SET LOCAL lock_timeout = '2s'");
-        }
-        final var boundary = readBoundary(transaction);
-        final var ledger = new JdbcUnifiedSourceLedger();
-        final List<Checkpoint> checkpoints = new ArrayList<>(PARTITIONS);
-        for (int partition = 0; partition < PARTITIONS; partition++) {
-          final var checkpoint = ledger.checkpoint(transaction, partition);
-          if (!boundary.generation().id().equals(checkpoint.generationId())) {
-            throw new IllegalStateException("PostgreSQL partition uses another source generation");
-          }
-          checkpoints.add(checkpoint);
-        }
+        deadline.apply(transaction);
+        final var snapshot = readInTransaction(transaction);
         transaction.commit();
-        return new JdbcPinnedSourceSnapshot(boundary, checkpoints);
+        return snapshot;
       } catch (SQLException | RuntimeException failed) {
         try {
           transaction.rollback();
@@ -58,6 +49,27 @@ final class JdbcPinnedSourceSnapshot {
         throw failed;
       }
     }
+  }
+
+  /** Audits one caller-owned snapshot, serializing with writers at READ COMMITTED. */
+  static JdbcPinnedSourceSnapshot readInTransaction(Connection transaction) throws SQLException {
+    if (transaction.getAutoCommit()) {
+      throw new IllegalArgumentException("Unified source audit requires a transaction");
+    }
+    if (transaction.getTransactionIsolation() == Connection.TRANSACTION_READ_COMMITTED) {
+      UnifiedSourceWriterLock.lock(transaction);
+    }
+    final var boundary = readBoundary(transaction);
+    final var ledger = new JdbcUnifiedSourceLedger();
+    final List<Checkpoint> checkpoints = new ArrayList<>(PARTITIONS);
+    for (int partition = 0; partition < PARTITIONS; partition++) {
+      final var checkpoint = ledger.checkpoint(transaction, partition);
+      if (!boundary.generation().id().equals(checkpoint.generationId())) {
+        throw new IllegalStateException("PostgreSQL partition uses another source generation");
+      }
+      checkpoints.add(checkpoint);
+    }
+    return new JdbcPinnedSourceSnapshot(boundary, checkpoints);
   }
 
   VerifiedSourceBoundary boundary() {

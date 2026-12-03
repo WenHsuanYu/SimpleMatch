@@ -1,6 +1,5 @@
-# Local source-backed Market Data owns one Kafka-to-PostgreSQL projection and gRPC
-# endpoint. The former Projection service account/configuration/DB schema remain
-# reusable until the source-backed migrations and implementation are installed.
+# #282 Local successor. Source identity and credentials must be provisioned by the operator.
+# No legacy Projection image, role, HTTP Actuator or plaintext gRPC fallback is permitted.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -24,7 +23,8 @@ spec:
         app.kubernetes.io/component: java-service
         app.kubernetes.io/part-of: simplematch
     spec:
-      serviceAccountName: market-data-projection
+      serviceAccountName: unified-market-data
+      automountServiceAccountToken: false
       nodeSelector:
         simplematch.io/node-pool: local-resilience
       tolerations:
@@ -46,60 +46,78 @@ spec:
           type: RuntimeDefault
       containers:
         - name: unified-market-data
-          image: simplematch/market-data-projection:local
+          image: simplematch/unified-market-data:local
           imagePullPolicy: IfNotPresent
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: local
-            - name: SIMPLEMATCH_KUBERNETES_ENABLED
-              value: "true"
-            - name: SIMPLEMATCH_KUBERNETES_CONFIG_IMPORT
-              value: "kubernetes:"
-            - name: SPRING_CLOUD_KUBERNETES_CONFIG_INCLUDE_PROFILE_SPECIFIC_SOURCES
-              value: "false"
-            - name: SPRING_CLOUD_KUBERNETES_SECRETS_INCLUDE_PROFILE_SPECIFIC_SOURCES
-              value: "false"
-            - name: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
-              value: PLAINTEXT
-            - name: SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED
-              value: "false"
-            - name: SIMPLEMATCH_MARKET_DATA_PROJECTION_UNIFIED_ENABLED
-              value: "true"
-            - name: SIMPLEMATCH_MARKET_DATA_PROJECTION_UNIFIED_GRPC_PORT
-              value: "50053"
             - name: SIMPLEMATCH_POSTGRES_DSN
               valueFrom:
                 secretKeyRef:
-                  name: market-data-projection-secrets
+                  name: unified-market-data-secrets
                   key: postgres_dsn
-            - name: OTEL_SERVICE_NAME
+            - name: SIMPLEMATCH_UNIFIED_KAFKA_BOOTSTRAP
+              value: kafka:9092
+            - name: SIMPLEMATCH_UNIFIED_KAFKA_GROUP_ID
               value: unified-market-data
-            - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.namespace=simplematch,deployment.environment=$(SPRING_PROFILES_ACTIVE)
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://otel-collector:4318
+            - name: SIMPLEMATCH_UNIFIED_GRPC_PORT
+              value: "50053"
+            - name: SIMPLEMATCH_UNIFIED_GENERATION_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: unified-market-data-source-config
+                  key: generation_id
+            - name: SIMPLEMATCH_TRADING_SESSION_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: matching-session-config
+                  key: trading_session_id
+            - name: SIMPLEMATCH_TRADING_DAY
+              valueFrom:
+                configMapKeyRef:
+                  name: matching-session-config
+                  key: trading_day
+            - name: SIMPLEMATCH_MATCHING_IMAGE_DIGEST
+              valueFrom:
+                configMapKeyRef:
+                  name: matching-session-config
+                  key: matching_image_digest
+            - name: SIMPLEMATCH_MARKET_REFERENCE_SHA256
+              valueFrom:
+                configMapKeyRef:
+                  name: unified-market-data-source-config
+                  key: market_reference_sha256
+            - name: SIMPLEMATCH_ROUTING_ALGORITHM_VERSION
+              valueFrom:
+                configMapKeyRef:
+                  name: unified-market-data-source-config
+                  key: routing_algorithm_version
+            - name: SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED
+              value: "true"
+            - name: SIMPLEMATCH_GRPC_SECURITY_CERTIFICATE_PATH
+              value: /etc/simplematch/grpc-tls/tls.crt
+            - name: SIMPLEMATCH_GRPC_SECURITY_PRIVATE_KEY_PATH
+              value: /etc/simplematch/grpc-tls/tls.key
+            - name: SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH
+              value: /etc/simplematch/grpc-tls/ca.crt
           ports:
             - name: grpc
               containerPort: 50053
-            - name: management
-              containerPort: 8080
-          readinessProbe:
-            httpGet:
-              path: /actuator/health/readiness
-              port: management
-            periodSeconds: 5
-            failureThreshold: 3
+          # The Java application binds 50053 only after the five-partition
+          # source proof and client-authenticated gRPC listener have succeeded.
           startupProbe:
-            httpGet:
-              path: /actuator/health/readiness
-              port: management
+            tcpSocket:
+              port: grpc
             periodSeconds: 5
             failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 5
+            failureThreshold: 3
           livenessProbe:
-            httpGet:
-              path: /actuator/health/liveness
-              port: management
-            initialDelaySeconds: 20
+            tcpSocket:
+              port: grpc
             periodSeconds: 10
             failureThreshold: 3
           resources:
@@ -115,17 +133,18 @@ spec:
               drop: ["ALL"]
             readOnlyRootFilesystem: true
             runAsNonRoot: true
+            runAsUser: 10001
           volumeMounts:
-            - name: kafka-tls
-              mountPath: /etc/simplematch/kafka-tls
+            - name: grpc-tls
+              mountPath: /etc/simplematch/grpc-tls
               readOnly: true
             - name: runtime-tmp
               mountPath: /tmp
       volumes:
-        - name: kafka-tls
+        - name: grpc-tls
           secret:
-            secretName: simplematch-kafka-tls
-            optional: true
+            secretName: unified-market-data-grpc-tls
+            optional: false
         - name: runtime-tmp
           emptyDir: {}
 ---
@@ -144,6 +163,9 @@ spec:
     - name: grpc
       port: 50053
       targetPort: grpc
-    - name: management
-      port: 8080
-      targetPort: management
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: unified-market-data
+automountServiceAccountToken: false

@@ -9,6 +9,7 @@ import com.simplematch.contracts.marketdata.runtime.v1.SubscribeMarketDataReques
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.ServerBuilder;
 import io.grpc.StatusRuntimeException;
+import java.net.InetAddress;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -26,7 +27,8 @@ class UnifiedMarketDataGrpcServiceTest {
             () -> List.of(initial, other))) {
       final var service = new UnifiedMarketDataGrpcService(subscriptions);
       final var server = ServerBuilder.forPort(0).addService(service).build().start();
-      final var channel = ManagedChannelBuilder.forAddress("127.0.0.1", server.getPort())
+      final var channel = ManagedChannelBuilder.forAddress(
+          InetAddress.getLoopbackAddress().getHostAddress(), server.getPort())
           .usePlaintext().build();
       try {
         final var request = SubscribeMarketDataRequest.newBuilder().addSymbols("XTAI:2330").build();

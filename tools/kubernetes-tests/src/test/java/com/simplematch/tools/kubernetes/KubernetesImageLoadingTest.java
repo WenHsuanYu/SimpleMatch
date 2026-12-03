@@ -36,6 +36,22 @@ class KubernetesImageLoadingTest {
   }
 
   @Test
+  void dedicatedUnifiedImageProbeStartsTemurinJavaInsteadOfNoopShell() {
+    final var command = KubernetesDocuments.executionProbeCommand(
+        "simplematch/unified-market-data:local");
+    assertEquals(List.of("/opt/java/openjdk/bin/java", "-version"), command);
+    final var pod = KubernetesDocuments.imageProbe("image-probe-umd", "worker-1",
+        "simplematch/unified-market-data:local", command);
+    assertEquals("/opt/java/openjdk/bin/java",
+        pod.at("/spec/containers/0/command/0").asText());
+    assertEquals("-version", pod.at("/spec/containers/0/command/1").asText());
+    assertEquals(List.of("/cnb/lifecycle/launcher", "--", "java", "-version"),
+        KubernetesDocuments.executionProbeCommand("simplematch/account-service:local"));
+    assertEquals(List.of("/bin/sh", "-c", "true"),
+        KubernetesDocuments.executionProbeCommand("eclipse-temurin:25-jre"));
+  }
+
+  @Test
   void selectsOnlyTheThreeMatchingWorkloadNodes() throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
       api.put("/api/v1/nodes", Map.of("apiVersion", "v1", "kind", "NodeList", "items",

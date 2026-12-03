@@ -1,0 +1,11 @@
+# Operator input example only. Do NOT include in the local Kustomization.
+# A single verified Kafka/Matching generation must supply these exact values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: unified-market-data-source-config
+immutable: true
+data:
+  generation_id: REPLACE_WITH_OPERATOR_VERIFIED_GENERATION_UUID
+  market_reference_sha256: REPLACE_WITH_VERIFIED_ARTIFACT_SHA256
+  routing_algorithm_version: REPLACE_WITH_VERIFIED_ROUTING_VERSION

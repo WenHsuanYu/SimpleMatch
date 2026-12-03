@@ -19,7 +19,10 @@ dependencies {
     implementation(libs.flyway.core)
     runtimeOnly(libs.flyway.database.postgresql)
     implementation("org.postgresql:postgresql")
+    // Resolve pgjdbc's classfile annotations without adding a runtime dependency.
+    compileOnly(libs.checker.qual)
 
+    testCompileOnly(libs.checker.qual)
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
     testImplementation(project(":tools:postgresql-bootstrap"))
     testImplementation(project(":tools:postgresql-migration"))

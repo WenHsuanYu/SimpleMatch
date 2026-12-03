@@ -37,8 +37,10 @@ The three deployment overlays are `local`, `staging`, and `production`.
 `local` is the repository-owned environment used by the selected Local verification gate.
 It uses locally built images with the `local` tag. The active Local manifest
 contains Account, Risk, Persistence, Query, one Unified Market Data Deployment,
-Flyway Runner, Matching and QuickFIX Gateway. The Unified Deployment currently
-reuses the `simplematch/market-data-projection:local` image. The Local manifest
+Flyway Runner, Matching and QuickFIX Gateway. The isolated #282 candidate
+defines a distinct `simplematch/unified-market-data:local` Java 25 image
+with dedicated runtime/migrator identities, client-authenticated gRPC and
+operator-pinned source identity. It is **not yet deployed or certified**. The Local manifest
 does **not** deploy the old Market Data Projection, Streamer, separate Market
 Data Connect group or Redis. PostgreSQL and three Kafka brokers remain separate
 Kubernetes workloads, not dependencies reached through the retired Compose bridge.

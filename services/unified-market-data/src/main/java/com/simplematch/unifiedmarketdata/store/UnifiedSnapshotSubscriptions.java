@@ -3,6 +3,7 @@ package com.simplematch.unifiedmarketdata.store;
 import com.simplematch.contracts.marketdata.runtime.v1.MarketDataSnapshot;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,21 @@ public final class UnifiedSnapshotSubscriptions implements AutoCloseable {
   @Override
   public synchronized void close() {
     shutdown(null);
+  }
+
+  /** Waits for all owned deliveries and terminal callbacks after closing registration. */
+  void awaitTermination(Duration timeout) throws InterruptedException {
+    Objects.requireNonNull(timeout, "termination timeout");
+    if (!closed.get() || timeout.isZero() || timeout.isNegative()) {
+      throw new IllegalStateException("Close subscriptions before awaiting termination");
+    }
+    final long deadline = System.nanoTime() + timeout.toNanos();
+    for (var subscriber : subscribers) {
+      final long remaining = Math.max(0L, deadline - System.nanoTime());
+      if (!subscriber.thread.join(Duration.ofNanos(remaining))) {
+        throw new IllegalStateException("Market Data subscriber did not terminate");
+      }
+    }
   }
 
   /** Permanently fails every live stream so clients can rebootstrap on a new source generation. */
@@ -154,11 +170,14 @@ public final class UnifiedSnapshotSubscriptions implements AutoCloseable {
         final var stopped = termination.updateAndGet(
             current -> current == null ? new Termination(null) : current);
         Thread.interrupted();
-        subscribers.remove(this);
-        if (stopped.cause() == null) {
-          observer.onCompleted();
-        } else {
-          observer.onError(stopped.cause());
+        try {
+          if (stopped.cause() == null) {
+            observer.onCompleted();
+          } else {
+            observer.onError(stopped.cause());
+          }
+        } finally {
+          subscribers.remove(this);
         }
       }
     }
@@ -182,7 +201,6 @@ public final class UnifiedSnapshotSubscriptions implements AutoCloseable {
 
     private void stop(Throwable cause) {
       if (termination.compareAndSet(null, new Termination(cause))) {
-        subscribers.remove(this);
         thread.interrupt();
       }
     }

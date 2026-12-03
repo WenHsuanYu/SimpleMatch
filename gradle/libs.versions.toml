@@ -12,11 +12,13 @@ errorprone-gradle-plugin = "5.1.0"
 errorprone = "2.50.0"
 checkstyle = "13.9.0"
 pmd = "7.24.0"
+checker-qual = "3.19.0"
 uuid-creator = "6.1.1"
 quickfixj = "3.0.1"
 grpc = "1.80.0"
 
 [libraries]
+checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checker-qual" }
 errorprone-annotations = { module = "com.google.errorprone:error_prone_annotations", version.ref = "errorprone" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
 errorprone-gradle-plugin = { module = "net.ltgt.gradle:gradle-errorprone-plugin", version.ref = "errorprone-gradle-plugin" }

@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.function.Predicate;
 
 /** Fingerprints actual runtime build inputs, including local uncommitted source. */
 final class KubernetesSource {
@@ -29,7 +30,7 @@ final class KubernetesSource {
   }
 
   private static String fingerprintSelected(Path root, BoundedCommand commands,
-      java.util.function.Predicate<String> selected) throws Exception {
+      Predicate<String> selected) throws Exception {
     final String files = commands.run(List.of("git", "ls-files", "-co", "--exclude-standard",
         "-z"), "", Duration.ofSeconds(30)).checked();
     final var digest = MessageDigest.getInstance("SHA-256");
@@ -52,6 +53,7 @@ final class KubernetesSource {
         || file.startsWith("services/quickfix-gateway/")
         || file.startsWith("services/persistence/") || file.startsWith("shared-java/")
         || file.startsWith("services/market-data-projection/")
+        || file.startsWith("services/unified-market-data/")
         || file.startsWith("services/marketdata-streamer/")
         || file.startsWith("services/query-service/")
         || file.startsWith("proto/")

@@ -6,6 +6,7 @@ import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -48,6 +49,7 @@ final class UnifiedMarketDataGrpcServer implements AutoCloseable {
       if (!server.awaitTermination(5, TimeUnit.SECONDS)) {
         throw new IllegalStateException("Market Data gRPC listener did not terminate");
       }
+      subscriptions.awaitTermination(Duration.ofSeconds(5));
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Market Data gRPC shutdown was interrupted", interrupted);

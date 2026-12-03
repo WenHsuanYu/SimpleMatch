@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 /** Selects canonical scenario resources without changing their runtime policy. */
 record KubernetesProfile(List<JsonNode> documents) {
@@ -31,10 +32,7 @@ record KubernetesProfile(List<JsonNode> documents) {
       "Service/matching-headless", "Service/quickfix-gateway-headless",
       "Service/quickfix-gateway-owner-0", "ConfigMap/quickfix-gateway-quickfix-config",
       "ConfigMap/quickfix-gateway-fix-spec", "NetworkPolicy/simplematch-fix-ingress",
-      "Job/market-data-projection-flyway", "ConfigMap/market-data-projection-config",
-      "ServiceAccount/market-data-projection",
-      "Role/market-data-projection-configuration-reader",
-      "RoleBinding/market-data-projection-configuration-reader");
+      "Service/unified-market-data", "ServiceAccount/unified-market-data");
 
   KubernetesProfile {
     documents = List.copyOf(documents);
@@ -59,12 +57,26 @@ record KubernetesProfile(List<JsonNode> documents) {
     try (var parser = yaml.getFactory().createParser(rendered)) {
       while (parser.nextToken() != null) {
         final JsonNode document = yaml.readTree(parser);
+        if (scope == Scope.RESTING_BUY && isRetiredMarketDataResource(
+            document.path("metadata").path("name").asText())) {
+          throw new IllegalStateException("Retired Local market-data resource: "
+              + document.path("kind").asText() + "/"
+              + document.path("metadata").path("name").asText());
+        }
         if (includes(document, scope)) {
           selected.add(document);
         }
       }
     }
     return new KubernetesProfile(selected);
+  }
+
+  private static boolean isRetiredMarketDataResource(String name) {
+    return "redis".equals(name)
+        || name.startsWith("market-data-projection")
+        || name.startsWith("marketdata-streamer")
+        || name.startsWith("market-data-connect")
+        || name.startsWith("simplematch-market-data-connect");
   }
 
   Set<String> javaServices() {
@@ -76,11 +88,9 @@ record KubernetesProfile(List<JsonNode> documents) {
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
   }
 
-  /** The Local Unified workload uses the existing Projection Spring Boot image. */
+  /** The Local Unified workload uses its dedicated Java application image. */
   Set<String> javaImageServices() {
-    return javaServices().stream().map(service ->
-        "unified-market-data".equals(service) ? "market-data-projection" : service)
-        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    return javaServices();
   }
 
   boolean runsMatching() {
@@ -94,13 +104,11 @@ record KubernetesProfile(List<JsonNode> documents) {
     final var services = javaServices();
     return List.of("account-service", "risk-service", "persistence", "quickfix-gateway",
         "unified-market-data", "query-service")
-        .stream().filter(services::contains).map(service ->
-            ("unified-market-data".equals(service) ? "market-data-projection" : service)
-                + "-flyway").toList();
+        .stream().filter(services::contains).map(service -> service + "-flyway").toList();
   }
 
   Set<String> platformImages() {
-    final var images = new java.util.TreeSet<String>();
+    final var images = new TreeSet<String>();
     for (var document : documents) {
       for (String group : List.of("containers", "initContainers")) {
         for (var container : document.path("spec").path("template").path("spec").path(group)) {

@@ -1,7 +1,6 @@
 package com.simplematch.unifiedmarketdata.store;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,8 +63,10 @@ public final class KafkaRetainedSourceVerifier {
     try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrapServers));
         var consumer = new KafkaConsumer<byte[], byte[]>(settings)) {
       final TopicInstances topicInstances = readTopicInstances(admin, timeout);
-      final List<TopicPartition> commands = physicalPartitions(consumer, COMMANDS, timeout);
-      final List<TopicPartition> events = physicalPartitions(consumer, EVENTS, timeout);
+      final List<TopicPartition> commands =
+          RetainedSourceBounds.physicalPartitions(consumer, COMMANDS, timeout);
+      final List<TopicPartition> events =
+          RetainedSourceBounds.physicalPartitions(consumer, EVENTS, timeout);
       final Map<TopicPartition, Long> commandBegins = consumer.beginningOffsets(commands, timeout);
       final Map<TopicPartition, Long> commandEnds = consumer.endOffsets(commands, timeout);
       final Map<TopicPartition, Long> eventBegins = consumer.beginningOffsets(events, timeout);
@@ -180,24 +181,6 @@ public final class KafkaRetainedSourceVerifier {
       throw new IllegalStateException("Duplicate Open Barrier command ID across partitions");
     }
     observed.put(record.partition(), record);
-  }
-
-  private static List<TopicPartition> physicalPartitions(
-      KafkaConsumer<byte[], byte[]> consumer, String topic, Duration timeout) {
-    final var partitions = consumer.partitionsFor(topic, timeout);
-    if (partitions == null || partitions.size() != PARTITIONS) {
-      throw new IllegalStateException("Source topic must have exactly five physical partitions: "
-          + topic);
-    }
-    final List<TopicPartition> result = new ArrayList<>(PARTITIONS);
-    for (int partition = 0; partition < PARTITIONS; partition++) {
-      final int expected = partition;
-      if (partitions.stream().noneMatch(info -> info.partition() == expected)) {
-        throw new IllegalStateException("Missing physical source partition " + expected);
-      }
-      result.add(new TopicPartition(topic, partition));
-    }
-    return List.copyOf(result);
   }
 
 }

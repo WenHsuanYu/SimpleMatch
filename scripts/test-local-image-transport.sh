@@ -34,6 +34,10 @@ cmp -s "$inventory_expected" "$inventory_actual" || {
 }
 [[ "$(simplematch_local_image_inventory_source_image matching local)" == 'simplematch-matching:local' ]]
 [[ "$(simplematch_local_image_inventory_repository matching)" == 'simplematch-matching' ]]
+[[ "$(simplematch_local_image_inventory_source_image unified-market-data local)" == 'simplematch/unified-market-data:local' ]]
+unified_dry_run="$(bash "$script_dir/build-local-images.sh" --tag local --service unified-market-data --dry-run)"
+[[ "$unified_dry_run" == *'Dockerfile.unified-market-data'* ]]
+[[ "$unified_dry_run" == *'simplematch/unified-market-data:local'* ]]
 [[ "$(simplematch_local_image_inventory_images local | wc -l)" -eq "${#SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}" ]]
 if simplematch_local_image_tag_validate 'bad/tag' >/dev/null 2>&1; then
   printf '%s\n' 'invalid local image tag unexpectedly accepted' >&2

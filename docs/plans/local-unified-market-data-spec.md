@@ -110,6 +110,31 @@ a baseline or reset critical offsets. Public Proto remains unchanged; cross-
 subscription numerical sequence comparison after a generation reset is
 unsupported. `trading_session_id` is not a generation marker.
 
+**Local-only rebuild acceptance clarification (2026-12-03).** #282 owns a callable,
+documented offline rebuild interface and real restricted Kafka/PG/gRPC integration
+proof; #285/#268 own the actual disposable Local Kubernetes stop/rebuild/start
+procedure and live process-exclusion proof. A single operator entry point should
+derive source identity and safety settings from existing verified Local configuration,
+not expose independent proof/transaction/byte-limit knobs in ordinary use. Require
+explicit target selection and confirmation before mutation; no canonical-resource
+authorization is implied. Prove the old writer/process and streams have terminated,
+keep its controller at zero replicas and prevent cooperating starts during replacement
+using existing database ownership admission. A released lock or zero ready replicas
+alone is insufficient. Publish the new persisted generation to the startup configuration
+before a verified reconnect. On uncertainty or any failed prerequisite, remain stopped;
+never reset critical offsets or auto-reopen trading.
+
+Use a bounded, nontrivial five-partition retained-history workload with committed
+prefix, backlog and visible/nonvisible events for #282 correctness. Record actual
+record/byte counts and elapsed proof/replay; #267/#285 measure representative Local
+load and configured startup/poll/transaction bounds. A production-sized 30-day replay
+or calibrated production maintenance SLA is not an additional Local acceptance gate;
+existing Kafka retention/capacity, full-source proof and five-owner/400-book stress
+requirements remain unchanged. Test failure before mutation, late replay rollback,
+and a consequential cleanup/termination failure; verify no silent success, no unsafe
+restart and exact owned teardown. No exhaustive cross-product of infrastructure
+failures is required. Do not treat deferred or missing evidence as PASS.
+
 **UMD-07 — Local topology and retirement.**
 Render exactly one Unified Market Data `Recreate` Deployment plus one each
 Query, Risk, Account and Persistence `Recreate` app Pod. Render no Local

@@ -24,7 +24,7 @@ final class UnifiedSourceStartup {
     Objects.requireNonNull(generation, "requested generation");
     Objects.requireNonNull(matchingImage, "Matching image digest");
     if (hasPinnedGeneration(database)) {
-      final var pinned = JdbcPinnedSourceSnapshot.read(database).boundary();
+      final var pinned = JdbcPinnedSourceSnapshot.read(database, timeout).boundary();
       if (!generation.equals(pinned.generation())
           || !matchingImage.equals(pinned.matchingImageDigest())) {
         throw new IllegalStateException("Requested generation or Matching image is fenced");

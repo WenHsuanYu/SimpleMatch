@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 
 /** Binds loaded and executed content; identity-only inputs are not imported into nodes. */
@@ -15,7 +16,7 @@ final class KubernetesImages {
   private final BoundedCommand commands;
   private final DockerContext context;
   private final boolean matchingRuntime;
-  private final java.util.Set<String> javaServices;
+  private final Set<String> javaServices;
   private final Map<String, String> identities;
   private final Map<String, String> configs = new LinkedHashMap<>();
   private final ObjectMapper json = new ObjectMapper();
@@ -146,14 +147,8 @@ final class KubernetesImages {
 
   private void probe(KindEnvironment kind, VerificationContext run, String node, String image,
       String name) throws Exception {
-    // CNB's direct strategy avoids requiring Bash in the tiny Spring run images.
-    final var command = java.util.Set.of(
-        "account-service", "risk-service", "persistence", "quickfix-gateway",
-        "market-data-projection", "marketdata-streamer", "query-service").stream()
-        .anyMatch(service -> image.startsWith("simplematch/" + service + ":"))
-        ? List.of("/cnb/lifecycle/launcher", "--", "java", "-version")
-        : List.of("/bin/sh", "-c", "true");
-    final var pod = KubernetesDocuments.imageProbe(name, node, image, command);
+    final var pod = KubernetesDocuments.imageProbe(name, node, image,
+        KubernetesDocuments.executionProbeCommand(image));
     kind.client().create(KubernetesDocuments.relocate(
         pod, kind.namespace(), run.runId(), Map.of()));
     final long deadline = System.nanoTime() + Duration.ofSeconds(150).toNanos();

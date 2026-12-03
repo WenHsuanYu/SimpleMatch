@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /** Deploys canonical business dependencies in their explicit migration/topic/barrier order. */
@@ -42,6 +44,7 @@ final class RiskCommandDeployment {
   void start(KubernetesFixCredentials credentials, KubernetesGatewayAdmission admission,
       KubernetesQueryCredentials queryCredentials)
       throws Exception {
+    requireSourceIdentityAndCredentials(inputs.profile());
     if (inputs.profile().runsMatching()
         && (credentials == null || admission == null || queryCredentials == null)) {
       throw new IllegalArgumentException("public FIX deployment requires run-owned access");
@@ -54,7 +57,7 @@ final class RiskCommandDeployment {
     target.client().waitFor("jsonpath={.status.readyReplicas}=3", "statefulset/kafka");
     target.client().waitFor("jsonpath={.status.readyReplicas}=1", "statefulset/postgres");
     memory.sample("platform-ready");
-    final var jobs = new java.util.ArrayList<>(inputs.profile().migrationJobs());
+    final var jobs = new ArrayList<>(inputs.profile().migrationJobs());
     jobs.add("kafka-topic-provisioning");
     for (String name : jobs) {
       createNamed(name);
@@ -71,6 +74,19 @@ final class RiskCommandDeployment {
     memory.sample("open-barriers-published");
     KindHealth.requireStable(target.client(), target.run().evidence(), "after-bootstrap");
     startBusinessServices();
+  }
+
+  /**
+   * The legacy fixture grants one PostgreSQL owner DSN to every selected Java workload.
+   * Reject the UMD successor before any Kubernetes or database resource is created.
+   */
+  static void requireSourceIdentityAndCredentials(KubernetesProfile profile) {
+    if (profile.javaServices().contains("unified-market-data")) {
+      throw new IllegalStateException(
+          "Unified Market Data Local verification requires dedicated runtime/migrator "
+              + "PostgreSQL identities, mTLS and pinned source generation; refusing the "
+              + "legacy shared database credentials before deployment");
+    }
   }
 
   private void createInfrastructure() throws Exception {
@@ -140,7 +156,7 @@ final class RiskCommandDeployment {
         + "@postgres:5432/simplematch";
     target.create(KubernetesDocuments.data("Secret", "simplematch-postgres-secrets", Map.of(
         "postgres_user", "simplematch", "postgres_password", password)));
-    final var databaseOwners = new java.util.TreeSet<>(inputs.profile().javaServices());
+    final var databaseOwners = new TreeSet<>(inputs.profile().javaServices());
     databaseOwners.add("simplematch-flyway");
     for (String owner : databaseOwners) {
       if ("quickfix-gateway".equals(owner)) {
