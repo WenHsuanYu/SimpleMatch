@@ -1,9 +1,12 @@
 package com.simplematch.tools.dependencies;
 
+import com.simplematch.tools.postgresql.AccountRuntimeGrants;
 import com.simplematch.tools.postgresql.PostgresBootstrap;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
+import com.simplematch.tools.postgresql.PostgresMigration;
 import com.simplematch.tools.postgresql.PostgresPublications;
+import com.simplematch.tools.postgresql.RiskRuntimeGrants;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -44,19 +47,19 @@ final class CriticalCdcProvisioner implements AutoCloseable {
       }
       final var ownership = new RunOwnership(identifier, postgres.getDatabaseName(), systemIdentifier);
       PostgresBootstrap.provision(admin, ownership, principal -> passwords.get(principal).clone());
-      // CDC wire fixture only: the historical V1 migrations start with CREATE SCHEMA,
-      // which requires database CREATE. Keep that privilege out of every migrator and
-      // replication login; fresh nonprivileged migrations are certified separately.
-      final var migration = new DriverManagerDataSource(postgres.getJdbcUrl(),
-          postgres.getUsername(), postgres.getPassword());
-      for (CdcOwner owner : CdcOwner.values()) {
-        final Principal migrator = owner == CdcOwner.RISK
-            ? Principal.RISK_MIGRATOR : Principal.ACCOUNT_MIGRATOR;
-        FlywayOwners.connect(owner.service, migration).migrate();
-        try (var statement = admin.createStatement()) {
-          statement.execute("ALTER TABLE " + owner.schema()
-              + ".outbox OWNER TO " + migrator.role());
-        }
+      // Risk is installed through its actual nonprivileged V1 and production grants.
+      final var riskMigrator = source(postgres, Principal.RISK_MIGRATOR);
+      try (var riskRuntime = connection(postgres, Principal.RISK_RUNTIME.role(),
+          password(Principal.RISK_RUNTIME))) {
+        PostgresMigration.install(admin, ownership, riskMigrator, riskRuntime,
+            PostgresMigration.Owner.RISK, "classpath:db/migration/risk-service",
+            RiskRuntimeGrants.current());
+      }
+      try (var accountRuntime = connection(postgres, Principal.ACCOUNT_RUNTIME.role(),
+          password(Principal.ACCOUNT_RUNTIME))) {
+        PostgresMigration.install(admin, ownership, source(postgres, Principal.ACCOUNT_MIGRATOR),
+            accountRuntime, PostgresMigration.Owner.ACCOUNT,
+            "classpath:db/migration/account-service", AccountRuntimeGrants.current());
       }
       PostgresPublications.provision(admin, ownership);
       introduceDrift(admin);
@@ -93,8 +96,20 @@ final class CriticalCdcProvisioner implements AutoCloseable {
     return password(cdcPrincipal(owner));
   }
 
+  DriverManagerDataSource runtimeSource(PostgreSQLContainer postgres, CdcOwner owner) {
+    return source(postgres, owner == CdcOwner.RISK
+        ? Principal.RISK_RUNTIME : Principal.ACCOUNT_RUNTIME);
+  }
+
   private String password(Principal principal) {
     return new String(passwords.get(principal));
+  }
+
+  private DriverManagerDataSource source(PostgreSQLContainer postgres, Principal principal) {
+    final var result = new DriverManagerDataSource(postgres.getJdbcUrl(),
+        principal.role(), password(principal));
+    result.setSchema(principal.schema());
+    return result;
   }
 
   private Principal cdcPrincipal(CdcOwner owner) {

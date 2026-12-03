@@ -1,6 +1,8 @@
 package com.simplematch.tools.dependencies;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.stream.Stream;
@@ -42,6 +44,18 @@ final class CdcEnvironmentKafkaOptionsTest {
       for (var worker : environment.allWorkers()) {
         assertEquals(expected, worker.getEnvMap().get("KAFKA_OPTS"), "Connect worker launch");
       }
+    }
+  }
+
+  @Test
+  void explicitCriticalProfileRequiresRunOwnedProvisioningBeforeStartup() throws Exception {
+    try (var environment = new CdcEnvironment(1, CdcEnvironment.CaptureProfile.CRITICAL, null)) {
+      assertEquals("simplematch_run_" + environment.runId.replace("-", ""),
+          environment.postgres.getDatabaseName());
+      assertThrows(IllegalArgumentException.class, () -> environment.start(null));
+      assertFalse(environment.postgres.isRunning());
+      assertTrue(environment.brokers.stream().noneMatch(broker -> broker.isRunning()));
+      assertTrue(environment.allWorkers().stream().noneMatch(worker -> worker.isRunning()));
     }
   }
 

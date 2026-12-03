@@ -33,17 +33,13 @@ final class CdcConnect {
     this.base = base;
   }
 
-  void register(CdcOwner owner, PostgreSQLContainer postgres) throws Exception {
-    register(owner.service, postgres);
-  }
-
   void register(CdcOwner owner, PostgreSQLContainer postgres, String username, String password)
       throws Exception {
     register(owner.service, postgres, username, password);
   }
 
-  void register(String service, PostgreSQLContainer postgres) throws Exception {
-    register(service, postgres, postgres.getUsername(), postgres.getPassword());
+  void registerMarketData(PostgreSQLContainer postgres) throws Exception {
+    register("market-data-projection", postgres, postgres.getUsername(), postgres.getPassword());
   }
 
   private void register(String service, PostgreSQLContainer postgres, String username,

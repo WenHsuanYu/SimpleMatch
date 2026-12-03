@@ -173,16 +173,22 @@ publication definition, and revoked Outbox SELECT fail the preregistration gate.
 do not certify the deployed #285 prestart order, secret injection, or full
 Local `verifyAll`.
 
-This CDC transport fixture runs the current historical service Flyway scripts
-as its own disposable database administrator, then transfers the two Outbox
-tables to their intended migrator owners. It **does not** claim to prove the
-production nonprivileged Flyway execution path; that requires the separate
-fresh-V1 migration and grants gates (#277/#278 and #275). No elevated database
-authority is granted to CDC roles, and Connect registers only their dedicated
-credentials. The older RF1/RF3 recovery fixtures retain their historical
-administrator-backed connector setup; only the dedicated critical CDC test
-proves restricted login capture and replay. Market Data retains its separate
-historical capture fixture until #284 retires that path.
+The critical CDC transport fixture uses `PostgresBootstrap` (#274), then
+`PostgresMigration` (#275) to install the actual Risk and Account fresh V1
+migrations (#277/#278) as their dedicated nonprivileged migrators. It applies
+`RiskRuntimeGrants.current()` and `AccountRuntimeGrants.current()` before the
+privileged publication phase and authenticated readiness check. No elevated
+database authority is granted to CDC roles; Connect registers only their
+dedicated credentials. Both critical RF1/RF3 recovery fixtures use this same
+restricted provisioning path. The separate Market Data capture fixture remains
+historical until #284 retires that path. These disposable tests prove the
+module-level migration and capture path, not deployed Local orchestration.
+
+If publication provisioning or verification fails, preserve the original
+failure and report cleanup failures separately using SQLSTATE-only diagnostics.
+Discard the administrator connection if rollback or auto-commit restoration
+fails. Do not restore auto-commit after a failed rollback: doing so may commit
+pending work in an unresolved transaction.
 
 PostgreSQL `REPLICATION` is a cluster-level role attribute. Publications
 have no per-publication ACL isolation: a replication consumer can access a

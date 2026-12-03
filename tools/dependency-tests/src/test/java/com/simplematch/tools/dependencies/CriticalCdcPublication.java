@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.time.Instant;
 import java.util.EnumMap;
@@ -14,11 +15,16 @@ import java.util.EnumMap;
 /** Exercises the actual Debezium pgoutput wire path with preprovisioned, nonowner CDC logins. */
 final class CriticalCdcPublication {
   void verify() throws Exception {
-    try (var environment = CdcEnvironment.criticalCdc();
-        var credentials = new CriticalCdcProvisioner()) {
+    final var environment = CdcEnvironment.criticalCdc();
+    final CdcRunEvidence evidence;
+    final KafkaPublication observations;
+    try (environment; var credentials = new CriticalCdcProvisioner()) {
       environment.start(credentials);
+      evidence = new CdcRunEvidence(environment);
+      final var configurations = new EnumMap<CdcOwner, JsonNode>(CdcOwner.class);
       for (CdcOwner owner : CdcOwner.values()) {
         final JsonNode configuration = environment.connect.captureConfiguration(owner.connector());
+        configurations.put(owner, configuration);
         final String expectedRole = owner == CdcOwner.RISK
             ? Principal.RISK_CDC.role() : Principal.ACCOUNT_CDC.role();
         final String expectedPublication = owner == CdcOwner.RISK
@@ -31,10 +37,14 @@ final class CriticalCdcPublication {
         assertEquals(expectedSlot, configuration.path("slot.name").asText());
         assertEquals(owner.schema() + ".outbox", configuration.path("table.include.list").asText());
       }
+      evidence.capture(new ObjectMapper().createObjectNode().put("scenario", "critical-replay"));
 
-      final CdcOutbox outbox = new CdcOutbox(environment.database);
-      try (var kafka = new KafkaPublication(environment.bootstrap())) {
+      final var outboxes = new EnumMap<CdcOwner, CdcOutbox>(CdcOwner.class);
+      observations = new KafkaPublication(environment.bootstrap());
+      try (var kafka = observations) {
         for (CdcOwner owner : CdcOwner.values()) {
+          final var outbox = new CdcOutbox(credentials.runtimeSource(environment.postgres, owner));
+          outboxes.put(owner, outbox);
           kafka.assertTopology(owner, 1);
           final JsonNode before = kafka.baseline(owner);
           outbox.insert(owner, "critical-baseline", 1);
@@ -44,6 +54,7 @@ final class CriticalCdcPublication {
         final EnumMap<CdcOwner, JsonNode> replay = new EnumMap<>(CdcOwner.class);
         final EnumMap<CdcOwner, JsonNode> replayBaselines = new EnumMap<>(CdcOwner.class);
         for (CdcOwner owner : CdcOwner.values()) {
+          final CdcOutbox outbox = outboxes.get(owner);
           final JsonNode before = kafka.baseline(owner);
           outbox.insert(owner, "critical-replay", 2);
           final JsonNode probe = outbox.probe(owner, "critical-replay", null);
@@ -55,10 +66,13 @@ final class CriticalCdcPublication {
         }
         environment.crashWorker();
         for (CdcOwner owner : CdcOwner.values()) {
+          assertEquals(configurations.get(owner),
+              environment.connect.captureConfiguration(owner.connector()));
           kafka.verify(replay.get(owner), replayBaselines.get(owner));
         }
       }
     }
+    evidence.complete(environment, observations);
   }
 
   void verifyFailClosedBeforeStartingConnect() throws Exception {

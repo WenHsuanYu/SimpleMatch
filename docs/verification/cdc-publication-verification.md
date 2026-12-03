@@ -108,6 +108,10 @@ They do not certify power-loss durability.
 For shared working-tree diagnostics, retain the revision and input fingerprints before and after
 the test and at independent review. Treat changed inputs as unverified source alignment. A
 focused recovery PASS does not replace a failed or incomplete `verifyCdc` or Local certification.
+The CDC fixture captures its source identity before PostgreSQL startup and compares it again
+after dependency setup and cleanup. This detects persistent source drift during setup and
+execution; it does not bind the earlier Gradle compilation to those source bytes. Preserve
+an independent pre-invocation source manifest when verifying a shared dirty worktree.
 Injected timeout and storage failures verify evidence behavior, not the historical Kafka timeout
 root cause.
 
@@ -337,36 +341,27 @@ mismatches report event identity, topic, partition/offset, SHA-256 values, and b
 The former live transport checks used the retired `cdc_assert_probe_publication` Shell function.
 The current Java `verifyCdc` owner checks real transport failures and redelivery:
 
-Risk's JDBC observation seam separately verifies that a second publication at a new Kafka
-offset can confirm the same immutable EventID and envelope while retaining the first observed
-position. Flyway V16 stores a SHA-256 fingerprint of the first correlated Outbox row. The
-PostgreSQL regression exercises a controlled Outbox UPDATE after the first observation and
-requires `CONFLICT` instead of `ALREADY_RECORDED`; a V15-to-V16 migration regression verifies
-backfill and a new-offset replay. The migration cannot establish a pre-V16 historical envelope.
-An Outbox update before the first observation remains outside this detection guarantee.
-Risk's pre-observation runtime Outbox append-only hardening is tracked separately in #271;
-it is not certified by the first-observation fingerprint regression.
-The retained #271 Local source-hardening **test fixture** installs Flyway V17's restricted
-`risk_service_runtime` login and per-table grants, then authenticates a **new**
-PostgreSQL connection as that role (rather than issuing `SET ROLE` from the owner).
-With no prior CDC observation, the committed Outbox event rejects UPDATE,
-DELETE and TRUNCATE CASCADE with SQLSTATE `42501`; a different owner session
-confirms its source envelope remains unchanged. Restricted INSERT and a
-same-database Journal/Outbox transaction (including a failed transaction's
-complete rollback) remain supported. A legacy V1 Outbox row survives V8's
-timestamp migration and V17's new grants. These rights prohibit ordinary
-Runtime writes but **not** the schema owner/superuser, who can still perform
-explicitly authorized operational maintenance. This describes the legacy V17 fixture and
-its bounded pre-observation permission evidence, **not** the accepted target provisioning
-sequence. ADR-0019 supersedes V17 role creation with privileged Database Bootstrap,
-fresh owner Flyway V1, scoped grants and named publications, authenticated negative tests,
-then connector/workload startup. That end-to-end sequence is not yet certified.
-ADR-0017's append-only protection remains required; its V17 role-provisioning mechanism
-is historical/WIP under ADR-0019.
-The historical migration fixture also starts with a populated V15 CDC
-observation: V16 backfills its fingerprint, V17 grants the restricted role,
-and actual Runtime replay at a new Kafka offset returns `ALREADY_RECORDED`
-without overwriting the first stored Kafka position.
+Risk's current fresh Flyway V1 creates the immutable first-observation SHA-256
+function and mutation-rejection triggers without historical V15-to-V16
+backfill. The production JDBC observation seam checks that the same EventID
+and envelope delivered at a later physical Kafka offset returns
+`ALREADY_RECORDED` while preserving the original position; source payload,
+topic, partition and other envelope changes return `CONFLICT`. A separate
+SQL regression deliberately mutates the Outbox through a privileged,
+test-owned session after observation to prove that first-observation
+evidence cannot be silently replaced. This is not permission for Runtime
+to mutate Outbox data.
+
+The #271 authorization regression instead uses #274's actual PostgreSQL
+bootstrap and #275's nonprivileged migrator to install the **production**
+Risk V1 with the canonical `RiskRuntimeGrants.current()` policy.
+An independently authenticated Runtime inserts a Journal/Outbox transaction
+but cannot UPDATE, DELETE or TRUNCATE the Outbox before any observation
+(SQLSTATE 42501), cannot gain owner DDL authority, and rolls back atomically.
+Schema owners still retain their explicit maintenance authority. The old
+V17 role-creation migration and duplicate pg271 V1 test fixture are retired;
+ADR-0019 governs new installations. Local Kubernetes credential injection
+and startup sequencing remain separately owned by #285.
 
 The retained #271 dedicated `OutboxCdcIntegrationTest.riskRuntimeAppendOnlyRolePreservesRealDebeziumPublication`
 reuses the existing disposable PostgreSQL 18.4/Kafka 4.4.0/Debezium 3.6
@@ -374,9 +369,9 @@ fixture. It pauses Risk Connect, commits an event as the restricted login,
 verifies the three forbidden SQL operations before any observation, checks
 the retained event probe, resumes capture and requires exact matching Kafka
 record topic, partition, EventID, key, payload bytes, type, timestamp and
-headers. The dedicated #271 Local psql provisioner SQL is also executed in
-that disposable PostgreSQL container, not merely inspected as a manifest. These
-source-level fixture results do not certify ADR-0019's production-shaped bootstrap ordering.
+headers. The new test uses the same #274/#275 role, migration and grants
+path instead of executing the historical Local psql role-provisioner fixture.
+The disposable result does not certify #285's actual Local startup ordering.
 Existing observer-before-ACK/replay/poison and lag-concurrency tests remain
 separate verification owners. The Risk observer transport test now authenticates
 its production JDBC observation store as the restricted Runtime role and
@@ -387,14 +382,19 @@ Kubernetes Gate 4/5/6 remain independently blocked by their Issue contracts.
 Broker consumer-group offset commits and live Risk observer restart require separate evidence;
 publication-level Kafka redelivery alone does not certify them.
 The focused `OutboxCdcIntegrationTest.riskObserverDurablyRecordsBeforeKafkaAckAndReplaysWithoutSkippingConflicts`
-case now supplies a **separate** real PostgreSQL/Kafka/Connect/Spring Risk Listener result in the
-existing `:tools:dependency-tests:cdcTest` owner. Its 2026-11-30 Local run passed one test with
-zero failures: a committed Observation precedes manual ACK, independent Kafka group committed-next
-advances afterward, a controlled DB-committed/pre-ACK callback failure leaves the offset uncommitted,
-the same group then replays without another Observation row, and a different physical Kafka offset
-for the same EventID preserves the first position. A conflicting payload stops the production
-listener's container with the group offset still at the failed record. This **does not** simulate
-Risk JVM `SIGKILL`, Kafka broker loss, multiple Risk replicas or the full `verifyCdc`/Kubernetes Gate.
+case supplies separate real PostgreSQL/Kafka/Connect/Spring Risk Listener results in the
+existing `:tools:dependency-tests:cdcTest` owner. Each of the three independently owned
+fixtures verifies a committed Observation before manual ACK, a controlled DB-committed/pre-ACK
+callback failure, same-group replay, and a later physical offset preserving the first position.
+It then injects exactly one payload, topic, or partition conflict into real Kafka. The topic
+case uses the alternate, empty fixture topic with the same partition and the production listener's
+configured topic property. The partition case uses a different physical partition of the original
+topic. The production listener must stop without advancing either affected committed-next offset
+or changing the first observation's topic, partition, offset or SHA-256 fingerprint. This does not
+simulate Risk JVM `SIGKILL`, Kafka broker loss, multiple Risk replicas or the full Kubernetes Gate.
+The append-only and observer fixtures write source-fingerprinted `CdcRunEvidence` receipts only
+after verifying that their exact containers, network and attached volumes have been removed and
+the recorded source revision and effective input digest remain unchanged.
 The Risk listener also selects a dedicated stopping error handler; a default Spring Kafka
 recover-and-skip policy is not acceptable when the store rejects a conflicting Debezium event.
 Real broker validation must check both the listener's stopped state and the independent

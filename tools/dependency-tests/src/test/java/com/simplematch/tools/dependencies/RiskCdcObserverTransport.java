@@ -43,7 +43,6 @@ import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.kafka.annotation.EnableKafka;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.listener.MessageListenerContainer;
@@ -58,17 +57,17 @@ final class RiskCdcObserverTransport {
   private static final Duration COMMIT_DEADLINE = Duration.ofSeconds(25);
   private static final Duration STOP_DEADLINE = Duration.ofSeconds(30);
 
-  void verify() throws Exception {
-    try (CdcEnvironment environment = new CdcEnvironment(1)) {
-      environment.start();
-      final JdbcTemplate owner = new JdbcTemplate(environment.database);
-      final String runtimePassword = UUID.randomUUID().toString();
-      owner.execute(owner.queryForObject(
-          "SELECT format('ALTER ROLE risk_service_runtime PASSWORD %L', ?)",
-          String.class, runtimePassword));
-      final DriverManagerDataSource runtime = new DriverManagerDataSource(
-          environment.postgres.getJdbcUrl(), "risk_service_runtime", runtimePassword);
-      runtime.setSchema("risk_service");
+  enum ConflictKind { PAYLOAD, TOPIC, PARTITION }
+
+  void verify(ConflictKind conflict) throws Exception {
+    final var environment = new CdcEnvironment(1);
+    final CdcRunEvidence evidence;
+    try (environment; var credentials = new CriticalCdcProvisioner()) {
+      environment.start(credentials);
+      evidence = new CdcRunEvidence(environment);
+      evidence.capture(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+          .put("scenario", "risk-observer-transport").put("conflict_kind", conflict.name()));
+      final var runtime = credentials.runtimeSource(environment.postgres, CdcOwner.RISK);
       final JdbcTemplate jdbc = new JdbcTemplate(runtime);
       assertEquals("risk_service_runtime", jdbc.queryForObject("SELECT session_user", String.class));
       assertEquals(false, jdbc.queryForObject(
@@ -81,8 +80,9 @@ final class RiskCdcObserverTransport {
       try (var physical = publicationReader(environment.bootstrap());
           var committed = groupInspector(environment.bootstrap(), group);
           var producer = duplicateProducer(environment.bootstrap())) {
-        final CdcOutbox outbox = new CdcOutbox(environment.database);
+        final CdcOutbox outbox = new CdcOutbox(runtime);
         final UUID firstId = insertedEvent(outbox, "risk-observer-first", 1);
+        outbox.assertRiskAppendOnlyBeforeObservation(firstId);
         final ConsumerRecord<String, byte[]> first =
             awaitPhysical(physical, firstId, 0);
         final TopicPartition partition = new TopicPartition(first.topic(), first.partition());
@@ -90,27 +90,7 @@ final class RiskCdcObserverTransport {
         final Gate firstGate = gated.blockAfterPersist(firstId, false);
         assertNull(committedOffset(committed, partition), "New observer group has no prior commit");
 
-        new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
-            .withUserConfiguration(
-                KafkaObserverConfiguration.class, RiskCdcDeliveryListenerConfiguration.class)
-            .withBean(CdcDeliveryProgressStore.class, () -> gated)
-            .withBean(
-                KafkaCdcDeliveryListener.class,
-                () -> new KafkaCdcDeliveryListener(gated, Clock.systemUTC()))
-            .withPropertyValues(
-                "spring.kafka.bootstrap-servers=" + environment.bootstrap(),
-                "spring.kafka.consumer.enable-auto-commit=false",
-                "spring.kafka.consumer.auto-offset-reset=earliest",
-                "spring.kafka.consumer.key-deserializer="
-                    + StringDeserializer.class.getName(),
-                "spring.kafka.consumer.value-deserializer="
-                    + ByteArrayDeserializer.class.getName(),
-                "spring.kafka.consumer.properties.isolation.level=read_committed",
-                "spring.kafka.listener.ack-mode=manual_immediate",
-                "simplematch.kafka.topics.matching-commands=" + TOPIC,
-                "simplematch.risk-service.cdc-delivery.enabled=true",
-                "simplematch.risk-service.cdc-delivery.consumer-group=" + group)
+        observerContext(environment.bootstrap(), group, TOPIC, gated)
             .run(context -> {
               assertNull(context.getStartupFailure(),
                   () -> "Risk observer context failed: " + context.getStartupFailure());
@@ -124,16 +104,42 @@ final class RiskCdcObserverTransport {
                     outbox, physical, jdbc, committed, partition, gated, container);
                 acceptLaterPhysicalDuplicate(
                     producer, committed, jdbc, partition, first, gated);
-                rejectConflictingPhysicalEnvelope(
-                    producer, committed, jdbc, partition, first, gated, container);
               } catch (Exception failure) {
                 throw new AssertionError("Real Risk CDC observer transport failed", failure);
               } finally {
                 firstGate.release();
               }
             });
+        rejectConflictingPhysicalEnvelope(environment.bootstrap(), group, producer,
+            committed, jdbc, first, conflict);
       }
     }
+    evidence.complete(environment, List.of());
+  }
+
+  private static ApplicationContextRunner observerContext(
+      String bootstrap, String group, String topic, GatedStore gated) {
+    return new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
+            .withUserConfiguration(
+                KafkaObserverConfiguration.class, RiskCdcDeliveryListenerConfiguration.class)
+            .withBean(CdcDeliveryProgressStore.class, () -> gated)
+            .withBean(
+                KafkaCdcDeliveryListener.class,
+                () -> new KafkaCdcDeliveryListener(gated, Clock.systemUTC()))
+            .withPropertyValues(
+                "spring.kafka.bootstrap-servers=" + bootstrap,
+                "spring.kafka.consumer.enable-auto-commit=false",
+                "spring.kafka.consumer.auto-offset-reset=earliest",
+                "spring.kafka.consumer.key-deserializer="
+                    + StringDeserializer.class.getName(),
+                "spring.kafka.consumer.value-deserializer="
+                    + ByteArrayDeserializer.class.getName(),
+                "spring.kafka.consumer.properties.isolation.level=read_committed",
+                "spring.kafka.listener.ack-mode=manual_immediate",
+                "simplematch.kafka.topics.matching-commands=" + topic,
+                "simplematch.risk-service.cdc-delivery.enabled=true",
+                "simplematch.risk-service.cdc-delivery.consumer-group=" + group);
   }
 
   private static void observeBeforeAck(
@@ -187,7 +193,8 @@ final class RiskCdcObserverTransport {
       container.start();
       awaitCommitted(committed, partition, second.offset() + 1);
       assertEquals(
-          new Observed(secondId, second.offset(), CdcDeliveryObservationResult.ALREADY_RECORDED),
+          new Observed(secondId, partition, second.offset(),
+              CdcDeliveryObservationResult.ALREADY_RECORDED),
           gated.lastObservation(),
           "The same-group replay must revalidate the durable observation");
       assertObservation(jdbc, secondId, partition, second.offset());
@@ -221,7 +228,7 @@ final class RiskCdcObserverTransport {
     awaitCommitted(committed, partition, newOffset + 1);
     final UUID eventId = eventId(original);
     assertEquals(
-        new Observed(eventId, newOffset, CdcDeliveryObservationResult.ALREADY_RECORDED),
+        new Observed(eventId, partition, newOffset, CdcDeliveryObservationResult.ALREADY_RECORDED),
         gated.lastObservation(),
         "The later physical offset must be accepted as an exact duplicate");
     assertObservation(jdbc, eventId, partition, original.offset());
@@ -230,41 +237,75 @@ final class RiskCdcObserverTransport {
   }
 
   private static void rejectConflictingPhysicalEnvelope(
+      String bootstrap,
+      String group,
       KafkaProducer<String, byte[]> producer,
       KafkaConsumer<String, byte[]> committed,
       JdbcTemplate jdbc,
-      TopicPartition partition,
       ConsumerRecord<String, byte[]> original,
-      GatedStore gated,
-      MessageListenerContainer container) throws Exception {
-    final Long before = committedOffset(committed, partition);
-    assertNotNull(before);
-    final byte[] modified = original.value().clone();
-    modified[0] ^= 0x01;
-    final long invalidOffset = publish(producer, original, modified);
-    assertEquals(invalidOffset, before.longValue(),
-        "Invalid envelope must follow the last committed observer record");
-    gated.awaitConflict();
-    assertEquals(
-        new Observed(eventId(original), invalidOffset, CdcDeliveryObservationResult.CONFLICT),
-        gated.lastObservation(),
-        "The changed physical envelope must conflict with the stored Risk event");
-    // A poison event must neither be committed nor silently recovered and skipped.
-    final boolean stopped =
-        waitUntil(() -> !container.isRunning(), COMMIT_DEADLINE);
-    assertEquals(before, committedOffset(committed, partition),
-        "A conflicting envelope advanced the Kafka committed-next offset");
-    assertTrue(stopped, "Risk observer did not stop at the conflicting Kafka envelope");
-    assertObservation(jdbc, eventId(original), partition, original.offset());
+      ConflictKind conflict) throws Exception {
+    final var source = new TopicPartition(original.topic(), original.partition());
+    final var destination = switch (conflict) {
+      case PAYLOAD -> source;
+      // This alternate topic is empty in the isolated Risk fixture; keep the partition unchanged.
+      case TOPIC -> new TopicPartition("account.lifecycle", original.partition());
+      case PARTITION -> new TopicPartition(original.topic(), original.partition() + 1);
+    };
+    final UUID id = eventId(original);
+    final String fingerprint = observationFingerprint(jdbc, id);
+    assertNotNull(fingerprint);
+    assertEquals(64, fingerprint.length());
+    final Long sourceBefore = committedOffset(committed, source);
+    assertNotNull(sourceBefore);
+    final Long before = committedOffset(committed, destination);
+    final byte[] payload = original.value().clone();
+    if (conflict == ConflictKind.PAYLOAD) {
+      payload[0] ^= 0x01;
+    }
+    final long invalidOffset = publish(producer, original, destination, payload);
+    assertEquals(before == null ? 0L : before.longValue(), invalidOffset,
+        "Conflict must be the next unread record in its physical partition");
+    final var gated = new GatedStore(new JdbcCdcDeliveryProgressStore(jdbc));
+    observerContext(bootstrap, group, destination.topic(), gated).run(context -> {
+      assertNull(context.getStartupFailure());
+      final var registry = context.getBean(KafkaListenerEndpointRegistry.class);
+      assertEquals(1, registry.getListenerContainers().size());
+      final var container = registry.getListenerContainers().iterator().next();
+      try {
+        gated.awaitConflict();
+        assertEquals(new Observed(id, destination, invalidOffset,
+            CdcDeliveryObservationResult.CONFLICT), gated.lastObservation());
+        assertTrue(waitUntil(() -> !container.isRunning(), COMMIT_DEADLINE),
+            "Risk observer did not stop at the conflicting Kafka envelope");
+        assertEquals(before, committedOffset(committed, destination),
+            "Conflict advanced its physical partition's committed-next offset");
+        assertEquals(sourceBefore, committedOffset(committed, source),
+            "Conflict changed the original partition's committed-next offset");
+        assertObservation(jdbc, id, source, original.offset());
+        assertEquals(fingerprint, observationFingerprint(jdbc, id));
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError("Risk conflict verification interrupted", failure);
+      }
+    });
   }
 
   private static long publish(
       KafkaProducer<String, byte[]> producer,
       ConsumerRecord<String, byte[]> original,
       byte[] payload) throws Exception {
+    return publish(producer, original,
+        new TopicPartition(original.topic(), original.partition()), payload);
+  }
+
+  private static long publish(
+      KafkaProducer<String, byte[]> producer,
+      ConsumerRecord<String, byte[]> original,
+      TopicPartition destination,
+      byte[] payload) throws Exception {
     return producer.send(
             new ProducerRecord<>(
-                original.topic(), original.partition(), original.timestamp(),
+                destination.topic(), destination.partition(), original.timestamp(),
                 original.key(), payload, original.headers()))
         .get(10, TimeUnit.SECONDS)
         .offset();
@@ -363,6 +404,20 @@ final class RiskCdcObserverTransport {
     assertEquals(partition.partition(), jdbc.queryForObject(
         "SELECT partition_id FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
         Integer.class, eventId));
+    assertEquals(partition.topic(), jdbc.queryForObject(
+        "SELECT topic FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+        String.class, eventId));
+    final String expectedFingerprint = jdbc.queryForObject("""
+        SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
+        FROM risk_service.outbox o WHERE event_id = ?
+        """, String.class, eventId);
+    assertEquals(expectedFingerprint, observationFingerprint(jdbc, eventId));
+  }
+
+  private static String observationFingerprint(JdbcTemplate jdbc, UUID eventId) {
+    return jdbc.queryForObject(
+        "SELECT encode(envelope_sha256, 'hex') FROM risk_service.cdc_delivery_observation "
+            + "WHERE event_id = ?", String.class, eventId);
   }
 
   private static void await(BooleanSupplier ready, Duration duration, String failure) {
@@ -390,7 +445,7 @@ final class RiskCdcObserverTransport {
   static class KafkaObserverConfiguration {}
 
   private record Observed(
-      UUID eventId, long offset, CdcDeliveryObservationResult result) {}
+      UUID eventId, TopicPartition partition, long offset, CdcDeliveryObservationResult result) {}
 
   private static final class GatedStore implements CdcDeliveryProgressStore {
     private final CdcDeliveryProgressStore delegate;
@@ -412,7 +467,8 @@ final class RiskCdcObserverTransport {
     public CdcDeliveryObservationResult observe(CdcDeliveryObservation observation) {
       final CdcDeliveryObservationResult result = delegate.observe(observation);
       lastObservation.set(
-          new Observed(observation.eventId(), observation.position().offset(), result));
+          new Observed(observation.eventId(), new TopicPartition(observation.position().topic(),
+              observation.position().partition()), observation.position().offset(), result));
       if (result == CdcDeliveryObservationResult.CONFLICT) {
         conflict.countDown();
       }

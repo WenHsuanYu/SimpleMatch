@@ -1,16 +1,22 @@
 package com.simplematch.tools.dependencies;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.tools.recovery.CdcOutboxProbe;
 import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Reads real durable outbox rows and delegates transition selection to the shared verifier. */
 final class CdcOutbox {
@@ -55,6 +61,28 @@ final class CdcOutbox {
       statement.executeUpdate();
     }
     return eventScope(owner, identity).put("inserted_event_id", event.toString());
+  }
+
+  void assertRiskAppendOnlyBeforeObservation(UUID event) throws SQLException {
+    final var jdbc = new JdbcTemplate(source);
+    assertEquals(0L, jdbc.queryForObject(
+        "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+        Long.class, event));
+    try (var connection = source.getConnection()) {
+      for (String sql : List.of(
+          "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') WHERE event_id = ?",
+          "DELETE FROM risk_service.outbox WHERE event_id = ?")) {
+        try (var mutation = connection.prepareStatement(sql)) {
+          mutation.setObject(1, event);
+          assertEquals("42501", assertThrows(SQLException.class,
+              mutation::executeUpdate).getSQLState());
+        }
+      }
+      try (var mutation = connection.createStatement()) {
+        assertEquals("42501", assertThrows(SQLException.class,
+            () -> mutation.execute("TRUNCATE risk_service.outbox CASCADE")).getSQLState());
+      }
+    }
   }
 
   JsonNode baseline(CdcOwner owner, String identity) throws Exception {

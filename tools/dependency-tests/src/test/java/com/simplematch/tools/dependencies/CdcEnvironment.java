@@ -52,15 +52,16 @@ final class CdcEnvironment implements AutoCloseable {
   private final boolean criticalCdc;
   private final Map<String, Integer> initialPorts = new HashMap<>();
   private final List<String> stableBrokerAddresses = new ArrayList<>();
+  private CdcRunEvidence.SourceIdentity sourceIdentity;
   CdcConnect connect;
   DriverManagerDataSource database;
 
   CdcEnvironment(int replication) throws IOException {
-    this(replication, CaptureProfile.CRITICAL);
+    this(replication, CaptureProfile.CRITICAL, System.getenv(KAFKA_OPTS));
   }
 
   static CdcEnvironment criticalCdc() throws IOException {
-    return new CdcEnvironment(1, CaptureProfile.CRITICAL, System.getenv(KAFKA_OPTS), true);
+    return new CdcEnvironment(1);
   }
 
   static CdcEnvironment marketData() throws IOException {
@@ -86,17 +87,9 @@ final class CdcEnvironment implements AutoCloseable {
   /** Prepares the selected fixture with an explicit caller JVM option string. */
   CdcEnvironment(int replication, CaptureProfile profile, String inheritedKafkaOptions)
       throws IOException {
-    this(replication, profile, inheritedKafkaOptions, false);
-  }
-
-  private CdcEnvironment(int replication, CaptureProfile profile, String inheritedKafkaOptions,
-      boolean criticalCdc) throws IOException {
-    if (criticalCdc && profile != CaptureProfile.CRITICAL) {
-      throw new IllegalArgumentException("Critical CDC startup requires the critical capture profile");
-    }
     this.replication = replication;
     this.marketData = profile != CaptureProfile.CRITICAL;
-    this.criticalCdc = criticalCdc;
+    this.criticalCdc = profile != CaptureProfile.MARKET_DATA;
     // Docker requires a user-configured subnet for explicit broker IPv4 addresses.
     // The lower half is reserved for Docker's dynamic assignments, so stopped brokers
     // keep their high-half addresses available when other containers start.
@@ -268,19 +261,16 @@ final class CdcEnvironment implements AutoCloseable {
     if (criticalCdc != (provisioner != null)) {
       throw new IllegalArgumentException("Critical CDC startup needs its provisioning gate");
     }
+    sourceIdentity = CdcRunEvidence.captureSource(marketData);
     postgres.start();
     database =
         new DriverManagerDataSource(
             postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
     if (provisioner != null) {
       provisioner.install(postgres, runId);
-    } else if (marketData) {
-      FlywayOwners.connect("market-data-projection", database).migrate();
     }
-    if (provisioner == null && (!marketData || !sharedCriticalWorkers.isEmpty())) {
-      for (CdcOwner owner : CdcOwner.values()) {
-        FlywayOwners.connect(owner.service, database).migrate();
-      }
+    if (marketData) {
+      FlywayOwners.connect("market-data-projection", database).migrate();
     }
     if (marketData && replication == 3) {
       pinBrokerAddresses();
@@ -325,22 +315,22 @@ final class CdcEnvironment implements AutoCloseable {
     }
     connect = new CdcConnect("http://" + worker.getHost() + ":" + worker.getMappedPort(8083));
     if (marketData) {
-      connect.register("market-data-projection", postgres);
+      connect.registerMarketData(postgres);
     } else {
       for (CdcOwner owner : CdcOwner.values()) {
-        if (provisioner == null) {
-          connect.register(owner, postgres);
-        } else {
-          connect.register(owner, postgres, provisioner.login(owner), provisioner.password(owner));
-        }
+        connect.register(owner, postgres, provisioner.login(owner), provisioner.password(owner));
       }
     }
     if (!sharedCriticalWorkers.isEmpty()) {
       final var critical = criticalConnect();
       for (CdcOwner owner : CdcOwner.values()) {
-        critical.register(owner, postgres);
+        critical.register(owner, postgres, provisioner.login(owner), provisioner.password(owner));
       }
     }
+  }
+
+  CdcRunEvidence.SourceIdentity sourceIdentity() {
+    return java.util.Objects.requireNonNull(sourceIdentity, "CDC startup has not begun");
   }
 
   /** Returns every worker owned by this fixture, including the optional shared critical group. */

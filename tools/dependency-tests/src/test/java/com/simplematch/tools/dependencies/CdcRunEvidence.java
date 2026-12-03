@@ -1,5 +1,6 @@
 package com.simplematch.tools.dependencies;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 final class CdcRunEvidence {
   private ObjectNode report;
   private final List<String> containers = new ArrayList<>();
+  private final Set<String> volumes = new TreeSet<>();
   private final String network;
   private final Path directory;
 
@@ -31,6 +34,8 @@ final class CdcRunEvidence {
     this(FlywayOwners.root().resolve(
             "tools/dependency-tests/build/reports/dependency-tests/cdc/" + environment.runId),
         new ObjectMapper().createObjectNode(), environment.network.getId());
+    final SourceIdentity source = environment.sourceIdentity();
+    source.requireUnchanged(captureSource(environment.workers.size() == 2));
     final var mapper = new ObjectMapper();
     report.setAll(
         mapper
@@ -38,9 +43,10 @@ final class CdcRunEvidence {
             .put("schema_version", 1)
             .put("run_id", environment.runId)
             .put("replication_factor", environment.replication)
-            .put("source_revision", git("rev-parse", "HEAD"))
-            .put("worktree_dirty", isWorktreeDirty(FlywayOwners.root()))
-            .put("source_input_sha256", fingerprint(environment.workers.size() == 2))
+            .put("source_revision", source.revision())
+            .put("worktree_dirty", source.dirty())
+            .put("source_input_sha256", source.fingerprint())
+            .put("source_captured_before_startup_at", source.capturedAt().toString())
             .put("observed_at", Instant.now().toString()));
     report.put("network_id", network);
     final var images = report.putArray("containers");
@@ -51,7 +57,14 @@ final class CdcRunEvidence {
     for (var container : owned) {
       final var observed =
           container.getDockerClient().inspectContainerCmd(container.getContainerId()).exec();
+      assertEquals(environment.runId, observed.getConfig().getLabels().get("simplematch.run"),
+          "CDC evidence container has a different owner");
       containers.add(observed.getId());
+      for (var mount : observed.getMounts()) {
+        if (mount.getName() != null && !mount.getName().isBlank()) {
+          volumes.add(mount.getName());
+        }
+      }
       final var image =
           images
               .addObject()
@@ -69,6 +82,8 @@ final class CdcRunEvidence {
         actual.forEach(digests::add);
       }
     }
+    final var ownedVolumes = report.putArray("volume_ids");
+    volumes.forEach(ownedVolumes::add);
   }
 
   /** Uses the same reporting implementation for an observed run and a persisted audit. */
@@ -113,8 +128,12 @@ final class CdcRunEvidence {
   void complete(CdcEnvironment environment, List<JsonNode> publications)
       throws Exception {
     verifyCleanup(environment);
+    final SourceIdentity finalSource = captureSource(environment.workers.size() == 2);
+    environment.sourceIdentity().requireUnchanged(finalSource);
     final ObjectNode candidate = report.deepCopy();
-    candidate.put("cleanup", "COMPLETE").put("status", "PASS");
+    candidate.put("cleanup", "COMPLETE").put("status", "PASS")
+        .put("source_revision_after", finalSource.revision())
+        .put("source_input_sha256_after", finalSource.fingerprint());
     final var events = candidate.putArray("publications");
     publications.forEach(publication -> events.add(publication.deepCopy()));
     publish("report.json", candidate);
@@ -138,6 +157,10 @@ final class CdcRunEvidence {
         NotFoundException.class,
         () -> docker.inspectNetworkCmd().withNetworkId(network).exec(),
         "Owned network survived cleanup");
+    for (String volume : volumes) {
+      assertThrows(NotFoundException.class, () -> docker.inspectVolumeCmd(volume).exec(),
+          "Owned volume survived cleanup");
+    }
   }
 
   /** Publishes complete JSON atomically, then accepts the snapshot. No power-loss guarantee. */
@@ -170,13 +193,57 @@ final class CdcRunEvidence {
     }
   }
 
-  private String fingerprint(boolean marketData) throws Exception {
+  /** Source observation starts before provisioning, not before Gradle compilation. */
+  static SourceIdentity captureSource(boolean marketData) throws Exception {
+    final Path root = FlywayOwners.root();
+    return new SourceIdentity(git(root, "rev-parse", "HEAD"),
+        fingerprint(marketData), isWorktreeDirty(root), Instant.now());
+  }
+
+  record SourceIdentity(String revision, String fingerprint, boolean dirty, Instant capturedAt) {
+    void requireUnchanged(SourceIdentity observed) {
+      assertEquals(revision, observed.revision(), "Source revision changed during CDC verification");
+      assertEquals(fingerprint, observed.fingerprint(),
+          "Effective source inputs changed during CDC verification");
+    }
+  }
+
+  private static String fingerprint(boolean marketData) throws Exception {
     final Path root = FlywayOwners.root();
     final var paths = new TreeSet<Path>();
     for (String name :
         List.of(
             "tools/dependency-tests/src",
             "tools/recovery-evidence-verifier/src/main",
+            "tools/postgresql-bootstrap/src/main",
+            "tools/postgresql-bootstrap/build.gradle.kts",
+            "tools/postgresql-bootstrap/gradle.lockfile",
+            "tools/postgresql-migration/src/main",
+            "tools/postgresql-migration/build.gradle.kts",
+            "tools/postgresql-migration/gradle.lockfile",
+            "services/risk-service/src/main",
+            "services/risk-service/build.gradle.kts",
+            "services/risk-service/gradle.lockfile",
+            "services/account-service/src/main",
+            "services/account-service/build.gradle.kts",
+            "services/account-service/gradle.lockfile",
+            "shared-java/simplematch-config/src/main",
+            "shared-java/simplematch-config/build.gradle.kts",
+            "shared-java/simplematch-config/gradle.lockfile",
+            "shared-java/simplematch-contracts/src/main",
+            "shared-java/simplematch-contracts/build.gradle.kts",
+            "shared-java/simplematch-contracts/gradle.lockfile",
+            "shared-java/market-reference-contract/src/main",
+            "shared-java/market-reference-contract/build.gradle.kts",
+            "shared-java/market-reference-contract/gradle.lockfile",
+            "proto",
+            "build.gradle.kts",
+            "settings.gradle.kts",
+            "build-logic/src/main",
+            "build-logic/build.gradle.kts",
+            "build-logic/settings.gradle.kts",
+            "build-logic/gradle.lockfile",
+            "gradle/wrapper/gradle-wrapper.properties",
             "deploy/compose/risk-service-outbox-connector.json",
             "deploy/compose/account-service-outbox-connector.json",
             "tools/dependency-tests/build.gradle.kts",
@@ -218,10 +285,6 @@ final class CdcRunEvidence {
     }
     digest.update(System.getProperty("dependencyFlywayOwners").getBytes(StandardCharsets.UTF_8));
     return HexFormat.of().formatHex(digest.digest());
-  }
-
-  private String git(String... arguments) throws Exception {
-    return git(FlywayOwners.root(), arguments);
   }
 
   static boolean isWorktreeDirty(Path root) throws Exception {
