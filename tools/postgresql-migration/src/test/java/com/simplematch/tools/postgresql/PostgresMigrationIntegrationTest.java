@@ -27,7 +27,7 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Verifies the public owner-migrate-authorize seam with real restricted PostgreSQL logins. */
 class PostgresMigrationIntegrationTest {

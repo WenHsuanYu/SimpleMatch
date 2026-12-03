@@ -9,6 +9,8 @@ dependencies {
     implementation(libs.flyway.core)
     runtimeOnly(libs.flyway.database.postgresql)
     implementation("org.postgresql:postgresql")
+    // Resolve pgjdbc's classfile annotations used by the PostgreSQL test fixtures.
+    testCompileOnly(libs.checker.qual)
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
     testRuntimeOnly(libs.junit.jupiter.engine)
