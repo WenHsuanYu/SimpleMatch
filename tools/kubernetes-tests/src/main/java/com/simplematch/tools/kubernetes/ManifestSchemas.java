@@ -7,7 +7,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
-/** Renders current overlays and rejects schema failures before deployment can start. */
+/** Renders Local manifests and rejects schema failures before deployment can start. */
 final class ManifestSchemas {
   private final Path root;
   private final Path tools;
@@ -27,18 +27,13 @@ final class ManifestSchemas {
   }
 
   String render(String profile) throws Exception {
-    if (!List.of("local", "staging", "production").contains(profile)) {
-      throw new IllegalArgumentException("unsupported manifest profile: " + profile);
-    }
-    return renderDirectory(root.resolve("deploy/k8s/overlays/" + profile));
+    requireLocal(profile);
+    return renderDirectory(root.resolve("deploy/k8s/overlays/local"));
   }
 
   /** Renders the optional artifact data-image patch through a temporary Kustomize wrapper. */
   String renderMatchingArtifactOciFallback(String profile) throws Exception {
-    // Apply the same allowed-profile contract as ordinary renders.
-    if (!List.of("local", "staging", "production").contains(profile)) {
-      throw new IllegalArgumentException("unsupported manifest profile: " + profile);
-    }
+    requireLocal(profile);
     final Path wrapper = Files.createTempDirectory(root.resolve("deploy/k8s/overlays"),
         "matching-oci-contract-");
     final Path kustomization = wrapper.resolve("kustomization.yaml");
@@ -48,7 +43,7 @@ final class ManifestSchemas {
           apiVersion: kustomize.config.k8s.io/v1beta1
           kind: Kustomization
           resources:
-            - ../__PROFILE__
+            - ../local
           patches:
             - path: ../../matching-artifact-oci-data-image-patch.json
               target:
@@ -56,11 +51,17 @@ final class ManifestSchemas {
                 version: v1
                 kind: StatefulSet
                 name: matching
-          """.replace("__PROFILE__", profile));
+          """);
       return renderDirectory(wrapper);
     } finally {
       Files.deleteIfExists(kustomization);
       Files.deleteIfExists(wrapper);
+    }
+  }
+
+  private static void requireLocal(String profile) {
+    if (!"local".equals(profile)) {
+      throw new IllegalArgumentException("unsupported manifest profile: " + profile);
     }
   }
 

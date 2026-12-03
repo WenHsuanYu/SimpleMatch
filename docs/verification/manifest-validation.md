@@ -1,11 +1,9 @@
 # Rendered manifest validation
 
-Scope note: This page describes the currently retained manifest validator and
-its historical profile-specific assertions. ADR-0018 accepts a single five-owner
-Matching topology with up to 400 books per owner. Any retained 150-book or
-15-owner checks below are source implementation evidence, not certification
-that the accepted target is deployed across all environment overlays.
+Scope: [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
+and the 2026-12-02 owner amendment select only Local development and acceptance.
 `manifestCheck` is static validation, not the complete Local runtime gate.
+Staging/Production templates are deferred; the renderer rejects those profiles.
 
 Run the shared local and CI check before deployment:
 
@@ -13,7 +11,7 @@ Run the shared local and CI check before deployment:
 ./gradlew manifestCheck
 ```
 
-The task renders `local`, `staging`, and `production` with the pinned Kustomize binary.
+The task renders `local` with the pinned Kustomize binary.
 It also validates every YAML workload in `deploy/k8s/verification/`.
 It uses no Docker daemon or Kubernetes API.
 JUnit reports appear in `tools/kubernetes-tests/build/reports/tests/manifestTest/`.
@@ -48,13 +46,12 @@ Kubernetes schemas permit these probes to be absent, so the project checks this 
 Basic rejection examples cover invalid schema, an unknown resource schema, empty input, and missing workload probes.
 
 The Matching manifest test also checks rendered capacity values and their cross-field bounds.
-It requires an output ring large enough for the selected profile's book-event burst
-(400 books for Local, 150 for Standard) plus its marker, a pending publication limit that
-covers the burst, and a deduplication cap for each profile's command goal.
+It requires an output ring large enough for the Local 400-book event burst
+plus its marker, a pending publication limit that covers the burst, and a
+deduplication cap for the Local fill-once command goal.
 It checks the CPU and memory requests and limits of every regular and init container to determine
-Matching Pod Guaranteed or Burstable QoS, including the optional OCI artifact-data-image fallback.
-The promotion-template test also checks three integer Matching CPUs and the static CPU Manager
-node selector, while local must not require that selector.
+Local Matching Pod Burstable QoS, including the optional OCI
+artifact-data-image fallback. Local must not require a static CPU Manager node selector.
 These assertions do not measure memory or transaction throughput.
 
 The owner narrowed S4 on 2026-11-02 to reduce maintenance responsibilities.
@@ -65,7 +62,7 @@ Schema acceptance does not establish admission, storage, scheduling, networking,
 Those properties require their actual runtime interfaces and current evidence.
 The existing Kubernetes scenario and complete certification entry points retain their runtime checks.
 This offline task does not establish a deployment or aggregate certification PASS.
-Staging and production remain promotion templates with placeholders.
+No external template render or runtime acceptance is claimed.
 
 ## Callers and Helm
 

@@ -4,6 +4,9 @@ This README describes the repository's present overlays and legacy resources.
 [ADR-0018](../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md)
 defines the accepted five-owner Unified Market Data target. The target is not fully
 implemented or certified. Do not interpret present legacy resources as its final design.
+The 2026-12-02 owner amendment limits development, configuration and acceptance
+to Local. Staging/Production sections describe deferred templates, not current
+requirements or deployment authorization.
 
 Spring services import `simplematch-platform-config`, their service ConfigMap, and their service
 Secret through Spring Cloud Kubernetes Config Data. Apply the ConfigMaps before starting a workload.
@@ -45,10 +48,11 @@ does **not** deploy the old Market Data Projection, Streamer, separate Market
 Data Connect group or Redis. PostgreSQL and three Kafka brokers remain separate
 Kubernetes workloads, not dependencies reached through the retired Compose bridge.
 
-`staging` and `production` are promotion templates, not local verification environments. They use
+`staging` and `production` are deferred historical templates, not current verification environments. They use
 separate registry names and digest placeholders, and retain placeholders for external PostgreSQL,
 Kafka, Redis, OpenTelemetry, CIDR, and Secret values. Filling those values and publishing images is
-outside the current local completion boundary.
+outside the current Local completion boundary. Their future redesign must not
+require preserving obsolete shared application code today.
 
 ### Canonical local kind cluster
 
@@ -79,7 +83,7 @@ bash scripts/manage-simplematch-live.sh delete
 Normal local resilience cleanup never deletes this reusable cluster. It deletes only the generated
 run namespace and resources owned by that run.
 
-Check rendered manifest schemas and basic probe policy with:
+Check Local rendered manifest schemas and basic probe policy with:
 
 ```text
 ./gradlew manifestCheck
