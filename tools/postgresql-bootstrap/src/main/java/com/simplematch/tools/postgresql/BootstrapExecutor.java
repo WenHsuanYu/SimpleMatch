@@ -158,7 +158,7 @@ final class BootstrapExecutor {
     final boolean runOwned = ownership.database().equals(rows.getString(10))
         && "command line".equals(rows.getString(11));
     return correctIdentity && privileged && noExtensions && runOwned
-        && rows.getInt(12) == 180004;
+        && rows.getInt(12) == 180_004;
   }
 
   private static void disableSensitiveStatementLogging(Connection admin) throws SQLException {

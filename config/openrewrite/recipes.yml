@@ -1,0 +1,32 @@
+type: specs.openrewrite.org/v1beta/recipe
+name: com.simplematch.rewrite.Imports
+displayName: Review Java import simplifications
+description: Shorten unambiguous qualified type references and remove unused imports.
+recipeList:
+  - org.openrewrite.java.ShortenFullyQualifiedTypeReferences
+  - org.openrewrite.java.RemoveUnusedImports
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.simplematch.rewrite.BootstrapServerVersionLiteral
+displayName: Preview one exact PMD numeric literal spelling fix
+description: Apache-2.0 one-shot candidate; only changes one PostgreSQL version integer spelling.
+recipeList:
+  - org.openrewrite.text.FindAndReplace:
+      find: '&& rows.getInt(12) == 180004;'
+      replace: '&& rows.getInt(12) == 180_004;'
+      caseSensitive: true
+      filePattern: '**/BootstrapExecutor.java'
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.simplematch.rewrite.FinalizeMethodArguments
+displayName: Preview final modifiers on method parameters
+description: MSAL recipe; review against PMD MethodArgumentCouldBeFinal before applying.
+recipeList:
+  - org.openrewrite.staticanalysis.FinalizeMethodArguments
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.simplematch.rewrite.FinalizeLocalVariables
+displayName: Preview final modifiers on local variables
+description: MSAL recipe; review against PMD LocalVariableCouldBeFinal before applying.
+recipeList:
+  - org.openrewrite.staticanalysis.FinalizeLocalVariables

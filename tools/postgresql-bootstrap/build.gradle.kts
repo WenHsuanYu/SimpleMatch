@@ -13,6 +13,11 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+// Do not load an authenticated plugin during ordinary builds or CI.
+if (providers.gradleProperty("rewritePreview").orNull == "true") {
+    apply(from = rootProject.file("gradle/openrewrite-preview.gradle.kts"))
+}
+
 application {
     mainClass.set("com.simplematch.tools.postgresql.PostgresBootstrapMain")
 }
