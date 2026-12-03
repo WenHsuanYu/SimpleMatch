@@ -11,6 +11,7 @@ import org.gradle.api.plugins.quality.Checkstyle
 import org.gradle.api.plugins.quality.CheckstyleExtension
 import org.gradle.api.plugins.quality.Pmd
 import org.gradle.api.plugins.quality.PmdExtension
+import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.kotlin.dsl.getByType
 
 /** Adds the repository's blocking Java quality policy to a Java module. */
@@ -44,36 +45,22 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
             showProgress.set(false)
             excludeFilter.set(project.rootProject.layout.projectDirectory.file("config/spotbugs/exclude.xml"))
         }
-
-        // Load the FindSecBugs detectors through SpotBugs native plugin configuration.
+        // Load the FindSecBugs detectors through SpotBugs' native plugin configuration;
+        // do not enumerate or disable individual security detector IDs.
         project.dependencies.add("spotbugsPlugins", catalog.findLibrary("findsecbugs-plugin").get())
 
         project.tasks.withType(Checkstyle::class.java).configureEach {
-            source =
-                project.fileTree(project.projectDir.resolve("src/main/java")) { include("**/*.java") }
-            exclude("**/build/generated/**")
-            exclude("**/generated/**")
             reports {
                 xml.required.set(true)
                 html.required.set(true)
             }
         }
         project.tasks.withType(Pmd::class.java).configureEach {
-            source =
-                project.fileTree(project.projectDir.resolve("src/main/java")) { include("**/*.java") }
-            exclude("**/build/generated/**")
-            exclude("**/generated/**")
-
             reports {
                 xml.required.set(true)
                 html.required.set(true)
             }
         }
-        project.tasks
-            .matching { it.name == "checkstyleTest" || it.name == "pmdTest" || it.name == "spotbugsTest" }
-            .configureEach {
-                enabled = false
-            }
         project.tasks.withType(SpotBugsTask::class.java).configureEach {
             reports {
                 create("xml") {
@@ -84,15 +71,32 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
                 }
             }
         }
-        project.tasks.named("check") {
-            dependsOn("checkstyleMain", "pmdMain", "spotbugsMain")
-        }
-        project.rootProject.tasks.named("staticAnalysis") {
-            dependsOn(
-                "${project.path}:checkstyleMain",
-                "${project.path}:pmdMain",
-                "${project.path}:spotbugsMain"
-            )
+        project.extensions.getByType<SourceSetContainer>().configureEach {
+            val sourceSetName = name
+            val taskSuffix = sourceSetName.replaceFirstChar(Char::uppercaseChar)
+            val sourceSetRuntimeClasspath = runtimeClasspath
+            val sourceSetClassesTask = classesTaskName
+            val handwritten = JavaQualitySources(project, this)
+            project.tasks.named("checkstyle$taskSuffix", Checkstyle::class.java) {
+                source = handwritten.sourceFiles
+            }
+            project.tasks.named("pmd$taskSuffix", Pmd::class.java) {
+                source = handwritten.sourceFiles
+            }
+            project.tasks.named("spotbugs$taskSuffix", SpotBugsTask::class.java) {
+                dependsOn(project.tasks.named(sourceSetClassesTask))
+                classes = handwritten.classFiles
+                sourceDirs.setFrom(project.extensions.getByType<SourceSetContainer>()
+                    .getByName(sourceSetName).java.srcDirs)
+                auxClassPaths.from(sourceSetRuntimeClasspath)
+            }
+            val qualityTasks = listOf("checkstyle$taskSuffix", "pmd$taskSuffix", "spotbugs$taskSuffix")
+            project.tasks.named("check") {
+                dependsOn(qualityTasks)
+            }
+            project.rootProject.tasks.named("staticAnalysis") {
+                dependsOn(qualityTasks.map { "${project.path}:$it" })
+            }
         }
 
     }

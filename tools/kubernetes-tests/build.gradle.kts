@@ -2,8 +2,6 @@ import org.springframework.boot.gradle.tasks.bundling.BootBuildImage
 import org.springframework.boot.gradle.tasks.bundling.BootJar
 import java.util.UUID
 import org.gradle.process.CommandLineArgumentProvider
-import org.gradle.api.plugins.quality.Checkstyle
-import org.gradle.api.plugins.quality.Pmd
 import com.github.spotbugs.snom.SpotBugsTask
 
 plugins {
@@ -11,74 +9,26 @@ plugins {
     id("simplematch.java-quality")
 }
 
-// The shared convention deliberately disables analysis of legacy test sources.
-// Check the newly owned #252 CDC and #270 Unified verification helpers without
-// promoting unrelated, preexisting test-code warnings into these acceptance gates.
-val cdcTestSources = listOf(
-    "**/KubernetesCriticalIoc*.java",
-    "**/KubernetesExpectedTopology.java",
-    "**/KubernetesMatchingEvents*.java",
-    "**/KubernetesMatchingEventQueries.java",
-    "**/KubernetesMatchingObserverTransport.java",
-    "**/KubernetesUnifiedSourceCompletenessOracle*.java",
-    "**/KubernetesObserverPodLifecycle*.java",
-    "**/KubernetesMarketDataConnectPolicy*.java",
-    "**/KubernetesMarketDataPressure*.java",
-    "**/KubernetesMarketDataRecovery*.java",
-    "**/KubernetesMarketDataSlotMonitor.java",
-    "**/KubernetesMarketDataWriterFence*.java",
-    "**/KubernetesMarketDataPublicationOracle*.java",
-    "**/UnifiedMarketDataIsolationAssertions.java",
-    "**/UnifiedMarketDataIsolationAuditTest.java",
-    "**/UnifiedMarketDataIsolationKubernetesTest.java",
-    "**/KubernetesUnifiedMarketData.java"
-)
-val cdcTestClasses = cdcTestSources.map { it.removeSuffix(".java") + "*.class" }
-tasks.named<Checkstyle>("checkstyleTest") {
-    enabled = true
-    source = fileTree("src/test/java") { cdcTestSources.forEach { include(it) } }
-}
-tasks.named<Pmd>("pmdTest") {
-    enabled = true
-    source = fileTree("src/test/java") { cdcTestSources.forEach { include(it) } }
-}
+// All owned test classes are analyzed. Keep the CDC test-input and analyzer-error
+// evidence that originally guarded the smaller verification subset.
 tasks.named<SpotBugsTask>("spotbugsTest") {
-    enabled = true
-    dependsOn(tasks.named("compileTestJava"))
-    val targets = fileTree(layout.buildDirectory.dir("classes/java/test").get().asFile) {
-        cdcTestClasses.forEach { include(it) }
-    }
-    classes = targets
-    onlyAnalyze.set(emptyList())
-    includeFilter.set(rootProject.file("config/spotbugs/cdc-ac4-include.xml"))
-    auxClassPaths.from(sourceSets.test.get().runtimeClasspath)
     doFirst {
-        require(targets.files.isNotEmpty()) {
-            "AC4 SpotBugs must analyze nonempty compiled test classes"
+        require(!requireNotNull(classes).isEmpty) {
+            "SpotBugs must analyze nonempty compiled test classes"
         }
     }
     doLast {
         val report = layout.buildDirectory.file("reports/spotbugs/test.xml").get().asFile
         val xml = report.readText()
-        // SpotBugs 4.10.3 emits total_classes=0 even after its progress reporter
-        // confirms two nonempty analysis passes. Validate actual project inputs
-        // and analyzer errors instead of treating that broken counter as proof.
-        require(targets.files.all { xml.contains("<Jar>${it.absolutePath}</Jar>") }) {
-            "AC4 SpotBugs report omitted required compiled classes: ${report.path}"
+        // Some SpotBugs versions emit total_classes=0 despite processing inputs.
+        // Require actual report inputs and absence of analyzer errors instead.
+        require(requireNotNull(classes).files.all { xml.contains("<Jar>${it.absolutePath}</Jar>") }) {
+            "SpotBugs report omitted compiled test classes: ${report.path}"
         }
         require(xml.contains("<Errors errors=\"0\" missingClasses=\"0\"")) {
-            "AC4 SpotBugs reported analysis errors: ${report.path}"
+            "SpotBugs reported analysis errors: ${report.path}"
         }
     }
-}
-tasks.named("check") { dependsOn("checkstyleTest", "pmdTest", "spotbugsTest") }
-val cdcQualityTaskPath = project.path
-rootProject.tasks.named("staticAnalysis") {
-    dependsOn(
-        "$cdcQualityTaskPath:checkstyleTest",
-        "$cdcQualityTaskPath:pmdTest",
-        "$cdcQualityTaskPath:spotbugsTest"
-    )
 }
 
 dependencies {
@@ -137,7 +87,7 @@ tasks.test { useJUnitPlatform { excludeTags("kubernetes-live", "manifest") } }
 
 val manifestTest = tasks.register<Test>("manifestTest") {
     group = "verification"
-    description = "Validates rendered profiles with content-pinned tools and strict schemas."
+    description = "Validates Local manifests with content-pinned tools and strict schemas."
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("manifest") }
@@ -151,7 +101,7 @@ val manifestTest = tasks.register<Test>("manifestTest") {
 
 rootProject.tasks.register("manifestCheck") {
     group = "verification"
-    description = "Checks every supported rendered profile before live deployment."
+    description = "Checks Local rendered manifests before live verification."
     dependsOn(manifestTest)
 }
 

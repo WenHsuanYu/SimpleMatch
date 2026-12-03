@@ -27,6 +27,7 @@ dependencyLocking {
 
 dependencies {
     implementation(gradleApi())
+    implementation(libs.asm)
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.flyway.gradle.plugin)
     implementation(libs.flyway.database.postgresql)

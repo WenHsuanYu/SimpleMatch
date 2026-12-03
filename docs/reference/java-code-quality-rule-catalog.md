@@ -7,10 +7,13 @@ requires per-change human approval under `AGENTS.md`; this catalog does **not** 
 
 ## Enforcement model
 
-`./gradlew -q staticAnalysis` compiles Java 25 production and test source with Error Prone, and
-runs the configured PMD, Checkstyle, and SpotBugs analyses on handwritten production source.
+`./gradlew -q staticAnalysis` compiles project-owned Java 25 main, test and test-fixture
+sources with Error Prone, and runs the configured PMD, Checkstyle, and SpotBugs analyses
+on each of those handwritten source sets. Generated and vendored Java is excluded.
 The Gradle conventions live in `SimpleMatchJavaConventionsPlugin.kt` and
 `SimpleMatchJavaQualityPlugin.kt`; Java CI calls `staticAnalysis` in `.github/workflows/ci-java.yml`.
+The [Error Prone patch and OpenRewrite assessment](../plans/java-errorprone-openrewrite-evaluation.md)
+records why suggested fixes must first be generated and reviewed rather than applied in place.
 The pinned ast-grep 0.45.0 source-contract scan is **local-only**, invoked explicitly
 through `./gradlew sourceLint`. It uses `config/ast-grep/sgconfig.yml` with rule
 fixtures under `config/ast-grep/tests/`; it is not selected by hosted Java CI,

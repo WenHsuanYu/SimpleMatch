@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<FindBugsFilter>
-  <Match><Class name="~com\.simplematch\.tools\.kubernetes\.Kubernetes(CriticalIoc|MarketDataPressure|MarketDataRecovery|MarketDataSlotMonitor|MarketDataWriterFence|MarketDataPublicationOracle).*"/></Match>
-  <Match><Class name="~com\.simplematch\.tools\.kubernetes\.Kubernetes(MatchingEvents|MatchingEventQueries|MatchingObserverTransport|ExpectedTopology|ObserverPodLifecycle).*"/></Match>
-  <Match><Class name="~com\.simplematch\.tools\.kubernetes\.KubernetesUnifiedSourceCompletenessOracle.*"/></Match>
-  <Match><Class name="~com\.simplematch\.tools\.kubernetes\.(KubernetesUnifiedMarketData|UnifiedMarketDataIsolationKubernetesTest).*"/></Match>
-  <Match><Class name="~com\.simplematch\.tools\.kubernetes\.UnifiedMarketDataIsolation(Assertions|AuditTest).*"/></Match>
-</FindBugsFilter>

@@ -14,23 +14,23 @@ import org.gradle.kotlin.dsl.getByType
 
 /** Applies the repository's stable protobuf and gRPC Java generation contract. */
 class SimpleMatchProtobufContractsPlugin : Plugin<Project> {
-    private companion object {
-        const val HANDWRITTEN_CONTRACTS_CLASS_PATTERN = "com.simplematch.contracts.v2.*"
-    }
-
     override fun apply(project: Project) {
         project.pluginManager.apply("simplematch.java-conventions")
         project.pluginManager.apply("simplematch.java-quality")
         project.pluginManager.apply("java-library")
         project.pluginManager.apply("com.google.protobuf")
 
-        project.tasks
-            .withType(SpotBugsTask::class.java)
-            .matching { it.name == "spotbugsMain" }
-            .configureEach {
-                sourceDirs.setFrom(project.projectDir.resolve("src/main/java"))
-                onlyAnalyze.set(listOf(HANDWRITTEN_CONTRACTS_CLASS_PATTERN))
-            }
+        project.tasks.named("spotbugsMain", SpotBugsTask::class.java) {
+            val sourceSet = project.extensions.getByType<SourceSetContainer>().getByName("main")
+            val handwritten = JavaQualitySources(project, sourceSet)
+            // Protobuf types share packages with handwritten contracts. Keep generated
+            // bytecode available for type resolution, but analyze only classes whose
+            // SourceFile belongs to an owned Java source file.
+            classes = project.files(sourceSet.output.classesDirs)
+            onlyIf { handwritten.classNames().isNotEmpty() }
+            onlyAnalyze.set(project.provider { handwritten.classNames() })
+            sourceDirs.setFrom(project.projectDir.resolve("src/main/java"))
+        }
 
         val catalog = project.extensions.getByType<VersionCatalogsExtension>().named("libs")
         project.extensions.configure<JavaPluginExtension> {

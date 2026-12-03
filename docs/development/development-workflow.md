@@ -267,8 +267,14 @@ When a failure establishes a new prevention requirement, implement it in the rel
     - `./gradlew :services:quickfix-gateway:certificationTest`
 - Static analysis:
     - `./gradlew -q staticAnalysis`
-    - This compiles every Java module with blocking Error Prone checks; Checkstyle, PMD, and SpotBugs
-      remain blocking for the curated service/module set configured in Gradle.
+    - This compiles owned Java with blocking Error Prone checks; Checkstyle, PMD category rulesets,
+      and SpotBugs with FindSecBugs remain blocking for every configured Java source set,
+      including tests and test fixtures. Generated and external Java are excluded.
+    - Install the pinned ast-grep once with `cargo install --locked ast-grep --version 0.45.0`.
+      Run `./gradlew sourceLint` explicitly on the local workstation to execute the Java/Native
+      source-contract rule fixtures and scan. This opt-in developer check is not an implicit
+      dependency of `staticAnalysis`, `verifyAll` or hosted CI. See the
+      [rule catalog](../reference/java-code-quality-rule-catalog.md).
 - Flyway examples:
     - `./gradlew riskServiceFlywayInfo`
     - `./gradlew riskServiceFlywayMigrate`

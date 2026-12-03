@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <FindBugsFilter>
-  <Match>
-    <Class name="~.*\.generated\..*"/>
-  </Match>
   <!-- Owner: risk persistence. Private Spring collaborator, not a domain payload. Retire when an immutable JDBC executor exists. -->
   <Match>
     <Bug pattern="EI_EXPOSE_REP2"/>
