@@ -82,7 +82,8 @@ final class CdcEnvironmentKafkaOptionsTest {
   void marketDataRecoveryWorkersAdvertiseTheirRoutableNetworkAliases() throws Exception {
     try (var environment = CdcEnvironment.marketDataRecovery()) {
       assertEquals("connect", environment.workers.get(0).getEnvMap().get("ADVERTISED_HOST_NAME"));
-      assertEquals("connect-peer", environment.workers.get(1).getEnvMap().get("ADVERTISED_HOST_NAME"));
+      assertEquals(
+          "connect-peer", environment.workers.get(1).getEnvMap().get("ADVERTISED_HOST_NAME"));
     }
   }
 

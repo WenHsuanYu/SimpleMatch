@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -98,5 +99,5 @@ class CompiledOutboxPublisherGuardTest {
   }
 
   private record ForbiddenProducer(
-      org.apache.kafka.clients.producer.ProducerRecord<String, String> record) {}
+      ProducerRecord<String, String> record) {}
 }

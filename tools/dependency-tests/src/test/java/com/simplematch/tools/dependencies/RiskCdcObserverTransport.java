@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservation;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservationResult;
 import com.simplematch.riskservice.cdc.CdcDeliveryProgressStore;
@@ -65,11 +66,12 @@ final class RiskCdcObserverTransport {
     try (environment; var credentials = new CriticalCdcProvisioner()) {
       environment.start(credentials);
       evidence = new CdcRunEvidence(environment);
-      evidence.capture(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+      evidence.capture(new ObjectMapper().createObjectNode()
           .put("scenario", "risk-observer-transport").put("conflict_kind", conflict.name()));
       final var runtime = credentials.runtimeSource(environment.postgres, CdcOwner.RISK);
       final JdbcTemplate jdbc = new JdbcTemplate(runtime);
-      assertEquals("risk_service_runtime", jdbc.queryForObject("SELECT session_user", String.class));
+      assertEquals(
+          "risk_service_runtime", jdbc.queryForObject("SELECT session_user", String.class));
       assertEquals(false, jdbc.queryForObject(
           "SELECT has_table_privilege(current_user, 'risk_service.outbox', 'UPDATE')",
           Boolean.class));
@@ -407,10 +409,14 @@ final class RiskCdcObserverTransport {
     assertEquals(partition.topic(), jdbc.queryForObject(
         "SELECT topic FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
         String.class, eventId));
-    final String expectedFingerprint = jdbc.queryForObject("""
-        SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
-        FROM risk_service.outbox o WHERE event_id = ?
-        """, String.class, eventId);
+    final String expectedFingerprint =
+        jdbc.queryForObject(
+            """
+            SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
+            FROM risk_service.outbox o WHERE event_id = ?
+            """,
+            String.class,
+            eventId);
     assertEquals(expectedFingerprint, observationFingerprint(jdbc, eventId));
   }
 

@@ -375,7 +375,7 @@ final class KafkaTransactionalFencingL2Test {
         stageOffset(stale, commands, 2, staleGeneration);
         stale.commitTransaction();
         fail("stale consumer generation transaction unexpectedly committed");
-      } catch (org.apache.kafka.clients.consumer.CommitFailedException expected) {
+      } catch (CommitFailedException expected) {
         stale.abortTransaction();
       }
       assertEquals(4, committedNext(commands, group));
@@ -626,8 +626,7 @@ final class KafkaTransactionalFencingL2Test {
         if (current.assignment().equals(Set.of(partition))
             && former.assignment().equals(Set.of(unrelatedPartition))
             && former.groupMetadata().generationId() > 0
-            && former.groupMetadata().generationId() ==
-                current.groupMetadata().generationId()) {
+            && former.groupMetadata().generationId() == current.groupMetadata().generationId()) {
           break;
         }
       }
@@ -760,7 +759,7 @@ final class KafkaTransactionalFencingL2Test {
       delayedOldProducer.beginTransaction();
       append(delayedOldProducer, events, "A-expired-generation");
       assertThrows(
-          org.apache.kafka.clients.consumer.CommitFailedException.class,
+          CommitFailedException.class,
           () -> stageOffset(delayedOldProducer, commands, 2, obsolete));
       delayedOldProducer.abortTransaction();
       assertEquals(4, committedNext(commands, group));

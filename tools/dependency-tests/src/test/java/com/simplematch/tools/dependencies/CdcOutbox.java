@@ -36,7 +36,9 @@ final class CdcOutbox {
         "INSERT INTO "
             + owner.schema()
             + ".outbox"
-            + " (event_id,topic,message_key,kafka_partition_id,payload,payload_type,headers_json,aggregate_type,aggregate_id,created_at_unix_ms,created_at)"
+            + " (event_id,topic,message_key,kafka_partition_id,payload,"
+            + "payload_type,headers_json,aggregate_type,aggregate_id,"
+            + "created_at_unix_ms,created_at)"
             + " VALUES (?,?,?,?,?,?,?,?,?,?,?)";
     try (var connection = source.getConnection();
         var statement = connection.prepareStatement(sql)) {
@@ -115,7 +117,9 @@ final class CdcOutbox {
         var statement =
             connection.prepareStatement(
                 "SELECT"
-                    + " event_id::text,topic,message_key,kafka_partition_id,payload,payload_type,headers_json,aggregate_type,aggregate_id,round(extract(epoch"
+                    + " event_id::text,topic,message_key,kafka_partition_id,payload,"
+                    + "payload_type,headers_json,aggregate_type,aggregate_id,"
+                    + "round(extract(epoch"
                     + " from created_at)*1000)::bigint FROM "
                     + owner.schema()
                     + ".outbox WHERE aggregate_type = ? AND aggregate_id = ? ORDER BY"

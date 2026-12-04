@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Scanner;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Prospective diagnostic headroom checks; not a production quota or a concurrent-writer lock. */
@@ -19,7 +20,8 @@ final class MarketDataCdcStorageGuard {
   private long reserve;
   private long intervalAllowance;
 
-  MarketDataCdcStorageGuard(CdcEnvironment environment, JdbcTemplate jdbc, CdcRunEvidence evidence) {
+  MarketDataCdcStorageGuard(
+      CdcEnvironment environment, JdbcTemplate jdbc, CdcRunEvidence evidence) {
     this.environment = environment;
     this.jdbc = jdbc;
     this.evidence = evidence;
@@ -76,7 +78,8 @@ final class MarketDataCdcStorageGuard {
   }
 
   private Storage read() throws Exception {
-    final String data = jdbc.queryForObject("SELECT current_setting('data_directory')", String.class);
+    final String data =
+        jdbc.queryForObject("SELECT current_setting('data_directory')", String.class);
     final var disk = environment.postgres.execInContainer("df", "-B1", data);
     final var allocated = environment.postgres.execInContainer("du", "-s", "-B1", data + "/pg_wal");
     assertEquals(0, disk.getExitCode());
@@ -91,7 +94,7 @@ final class MarketDataCdcStorageGuard {
   }
 
   private static long number(String line, int field) {
-    try (var scanner = new java.util.Scanner(line)) {
+    try (var scanner = new Scanner(line)) {
       for (int i = 0; i < field; i++) {
         scanner.next();
       }
@@ -115,7 +118,8 @@ final class MarketDataCdcStorageGuard {
     Policy {
       if (capBytes <= 0 || reserveBytes <= 0 || allowanceBytes <= 0 || allowanceBytes > capBytes) {
         throw new IllegalArgumentException(
-            "The storage cap, reserve, and allowance must be positive. Allowance must not exceed the cap.");
+            "The storage cap, reserve, and allowance must be positive. Allowance must not exceed"
+                + " the cap.");
       }
     }
 

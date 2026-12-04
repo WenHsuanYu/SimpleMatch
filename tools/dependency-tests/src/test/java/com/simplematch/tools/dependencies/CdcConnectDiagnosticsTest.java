@@ -19,7 +19,8 @@ final class CdcConnectDiagnosticsTest {
     final var server = server("/connectors/demo/status", 409, "sensitive-value");
     try {
       final var client = new CdcConnect(address(server));
-      final IOException failure = assertThrows(IOException.class, () -> client.statusStrict("demo"));
+      final IOException failure =
+          assertThrows(IOException.class, () -> client.statusStrict("demo"));
       assertEquals("HTTP 409", CdcConnect.failureCategory(failure));
       assertFalse(failure.getMessage().contains("sensitive-value"));
       assertTrue(client.status("demo").isEmpty());
@@ -49,7 +50,8 @@ final class CdcConnectDiagnosticsTest {
   }
 
   private static HttpServer server(String path, int status, String body) throws IOException {
-    final var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    final var server =
+        HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
     server.createContext(path, exchange -> {
       final byte[] response = body.getBytes(StandardCharsets.UTF_8);
       exchange.sendResponseHeaders(status, response.length);

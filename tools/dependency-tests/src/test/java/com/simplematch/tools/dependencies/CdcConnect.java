@@ -17,6 +17,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -38,16 +41,16 @@ final class CdcConnect {
     register(owner.service, postgres, username, password);
   }
 
-  void registerMarketData(PostgreSQLContainer postgres) throws Exception {
-    register("market-data-projection", postgres, postgres.getUsername(), postgres.getPassword());
-  }
-
   private void register(String service, PostgreSQLContainer postgres, String username,
       String password) throws Exception {
     final JsonNode document = configuration(service, postgres, username, password);
     final String connector = document.path("name").asText();
     request("PUT", "/connectors/" + connector + "/config", document.path("config").toString());
     awaitState(connector, "RUNNING");
+  }
+
+  void registerMarketData(PostgreSQLContainer postgres) throws Exception {
+    register("market-data-projection", postgres, postgres.getUsername(), postgres.getPassword());
   }
 
   private JsonNode configuration(String service, PostgreSQLContainer postgres) throws Exception {
@@ -68,7 +71,9 @@ final class CdcConnect {
     return document;
   }
 
-  /** Creates a distinct capture generation without overwriting the stopped connector or its offsets. */
+  /**
+   * Creates a distinct capture generation without overwriting the stopped connector or its offsets.
+   */
   void registerMarketDataRecovery(PostgreSQLContainer postgres) throws Exception {
     requireStopped(CONNECTOR);
     final ObjectNode document = (ObjectNode) configuration("market-data-projection", postgres);
@@ -96,7 +101,8 @@ final class CdcConnect {
       Thread.sleep(250);
     }
     throw new IllegalStateException(
-        "The original Market Data connector did not reach STOPPED with no tasks before the deadline.");
+        "The original Market Data connector did not reach STOPPED with no tasks before the"
+            + " deadline.");
   }
 
   void requireStopped(String connector) throws Exception {
@@ -155,21 +161,21 @@ final class CdcConnect {
   }
 
   /** Lists connector identities in this worker group without returning their configuration. */
-  java.util.Set<String> connectorNames() throws Exception {
+  Set<String> connectorNames() throws Exception {
     final var response = mapper.readTree(request("GET", "/connectors", ""));
     assertTrue(response.isArray());
-    final var names = new java.util.HashSet<String>();
+    final var names = new HashSet<String>();
     for (JsonNode connector : response) {
       assertTrue(connector.isTextual() && names.add(connector.asText()));
     }
-    return java.util.Set.copyOf(names);
+    return Set.copyOf(names);
   }
 
   /** Reads only non-secret properties that identify this connector's capture contract. */
   JsonNode captureConfiguration(String connector) throws Exception {
     final var current = mapper.readTree(request("GET", "/connectors/" + connector + "/config", ""));
     final var result = mapper.createObjectNode();
-    for (String key : java.util.List.of(
+    for (String key : List.of(
         "name", "connector.class", "database.user", "topic.prefix", "slot.name",
         "publication.name", "publication.autocreate.mode", "table.include.list",
         "snapshot.mode", "tasks.max")) {
@@ -218,7 +224,7 @@ final class CdcConnect {
     if (response.statusCode() >= 500
         || (method.equals("GET")
             && (response.statusCode() == 404 || response.statusCode() == 409))) {
-      throw new java.io.IOException(
+      throw new IOException(
           "Connect request failed with HTTP " + response.statusCode() + ".");
     }
     assertTrue(

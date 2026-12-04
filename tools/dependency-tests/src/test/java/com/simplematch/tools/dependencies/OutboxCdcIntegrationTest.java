@@ -4,13 +4,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.tools.recovery.CdcPublicationVerifier;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumMap;
 import java.util.UUID;
-import org.junit.jupiter.api.Timeout;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -19,45 +21,45 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Retains exact outbox publication, dependency outages and actual crash-induced redelivery. */
 class OutboxCdcIntegrationTest {
   @Test
-  @Timeout(value = 8, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 8, unit = TimeUnit.MINUTES)
   void dedicatedCriticalCdcLoginsCaptureAndReplayOnRealPostgresConnectKafka()
       throws Exception {
     new CriticalCdcPublication().verify();
   }
 
   @Test
-  @Timeout(value = 8, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 8, unit = TimeUnit.MINUTES)
   void criticalConnectorStartupRefusesMissingPublicationOrRevokedSelect() throws Exception {
     new CriticalCdcPublication().verifyFailClosedBeforeStartingConnect();
   }
 
   @Test
-  @Timeout(value = 6, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 6, unit = TimeUnit.MINUTES)
   void normalMarketDataPublicationPreservesEveryCommittedIntent() throws Exception {
     new MarketDataCdcPublication().verify();
   }
 
   @Test
-  @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 12, unit = TimeUnit.MINUTES)
   void marketDataRecoversValidWalAcrossWorkerAndBrokerFailures() throws Exception {
     new MarketDataCdcRecovery().verify();
   }
 
   @Test
-  @Timeout(value = 10, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 10, unit = TimeUnit.MINUTES)
   void marketDataRecoversRetainedIntentsAfterActualSlotLoss() throws Exception {
     new MarketDataCdcRecovery().verifyLostSlot();
   }
 
   @Test
-  @Timeout(value = 10, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 10, unit = TimeUnit.MINUTES)
   void marketDataPressurePreservesIndependentCriticalCapture() throws Exception {
     new MarketDataCdcRecovery().verifyResourcePressure();
   }
 
   @ParameterizedTest(name = "real Risk observer rejects {0} conflict")
   @EnumSource(RiskCdcObserverTransport.ConflictKind.class)
-  @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 12, unit = TimeUnit.MINUTES)
   void riskObserverDurablyRecordsBeforeKafkaAckAndReplaysWithoutSkippingConflicts(
       RiskCdcObserverTransport.ConflictKind conflict)
       throws Exception {
@@ -65,7 +67,7 @@ class OutboxCdcIntegrationTest {
   }
 
   @Test
-  @Timeout(value = 6, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 6, unit = TimeUnit.MINUTES)
   void riskRuntimeAppendOnlyRolePreservesRealDebeziumPublication() throws Exception {
     final var environment = CdcEnvironment.criticalCdc();
     final CdcRunEvidence evidence;
@@ -73,7 +75,7 @@ class OutboxCdcIntegrationTest {
     try (environment; var credentials = new CriticalCdcProvisioner()) {
       environment.start(credentials);
       evidence = new CdcRunEvidence(environment);
-      evidence.capture(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+      evidence.capture(new ObjectMapper().createObjectNode()
           .put("scenario", "risk-runtime-append-only"));
       final var runtime = credentials.runtimeSource(environment.postgres, CdcOwner.RISK);
       assertEquals("risk_service_runtime",
@@ -99,7 +101,7 @@ class OutboxCdcIntegrationTest {
 
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
   @ValueSource(ints = {1, 3})
-  @Timeout(value = 12, unit = java.util.concurrent.TimeUnit.MINUTES)
+  @Timeout(value = 12, unit = TimeUnit.MINUTES)
   void exactDurableEventsSurviveConnectorBrokerAndProcessFailures(int replication)
       throws Exception {
     final CdcEnvironment environment = new CdcEnvironment(replication);

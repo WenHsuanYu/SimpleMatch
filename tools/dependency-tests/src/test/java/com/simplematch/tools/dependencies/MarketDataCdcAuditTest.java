@@ -33,7 +33,9 @@ class MarketDataCdcAuditTest {
     assertThrows(AssertionError.class, audit::requireComplete);
     audit.accept(record(SECOND, 3), true);
     audit.requireComplete();
-    assertEquals(3L, audit.observations().stream().filter(r -> r.path("first_delivery").asBoolean()).count());
+    assertEquals(
+        3L,
+        audit.observations().stream().filter(r -> r.path("first_delivery").asBoolean()).count());
     assertTrue(audit.observations().get(2).path("stale").asBoolean());
     assertTrue(audit.observations().get(3).path("stale").asBoolean());
   }
@@ -74,11 +76,13 @@ class MarketDataCdcAuditTest {
     final var changed = intent("01", 9);
     assertThrows(AssertionError.class, () -> audit.accept(record(changed, 1), true));
     assertThrows(AssertionError.class, () -> audit.accept(record(THIRD, 1), true));
-    final var wrongKey = new ConsumerRecord<>(TOPIC, 12, 1, "wrong".getBytes(StandardCharsets.UTF_8),
-        FIRST.payload().toByteArray());
+    final var wrongKey =
+        new ConsumerRecord<>(
+            TOPIC, 12, 1, "wrong".getBytes(StandardCharsets.UTF_8), FIRST.payload().toByteArray());
     assertThrows(AssertionError.class, () -> audit.accept(wrongKey, true));
-    final var wrongPartition = new ConsumerRecord<>(TOPIC, 11, 1, KEY.getBytes(StandardCharsets.UTF_8),
-        FIRST.payload().toByteArray());
+    final var wrongPartition =
+        new ConsumerRecord<>(
+            TOPIC, 11, 1, KEY.getBytes(StandardCharsets.UTF_8), FIRST.payload().toByteArray());
     assertThrows(AssertionError.class, () -> audit.accept(wrongPartition, true));
     final var wrongHeader = record(FIRST, 1);
     wrongHeader.headers().remove("id").add("id", new byte[] {0});

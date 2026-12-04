@@ -18,13 +18,19 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.Node;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
@@ -56,10 +62,6 @@ final class CdcEnvironment implements AutoCloseable {
   CdcConnect connect;
   DriverManagerDataSource database;
 
-  CdcEnvironment(int replication) throws IOException {
-    this(replication, CaptureProfile.CRITICAL, System.getenv(KAFKA_OPTS));
-  }
-
   static CdcEnvironment criticalCdc() throws IOException {
     return new CdcEnvironment(1);
   }
@@ -72,13 +74,20 @@ final class CdcEnvironment implements AutoCloseable {
     return new CdcEnvironment(3, CaptureProfile.MARKET_DATA);
   }
 
-  /** Shares the physical dependencies while keeping critical and Market Data capture groups distinct. */
+  /**
+   * Shares the physical dependencies while keeping critical and Market Data capture groups
+   * distinct.
+   */
   static CdcEnvironment marketDataPressure() throws IOException {
     return new CdcEnvironment(3, CaptureProfile.SHARED_PRESSURE);
   }
 
   /** Selects the Connect groups in the disposable fixture. */
   enum CaptureProfile { CRITICAL, MARKET_DATA, SHARED_PRESSURE }
+
+  CdcEnvironment(int replication) throws IOException {
+    this(replication, CaptureProfile.CRITICAL, System.getenv(KAFKA_OPTS));
+  }
 
   private CdcEnvironment(int replication, CaptureProfile profile) throws IOException {
     this(replication, profile, System.getenv(KAFKA_OPTS));
@@ -196,7 +205,8 @@ final class CdcEnvironment implements AutoCloseable {
             .withEnv("GROUP_ID", marketDataGroup ? prefix + "-local" : prefix + "-" + runId)
             // This single-worker fixture has no absent peer to await after a broker outage.
             .withEnv("CONNECT_SCHEDULED_REBALANCE_MAX_DELAY_MS", "0")
-            .withEnv("CONFIG_STORAGE_TOPIC", marketDataGroup ? prefix + "-configs" : prefix + "-config")
+            .withEnv(
+                "CONFIG_STORAGE_TOPIC", marketDataGroup ? prefix + "-configs" : prefix + "-config")
             .withEnv("OFFSET_STORAGE_TOPIC", prefix + "-offsets")
             .withEnv("STATUS_STORAGE_TOPIC", prefix + "-status")
             // Debezium's entrypoint passes CONNECT_* properties to the worker configuration.
@@ -211,18 +221,17 @@ final class CdcEnvironment implements AutoCloseable {
             .withEnv("ADVERTISED_HOST_NAME", hostname)
             .withNetworkAliases(hostname)
             .withExposedPorts(8083)
-            .withCreateContainerCmdModifier(
-                command ->
-                    command
-                        .getHostConfig()
-                        .withPortBindings(
-                            new PortBinding(
-                                Ports.Binding.bindIpAndPort("127.0.0.1", workerPort),
-                                ExposedPort.tcp(8083)))
-                        .withRestartPolicy(
-                            marketDataGroup && replication == 3
-                                ? RestartPolicy.noRestart()
-                                : RestartPolicy.onFailureRestart(0)))
+            .withCreateContainerCmdModifier(command ->
+                command
+                    .getHostConfig()
+                    .withPortBindings(
+                        new PortBinding(
+                            Ports.Binding.bindIpAndPort("127.0.0.1", workerPort),
+                            ExposedPort.tcp(8083)))
+                    .withRestartPolicy(
+                        marketDataGroup && replication == 3
+                            ? RestartPolicy.noRestart()
+                            : RestartPolicy.onFailureRestart(0)))
             .waitingFor(Wait.forHttp("/connectors").forStatusCode(200))
             .withStartupTimeout(Duration.ofMinutes(2))
             .withLabel("simplematch.test", "s2-cdc")
@@ -307,7 +316,7 @@ final class CdcEnvironment implements AutoCloseable {
                               "false")),
                     new NewTopic("account.lifecycle", 3, (short) replication)));
       }
-      admin.createTopics(topics).all().get(30, java.util.concurrent.TimeUnit.SECONDS);
+      admin.createTopics(topics).all().get(30, TimeUnit.SECONDS);
     }
     Startables.deepStart(allWorkers().stream()).join();
     for (var connectWorker : allWorkers()) {
@@ -330,12 +339,13 @@ final class CdcEnvironment implements AutoCloseable {
   }
 
   CdcRunEvidence.SourceIdentity sourceIdentity() {
-    return java.util.Objects.requireNonNull(sourceIdentity, "CDC startup has not begun");
+    return Objects.requireNonNull(sourceIdentity, "CDC startup has not begun");
   }
 
   /** Returns every worker owned by this fixture, including the optional shared critical group. */
   List<GenericContainer<?>> allWorkers() {
-    return java.util.stream.Stream.concat(workers.stream(), sharedCriticalWorkers.stream()).toList();
+    return Stream.concat(workers.stream(), sharedCriticalWorkers.stream())
+        .toList();
   }
 
   CdcConnect criticalConnect() {
@@ -405,12 +415,17 @@ final class CdcEnvironment implements AutoCloseable {
     assertTrue(marketData);
     assertOwned(postgres);
     connect.requireStopped(MarketDataCdcPublication.CONNECTOR);
-    final var jdbc = new org.springframework.jdbc.core.JdbcTemplate(database);
+    final var jdbc = new JdbcTemplate(database);
     final String slot = MarketDataCdcPublication.SLOT;
-    assertEquals(1L, jdbc.queryForObject("""
-        SELECT count(*) FROM pg_replication_slots
-        WHERE slot_name = ? AND database = current_database() AND NOT active
-        """, Long.class, slot));
+    assertEquals(
+        1L,
+        jdbc.queryForObject(
+            """
+            SELECT count(*) FROM pg_replication_slots
+            WHERE slot_name = ? AND database = current_database() AND NOT active
+            """,
+            Long.class,
+            slot));
     jdbc.queryForList("SELECT pg_drop_replication_slot(?)", slot);
     assertEquals(0L, jdbc.queryForObject(
         "SELECT count(*) FROM pg_replication_slots WHERE slot_name = ?", Long.class, slot));
@@ -467,10 +482,10 @@ final class CdcEnvironment implements AutoCloseable {
                   "request.timeout.ms",
                   "5000"))) {
         ready =
-            admin.describeCluster().nodes().get(5, java.util.concurrent.TimeUnit.SECONDS).size()
+            admin.describeCluster().nodes().get(5, TimeUnit.SECONDS).size()
                 == replication;
-      } catch (java.util.concurrent.ExecutionException
-          | java.util.concurrent.TimeoutException unavailable) {
+      } catch (ExecutionException
+          | TimeoutException unavailable) {
         Thread.sleep(250);
       }
     }
@@ -485,8 +500,8 @@ final class CdcEnvironment implements AutoCloseable {
 
   /** Resolves an observed task address to one of this run's exact live worker containers. */
   GenericContainer<?> workerForTask(String address) {
-    final var matches = workers.stream().filter(candidate -> workerAddress(candidate).equals(address))
-        .toList();
+    final var matches =
+        workers.stream().filter(candidate -> workerAddress(candidate).equals(address)).toList();
     assertEquals(1, matches.size(), "Task worker_id must identify one owned worker");
     return matches.getFirst();
   }
@@ -534,7 +549,11 @@ final class CdcEnvironment implements AutoCloseable {
     assertTrue(marketData && replication == 3 && workers.contains(candidate));
     assertBinding(candidate, 8083);
     assertTrue(process(candidate).running());
-    candidate.getDockerClient().killContainerCmd(candidate.getContainerId()).withSignal("KILL").exec();
+    candidate
+        .getDockerClient()
+        .killContainerCmd(candidate.getContainerId())
+        .withSignal("KILL")
+        .exec();
     final Instant deadline = Instant.now().plusSeconds(10);
     while (Instant.now().isBefore(deadline)) {
       final var current = process(candidate);
@@ -598,7 +617,8 @@ final class CdcEnvironment implements AutoCloseable {
     return current;
   }
 
-  record ProcessIdentity(String containerId, String startedAt, long pid, boolean running, long exitCode) {}
+  record ProcessIdentity(
+      String containerId, String startedAt, long pid, boolean running, long exitCode) {}
 
   void crashWorker() throws Exception {
     assertOwned(worker);
@@ -635,12 +655,12 @@ final class CdcEnvironment implements AutoCloseable {
   /** Removes every owned container and then the network, preserving all cleanup failures. */
   @Override
   public void close() {
-    RuntimeException failure = null;
     final List<AutoCloseable> owned = new ArrayList<>();
     owned.addAll(allWorkers());
     owned.addAll(brokers);
     owned.add(postgres);
     owned.add(network);
+    RuntimeException failure = null;
     for (AutoCloseable resource : owned) {
       try {
         resource.close();

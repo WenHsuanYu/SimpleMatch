@@ -39,13 +39,15 @@ final class CriticalCdcProvisioner implements AutoCloseable {
     try (var admin = connection(postgres, postgres.getUsername(), postgres.getPassword())) {
       final String systemIdentifier;
       try (var query = admin.createStatement();
-          var rows = query.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
+          var rows =
+              query.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
         if (!rows.next()) {
           throw new IllegalStateException("Run-owned PostgreSQL system identity unavailable");
         }
         systemIdentifier = rows.getString(1);
       }
-      final var ownership = new RunOwnership(identifier, postgres.getDatabaseName(), systemIdentifier);
+      final var ownership =
+          new RunOwnership(identifier, postgres.getDatabaseName(), systemIdentifier);
       PostgresBootstrap.provision(admin, ownership, principal -> passwords.get(principal).clone());
       // Risk is installed through its actual nonprivileged V1 and production grants.
       final var riskMigrator = source(postgres, Principal.RISK_MIGRATOR);
@@ -96,13 +98,13 @@ final class CriticalCdcProvisioner implements AutoCloseable {
     return password(cdcPrincipal(owner));
   }
 
+  private String password(Principal principal) {
+    return new String(passwords.get(principal));
+  }
+
   DriverManagerDataSource runtimeSource(PostgreSQLContainer postgres, CdcOwner owner) {
     return source(postgres, owner == CdcOwner.RISK
         ? Principal.RISK_RUNTIME : Principal.ACCOUNT_RUNTIME);
-  }
-
-  private String password(Principal principal) {
-    return new String(passwords.get(principal));
   }
 
   private DriverManagerDataSource source(PostgreSQLContainer postgres, Principal principal) {

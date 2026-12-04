@@ -6,13 +6,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.tools.recovery.CdcPublicationVerifier;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.clients.consumer.CloseOptions;
@@ -78,12 +83,12 @@ final class KafkaPublication implements AutoCloseable {
         boolean matching = false;
         for (var header : record.headers().headers("id")) {
           matching |=
-              java.util.Arrays.equals(
+              Arrays.equals(
                   header.value(),
                   probe
                       .path("event_id")
                       .textValue()
-                      .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                      .getBytes(StandardCharsets.UTF_8));
         }
         if (matching) {
           final ObjectNode fact =
@@ -130,7 +135,7 @@ final class KafkaPublication implements AutoCloseable {
           metadata
               .describeConfigs(List.of(resource))
               .all()
-              .get(10, java.util.concurrent.TimeUnit.SECONDS)
+              .get(10, TimeUnit.SECONDS)
               .get(resource);
       assertEquals(replication == 3 ? "2" : "1", configuration.get("min.insync.replicas").value());
       assertEquals("false", configuration.get("unclean.leader.election.enable").value());
@@ -142,10 +147,10 @@ final class KafkaPublication implements AutoCloseable {
       return metadata
           .describeTopics(List.of(topic))
           .allTopicNames()
-          .get(10, java.util.concurrent.TimeUnit.SECONDS)
+          .get(10, TimeUnit.SECONDS)
           .get(topic);
-    } catch (java.util.concurrent.ExecutionException
-        | java.util.concurrent.TimeoutException failure) {
+    } catch (ExecutionException
+        | TimeoutException failure) {
       throw new IllegalStateException("Could not observe current topic partitions", failure);
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();

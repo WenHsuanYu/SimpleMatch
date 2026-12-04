@@ -3,9 +3,10 @@ package com.simplematch.tools.dependencies;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -13,23 +14,27 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
-import org.apache.kafka.common.Node;
 import org.apache.kafka.common.Metric;
 import org.apache.kafka.common.MetricName;
+import org.apache.kafka.common.Node;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,9 +56,16 @@ class CdcElectedLeaderProbePhaseTest {
         mapper.createObjectNode().put("partition", 12).put("leader", 2));
 
     try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
-      final var pending = threads.submit(() -> new CdcElectedLeaderProbePhase()
-          .observe(producer, evidence, facts,
-              () -> { throw new IllegalStateException("Metadata unavailable"); }));
+      final var pending =
+          threads.submit(() ->
+              new CdcElectedLeaderProbePhase()
+                  .observe(
+                      producer,
+                      evidence,
+                      facts,
+                      () -> {
+                        throw new IllegalStateException("Metadata unavailable");
+                      }));
       final long until = System.nanoTime() + Duration.ofSeconds(3).toNanos();
       while (producer.history().isEmpty() && System.nanoTime() < until) {
         Thread.sleep(10);
@@ -75,7 +87,7 @@ class CdcElectedLeaderProbePhaseTest {
         producer.errorNext(failure);
       }
 
-      final var thrown = org.junit.jupiter.api.Assertions.assertThrows(
+      final var thrown = Assertions.assertThrows(
           ExecutionException.class, () -> pending.get(4, TimeUnit.SECONDS));
       assertSame(failure, thrown.getCause());
       assertEquals(1, failure.getSuppressed().length);
@@ -95,9 +107,15 @@ class CdcElectedLeaderProbePhaseTest {
   void successfulAckIsPersistedAndDoesNotAddAnotherProbe() throws Exception {
     final var producer = new MockProducer<byte[], byte[]>(
         true, null, new ByteArraySerializer(), new ByteArraySerializer());
-    final long offset = new CdcElectedLeaderProbePhase().observe(producer, evidence(),
-        mapper.createObjectNode().put("all_intents_delivered", true),
-        () -> { throw new AssertionError("Success must not require failure diagnostics"); });
+    final long offset =
+        new CdcElectedLeaderProbePhase()
+            .observe(
+                producer,
+                evidence(),
+                mapper.createObjectNode().put("all_intents_delivered", true),
+                () -> {
+                  throw new AssertionError("Success must not require failure diagnostics");
+                });
 
     assertEquals(0L, offset);
     assertEquals(1, producer.history().size());
@@ -114,7 +132,7 @@ class CdcElectedLeaderProbePhaseTest {
   @Test
   void synchronousSendTimeoutIsNotClassifiedAsDeliveryTimeout() throws Exception {
     final var timeout = new TimeoutException("Injected synchronous send timeout");
-    final var sends = new java.util.concurrent.atomic.AtomicInteger();
+    final var sends = new AtomicInteger();
     final var producer = new MockProducer<byte[], byte[]>(
         false, null, new ByteArraySerializer(), new ByteArraySerializer()) {
       @Override
@@ -123,9 +141,19 @@ class CdcElectedLeaderProbePhaseTest {
         throw timeout;
       }
     };
-    assertSame(timeout, assertThrows(TimeoutException.class,
-        () -> new CdcElectedLeaderProbePhase().observe(producer, evidence(),
-            mapper.createObjectNode(), () -> { throw new IllegalStateException("No metadata"); })));
+    assertSame(
+        timeout,
+        assertThrows(
+            TimeoutException.class,
+            () ->
+                new CdcElectedLeaderProbePhase()
+                    .observe(
+                        producer,
+                        evidence(),
+                        mapper.createObjectNode(),
+                        () -> {
+                          throw new IllegalStateException("No metadata");
+                        })));
     assertEquals(1, sends.get());
     final var recorded = phase();
     assertEquals("PRODUCER_SEND", recorded.path("probe_failure_origin").asText());
@@ -168,30 +196,34 @@ class CdcElectedLeaderProbePhaseTest {
 
   @Test
   void interruptedFutureWaitRetainsFailureAndUnknownAck() throws Exception {
-    final var interruption = new java.util.concurrent.atomic.AtomicReference<InterruptedException>();
-    final var producer = new MockProducer<byte[], byte[]>(
-        false, null, new ByteArraySerializer(), new ByteArraySerializer()) {
-      @Override
-      public synchronized Future<RecordMetadata> send(ProducerRecord<byte[], byte[]> record) {
-        final var queued = super.send(record);
-        assertTrue(!queued.isDone());
-        return new CompletableFuture<>() {
+    final var interruption =
+        new AtomicReference<InterruptedException>();
+    final var producer =
+        new MockProducer<byte[], byte[]>(
+            false, null, new ByteArraySerializer(), new ByteArraySerializer()) {
           @Override
-          public RecordMetadata get(long wait, TimeUnit unit)
-              throws InterruptedException, ExecutionException, java.util.concurrent.TimeoutException {
-            assertEquals(8, wait);
-            assertEquals(TimeUnit.SECONDS, unit);
-            Thread.currentThread().interrupt();
-            try {
-              return super.get(wait, unit);
-            } catch (InterruptedException failure) {
-              interruption.set(failure);
-              throw failure;
-            }
+          public synchronized Future<RecordMetadata> send(ProducerRecord<byte[], byte[]> record) {
+            final var queued = super.send(record);
+            assertTrue(!queued.isDone());
+            return new CompletableFuture<>() {
+              @Override
+              public RecordMetadata get(long wait, TimeUnit unit)
+                  throws InterruptedException,
+                      ExecutionException,
+                      java.util.concurrent.TimeoutException {
+                assertEquals(8, wait);
+                assertEquals(TimeUnit.SECONDS, unit);
+                Thread.currentThread().interrupt();
+                try {
+                  return super.get(wait, unit);
+                } catch (InterruptedException failure) {
+                  interruption.set(failure);
+                  throw failure;
+                }
+              }
+            };
           }
         };
-      }
-    };
     final var node = new Node(2, "localhost", 9092);
     final var metadata = new TopicPartitionInfo(0, node, List.of(node), List.of(node));
     try {
@@ -258,7 +290,7 @@ class CdcElectedLeaderProbePhaseTest {
     } finally {
       Thread.interrupted();
     }
-    assertTrue(java.util.Arrays.stream(timeout.getSuppressed())
+    assertTrue(Arrays.stream(timeout.getSuppressed())
         .anyMatch(InterruptedException.class::isInstance));
     assertEquals("FAILED", phase().path("probe_state").asText());
     assertEquals("UNKNOWN", phase().path("probe_ack_outcome").asText());
@@ -288,10 +320,18 @@ class CdcElectedLeaderProbePhaseTest {
       }
     };
 
-    final var thrown = assertThrows(TimeoutException.class,
-        () -> new CdcElectedLeaderProbePhase().observe(producer, evidence(),
-            mapper.createObjectNode().put("all_intents_delivered", true),
-            () -> { throw new IllegalStateException("Metadata unavailable"); }));
+    final var thrown =
+        assertThrows(
+            TimeoutException.class,
+            () ->
+                new CdcElectedLeaderProbePhase()
+                    .observe(
+                        producer,
+                        evidence(),
+                        mapper.createObjectNode().put("all_intents_delivered", true),
+                        () -> {
+                          throw new IllegalStateException("Metadata unavailable");
+                        }));
     assertSame(timeout, thrown);
     assertTrue(List.of(thrown.getSuppressed()).stream()
         .anyMatch(error -> error instanceof IOException));
@@ -311,10 +351,18 @@ class CdcElectedLeaderProbePhaseTest {
         return pending;
       }
     };
-    final var thrown = assertThrows(TimeoutException.class,
-        () -> new CdcElectedLeaderProbePhase().observe(producer, evidence(),
-            mapper.createObjectNode().put("all_intents_delivered", true),
-            () -> { throw metadataFailure; }));
+    final var thrown =
+        assertThrows(
+            TimeoutException.class,
+            () ->
+                new CdcElectedLeaderProbePhase()
+                    .observe(
+                        producer,
+                        evidence(),
+                        mapper.createObjectNode().put("all_intents_delivered", true),
+                        () -> {
+                          throw metadataFailure;
+                        }));
 
     assertSame(timeout, thrown);
     assertTrue(List.of(thrown.getSuppressed()).contains(metadataFailure));
@@ -401,16 +449,23 @@ class CdcElectedLeaderProbePhaseTest {
         return pending;
       }
     };
-    final var thrown = assertThrows(TimeoutException.class,
-        () -> new CdcElectedLeaderProbePhase().observe(producer, evidence(),
-            mapper.createObjectNode(),
-            () -> { throw timeout; }));
+    final var thrown =
+        assertThrows(
+            TimeoutException.class,
+            () ->
+                new CdcElectedLeaderProbePhase()
+                    .observe(
+                        producer,
+                        evidence(),
+                        mapper.createObjectNode(),
+                        () -> {
+                          throw timeout;
+                        }));
     assertSame(timeout, thrown);
     assertEquals(1, producer.history().size());
     assertEquals("FAILED", phase().path("probe_state").asText());
     assertEquals("UNKNOWN", phase().path("probe_ack_outcome").asText());
   }
-
 
   @Test
   void unavailablePreSendEvidencePreventsUnauditedProbe() throws Exception {
@@ -421,13 +476,21 @@ class CdcElectedLeaderProbePhaseTest {
     final var evidence = new CdcRunEvidence(blockedDirectory,
         mapper.createObjectNode().put("run_id", "invalid-storage"), "fixture-network");
 
-    assertThrows(IOException.class, () -> new CdcElectedLeaderProbePhase()
-        .observe(producer, evidence, mapper.createObjectNode(),
-            () -> { throw new AssertionError("No metadata before send"); }));
+    assertThrows(
+        IOException.class,
+        () ->
+            new CdcElectedLeaderProbePhase()
+                .observe(
+                    producer,
+                    evidence,
+                    mapper.createObjectNode(),
+                    () -> {
+                      throw new AssertionError("No metadata before send");
+                    }));
     assertTrue(producer.history().isEmpty(), "Probe sent without a durable attempt");
   }
 
-  private com.fasterxml.jackson.databind.JsonNode phase() throws IOException {
+  private JsonNode phase() throws IOException {
     return mapper.readTree(directory.resolve("progress.json").toFile())
         .path("recovery_phases").path("broker_leader_down_probe");
   }

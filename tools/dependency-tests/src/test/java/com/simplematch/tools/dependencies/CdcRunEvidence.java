@@ -3,8 +3,8 @@ package com.simplematch.tools.dependencies;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.dockerjava.api.exception.NotFoundException;
 import java.nio.channels.FileChannel;
@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
+import org.testcontainers.containers.GenericContainer;
 
 /** Captures observed identities and writes success only after exact owned-resource cleanup. */
 final class CdcRunEvidence {
@@ -50,7 +51,7 @@ final class CdcRunEvidence {
             .put("observed_at", Instant.now().toString()));
     report.put("network_id", network);
     final var images = report.putArray("containers");
-    final var owned = new ArrayList<org.testcontainers.containers.GenericContainer<?>>();
+    final var owned = new ArrayList<GenericContainer<?>>();
     owned.add(environment.postgres);
     owned.addAll(environment.brokers);
     owned.addAll(environment.allWorkers());
@@ -93,10 +94,6 @@ final class CdcRunEvidence {
     this.network = network;
   }
 
-  void complete(CdcEnvironment environment, KafkaPublication kafka) throws Exception {
-    complete(environment, kafka.publications());
-  }
-
   void capture(JsonNode capture) {
     report.set("capture_boundary", capture.deepCopy());
   }
@@ -123,6 +120,10 @@ final class CdcRunEvidence {
       suppressCleanupFailure(failure, cleanupFailure);
     }
     publish("failure.json", candidate);
+  }
+
+  void complete(CdcEnvironment environment, KafkaPublication kafka) throws Exception {
+    complete(environment, kafka.publications());
   }
 
   void complete(CdcEnvironment environment, List<JsonNode> publications)
@@ -202,7 +203,8 @@ final class CdcRunEvidence {
 
   record SourceIdentity(String revision, String fingerprint, boolean dirty, Instant capturedAt) {
     void requireUnchanged(SourceIdentity observed) {
-      assertEquals(revision, observed.revision(), "Source revision changed during CDC verification");
+      assertEquals(
+          revision, observed.revision(), "Source revision changed during CDC verification");
       assertEquals(fingerprint, observed.fingerprint(),
           "Effective source inputs changed during CDC verification");
     }

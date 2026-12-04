@@ -141,24 +141,35 @@ final class MarketDataCdcPublication {
     capture.set("connector_status", status);
     final var workers = capture.putArray("workers");
     for (var worker : environment.workers) {
-      final var endpoint = new CdcConnect("http://" + worker.getHost() + ":" + worker.getMappedPort(8083));
+      final var endpoint =
+          new CdcConnect("http://" + worker.getHost() + ":" + worker.getMappedPort(8083));
       assertEquals(status, endpoint.status(CONNECTOR));
       final var configuration =
           worker.execInContainer(
-              "grep", "-E",
-              "^(group.id|config.storage.topic|offset.storage.topic|status.storage.topic|producer.acks|producer.enable.idempotence|producer.max.in.flight.requests.per.connection)=",
+              "grep",
+              "-E",
+              "^(group.id|config.storage.topic|offset.storage.topic|"
+                  + "status.storage.topic|producer.acks|producer.enable.idempotence|"
+                  + "producer.max.in.flight.requests.per.connection)=",
               "/kafka/config/connect-distributed.properties");
       assertEquals(0, configuration.getExitCode());
-      final var settings = configuration.getStdout().lines().collect(java.util.stream.Collectors.toSet());
-      assertTrue(settings.containsAll(List.of(
-          "group.id=simplematch-market-data-connect-local",
-          "config.storage.topic=simplematch-market-data-connect-configs",
-          "offset.storage.topic=simplematch-market-data-connect-offsets",
-          "status.storage.topic=simplematch-market-data-connect-status",
-          "producer.acks=all",
-          "producer.enable.idempotence=true",
-          "producer.max.in.flight.requests.per.connection=1")), settings::toString);
-      workers.addObject().put("container_id", worker.getContainerId()).put("configuration", configuration.getStdout());
+      final var settings =
+          configuration.getStdout().lines().collect(java.util.stream.Collectors.toSet());
+      assertTrue(
+          settings.containsAll(
+              List.of(
+                  "group.id=simplematch-market-data-connect-local",
+                  "config.storage.topic=simplematch-market-data-connect-configs",
+                  "offset.storage.topic=simplematch-market-data-connect-offsets",
+                  "status.storage.topic=simplematch-market-data-connect-status",
+                  "producer.acks=all",
+                  "producer.enable.idempotence=true",
+                  "producer.max.in.flight.requests.per.connection=1")),
+          settings::toString);
+      workers
+          .addObject()
+          .put("container_id", worker.getContainerId())
+          .put("configuration", configuration.getStdout());
     }
     return capture;
   }
@@ -184,11 +195,17 @@ final class MarketDataCdcPublication {
         }
         Thread.sleep(250);
       }
-      assertTrue(completeAssignment(first, second), "Both Kafka group members need disjoint assignments");
-      final int firstPartition = first.partitions().stream().mapToInt(Integer::intValue).min().orElseThrow();
-      final int secondPartition = second.partitions().stream().mapToInt(Integer::intValue).min().orElseThrow();
-      final List<Input> firstInputs = List.of(input(firstPartition, 0, "2330", 1),
-          input(firstPartition, 1, "2330", 2), input(firstPartition, 2, "2330", 3));
+      assertTrue(
+          completeAssignment(first, second), "Both Kafka group members need disjoint assignments");
+      final int firstPartition =
+          first.partitions().stream().mapToInt(Integer::intValue).min().orElseThrow();
+      final int secondPartition =
+          second.partitions().stream().mapToInt(Integer::intValue).min().orElseThrow();
+      final List<Input> firstInputs =
+          List.of(
+              input(firstPartition, 0, "2330", 1),
+              input(firstPartition, 1, "2330", 2),
+              input(firstPartition, 2, "2330", 3));
       final List<Input> secondInputs = List.of(input(secondPartition, 0, "2331", 1),
           input(secondPartition, 1, "2331", 2));
       final List<Input> all = new ArrayList<>(firstInputs);
@@ -203,8 +220,12 @@ final class MarketDataCdcPublication {
   }
 
   private boolean completeAssignment(Assignment first, Assignment second) {
-    if (first == null || second == null || first.generation() != second.generation()
-        || first.generation() <= 0 || first.partitions().isEmpty() || second.partitions().isEmpty()) {
+    if (first == null
+        || second == null
+        || first.generation() != second.generation()
+        || first.generation() <= 0
+        || first.partitions().isEmpty()
+        || second.partitions().isEmpty()) {
       return false;
     }
     final var union = new HashSet<>(first.partitions());
@@ -223,8 +244,15 @@ final class MarketDataCdcPublication {
         ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "15000",
         ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000"))) {
       for (Input input : inputs) {
-        final var metadata = producer.send(new ProducerRecord<>(SOURCE_TOPIC, input.partition(),
-            input.envelope().eventIdBytes(), input.envelope().rawValue())).get(10, TimeUnit.SECONDS);
+        final var metadata =
+            producer
+                .send(
+                    new ProducerRecord<>(
+                        SOURCE_TOPIC,
+                        input.partition(),
+                        input.envelope().eventIdBytes(),
+                        input.envelope().rawValue()))
+                .get(10, TimeUnit.SECONDS);
         assertEquals(input.partition(), metadata.partition());
         assertEquals(input.offset(), metadata.offset());
       }
@@ -253,7 +281,8 @@ final class MarketDataCdcPublication {
           continue;
         }
         final var expected = current.get(replica.index());
-        assertTrue(assigned.contains(expected.getFirst().partition()), "Assigned source partition moved");
+        assertTrue(
+            assigned.contains(expected.getFirst().partition()), "Assigned source partition moved");
         for (var record : records) {
           assertTrue(processed < expected.size(),
               "The CDC consumer received more records than the replica plan permits");
@@ -262,7 +291,8 @@ final class MarketDataCdcPublication {
           assertEquals(input.offset(), record.offset());
           assertArrayEquals(input.envelope().rawValue(), record.value());
           final var envelope = FinalMatchingEventEnvelope.parse(record.value());
-          FinalMatchingEventTransportValidator.requireKafkaRecord(record.key(), record.partition(), envelope);
+          FinalMatchingEventTransportValidator.requireKafkaRecord(
+              record.key(), record.partition(), envelope);
           final var result = service.project(envelope, record.partition(), record.offset());
           assertTrue(result.applied());
           assertEquals(input.sequence(), result.snapshot().orElseThrow().instrumentSequence());
@@ -333,8 +363,8 @@ final class MarketDataCdcPublication {
     return byEvent;
   }
 
-  private List<JsonNode> observe(KafkaConsumer<byte[], byte[]> consumer, Map<String, Intent> intents)
-      throws Exception {
+  private List<JsonNode> observe(
+      KafkaConsumer<byte[], byte[]> consumer, Map<String, Intent> intents) throws Exception {
     final var audit = new MarketDataCdcAudit(intents);
     final Instant deadline = Instant.now().plusSeconds(90);
     Instant completeAt = null;
@@ -383,27 +413,34 @@ final class MarketDataCdcPublication {
         MatchingEvent.newBuilder()
             .setSchemaVersion(1)
             .setIdentityVersion(1)
-            .setEventId(ByteString.copyFrom(MatchingEventIdentityV1.eventId(
-                SESSION, partition, UUID.fromString(command), 0)))
+            .setEventId(
+                ByteString.copyFrom(
+                    MatchingEventIdentityV1.eventId(
+                        SESSION, partition, UUID.fromString(command), 0)))
             .setTradingSessionId(SESSION)
             .setPartitionId(partition)
             .setSourceCommandId(command)
             .setSourceInputOffset(offset)
             .setOutputIndex(0)
-            .setArtifactIdentity(ArtifactIdentity.newBuilder()
-                .setTradingDay("2026-08-11")
-                .setContentSha256("7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943"))
+            .setArtifactIdentity(
+                ArtifactIdentity.newBuilder()
+                    .setTradingDay("2026-08-11")
+                    .setContentSha256(
+                        "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943"))
             .setRoutingAlgorithmVersion("stable-least-loaded-v1")
             .setEventType(MatchingEventType.MATCHING_EVENT_TYPE_ORDER_RESTED)
-            .setOrderRested(OrderRested.newBuilder()
-                .setOrderId(uuid(200 + identity))
-                .setAccountId(uuid(300))
-                .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol(symbol))
-                .setSide(Side.SIDE_BUY)
-                .setRestingPriceUnits(100_000L - sequence * 1000L)
-                .setLeavesQuantityShares(100L))
+            .setOrderRested(
+                OrderRested.newBuilder()
+                    .setOrderId(uuid(200 + identity))
+                    .setAccountId(uuid(300))
+                    .setInstrument(
+                        VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol(symbol))
+                    .setSide(Side.SIDE_BUY)
+                    .setRestingPriceUnits(100_000L - sequence * 1000L)
+                    .setLeavesQuantityShares(100L))
             .build();
-    return new Input(partition, offset, symbol, sequence, FinalMatchingEventEnvelope.parse(event.toByteArray()));
+    return new Input(
+        partition, offset, symbol, sequence, FinalMatchingEventEnvelope.parse(event.toByteArray()));
   }
 
   private String uuid(long suffix) {

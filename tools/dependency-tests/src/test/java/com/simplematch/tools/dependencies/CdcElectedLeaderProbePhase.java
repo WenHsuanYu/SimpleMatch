@@ -1,7 +1,7 @@
 package com.simplematch.tools.dependencies;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
@@ -14,6 +14,8 @@ import java.util.function.Consumer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.Metric;
+import org.apache.kafka.common.MetricName;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.errors.TimeoutException;
 
@@ -153,7 +155,7 @@ final class CdcElectedLeaderProbePhase {
 
     try {
       final var selected = mapper.createObjectNode();
-      final Map<org.apache.kafka.common.MetricName, ? extends org.apache.kafka.common.Metric>
+      final Map<MetricName, ? extends Metric>
           observed = producer.metrics();
       for (String name : METRICS.stream().sorted().toList()) {
         final var matching = observed.entrySet().stream()

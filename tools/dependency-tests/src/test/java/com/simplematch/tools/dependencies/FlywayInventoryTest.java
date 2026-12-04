@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
@@ -59,7 +61,7 @@ class FlywayInventoryTest {
       assertEquals(":services:" + owner, invoke("flyway_service_project_path", owner).text());
       assertEquals(prefixes.get(owner), invoke("flyway_service_task_prefix", owner).text());
       assertEquals(
-          owner.replace('-', '_').toUpperCase(java.util.Locale.ROOT),
+          owner.replace('-', '_').toUpperCase(Locale.ROOT),
           invoke("flyway_service_env_prefix", owner).text());
       assertEquals(
           entry.getValue().get("flyway.defaultSchema"),
@@ -69,7 +71,7 @@ class FlywayInventoryTest {
       assertEquals(
           FlywayOwners.root().relativize(Path.of(location)).toString(),
           invoke("flyway_service_migration_dir", owner).text());
-      final var tables = new java.util.ArrayList<String>();
+      final var tables = new ArrayList<String>();
       PostgresContracts.required()
           .get(owner)
           .get("tables")
