@@ -76,7 +76,7 @@ class JdbcMatchingEventStoreTest {
   }
 
   @Test
-  void deduplicatesAReplayedFinalEventWithoutDuplicatingFacts() throws Exception {
+  void deduplicatesReplayedFinalEventWithoutDuplicatingFacts() throws Exception {
     final FinalMatchingEventEnvelope envelope = envelope(1_000_000);
 
     assertThat(store.persist(envelope, 0, 0L, 1_000L))
@@ -138,7 +138,8 @@ class JdbcMatchingEventStoreTest {
                 TradeExecuted.newBuilder()
                     .setTradeId(ByteString.copyFrom(TRADE_ID))
                     .setMatchIndex(0)
-                    .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330"))
+                    .setInstrument(
+                        VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330"))
                     .setAggressorSide(Side.SIDE_BUY)
                     .setQuantityShares(100L)
                     .setPriceUnits(priceUnits)

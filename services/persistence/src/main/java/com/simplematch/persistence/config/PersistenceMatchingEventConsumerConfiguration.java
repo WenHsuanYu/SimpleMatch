@@ -3,6 +3,7 @@ package com.simplematch.persistence.config;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatusProvider;
 import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryMetrics;
+import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.MicrometerDeliveryMetrics;
 import com.simplematch.config.delivery.QuarantineStore;
 import com.simplematch.marketreference.MatchingTopologyProfile;
@@ -72,7 +73,7 @@ public class PersistenceMatchingEventConsumerConfiguration {
         new PersistenceMatchingEventStatus(persistenceClock);
     if (properties.enabled()) {
       store.loadLastProcessedOffsets().forEach(status::recordCommitted);
-      final List<com.simplematch.config.delivery.DeliveryPosition> openPositions =
+      final List<DeliveryPosition> openPositions =
           persistenceMatchingEventQuarantineStore.loadOpenPositions(CONSUMER_NAME);
       persistenceMatchingEventDeliveryController.restoreQuarantines(openPositions);
       openPositions.stream().findFirst().ifPresent(status::recordQuarantined);

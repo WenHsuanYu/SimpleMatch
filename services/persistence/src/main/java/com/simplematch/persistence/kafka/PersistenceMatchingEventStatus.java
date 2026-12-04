@@ -4,6 +4,7 @@ import com.simplematch.config.delivery.CriticalConsumerProgressTracker;
 import com.simplematch.config.delivery.DeliveryPosition;
 import java.time.Clock;
 import java.util.Map;
+import java.util.Optional;
 
 /** Holds the compact critical-consumer status consumed by readiness adapters. */
 public final class PersistenceMatchingEventStatus {
@@ -41,7 +42,7 @@ public final class PersistenceMatchingEventStatus {
   }
 
   /** Returns the exact blocked location when an operator must resolve a quarantine. */
-  public java.util.Optional<DeliveryPosition> quarantinePosition() {
+  public Optional<DeliveryPosition> quarantinePosition() {
     return progress.quarantinePosition();
   }
 

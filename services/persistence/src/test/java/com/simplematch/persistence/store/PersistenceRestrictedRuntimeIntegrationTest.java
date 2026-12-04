@@ -7,6 +7,7 @@ import com.simplematch.persistence.support.PersistenceTestDatabase;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import com.simplematch.tools.postgresql.PostgresMigration.Owner;
 import java.sql.SQLException;
+import java.sql.Statement;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -91,7 +92,7 @@ class PersistenceRestrictedRuntimeIntegrationTest {
     }
   }
 
-  private static void assertDenied(java.sql.Statement statement, String sql) {
+  private static void assertDenied(Statement statement, String sql) {
     assertThatThrownBy(() -> statement.execute(sql))
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())

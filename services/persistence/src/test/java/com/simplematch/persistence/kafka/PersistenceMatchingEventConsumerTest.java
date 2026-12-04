@@ -20,6 +20,7 @@ import com.simplematch.persistence.support.PersistenceTestDatabase;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -90,7 +91,8 @@ class PersistenceMatchingEventConsumerTest {
       assertThat(observer.queryForObject("SELECT current_user", String.class))
           .isEqualTo(Principal.PERSISTENCE_RUNTIME.role());
       final var migrator = new JdbcTemplate(database.source(Principal.PERSISTENCE_MIGRATOR));
-      migrator.execute("""
+      migrator.execute(
+          """
           ALTER TABLE persistence.matching_consumer_progress
           ADD CONSTRAINT fixture_reject_progress CHECK (last_processed_offset > 0)
           """);
@@ -99,26 +101,36 @@ class PersistenceMatchingEventConsumerTest {
           .get(10, TimeUnit.SECONDS).offset()).isZero();
 
       final var transactionManager = new DataSourceTransactionManager(runtime);
-      listenerContext(broker, group, runtime, transactionManager).run(context -> {
-        assertThat(context).hasNotFailed();
-        final var status = context.getBean(PersistenceMatchingEventStatus.class);
-        final var position = new DeliveryPosition(partition.topic(), partition.partition(), 0);
-        await(() -> status.quarantinePosition().filter(position::equals).isPresent());
-        assertThat(inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition))
-            .isNull();
-        assertThat(observer.queryForObject("""
-            SELECT reason FROM persistence.matching_consumer_quarantines
-            WHERE partition_id=0 AND offset_value=0 AND status='QUARANTINED'
-            """, String.class)).contains("fixture_reject_progress");
-        assertFactCounts(observer, 0, 0, 0, 0, 0);
-        context.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers()
-            .forEach(container -> container.stop());
-        migrator.execute("""
-            ALTER TABLE persistence.matching_consumer_progress
-            DROP CONSTRAINT fixture_reject_progress
-            """);
-        context.getBean(PersistenceMatchingEventConsumer.class).resume(position, CLOCK.millis());
-      });
+      listenerContext(broker, group, runtime, transactionManager)
+          .run(context -> {
+            assertThat(context).hasNotFailed();
+            final var status = context.getBean(PersistenceMatchingEventStatus.class);
+            final var position = new DeliveryPosition(partition.topic(), partition.partition(), 0);
+            await(() -> status.quarantinePosition().filter(position::equals).isPresent());
+            assertThat(inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition))
+                .isNull();
+            assertThat(
+                    observer.queryForObject(
+                        """
+                        SELECT reason FROM persistence.matching_consumer_quarantines
+                        WHERE partition_id=0 AND offset_value=0 AND status='QUARANTINED'
+                        """,
+                        String.class))
+                .contains("fixture_reject_progress");
+            assertFactCounts(observer, 0, 0, 0, 0, 0);
+            context
+                .getBean(KafkaListenerEndpointRegistry.class)
+                .getListenerContainers()
+                .forEach(container -> container.stop());
+            migrator.execute(
+                """
+                ALTER TABLE persistence.matching_consumer_progress
+                DROP CONSTRAINT fixture_reject_progress
+                """);
+            context
+                .getBean(PersistenceMatchingEventConsumer.class)
+                .resume(position, CLOCK.millis());
+          });
 
       // The real transaction manager signals after physical commit but before the
       // application handler returns to the listener's actual Kafka acknowledgment.
@@ -136,49 +148,72 @@ class PersistenceMatchingEventConsumerTest {
           }
         }
       }));
-      listenerContext(broker, group, runtime, replayManager).run(context -> {
-        try {
-          assertThat(context).hasNotFailed();
-          gates.getFirst().awaitCommit();
-          assertCommittedTrade(observer, 0);
-          assertThat(inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition))
-              .isNull();
-          gates.getFirst().release();
-          await(() -> committedOffset(inspector, partition) == 1L);
-          assertThat(producer.send(new ProducerRecord<>(
-              partition.topic(), partition.partition(), EVENT_ID, nativeTradePayload()))
-              .get(10, TimeUnit.SECONDS).offset()).isEqualTo(1);
-          gates.getLast().awaitCommit();
-          assertCommittedTrade(observer, 1);
-          assertThat(committedOffset(inspector, partition)).isEqualTo(1);
-          gates.getLast().release();
-          await(() -> committedOffset(inspector, partition) == 2L);
-        } finally {
-          gates.forEach(CommitGate::release);
-        }
+      listenerContext(broker, group, runtime, replayManager)
+          .run(context -> {
+            try {
+              assertThat(context).hasNotFailed();
+              gates.getFirst().awaitCommit();
+              assertCommittedTrade(observer, 0);
+              assertThat(
+                      inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition))
+                  .isNull();
+              gates.getFirst().release();
+              await(() -> committedOffset(inspector, partition) == 1L);
+              assertThat(
+                      producer
+                          .send(
+                              new ProducerRecord<>(
+                                  partition.topic(),
+                                  partition.partition(),
+                                  EVENT_ID,
+                                  nativeTradePayload()))
+                          .get(10, TimeUnit.SECONDS)
+                          .offset())
+                  .isEqualTo(1);
+              gates.getLast().awaitCommit();
+              assertCommittedTrade(observer, 1);
+              assertThat(committedOffset(inspector, partition)).isEqualTo(1);
+              gates.getLast().release();
+              await(() -> committedOffset(inspector, partition) == 2L);
+            } finally {
+              gates.forEach(CommitGate::release);
+            }
 
-        final var original = MatchingEvent.parseFrom(nativeTradePayload());
-        final byte[] conflicting = original.toBuilder().setTradeExecuted(
-            original.getTradeExecuted().toBuilder()
-                .setPriceUnits(original.getTradeExecuted().getPriceUnits() + 1))
-            .build().toByteArray();
-        assertThat(producer.send(new ProducerRecord<>(
-            partition.topic(), partition.partition(), EVENT_ID, conflicting))
-            .get(10, TimeUnit.SECONDS).offset()).isEqualTo(2);
-        final var conflict = new DeliveryPosition(partition.topic(), partition.partition(), 2);
-        final var status = context.getBean(PersistenceMatchingEventStatus.class);
-        await(() -> status.quarantinePosition().filter(conflict::equals).isPresent());
-        assertThat(committedOffset(inspector, partition)).isEqualTo(2);
-        assertCommittedTrade(observer, 1);
-        assertThat(observer.queryForObject("""
-            SELECT reason FROM persistence.matching_consumer_quarantines
-            WHERE partition_id=0 AND offset_value=2 AND status='QUARANTINED'
-            """, String.class)).contains("matching event identity has conflicting payload bytes");
-        assertThat(observer.queryForObject(
-            "SELECT price_units FROM persistence.trades", Long.class))
-            .isEqualTo(original.getTradeExecuted().getPriceUnits());
-        assertThat(successfulCommits).hasValue(2);
-      });
+            final var original = MatchingEvent.parseFrom(nativeTradePayload());
+            final byte[] conflicting =
+                original.toBuilder()
+                    .setTradeExecuted(
+                        original.getTradeExecuted().toBuilder()
+                            .setPriceUnits(original.getTradeExecuted().getPriceUnits() + 1))
+                    .build()
+                    .toByteArray();
+            assertThat(
+                    producer
+                        .send(
+                            new ProducerRecord<>(
+                                partition.topic(), partition.partition(), EVENT_ID, conflicting))
+                        .get(10, TimeUnit.SECONDS)
+                        .offset())
+                .isEqualTo(2);
+            final var conflict = new DeliveryPosition(partition.topic(), partition.partition(), 2);
+            final var status = context.getBean(PersistenceMatchingEventStatus.class);
+            await(() -> status.quarantinePosition().filter(conflict::equals).isPresent());
+            assertThat(committedOffset(inspector, partition)).isEqualTo(2);
+            assertCommittedTrade(observer, 1);
+            assertThat(
+                    observer.queryForObject(
+                        """
+                        SELECT reason FROM persistence.matching_consumer_quarantines
+                        WHERE partition_id=0 AND offset_value=2 AND status='QUARANTINED'
+                        """,
+                        String.class))
+                .contains("matching event identity has conflicting payload bytes");
+            assertThat(
+                    observer.queryForObject(
+                        "SELECT price_units FROM persistence.trades", Long.class))
+                .isEqualTo(original.getTradeExecuted().getPriceUnits());
+            assertThat(successfulCommits).hasValue(2);
+          });
     }
   }
 
@@ -195,7 +230,7 @@ class PersistenceMatchingEventConsumerTest {
               context.getEnvironment().getPropertySources().addLast(source);
             }
           } catch (IOException failure) {
-            throw new java.io.UncheckedIOException(failure);
+            throw new UncheckedIOException(failure);
           }
         })
         .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
@@ -225,9 +260,10 @@ class PersistenceMatchingEventConsumerTest {
         new ByteArrayDeserializer(), new ByteArrayDeserializer());
   }
 
-  private static long committedOffset(KafkaConsumer<byte[], byte[]> inspector,
-      TopicPartition partition) {
-    final var committed = inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition);
+  private static long committedOffset(
+      KafkaConsumer<byte[], byte[]> inspector, TopicPartition partition) {
+    final var committed =
+        inspector.committed(Set.of(partition), Duration.ofSeconds(2)).get(partition);
     return committed == null ? -1 : committed.offset();
   }
 
