@@ -166,7 +166,8 @@ final class KubernetesQueryPermissionMatrix {
       throws Exception {
     final var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
         .timeout(Duration.ofSeconds(8)).header("Authorization", "Bearer " + token).GET().build();
-    final HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+    final HttpResponse<String> response =
+        client.send(request, HttpResponse.BodyHandlers.ofString());
     final int status = expected(version, principal, account, resource);
     assertEquals(status, response.statusCode(),
         "Query authorization differs from the five-Principal matrix: pod=" + pod

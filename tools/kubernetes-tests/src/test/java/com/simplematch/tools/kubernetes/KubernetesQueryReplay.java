@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.base.Splitter;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -18,9 +19,11 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /** Rebuilds only Query-owned projections from immutable Kafka input within the original run. */
 final class KubernetesQueryReplay {
@@ -137,16 +140,26 @@ final class KubernetesQueryReplay {
 
   private void assertResetCleared(KubernetesQueryExecution execution) throws Exception {
     final var postgres = new KubernetesPostgres(target);
-    final String count = postgres.execute("""
-        SELECT count(*) FROM query_service.execution_read_model
-        WHERE order_id = :'order_id';
-        """, Map.of("order_id", execution.buyOrderId())).strip();
+    final String count =
+        postgres
+            .execute(
+                """
+                SELECT count(*) FROM query_service.execution_read_model
+                WHERE order_id = :'order_id';
+                """,
+                Map.of("order_id", execution.buyOrderId()))
+            .strip();
     assertEquals("0", count,
         "Query reset must clear execution rows before replay is allowed to start");
-    final String orders = postgres.execute("""
-        SELECT count(*) FROM query_service.order_read_model
-        WHERE order_id = :'order_id';
-        """, Map.of("order_id", execution.buyOrderId())).strip();
+    final String orders =
+        postgres
+            .execute(
+                """
+                SELECT count(*) FROM query_service.order_read_model
+                WHERE order_id = :'order_id';
+                """,
+                Map.of("order_id", execution.buyOrderId()))
+            .strip();
     assertEquals("0", orders,
         "Query reset must clear order rows before replay is allowed to start");
   }
@@ -164,8 +177,8 @@ final class KubernetesQueryReplay {
             "/opt/kafka/bin/kafka-consumer-groups.sh",
             "--bootstrap-server", "kafka:9092", "--group", group,
             "--describe", "--state").checked();
-        inactive &= java.util.regex.Pattern.compile(
-            "(?m)^\\s*" + java.util.regex.Pattern.quote(group)
+        inactive &= Pattern.compile(
+            "(?m)^\\s*" + Pattern.quote(group)
                 + "\\s+.*\\bEmpty\\s+0\\s*$").matcher(status).find();
       }
       if (inactive) {
@@ -177,16 +190,20 @@ final class KubernetesQueryReplay {
 
   private void verifySourceCheckpoints(Map<String, Map<Integer, Long>> end) throws Exception {
     final var postgres = new KubernetesPostgres(target);
-    final var result = json.readTree(postgres.execute("""
-        SELECT COALESCE(json_agg(json_build_object(
-          'topic', source_topic, 'partition', partition_id,
-          'offset', last_processed_offset, 'state', recovery_state)
-          ORDER BY source_topic, partition_id), '[]'::json)::text
-        FROM query_service.projection_checkpoint
-        WHERE source_topic IN ('matching.events', 'account.lifecycle');
-        """, Map.of()));
+    final var result =
+        json.readTree(
+            postgres.execute(
+                """
+                SELECT COALESCE(json_agg(json_build_object(
+                  'topic', source_topic, 'partition', partition_id,
+                  'offset', last_processed_offset, 'state', recovery_state)
+                  ORDER BY source_topic, partition_id), '[]'::json)::text
+                FROM query_service.projection_checkpoint
+                WHERE source_topic IN ('matching.events', 'account.lifecycle');
+                """,
+                Map.of()));
     assertTrue(result.isArray());
-    final var seen = new java.util.HashSet<String>();
+    final var seen = new HashSet<String>();
     for (var row : result) {
       final String topic = row.path("topic").asText();
       final int partition = row.path("partition").asInt(-1);
@@ -222,7 +239,7 @@ final class KubernetesQueryReplay {
       MatchingTopologyProfile profile, String topic, String output) {
     final var rows = new HashMap<Integer, Long>();
     for (String line : output.lines().filter(value -> !value.isBlank()).toList()) {
-      final List<String> tokens = com.google.common.base.Splitter.on(':').splitToList(line.strip());
+      final List<String> tokens = Splitter.on(':').splitToList(line.strip());
       if (tokens.size() != 3 || !topic.equals(tokens.get(0))) {
         throw new IllegalArgumentException("Kafka source offset has an unexpected topic or shape");
       }
@@ -325,7 +342,7 @@ final class KubernetesQueryReplay {
     if (end.size() != profile.partitionCount()) {
       throw new IllegalArgumentException("replay comparison needs all source partitions");
     }
-    final var seen = new java.util.HashSet<Integer>();
+    final var seen = new HashSet<Integer>();
     boolean caughtUp = true;
     for (String line : output.lines().toList()) {
       final var columns = columns(line);
@@ -354,9 +371,9 @@ final class KubernetesQueryReplay {
     if (offsets.size() != profile.partitionCount()) {
       return false;
     }
-    final var partitions = new java.util.HashSet<Integer>();
+    final var partitions = new HashSet<Integer>();
     for (String line : output.lines().toList()) {
-      final var fields = java.util.regex.Pattern.compile("\\S+").matcher(line);
+      final var fields = Pattern.compile("\\S+").matcher(line);
       final var columns = new ArrayList<String>();
       while (fields.find()) {
         columns.add(fields.group());
@@ -385,8 +402,9 @@ final class KubernetesQueryReplay {
     if (offsets.size() != profile.partitionCount()) {
       return false;
     }
-    final var seen = new java.util.HashSet<Integer>();
-    for (String line : output.lines().map(String::strip).filter(value -> !value.isEmpty()).toList()) {
+    final var seen = new HashSet<Integer>();
+    for (String line :
+        output.lines().map(String::strip).filter(value -> !value.isEmpty()).toList()) {
       if (line.startsWith("GROUP ")) {
         continue;
       }
@@ -409,7 +427,7 @@ final class KubernetesQueryReplay {
   }
 
   private static List<String> columns(String line) {
-    final var matcher = java.util.regex.Pattern.compile("\\S+").matcher(line);
+    final var matcher = Pattern.compile("\\S+").matcher(line);
     final var columns = new ArrayList<String>();
     while (matcher.find()) {
       columns.add(matcher.group());

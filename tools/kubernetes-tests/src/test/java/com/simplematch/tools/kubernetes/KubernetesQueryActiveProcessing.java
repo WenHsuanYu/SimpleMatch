@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -100,13 +101,14 @@ final class KubernetesQueryActiveProcessing {
   /** Retains a distinct positive liveness check for independent Market Data workloads. */
   private Map<String, String> marketDataSurvivors() throws Exception {
     final var result = new HashMap<String, String>();
-    for (String workload : java.util.List.of("unified-market-data")) {
+    for (String workload : List.of("unified-market-data")) {
       final var deployment = context.target().client().read(
           "get", "deployment", workload, "-o", "json");
       assertEquals(context.target().run().runId(), deployment.path("metadata")
           .path("labels").path(OwnedNamespace.OWNER_LABEL).asText());
       final int desired = deployment.path("spec").path("replicas").asInt(-1);
-      assertTrue(desired > 0 && deployment.path("status").path("readyReplicas").asInt(-1) == desired,
+      assertTrue(
+          desired > 0 && deployment.path("status").path("readyReplicas").asInt(-1) == desired,
           "Market Data workload lost Ready replicas during Query outage");
       final var pods = context.target().client().read("get", "pods", "-l",
           "app.kubernetes.io/name=" + workload + ","
@@ -133,7 +135,7 @@ final class KubernetesQueryActiveProcessing {
   }
 
   private void assertZero(String uid, KubernetesQueryStopFence fence,
-      java.util.List<KubernetesQueryStopFence.Task> prior) throws Exception {
+      List<KubernetesQueryStopFence.Task> prior) throws Exception {
     assertEquals(0, requireDeployment(uid).path("spec").path("replicas").asInt(-1));
     fence.awaitStopped(prior, Duration.ofSeconds(20));
   }

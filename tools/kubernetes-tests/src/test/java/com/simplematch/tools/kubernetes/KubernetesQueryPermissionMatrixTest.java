@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 /** Ensures the selected Jupiter matrix retains every Local Lab authorization contract. */
 class KubernetesQueryPermissionMatrixTest {
   @Test
-  void completeCYDAndFivePrincipalMatrixChangesOnlyTheSpecifiedGrantsAndStatus() {
+  void completeFivePrincipalMatrixChangesOnlySpecifiedGrantsAndStatus() {
     assertEquals(5, KubernetesQueryPermissionMatrix.ALIASES.size());
     for (int version = 1; version <= 3; version++) {
       for (String alias : KubernetesQueryPermissionMatrix.ALIASES) {

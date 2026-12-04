@@ -53,7 +53,8 @@ class KubernetesQueryReplayTest {
     final String complete = IntStream.range(0, 15)
         .mapToObj(partition -> TOPIC + ":" + partition + ":" + (partition + 1))
         .collect(Collectors.joining("\n"));
-    final Map<Integer, Long> expected = KubernetesQueryReplay.parseOffsets(STANDARD, TOPIC, complete);
+    final Map<Integer, Long> expected =
+        KubernetesQueryReplay.parseOffsets(STANDARD, TOPIC, complete);
     assertEquals(15, expected.size());
     assertEquals(15L, expected.get(14));
     assertThrows(IllegalArgumentException.class,
@@ -124,8 +125,13 @@ class KubernetesQueryReplayTest {
         report.replace(TOPIC + " 8 8", TOPIC + " 8 9"), expected));
     assertFalse(KubernetesQueryReplay.resetReportedAtBoundaries(STANDARD, group, TOPIC,
         report + "\n" + group + " " + TOPIC + " 0 0", expected));
-    assertFalse(KubernetesQueryReplay.resetReportedAtBoundaries(STANDARD, group, TOPIC,
-        "Error: Executing consumer group command failed due to "
-            + "com.fasterxml.jackson.databind.exc.MismatchedInputException: No content to map", expected));
+    assertFalse(
+        KubernetesQueryReplay.resetReportedAtBoundaries(
+            STANDARD,
+            group,
+            TOPIC,
+            "Error: Executing consumer group command failed due to "
+                + "com.fasterxml.jackson.databind.exc.MismatchedInputException: No content to map",
+            expected));
   }
 }

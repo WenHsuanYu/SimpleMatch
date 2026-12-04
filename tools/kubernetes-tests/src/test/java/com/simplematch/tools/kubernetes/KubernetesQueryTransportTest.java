@@ -53,7 +53,7 @@ class KubernetesQueryTransportTest {
   }
 
   @Test
-  void timeoutIsNotAProofOfBlockedTransport() throws Exception {
+  void timeoutDoesNotProveBlockedTransport() throws Exception {
     assertThrows(IllegalStateException.class,
         () -> KubernetesQueryTransport.blocked(() -> {
           throw new SocketTimeoutException("no response");

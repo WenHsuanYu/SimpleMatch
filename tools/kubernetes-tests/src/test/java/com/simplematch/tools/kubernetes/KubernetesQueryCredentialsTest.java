@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -51,7 +52,7 @@ class KubernetesQueryCredentialsTest {
   }
 
   @Test
-  void replacementRevokesOnlyClientCYThenDisablesDWithAllCredentialsRotated() throws Exception {
+  void replacementRevokesGrantAndDisablesClientWithRotatedCredentials() throws Exception {
     final UUID account = UUID.randomUUID();
     final UUID seller = UUID.randomUUID();
     final var credentials = new KubernetesQueryCredentials(account, seller);
@@ -85,8 +86,8 @@ class KubernetesQueryCredentialsTest {
     assertFalse(version2.readerToken().equals(credentials.readerToken()));
     assertFalse(version3.readerToken().equals(version2.readerToken()));
     assertFalse(version2.operationsToken().equals(version3.operationsToken()));
-    final var all = new java.util.HashSet<>(credentials.tokens().values());
-    for (var generation : java.util.List.of(version2, version3)) {
+    final var all = new HashSet<>(credentials.tokens().values());
+    for (var generation : List.of(version2, version3)) {
       final String policy = generation.secret().get("query-service.properties");
       assertEquals(Set.copyOf(KubernetesQueryPermissionMatrix.ALIASES),
           generation.tokens().keySet());

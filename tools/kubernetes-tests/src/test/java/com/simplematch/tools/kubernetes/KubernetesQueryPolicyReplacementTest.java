@@ -80,31 +80,37 @@ class KubernetesQueryPolicyReplacementTest {
 
   @Test
   void policyReplacementRequiresTheExactDeploymentAndReplicaSetChain() throws Exception {
-    final var deployment = json.readTree("""
-        {"metadata":{"name":"query-service","uid":"deployment-1",
-          "labels":{"simplematch.io/verification-run":"run-1"}},
-         "spec":{"template":{"metadata":{"annotations":{
-           "simplematch.io/policy-generation":"2","simplematch.io/policy-digest":"digest-2"}},
-           "spec":{"containers":[{"image":"image:locked"}]}}}}
-        """);
-    final var replicaSet = json.readTree("""
-        {"metadata":{"name":"query-rs","uid":"rs-1",
-          "labels":{"simplematch.io/verification-run":"run-1"},
-          "ownerReferences":[{"kind":"Deployment","name":"query-service",
-            "uid":"deployment-1","controller":true}]},
-         "spec":{"selector":{"matchLabels":{"app.kubernetes.io/name":"query-service"}},
-           "template":{"metadata":{"annotations":{
-             "simplematch.io/policy-generation":"2","simplematch.io/policy-digest":"digest-2"}},
-             "spec":{"containers":[{"image":"image:locked"}]}}}}
-        """);
-    final var pod = json.readTree("""
-        {"metadata":{"name":"query-pod","uid":"pod-1",
-          "labels":{"simplematch.io/verification-run":"run-1"},
-          "annotations":{"simplematch.io/policy-generation":"2",
-            "simplematch.io/policy-digest":"digest-2"},
-          "ownerReferences":[{"kind":"ReplicaSet","name":"query-rs",
-            "uid":"rs-1","controller":true}]}}
-        """);
+    final var deployment =
+        json.readTree(
+            """
+            {"metadata":{"name":"query-service","uid":"deployment-1",
+              "labels":{"simplematch.io/verification-run":"run-1"}},
+             "spec":{"template":{"metadata":{"annotations":{
+               "simplematch.io/policy-generation":"2","simplematch.io/policy-digest":"digest-2"}},
+               "spec":{"containers":[{"image":"image:locked"}]}}}}
+            """);
+    final var replicaSet =
+        json.readTree(
+            """
+            {"metadata":{"name":"query-rs","uid":"rs-1",
+              "labels":{"simplematch.io/verification-run":"run-1"},
+              "ownerReferences":[{"kind":"Deployment","name":"query-service",
+                "uid":"deployment-1","controller":true}]},
+             "spec":{"selector":{"matchLabels":{"app.kubernetes.io/name":"query-service"}},
+               "template":{"metadata":{"annotations":{
+                 "simplematch.io/policy-generation":"2","simplematch.io/policy-digest":"digest-2"}},
+                 "spec":{"containers":[{"image":"image:locked"}]}}}}
+            """);
+    final var pod =
+        json.readTree(
+            """
+            {"metadata":{"name":"query-pod","uid":"pod-1",
+              "labels":{"simplematch.io/verification-run":"run-1"},
+              "annotations":{"simplematch.io/policy-generation":"2",
+                "simplematch.io/policy-digest":"digest-2"},
+              "ownerReferences":[{"kind":"ReplicaSet","name":"query-rs",
+                "uid":"rs-1","controller":true}]}}
+            """);
     KubernetesQueryPolicyReplacement.requireControlledPod(pod, replicaSet, deployment, "run-1");
     final ObjectNode wrongParent = replicaSet.deepCopy();
     ((ObjectNode) wrongParent.at("/metadata/ownerReferences/0")).put("uid", "foreign-deployment");

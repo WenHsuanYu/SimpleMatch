@@ -146,7 +146,8 @@ final class KubernetesQueryStopFence {
   }
 
   private void requireNamespace() throws Exception {
-    final var namespace = target.client().read("get", "namespace", target.namespace(), "-o", "json");
+    final var namespace =
+        target.client().read("get", "namespace", target.namespace(), "-o", "json");
     assertEquals(ownership.namespaceUid(), namespace.path("metadata").path("uid").asText());
     assertEquals(target.run().runId(),
         namespace.path("metadata").path("labels").path(OwnedNamespace.OWNER_LABEL).asText());

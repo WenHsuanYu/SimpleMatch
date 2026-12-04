@@ -51,7 +51,8 @@ final class KubernetesQueryBusinessRead {
   }
 
   void baseline() throws Exception {
-    final String statement = """
+    final String statement =
+        """
         SELECT json_build_object(
           'orderCount', (SELECT COUNT(*) FROM query_service.order_read_model
             WHERE order_id = :'order_id' AND account_id = :'account_id'

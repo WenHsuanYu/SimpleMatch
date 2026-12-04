@@ -12,14 +12,17 @@ import org.junit.jupiter.api.Test;
 class KubernetesQueryHealthTest {
   @Test
   void requiresOneReadyNonTerminatingContainerAndLockedImage() throws Exception {
-    final var pod = new ObjectMapper().readTree("""
-        {"metadata":{"name":"query-service-a","uid":"pod-a"},
-         "spec":{"nodeName":"worker-1","containers":[{"name":"query-service",
-           "image":"simplematch/query-service:test"}]},
-         "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],
-           "containerStatuses":[{"name":"query-service","ready":true,
-             "restartCount":0,"imageID":"sha256:image-id"}]}}
-        """);
+    final var pod =
+        new ObjectMapper()
+            .readTree(
+                """
+                {"metadata":{"name":"query-service-a","uid":"pod-a"},
+                 "spec":{"nodeName":"worker-1","containers":[{"name":"query-service",
+                   "image":"simplematch/query-service:test"}]},
+                 "status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],
+                   "containerStatuses":[{"name":"query-service","ready":true,
+                     "restartCount":0,"imageID":"sha256:image-id"}]}}
+                """);
     assertEquals("pod-a", KubernetesQueryHealth.requireOwner(
         pod, "simplematch/query-service:test").uid());
     final var stale = pod.deepCopy();
@@ -55,15 +58,19 @@ class KubernetesQueryHealthTest {
   @Test
   void rejectsReadyRedisAndFailedHttpObservations() throws Exception {
     final var json = new ObjectMapper();
-    final var redis = json.readTree("""
-        {"metadata":{"labels":{"simplematch.io/verification-run":"run-1"}},
-         "spec":{"replicas":0},"status":{"readyReplicas":0}}
-        """);
+    final var redis =
+        json.readTree(
+            """
+            {"metadata":{"labels":{"simplematch.io/verification-run":"run-1"}},
+             "spec":{"replicas":0},"status":{"readyReplicas":0}}
+            """);
     final var absent = json.readTree("{\"items\":[]}");
     KubernetesQueryHealth.requireRedisStopped(redis, absent.path("items"), "run-1");
-    final var readyRedis = json.readTree("""
-        {"status":{"conditions":[{"type":"Ready","status":"True"}]}}
-        """);
+    final var readyRedis =
+        json.readTree(
+            """
+            {"status":{"conditions":[{"type":"Ready","status":"True"}]}}
+            """);
     final var pods = json.createArrayNode().add(readyRedis);
     assertThrows(AssertionError.class,
         () -> KubernetesQueryHealth.requireRedisStopped(redis, pods, "run-1"));

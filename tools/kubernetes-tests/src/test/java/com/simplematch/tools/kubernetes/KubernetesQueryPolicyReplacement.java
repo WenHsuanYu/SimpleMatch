@@ -19,14 +19,19 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 
 /** Replaces one run-owned Query policy only after the previous generation is stopped. */
 final class KubernetesQueryPolicyReplacement {
@@ -34,7 +39,8 @@ final class KubernetesQueryPolicyReplacement {
   private static final String SECRET = "query-service-secrets";
   private static final Duration STOP_BUDGET = Duration.ofSeconds(20);
   private static final Duration START_BUDGET = Duration.ofMinutes(3);
-  private static final java.util.regex.Pattern STAT_FIELDS = java.util.regex.Pattern.compile("\\S+");
+  private static final Pattern STAT_FIELDS =
+      Pattern.compile("\\S+");
 
   private final KubernetesBusinessEnvironment.PublicOrder context;
   private final KubernetesScenarioTarget target;
@@ -116,7 +122,7 @@ final class KubernetesQueryPolicyReplacement {
       expectedSecretUid = replace(generation, original, deploymentUid, expectedSecretUid,
           servingReader, fixture.orders().restingBuy());
       final var retiredTokens = List.copyOf(previous);
-      assertTrue(java.util.Collections.disjoint(previous, generation.tokens().values()),
+      assertTrue(Collections.disjoint(previous, generation.tokens().values()),
           "Query policy replacement reused a retired bearer credential");
       previous.addAll(generation.tokens().values());
       assertEquals(previous.size(), new HashSet<>(previous).size(),
@@ -147,15 +153,19 @@ final class KubernetesQueryPolicyReplacement {
         "resting", idsFromFix.restingBuy().toString(), "buy", idsFromFix.filledBuy().toString(),
         "sell", idsFromFix.filledSell().toString(), "ioc", idsFromFix.cancelledIoc().toString(),
         "missing", missing.toString());
-    final JsonNode actual = json.readTree(postgres.execute("""
-        SELECT COALESCE(json_agg(json_build_object(
-          'orderId', o.order_id::text, 'accountId', o.account_id::text,
-          'state', o.state,
-          'executions', (SELECT count(*) FROM query_service.execution_read_model e
-            WHERE e.order_id = o.order_id)) ORDER BY o.order_id), '[]'::json)::text
-        FROM query_service.order_read_model o
-        WHERE o.order_id IN (:'resting'::uuid, :'buy'::uuid, :'sell'::uuid, :'ioc'::uuid);
-        """, ids));
+    final JsonNode actual =
+        json.readTree(
+            postgres.execute(
+                """
+                SELECT COALESCE(json_agg(json_build_object(
+                  'orderId', o.order_id::text, 'accountId', o.account_id::text,
+                  'state', o.state,
+                  'executions', (SELECT count(*) FROM query_service.execution_read_model e
+                    WHERE e.order_id = o.order_id)) ORDER BY o.order_id), '[]'::json)::text
+                FROM query_service.order_read_model o
+                WHERE o.order_id IN (:'resting'::uuid, :'buy'::uuid, :'sell'::uuid, :'ioc'::uuid);
+                """,
+                ids));
     assertEquals(4, actual.size(), "Query matrix lacks one of the four real FIX Order parents");
     for (var order : orders) {
       final var matches = new ArrayList<JsonNode>();
@@ -173,26 +183,37 @@ final class KubernetesQueryPolicyReplacement {
       assertEquals(order.hasExecutions(), row.path("executions").asInt(-1) > 0,
           "real FIX Order execution presence differs from the matrix fixture");
     }
-    assertEquals("0", postgres.execute("""
-        SELECT count(*) FROM query_service.order_read_model
-        WHERE order_id = :'missing'::uuid;
-        """, ids).strip(), "the negative parent Order unexpectedly exists");
+    assertEquals(
+        "0",
+        postgres
+            .execute(
+                """
+                SELECT count(*) FROM query_service.order_read_model
+                WHERE order_id = :'missing'::uuid;
+                """,
+                ids)
+            .strip(),
+        "the negative parent Order unexpectedly exists");
     // Account Authority emits one event per reservation. The Query account summary is
     // the latest lifecycle EVENT, not the aggregate account-limit ledger. Resolve its
     // source event to the real Account outbox and derive the HTTP oracle from the
     // original protobuf bytes rather than from the Query read model under test.
-    final JsonNode accounts = json.readTree(postgres.execute("""
-        SELECT COALESCE(json_agg(json_build_object(
-          'accountId', q.account_id::text, 'sourceEventId', q.source_event_id,
-          'queryReservedNotional', q.reserved_notional_units,
-          'outboxEventId', o.event_id::text, 'outboxTopic', o.topic,
-          'outboxMessageKey', o.message_key, 'outboxAggregateType', o.aggregate_type,
-          'outboxAggregateId', o.aggregate_id, 'payloadHex', encode(o.payload, 'hex'))
-          ORDER BY q.account_id), '[]'::json)::text
-        FROM query_service.account_summary_read_model q
-        JOIN account_service.outbox o ON o.event_id::text = q.source_event_id
-        WHERE q.account_id IN (:'x'::uuid, :'y'::uuid);
-        """, ids));
+    final JsonNode accounts =
+        json.readTree(
+            postgres.execute(
+                """
+                SELECT COALESCE(json_agg(json_build_object(
+                  'accountId', q.account_id::text, 'sourceEventId', q.source_event_id,
+                  'queryReservedNotional', q.reserved_notional_units,
+                  'outboxEventId', o.event_id::text, 'outboxTopic', o.topic,
+                  'outboxMessageKey', o.message_key, 'outboxAggregateType', o.aggregate_type,
+                  'outboxAggregateId', o.aggregate_id, 'payloadHex', encode(o.payload, 'hex'))
+                  ORDER BY q.account_id), '[]'::json)::text
+                FROM query_service.account_summary_read_model q
+                JOIN account_service.outbox o ON o.event_id::text = q.source_event_id
+                WHERE q.account_id IN (:'x'::uuid, :'y'::uuid);
+                """,
+                ids));
     assertEquals(2, accounts.size(),
         "both Query Account summaries must resolve to Account Authority outbox events");
     final var notional = new HashMap<String, Long>();
@@ -209,7 +230,7 @@ final class KubernetesQueryPolicyReplacement {
           "accountId", id, "sourceEventId", row.path("sourceEventId").asText(),
           "reservedNotionalUnits", units));
     }
-    assertEquals(java.util.Set.of("X", "Y"), notional.keySet());
+    assertEquals(Set.of("X", "Y"), notional.keySet());
     final var resources = new KubernetesQueryPermissionMatrix.Resources(
         account, seller, orders, missing, context.settings().day().toString(),
         fixture.market().venue(), fixture.market().symbol(),
@@ -292,10 +313,10 @@ final class KubernetesQueryPolicyReplacement {
     final var tasks = fence.capture();
     assertEquals(old.stream().map(owner ->
             owner.uid() + "/" + owner.node() + "/" + owner.containerId())
-            .collect(java.util.stream.Collectors.toSet()),
+            .collect(Collectors.toSet()),
         tasks.stream().map(task ->
             task.podUid() + "/" + task.node() + "/" + task.containerId())
-            .collect(java.util.stream.Collectors.toSet()),
+            .collect(Collectors.toSet()),
         "physical Query tasks differ from the validated Pod ownership chain");
     try (var transport = KubernetesQueryTransport.open(target, docker, ownership.docker().context(),
         evidence, generation.version(), servingReader, order.toString(), old)) {
@@ -340,10 +361,20 @@ final class KubernetesQueryPolicyReplacement {
         "rollout", "status", "deployment/" + WORKLOAD, "--timeout=110s").checked();
     awaitNewGeneration(generation.version(), old, deploymentUid, policyDigest, recoveryBudget);
     catchup.verifyCatchup(recoveryBudget);
-    Files.write(evidence.resolve("v" + generation.version() + "-activation.json"),
-        json.writeValueAsBytes(Map.of("policyVersion", generation.version(),
-            "policyDigest", policyDigest, "secretUid",
-            nextSecret.path("metadata").path("uid").asText(), "oldPods", old, "newPods", owners())));
+    Files.write(
+        evidence.resolve("v" + generation.version() + "-activation.json"),
+        json.writeValueAsBytes(
+            Map.of(
+                "policyVersion",
+                generation.version(),
+                "policyDigest",
+                policyDigest,
+                "secretUid",
+                nextSecret.path("metadata").path("uid").asText(),
+                "oldPods",
+                old,
+                "newPods",
+                owners())));
     return nextSecret.path("metadata").path("uid").asText();
   }
 
@@ -484,7 +515,8 @@ final class KubernetesQueryPolicyReplacement {
       final String replicaSetName = controller(pod.path("metadata").path("ownerReferences"),
           "ReplicaSet").path("name").asText();
       assertFalse(replicaSetName.isBlank(), "Query Pod has no controlling ReplicaSet name");
-      final var replicaSet = target.client().read("get", "replicaset", replicaSetName, "-o", "json");
+      final var replicaSet =
+          target.client().read("get", "replicaset", replicaSetName, "-o", "json");
       requireControlledPod(pod, replicaSet, expectedDeployment, target.run().runId());
       final var ready = KubernetesQueryHealth.requireOwner(pod, image);
       final String containerId = pod.at("/status/containerStatuses/0/containerID").asText();
@@ -536,7 +568,7 @@ final class KubernetesQueryPolicyReplacement {
   }
 
   private static JsonNode controller(JsonNode references, String kind) {
-    final var owners = java.util.stream.StreamSupport.stream(references.spliterator(), false)
+    final var owners = StreamSupport.stream(references.spliterator(), false)
         .filter(owner -> owner.path("controller").asBoolean()).toList();
     assertEquals(1, owners.size(), "Query resource must have exactly one controller");
     assertEquals(kind, owners.getFirst().path("kind").asText());
@@ -552,7 +584,8 @@ final class KubernetesQueryPolicyReplacement {
   }
 
   private void requireNamespace() throws Exception {
-    final var namespace = target.client().read("get", "namespace", target.namespace(), "-o", "json");
+    final var namespace =
+        target.client().read("get", "namespace", target.namespace(), "-o", "json");
     assertEquals(ownership.namespaceUid(), namespace.path("metadata").path("uid").asText());
     assertEquals(target.run().runId(), namespace.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText());

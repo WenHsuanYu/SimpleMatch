@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.quickfixgateway.fix.PreparedFixSubmission;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -36,7 +37,7 @@ final class KubernetesQueryExecution {
   private final ObjectMapper json = new ObjectMapper();
   private final Path evidence;
   private JsonNode baseline;
-  private java.math.BigDecimal utilizedNotional;
+  private BigDecimal utilizedNotional;
   private String buyOrderId;
   private String sellOrderId;
 
@@ -65,18 +66,26 @@ final class KubernetesQueryExecution {
     // The buyer starts with zero inventory; the seller holds exactly one board lot.
     // Provisioning both before either FIX order is released also makes a missing
     // position fail during fixture setup instead of quarantining a real trade.
-    postgres.execute("""
+    postgres.execute(
+        """
         INSERT INTO account_service.account_positions (
           account_id, symbol, long_qty, short_qty, reserved_long_qty,
           reserved_short_qty, updated_at_unix_ms, version
         ) VALUES
           (:'buyer_account_id'::uuid, :'symbol', 0, 0, 0, 0, :now_ms, 0),
           (:'seller_account_id'::uuid, :'symbol', :quantity, 0, 0, 0, :now_ms, 0);
-        """, Map.of("buyer_account_id", selected.account().toString(),
-            "seller_account_id", seller.toString(),
-            "symbol", selected.instrument().instrument().symbol(),
-            "quantity", Long.toString(selected.rule().boardLotShares()),
-            "now_ms", Long.toString(System.currentTimeMillis())));
+        """,
+        Map.of(
+            "buyer_account_id",
+            selected.account().toString(),
+            "seller_account_id",
+            seller.toString(),
+            "symbol",
+            selected.instrument().instrument().symbol(),
+            "quantity",
+            Long.toString(selected.rule().boardLotShares()),
+            "now_ms",
+            Long.toString(System.currentTimeMillis())));
 
     final var buy = submit("buy", selected.account(), "1", "RESTING");
     buyOrderId = buy.path("orderId").asText();
@@ -85,31 +94,46 @@ final class KubernetesQueryExecution {
     assertFalse(buyOrderId.equals(sell.path("orderId").asText()));
     final var buyFinal = awaitFinal(buyOrderId, selected.account(), "FILLED");
     final var sellFinal = awaitFinal(sell.path("orderId").asText(), seller, "FILLED");
-    utilizedNotional = new java.math.BigDecimal(postgres.execute("""
-        SELECT utilized_notional::text FROM account_service.account_limits
-        WHERE account_id = :'account_id'::uuid
-          AND trading_day = :'trading_day'::date AND currency = 'TWD';
-        """, Map.of("account_id", selected.account().toString(),
-            "trading_day", context.settings().day().toString())).strip());
+    utilizedNotional =
+        new BigDecimal(
+            postgres
+                .execute(
+                    """
+                    SELECT utilized_notional::text FROM account_service.account_limits
+                    WHERE account_id = :'account_id'::uuid
+                      AND trading_day = :'trading_day'::date AND currency = 'TWD';
+                    """,
+                    Map.of(
+                        "account_id",
+                        selected.account().toString(),
+                        "trading_day",
+                        context.settings().day().toString()))
+                .strip());
     assertTrue(utilizedNotional.signum() > 0,
         "a real execution-backed BUY must utilize authoritative Account limit");
     Files.write(evidence.resolve("cross-final.json"), json.writeValueAsBytes(Map.of(
         "fixtureType", "PUBLIC_FIX_CROSS", "buyAdmission", buy, "sellAdmission", sell,
         "buyDurable", buyFinal, "sellDurable", sellFinal)));
-    final var projected = postgres.await("""
-        SELECT json_build_object(
-          'orderCount', (SELECT count(*) FROM query_service.order_read_model
-            WHERE order_id = :'order_id' AND state = 'FILLED'),
-          'executionCount', (SELECT count(*) FROM query_service.execution_read_model
-            WHERE order_id = :'order_id'))::text;
-        """, Map.of("order_id", buyOrderId),
-        observed -> observed.path("orderCount").asInt() == 1
-            && observed.path("executionCount").asInt() > 0, BUDGET);
-    Files.write(evidence.resolve("query-source-projection.json"), json.writeValueAsBytes(projected));
+    final var projected =
+        postgres.await(
+            """
+            SELECT json_build_object(
+              'orderCount', (SELECT count(*) FROM query_service.order_read_model
+                WHERE order_id = :'order_id' AND state = 'FILLED'),
+              'executionCount', (SELECT count(*) FROM query_service.execution_read_model
+                WHERE order_id = :'order_id'))::text;
+            """,
+            Map.of("order_id", buyOrderId),
+            observed ->
+                observed.path("orderCount").asInt() == 1
+                    && observed.path("executionCount").asInt() > 0,
+            BUDGET);
+    Files.write(
+        evidence.resolve("query-source-projection.json"), json.writeValueAsBytes(projected));
     baseline = capture("cross-baseline");
   }
 
-  java.math.BigDecimal utilizedNotional() {
+  BigDecimal utilizedNotional() {
     if (utilizedNotional == null) {
       throw new IllegalStateException("no real R18 Account limit utilization was observed");
     }
@@ -201,15 +225,19 @@ final class KubernetesQueryExecution {
         assertEquals(side.equals("1") ? "SIDE_BUY" : "SIDE_SELL",
             admission.path("side").asText());
         awaitPersistence(admission.path("orderId").asText(), expectedStatus);
-        final var delivery = postgres.await("""
-            SELECT json_build_object('execId', exec_id, 'eventId', encode(event_id, 'hex'),
-              'status', status, 'sourcePartition', source_partition,
-              'sourceOffset', source_offset)::text
-            FROM quickfix_gateway.fix_delivery_intents
-            WHERE recipient_order_id = :'order_id'::uuid AND status = 'SENT'
-            ORDER BY source_offset DESC LIMIT 1;
-            """, Map.of("order_id", admission.path("orderId").asText()),
-            value -> "SENT".equals(value.path("status").asText()), BUDGET);
+        final var delivery =
+            postgres.await(
+                """
+                SELECT json_build_object('execId', exec_id, 'eventId', encode(event_id, 'hex'),
+                  'status', status, 'sourcePartition', source_partition,
+                  'sourceOffset', source_offset)::text
+                FROM quickfix_gateway.fix_delivery_intents
+                WHERE recipient_order_id = :'order_id'::uuid AND status = 'SENT'
+                ORDER BY source_offset DESC LIMIT 1;
+                """,
+                Map.of("order_id", admission.path("orderId").asText()),
+                value -> "SENT".equals(value.path("status").asText()),
+                BUDGET);
         Files.writeString(path.resolve("complete.next"), delivery.path("execId").asText());
         Files.move(path.resolve("complete.next"), path.resolve("complete"),
             StandardCopyOption.ATOMIC_MOVE);
@@ -232,7 +260,8 @@ final class KubernetesQueryExecution {
   }
 
   private JsonNode awaitPersistence(String orderId, String state) throws Exception {
-    return postgres.await("""
+    return postgres.await(
+        """
         SELECT json_build_object('orderId', order_id, 'status', status,
           'filled', cumulative_quantity_shares, 'leaves', leaves_quantity_shares,
           'eventId', encode(last_event_id, 'hex'),
@@ -241,38 +270,45 @@ final class KubernetesQueryExecution {
           'reservation', (SELECT status FROM account_service.account_reservations
             WHERE order_id = :'order_id'::uuid))::text
         FROM persistence.matching_order_projections WHERE order_id = :'order_id'::uuid;
-        """, Map.of("order_id", orderId),
-        value -> state.equals(value.path("status").asText()), BUDGET);
+        """,
+        Map.of("order_id", orderId),
+        value -> state.equals(value.path("status").asText()),
+        BUDGET);
   }
 
   private JsonNode awaitFinal(String orderId, UUID account, String state) throws Exception {
-    final var result = postgres.await("""
-        SELECT json_build_object('orderId', p.order_id, 'accountId', p.account_id,
-          'status', p.status, 'filled', p.cumulative_quantity_shares,
-          'fillCount', (SELECT count(*) FROM persistence.order_fills
-            WHERE order_id = p.order_id), 'reservation', r.status,
-          'inboxCount', (SELECT count(*) FROM persistence.matching_event_inbox
-            WHERE event_id = p.last_event_id),
-          'accountInboxCount', (SELECT count(*) FROM account_service.matching_event_inbox
-            WHERE event_id = p.last_event_id),
-          'fixInboxCount', (SELECT count(*) FROM quickfix_gateway.matching_event_inbox
-            WHERE event_id = p.last_event_id),
-          'quarantineCount', (SELECT count(*) FROM persistence.matching_consumer_quarantines
-            WHERE status = 'QUARANTINED') +
-            (SELECT count(*) FROM account_service.matching_event_consumer_quarantines
-            WHERE status = 'QUARANTINED') +
-            (SELECT count(*) FROM quickfix_gateway.matching_consumer_quarantines
-            WHERE status = 'QUARANTINED'))::text
-        FROM persistence.matching_order_projections p
-        JOIN account_service.account_reservations r ON r.order_id = p.order_id
-        WHERE p.order_id = :'order_id'::uuid AND p.account_id = :'account_id'::uuid;
-        """, Map.of("order_id", orderId, "account_id", account.toString()),
-        value -> state.equals(value.path("status").asText())
-            && "RESERVATION_STATUS_APPLIED".equals(value.path("reservation").asText())
-            && value.path("fillCount").asInt() > 0
-            && value.path("inboxCount").asInt() == 1
-            && value.path("accountInboxCount").asInt() == 1
-            && value.path("fixInboxCount").asInt() == 1, BUDGET);
+    final var result =
+        postgres.await(
+            """
+            SELECT json_build_object('orderId', p.order_id, 'accountId', p.account_id,
+              'status', p.status, 'filled', p.cumulative_quantity_shares,
+              'fillCount', (SELECT count(*) FROM persistence.order_fills
+                WHERE order_id = p.order_id), 'reservation', r.status,
+              'inboxCount', (SELECT count(*) FROM persistence.matching_event_inbox
+                WHERE event_id = p.last_event_id),
+              'accountInboxCount', (SELECT count(*) FROM account_service.matching_event_inbox
+                WHERE event_id = p.last_event_id),
+              'fixInboxCount', (SELECT count(*) FROM quickfix_gateway.matching_event_inbox
+                WHERE event_id = p.last_event_id),
+              'quarantineCount', (SELECT count(*) FROM persistence.matching_consumer_quarantines
+                WHERE status = 'QUARANTINED') +
+                (SELECT count(*) FROM account_service.matching_event_consumer_quarantines
+                WHERE status = 'QUARANTINED') +
+                (SELECT count(*) FROM quickfix_gateway.matching_consumer_quarantines
+                WHERE status = 'QUARANTINED'))::text
+            FROM persistence.matching_order_projections p
+            JOIN account_service.account_reservations r ON r.order_id = p.order_id
+            WHERE p.order_id = :'order_id'::uuid AND p.account_id = :'account_id'::uuid;
+            """,
+            Map.of("order_id", orderId, "account_id", account.toString()),
+            value ->
+                state.equals(value.path("status").asText())
+                    && "RESERVATION_STATUS_APPLIED".equals(value.path("reservation").asText())
+                    && value.path("fillCount").asInt() > 0
+                    && value.path("inboxCount").asInt() == 1
+                    && value.path("accountInboxCount").asInt() == 1
+                    && value.path("fixInboxCount").asInt() == 1,
+            BUDGET);
     assertEquals(0, result.path("quarantineCount").asInt(-1));
     assertEquals(selected.rule().boardLotShares(), result.path("filled").asLong(-1));
     return result;
