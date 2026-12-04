@@ -49,7 +49,8 @@ public final class QueryLifecycleFixtureMain {
       }
       for (int partition = 0; partition < 2; partition++) {
         final String alias = partition == 0 ? "X" : "Y";
-        final String accountId = UUID.fromString(identities.path("accounts").path(alias).asText()).toString();
+        final String accountId =
+            UUID.fromString(identities.path("accounts").path(alias).asText()).toString();
         final long notional = (arguments[1].equals("baseline") ? 1000L : 3000L) + partition * 1000L;
         final String eventId = UUID.randomUUID().toString();
         final var event = AccountLifecycleEvent.newBuilder()
@@ -62,10 +63,17 @@ public final class QueryLifecycleFixtureMain {
         final byte[] bytes = event.toByteArray();
         final var delivered = producer.send(new ProducerRecord<>(
             "account.lifecycle", partition, accountId, bytes)).get(35, TimeUnit.SECONDS);
-        receipts.addObject().put("account", alias).put("accountId", accountId)
-            .put("eventId", eventId).put("partition", delivered.partition())
-            .put("offset", delivered.offset()).put("notional", notional)
-            .put("payloadSha256", HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        receipts
+            .addObject()
+            .put("account", alias)
+            .put("accountId", accountId)
+            .put("eventId", eventId)
+            .put("partition", delivered.partition())
+            .put("offset", delivered.offset())
+            .put("notional", notional)
+            .put(
+                "payloadSha256",
+                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
       }
     }
     System.out.println("QUERY_SECURITY_FIXTURE=" + mapper.writeValueAsString(

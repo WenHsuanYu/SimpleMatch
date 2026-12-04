@@ -135,13 +135,13 @@ class QueryProjectionKafkaConsumerTest {
     assertThat(account.containerFactory()).isEmpty();
   }
 
-  private byte[] eventPayload() {
-    return eventPayload(0);
-  }
-
   private byte[] eventId(int partition) {
     return MatchingEventIdentityV1.eventId(
         "2026-08-11-regular", partition, UUID.fromString(COMMAND_ID), 0);
+  }
+
+  private byte[] eventPayload() {
+    return eventPayload(0);
   }
 
   private byte[] eventPayload(int partition) {

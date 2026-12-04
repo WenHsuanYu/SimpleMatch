@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.queryservice.QueryServiceApplication;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.store.QueryProjectionSource;
@@ -176,7 +177,8 @@ class QueryAccountSummaryHttpTest {
   }
 
   @Test
-  void bypassesLegacyAndForeignCacheResponsesWithoutReadingWritingOrDeletingThem() throws Exception {
+  void bypassesLegacyAndForeignCacheResponsesWithoutReadingWritingOrDeletingThem()
+      throws Exception {
     cache.seedLegacyAccount(ACCOUNT_X, ACCOUNT_Y);
     cache.seedLegacyAccount(ACCOUNT_Y, ACCOUNT_X);
 
@@ -256,7 +258,7 @@ class QueryAccountSummaryHttpTest {
         writerCommitted.countDown();
       }
       final var response = inFlight.get(5, TimeUnit.SECONDS).getResponse().getContentAsString();
-      final var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(response);
+      final var json = new ObjectMapper().readTree(response);
       assertThat(json.at("/data/reservedNotionalUnits").asLong()).isEqualTo(1000);
       assertThat(json.at("/freshness/projectionState").asText()).isEqualTo("NO_GAP_RECORDED");
     }

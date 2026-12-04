@@ -3,6 +3,7 @@ package com.simplematch.queryservice.runtime;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,7 +43,7 @@ public final class RedisQueryReadCache implements QueryReadCache {
     }
     try {
       return Optional.of(objectMapper.readTree(value));
-    } catch (java.io.IOException invalid) {
+    } catch (IOException invalid) {
       redisTemplate.delete(key);
       return Optional.empty();
     }

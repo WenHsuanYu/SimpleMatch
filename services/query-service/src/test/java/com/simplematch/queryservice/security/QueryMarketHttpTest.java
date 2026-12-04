@@ -4,16 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.queryservice.QueryServiceApplication;
 import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
-import com.simplematch.queryservice.store.QueryProjectionStore;
 import com.simplematch.queryservice.store.QueryProjectionSource;
+import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.LocalDate;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.AfterEach;
@@ -85,7 +85,8 @@ class QueryMarketHttpTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"client-a", "client-b", "client-c", "operations", "client-d"})
-  void everyEnabledQueryPrincipalCanReadWithoutAdditionalPermissions(String principal) throws Exception {
+  void everyEnabledQueryPrincipalCanReadWithoutAdditionalPermissions(String principal)
+      throws Exception {
     http.perform(get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
         .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token(principal)))
         .andExpect(status().isOk())
@@ -118,20 +119,30 @@ class QueryMarketHttpTest {
 
   @Test
   void unregisteredCredentialsAndForgedIdentityHeadersCannotReadTheArtifact() throws Exception {
-    http.perform(get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
-        .header("Authorization", "Bearer " + new QuerySecurityFixtures().token("client-d"))
-        .header("X-Principal", QueryAccountHttpFixtures.POLICY.principalId("operations")))
-        .andExpect(status().isUnauthorized()).andExpect(content().string(""))
-        .andExpect(header().string("WWW-Authenticate", "Bearer realm=\"query\", error=\"invalid_token\""));
+    http.perform(
+            get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
+                .header("Authorization", "Bearer " + new QuerySecurityFixtures().token("client-d"))
+                .header("X-Principal", QueryAccountHttpFixtures.POLICY.principalId("operations")))
+        .andExpect(status().isUnauthorized())
+        .andExpect(content().string(""))
+        .andExpect(
+            header().string("WWW-Authenticate", "Bearer realm=\"query\", error=\"invalid_token\""));
     assertThat(cache.untouched()).isTrue();
   }
 
   @ParameterizedTest
   @CsvSource({"xtai,2330", "' xtai ',' 2330 '"})
   void reusesArtifactInstrumentCanonicalization(String venue, String symbol) throws Exception {
-    http.perform(get("/api/v1/market-reference/{day}/{venue}/{symbol}", QueryMarketHttpFixtures.DAY,
-        venue, symbol).header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.data.venueMic").value("XTAI"))
+    http.perform(
+            get(
+                    "/api/v1/market-reference/{day}/{venue}/{symbol}",
+                    QueryMarketHttpFixtures.DAY,
+                    venue,
+                    symbol)
+                .header(
+                    "Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.venueMic").value("XTAI"))
         .andExpect(jsonPath("$.data.symbol").value("2330"));
   }
 
@@ -148,7 +159,8 @@ class QueryMarketHttpTest {
   }
 
   @Test
-  void fullForeignOrMalformedCacheBytesCannotReplaceTheArtifactOrRevealCheckpoints() throws Exception {
+  void fullForeignOrMalformedCacheBytesCannotReplaceTheArtifactOrRevealCheckpoints()
+      throws Exception {
     final var selected = new InstrumentRef("XTAI", "2330");
     for (int variant = 0; variant < 3; variant++) {
       if (variant == 2) {
@@ -157,20 +169,25 @@ class QueryMarketHttpTest {
         cache.seedLegacyMarket(QueryMarketHttpFixtures.DAY, selected,
             variant == 0 ? selected : new InstrumentRef("ROCO", "9999"));
       }
-      http.perform(get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
-          .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
-          .andExpect(status().isOk()).andExpect(jsonPath("$.data.artifactId").value(artifactId))
+      http.perform(
+              get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
+                  .header(
+                      "Authorization",
+                      "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.data.artifactId").value(artifactId))
           .andExpect(jsonPath("$.data.venueMic").value("XTAI"))
           .andExpect(jsonPath("$.data.referencePriceUnits").value(1_000_000))
           .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-          .andExpect(content().string(Matchers.not(Matchers.containsString("legacy.cached.topic"))));
+          .andExpect(
+              content().string(Matchers.not(Matchers.containsString("legacy.cached.topic"))));
     }
     assertThat(cache.untouched()).isTrue();
     assertThat(cache.entries()).isEqualTo(1);
   }
 
   @Test
-  void unavailablePostgresCannotUseAWarmArtifactResponse() throws Exception {
+  void unavailablePostgresCannotUseWarmArtifactResponse() throws Exception {
     final var selected = new InstrumentRef("XTAI", "2330");
     cache.seedLegacyMarket(QueryMarketHttpFixtures.DAY, selected, selected);
     dataSource.unavailable(true);
@@ -200,8 +217,10 @@ class QueryMarketHttpTest {
   @ParameterizedTest
   @ValueSource(strings = {"HEAD", "OPTIONS", "POST", "PUT", "DELETE"})
   void deniesUnapprovedMarketMethods(String method) throws Exception {
-    http.perform(request(HttpMethod.valueOf(method), "/api/v1/market-reference/2026-08-11/XTAI/2330")
-        .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
+    http.perform(
+            request(HttpMethod.valueOf(method), "/api/v1/market-reference/2026-08-11/XTAI/2330")
+                .header(
+                    "Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
         .andExpect(status().isForbidden());
   }
 

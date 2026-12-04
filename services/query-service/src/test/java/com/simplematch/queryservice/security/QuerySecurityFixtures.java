@@ -63,12 +63,6 @@ final class QuerySecurityFixtures {
     return this;
   }
 
-  QuerySecurityFixtures credential(
-      String alias, String principalAlias, boolean enabled, Instant expiry) {
-    credential(alias, tokens.size(), principalIds.get(principalAlias), enabled, expiry);
-    return this;
-  }
-
   String principalId(String alias) {
     return principalIds.get(alias);
   }
@@ -85,6 +79,12 @@ final class QuerySecurityFixtures {
 
   String token(String alias) {
     return tokens.get(alias);
+  }
+
+  QuerySecurityFixtures credential(
+      String alias, String principalAlias, boolean enabled, Instant expiry) {
+    credential(alias, tokens.size(), principalIds.get(principalAlias), enabled, expiry);
+    return this;
   }
 
   private void credential(

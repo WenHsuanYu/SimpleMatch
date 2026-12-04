@@ -8,6 +8,7 @@ import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import com.simplematch.tools.postgresql.PostgresMigration.Owner;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -73,7 +74,8 @@ class QueryRestrictedRuntimeIntegrationTest {
                 + "'ACCOUNT_LIFECYCLE_STATE_RESERVED', 100, 1, 'OK', '', 'event', 1)"))
             .isEqualTo(1);
         assertDenied(statement, "CREATE TABLE query_service.illegal (id integer)");
-        assertDenied(statement, "ALTER TABLE query_service.order_read_model ADD COLUMN illegal integer");
+        assertDenied(
+            statement, "ALTER TABLE query_service.order_read_model ADD COLUMN illegal integer");
         assertDenied(statement, "TRUNCATE query_service.projection_inbox");
         assertDenied(statement, "UPDATE query_service.projection_inbox SET offset_value=1");
         assertDenied(statement, "SELECT * FROM query_service.flyway_schema_history");
@@ -105,7 +107,7 @@ class QueryRestrictedRuntimeIntegrationTest {
     }
   }
 
-  private static void assertDenied(java.sql.Statement statement, String sql) {
+  private static void assertDenied(Statement statement, String sql) {
     assertThatThrownBy(() -> statement.execute(sql))
         .isInstanceOf(SQLException.class)
         .extracting(error -> ((SQLException) error).getSQLState())

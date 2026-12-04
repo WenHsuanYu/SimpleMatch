@@ -4,6 +4,7 @@ import com.simplematch.marketreference.ArtifactIdentity;
 import com.simplematch.marketreference.ArtifactInstrument;
 import com.simplematch.marketreference.ArtifactReleaseState;
 import com.simplematch.marketreference.InstrumentEligibility;
+import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.RoutingAssignment;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import java.sql.Date;
@@ -32,7 +33,7 @@ final class JdbcQueryMarketReferenceProjection {
     jdbcTemplate.update(
         "DELETE FROM query_service.active_market_reference WHERE trading_day = ?",
         Date.valueOf(identity.tradingDay()));
-    final Map<com.simplematch.marketreference.InstrumentRef, Integer> assignments =
+    final Map<InstrumentRef, Integer> assignments =
         verifiedArtifact.artifact().routingPolicy().assignments().stream()
             .collect(
                 Collectors.toUnmodifiableMap(

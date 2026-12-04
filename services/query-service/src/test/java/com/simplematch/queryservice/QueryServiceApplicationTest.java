@@ -66,7 +66,8 @@ class QueryServiceApplicationTest {
   @Test
   void ownsBothProjectionListeners() {
     assertThat(listenerRegistry.getListenerContainer("query-service-matching-events")).isNotNull();
-    assertThat(listenerRegistry.getListenerContainer("query-service-account-lifecycle")).isNotNull();
+    assertThat(listenerRegistry.getListenerContainer("query-service-account-lifecycle"))
+        .isNotNull();
 
     queryProjectionConsumerControl.stop();
 

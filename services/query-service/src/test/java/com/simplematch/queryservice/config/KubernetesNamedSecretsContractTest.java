@@ -6,8 +6,8 @@ import com.sun.net.httpserver.HttpServer;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import java.io.IOException;
-import java.net.InetSocketAddress;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
@@ -28,20 +28,25 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
 
-/** Exercises actual service YAML and the real Kubernetes Secret locator under named-GET-only RBAC. */
+/**
+ * Exercises actual service YAML and the real Kubernetes Secret locator under named-GET-only RBAC.
+ */
 class KubernetesNamedSecretsContractTest {
   private static final String READ_TYPE = "spring.cloud.kubernetes.secrets.read-type";
 
   @ParameterizedTest
   @ValueSource(strings = {"query-service", "quickfix-gateway"})
-  void actualServiceConfigurationLoadsSecurityWithoutListingSecrets(String application) throws Exception {
+  void actualServiceConfigurationLoadsSecurityWithoutListingSecrets(String application)
+      throws Exception {
     final StandardEnvironment environment = environment(application, false);
     final String key = markerKey(application);
-    final String expected = application.equals("query-service") ? "1" : UUID.randomUUID().toString();
+    final String expected =
+        application.equals("query-service") ? "1" : UUID.randomUUID().toString();
     try (NamedSecretApi api = new NamedSecretApi(application, key + "=" + expected + "\n")) {
       final PropertySource<?> source = locate(environment, api);
 
-      assertThat(api.requests()).containsExactly("/api/v1/namespaces/synthetic/secrets/" + application + "-secrets");
+      assertThat(api.requests())
+          .containsExactly("/api/v1/namespaces/synthetic/secrets/" + application + "-secrets");
       assertThat(expected.equals(source.getProperty(key)))
           .as("Service security configuration must use the permitted named Kubernetes Secret")
           .isTrue();
@@ -50,7 +55,8 @@ class KubernetesNamedSecretsContractTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"query-service", "quickfix-gateway"})
-  void omittingSecretReadModeReproducesForbiddenListAndAbsentSecurity(String application) throws Exception {
+  void omittingSecretReadModeReproducesForbiddenListAndAbsentSecurity(String application)
+      throws Exception {
     final StandardEnvironment environment = environment(application, true);
     try (NamedSecretApi api = new NamedSecretApi(application, markerKey(application) + "=1\n")) {
       final PropertySource<?> source = locate(environment, api);
@@ -60,7 +66,8 @@ class KubernetesNamedSecretsContractTest {
     }
   }
 
-  private static StandardEnvironment environment(String application, boolean omitReadMode) throws IOException {
+  private static StandardEnvironment environment(String application, boolean omitReadMode)
+      throws IOException {
     final StandardEnvironment environment = new StandardEnvironment();
     environment.setActiveProfiles("local");
     environment.getPropertySources().addFirst(new MapPropertySource("deployed-bootstrap", Map.of(
@@ -70,7 +77,8 @@ class KubernetesNamedSecretsContractTest {
     for (PropertySource<?> source : new YamlPropertySourceLoader().load("service-config",
         new ClassPathResource("kubernetes-secret-contract/" + application + "/application.yaml"))) {
       if (!(source instanceof MapPropertySource yaml)) {
-        throw new IllegalStateException("Service YAML property source is missing from the test context");
+        throw new IllegalStateException(
+            "Service YAML property source is missing from the test context");
       }
       final Map<String, Object> properties = new HashMap<>();
       for (String key : yaml.getPropertyNames()) {
@@ -112,11 +120,20 @@ class KubernetesNamedSecretsContractTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
 
     private NamedSecretApi(String application, String properties) throws IOException {
-      server = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 0);
+      server =
+          HttpServer.create(
+              new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0), 0);
       final String namedPath = "/api/v1/namespaces/synthetic/secrets/" + application + "-secrets";
-      final String secret = "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\""
-          + application + "-secrets\",\"namespace\":\"synthetic\"},\"data\":{\"postgres_dsn\":\""
-          + encoded("synthetic-dsn") + "\",\"" + application + ".properties\":\"" + encoded(properties) + "\"}}";
+      final String secret =
+          "{\"apiVersion\":\"v1\",\"kind\":\"Secret\",\"metadata\":{\"name\":\""
+              + application
+              + "-secrets\",\"namespace\":\"synthetic\"},\"data\":{\"postgres_dsn\":\""
+              + encoded("synthetic-dsn")
+              + "\",\""
+              + application
+              + ".properties\":\""
+              + encoded(properties)
+              + "\"}}";
       server.createContext("/api/v1/namespaces/synthetic/secrets", exchange -> {
         final String path = exchange.getRequestURI().getPath();
         requests.add(path);

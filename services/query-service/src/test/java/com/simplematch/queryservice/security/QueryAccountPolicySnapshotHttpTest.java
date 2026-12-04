@@ -8,10 +8,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.queryservice.QueryServiceApplication;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
-import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.queryservice.store.QueryProjectionStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,7 +69,7 @@ class QueryAccountPolicySnapshotHttpTest {
   }
 
   @Test
-  void warmCacheCannotRestoreClientCsRevokedYGrantOrDisableAnotherClientsGrant() throws Exception {
+  void warmCacheCannotRestoreRevokedGrantOrDisableAnotherClientsGrant() throws Exception {
     http.perform(get("/api/v1/accounts/{id}/summary", QueryAccountHttpFixtures.Y)
         .header("Authorization", "Bearer " + V2.token("client-c")))
         .andExpect(status().isNotFound()).andExpect(content().string(""))
@@ -115,10 +115,11 @@ class QueryAccountPolicySnapshotHttpTest {
   }
 
   @Test
-  void disabledIdentityCannotUseAWarmOrderResponse() throws Exception {
+  void disabledIdentityCannotUseWarmOrderResponse() throws Exception {
     QueryOrderHttpFixtures.seed(jdbc);
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    cache.seedLegacyOrder(order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
+    cache.seedLegacyOrder(
+        order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
     http.perform(get("/api/v1/orders/{id}", order.orderId())
         .header("Authorization", "Bearer " + V2.token("client-d")))
         .andExpect(status().isUnauthorized()).andExpect(content().string(""));
@@ -126,32 +127,38 @@ class QueryAccountPolicySnapshotHttpTest {
   }
 
   @Test
-  void warmExecutionsCannotRestoreCsRevokedYGrantOrRemoveCsXAndBsYAccess() throws Exception {
+  void warmExecutionsCannotRestoreRevokedGrantOrAlterAuthorizedAccountAccess() throws Exception {
     QueryOrderHttpFixtures.seed(jdbc);
     final var x = QueryOrderHttpFixtures.X_EXECUTED;
     final var y = QueryOrderHttpFixtures.Y_EXECUTED;
-    cache.seedLegacyExecutions(y.orderId().toString(), y.orderId().toString(), y.accountId().toString());
+    cache.seedLegacyExecutions(
+        y.orderId().toString(), y.orderId().toString(), y.accountId().toString());
     http.perform(get("/api/v1/orders/{id}/executions", y.orderId())
         .header("Authorization", "Bearer " + V2.token("client-c")))
         .andExpect(status().isNotFound()).andExpect(content().string(""))
         .andExpect(header().string("X-SimpleMatch-Query-Policy-Version", "2"));
-    http.perform(get("/api/v1/orders/{id}/executions", x.orderId())
-        .header("Authorization", "Bearer " + V2.token("client-c")))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].orderId").value(x.orderId().toString()))
+    http.perform(
+            get("/api/v1/orders/{id}/executions", x.orderId())
+                .header("Authorization", "Bearer " + V2.token("client-c")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[0].orderId").value(x.orderId().toString()))
         .andExpect(jsonPath("$.data[0].accountId").value(QueryAccountHttpFixtures.X));
-    http.perform(get("/api/v1/orders/{id}/executions", y.orderId())
-        .header("Authorization", "Bearer " + V2.token("client-b")))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].orderId").value(y.orderId().toString()))
+    http.perform(
+            get("/api/v1/orders/{id}/executions", y.orderId())
+                .header("Authorization", "Bearer " + V2.token("client-b")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[0].orderId").value(y.orderId().toString()))
         .andExpect(jsonPath("$.data[0].accountId").value(QueryAccountHttpFixtures.Y));
     assertThat(cache.untouched()).isTrue();
     assertThat(cache.entries()).isEqualTo(3);
   }
 
   @Test
-  void disabledIdentityCannotUseAWarmExecutionCollection() throws Exception {
+  void disabledIdentityCannotUseWarmExecutionCollection() throws Exception {
     QueryOrderHttpFixtures.seed(jdbc);
     final var parent = QueryOrderHttpFixtures.X_EXECUTED;
-    cache.seedLegacyExecutions(parent.orderId().toString(), parent.orderId().toString(), parent.accountId().toString());
+    cache.seedLegacyExecutions(
+        parent.orderId().toString(), parent.orderId().toString(), parent.accountId().toString());
     http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
         .header("Authorization", "Bearer " + V2.token("client-d")))
         .andExpect(status().isUnauthorized()).andExpect(content().string(""));
@@ -159,7 +166,7 @@ class QueryAccountPolicySnapshotHttpTest {
   }
 
   @Test
-  void disabledPrincipalCannotReadMarketEvenWithAWarmResponse() throws Exception {
+  void disabledPrincipalCannotReadMarketEvenWithWarmResponse() throws Exception {
     QueryMarketHttpFixtures.install(rebuild);
     final var selected = new InstrumentRef("XTAI", "2330");
     cache.seedLegacyMarket(QueryMarketHttpFixtures.DAY, selected, selected);

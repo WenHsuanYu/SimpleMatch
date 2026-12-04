@@ -94,17 +94,23 @@ class QueryExecutionsSnapshotHttpTest {
   @Test
   void parentDeletionAfterCollectionReadCannotMixNewDiagnosticsIntoOldData() throws Exception {
     final var parent = QueryOrderHttpFixtures.X_EXECUTED;
-    completeReadAcrossWrite(true, () -> {
-      jdbc.update("DELETE FROM query_service.execution_read_model WHERE order_id = ?", parent.orderId());
-      jdbc.update("DELETE FROM query_service.order_read_model WHERE order_id = ?", parent.orderId());
-      store.markRecoveryRequired(new QueryProjectionSource("matching.events", 0, 7, 2000));
-    });
+    completeReadAcrossWrite(
+        true,
+        () -> {
+          jdbc.update(
+              "DELETE FROM query_service.execution_read_model WHERE order_id = ?",
+              parent.orderId());
+          jdbc.update(
+              "DELETE FROM query_service.order_read_model WHERE order_id = ?", parent.orderId());
+          store.markRecoveryRequired(new QueryProjectionSource("matching.events", 0, 7, 2000));
+        });
     http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isNotFound()).andExpect(content().string(""));
   }
 
-  private void completeReadAcrossWrite(boolean pauseAfterExecutions, Runnable write) throws Exception {
+  private void completeReadAcrossWrite(boolean pauseAfterExecutions, Runnable write)
+      throws Exception {
     final var parent = QueryOrderHttpFixtures.X_EXECUTED;
     final CountDownLatch pausedRead = new CountDownLatch(1);
     final CountDownLatch committed = new CountDownLatch(1);

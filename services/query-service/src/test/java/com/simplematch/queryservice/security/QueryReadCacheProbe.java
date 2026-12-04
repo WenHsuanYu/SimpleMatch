@@ -2,6 +2,7 @@ package com.simplematch.queryservice.security;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.queryservice.runtime.QueryReadCache;
 import java.io.IOException;
@@ -59,14 +60,19 @@ final class QueryReadCacheProbe implements QueryReadCache {
   }
 
   private String marketKey(LocalDate day, InstrumentRef instrument) {
-    return "query:v1:market-reference:" + day + ":" + instrument.venueMic() + ":" + instrument.symbol();
+    return "query:v1:market-reference:"
+        + day
+        + ":"
+        + instrument.venueMic()
+        + ":"
+        + instrument.symbol();
   }
 
   private void seedJson(String key, JsonNode response) {
     entries.put(key, response.toString().getBytes(StandardCharsets.UTF_8));
   }
 
-  private com.fasterxml.jackson.databind.node.ObjectNode legacyEnvelope() {
+  private ObjectNode legacyEnvelope() {
     final var response = new ObjectMapper().createObjectNode();
     response.putObject("freshness").putArray("partitions").addObject()
         .put("sourceTopic", "legacy.cached.topic").put("lastProcessedOffset", 999);

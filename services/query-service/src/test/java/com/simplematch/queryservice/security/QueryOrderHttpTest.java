@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.queryservice.QueryServiceApplication;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.store.QueryProjectionSource;
@@ -153,14 +154,18 @@ class QueryOrderHttpTest {
     final var foreign = QueryOrderHttpFixtures.Y_EXECUTED;
     cache.seedLegacyOrder(selected.orderId().toString(), foreign.orderId().toString(),
         foreign.accountId().toString());
-    http.perform(get("/api/v1/orders/{id}", selected.orderId())
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
+    http.perform(
+            get("/api/v1/orders/{id}", selected.orderId())
+                .header(
+                    "Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data.orderId").value(selected.orderId().toString()))
         .andExpect(jsonPath("$.data.accountId").value(selected.accountId().toString()))
         .andExpect(jsonPath("$.data.state").value("PARTIALLY_FILLED"))
         .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-        .andExpect(content().string(Matchers.not(Matchers.containsString(foreign.accountId().toString()))));
+        .andExpect(
+            content()
+                .string(Matchers.not(Matchers.containsString(foreign.accountId().toString()))));
     cache.seedLegacyOrder(selected.orderId().toString(), selected.orderId().toString(),
         selected.accountId().toString());
     http.perform(get("/api/v1/orders/{id}", selected.orderId())
@@ -184,7 +189,8 @@ class QueryOrderHttpTest {
   @Test
   void cachedOrderCannotReplaceUnavailableDurableOwnership() throws Exception {
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    cache.seedLegacyOrder(order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
+    cache.seedLegacyOrder(
+        order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
     dataSource.unavailable(true);
     http.perform(get("/api/v1/orders/{id}", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
@@ -195,7 +201,8 @@ class QueryOrderHttpTest {
   @Test
   void returnedOrderIdentityMustMatchTheRequestedResource() throws Exception {
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    dataSource.returnedOrderIdentity(QueryOrderHttpFixtures.Y_EXECUTED.orderId(), order.accountId());
+    dataSource.returnedOrderIdentity(
+        QueryOrderHttpFixtures.Y_EXECUTED.orderId(), order.accountId());
     http.perform(get("/api/v1/orders/{id}", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
@@ -205,7 +212,8 @@ class QueryOrderHttpTest {
   @Test
   void accountOwnershipFromTheDurableReplyStillRequiresItsGrant() throws Exception {
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    dataSource.returnedOrderIdentity(order.orderId(), QueryOrderHttpFixtures.Y_EXECUTED.accountId());
+    dataSource.returnedOrderIdentity(
+        order.orderId(), QueryOrderHttpFixtures.Y_EXECUTED.accountId());
     http.perform(get("/api/v1/orders/{id}", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isNotFound()).andExpect(content().string(""));
@@ -214,8 +222,12 @@ class QueryOrderHttpTest {
   @ParameterizedTest
   @ValueSource(strings = {"HEAD", "OPTIONS", "POST", "PUT", "DELETE"})
   void deniesUnapprovedOrderMethods(String method) throws Exception {
-    http.perform(request(HttpMethod.valueOf(method), "/api/v1/orders/" + QueryOrderHttpFixtures.X_EMPTY.orderId())
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
+    http.perform(
+            request(
+                    HttpMethod.valueOf(method),
+                    "/api/v1/orders/" + QueryOrderHttpFixtures.X_EMPTY.orderId())
+                .header(
+                    "Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isForbidden());
   }
 
@@ -252,14 +264,15 @@ class QueryOrderHttpTest {
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isNotFound());
     System.out.println("QS1_03_FIXTURE_RELATIONSHIPS="
-        + new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+        + new ObjectMapper().writeValueAsString(Map.of(
             "accounts", Map.of("X", QueryAccountHttpFixtures.X, "Y", QueryAccountHttpFixtures.Y),
             "orders", QueryOrderHttpFixtures.ORDERS,
             "missingParentOrderId", QueryOrderHttpFixtures.MISSING_PARENT)));
   }
 
   @Test
-  void businessFreshnessRemainsMinimalWhenRecordedDiagnosticsAreAbsentOrHaveAGap() throws Exception {
+  void businessFreshnessRemainsMinimalWhenRecordedDiagnosticsAreAbsentOrHaveGap()
+      throws Exception {
     store.markRecoveryRequired(new QueryProjectionSource("matching.events", 0, 7, 2000));
     http.perform(get("/api/v1/orders/{id}", QueryOrderHttpFixtures.X_EMPTY.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
@@ -295,18 +308,23 @@ class QueryOrderHttpTest {
         final TransactionTemplate writer = new TransactionTemplate(transactionManager);
         writer.setTimeout(5);
         writer.executeWithoutResult(status -> {
-          jdbc.update("UPDATE query_service.order_read_model SET account_id = ?, "
-              + "state = 'CANCELED', leaves_quantity_shares = 0, source_offset_value = 5, "
-              + "updated_at_unix_ms = 2000 WHERE order_id = ?", newOwner, selected.orderId());
-          jdbc.update("UPDATE query_service.projection_checkpoint SET last_processed_offset = 5, "
-              + "updated_at_unix_ms = 2000 WHERE source_topic = 'matching.events' AND partition_id = 0");
+          jdbc.update(
+              "UPDATE query_service.order_read_model SET account_id = ?, "
+                  + "state = 'CANCELED', leaves_quantity_shares = 0, source_offset_value = 5, "
+                  + "updated_at_unix_ms = 2000 WHERE order_id = ?",
+              newOwner,
+              selected.orderId());
+          jdbc.update(
+              "UPDATE query_service.projection_checkpoint SET last_processed_offset = 5,"
+                  + " updated_at_unix_ms = 2000 WHERE source_topic = 'matching.events' AND"
+                  + " partition_id = 0");
           store.markRecoveryRequired(new QueryProjectionSource("matching.events", 0, 7, 2000));
         });
       } finally {
         writerCommitted.countDown();
       }
       final var body = inFlight.get(5, TimeUnit.SECONDS).getResponse().getContentAsString();
-      final var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(body);
+      final var json = new ObjectMapper().readTree(body);
       assertThat(json.at("/data/orderId").asText()).isEqualTo(selected.orderId().toString());
       assertThat(json.at("/data/accountId").asText()).isEqualTo(selected.accountId().toString());
       assertThat(json.at("/data/state").asText()).isEqualTo("PARTIALLY_FILLED");

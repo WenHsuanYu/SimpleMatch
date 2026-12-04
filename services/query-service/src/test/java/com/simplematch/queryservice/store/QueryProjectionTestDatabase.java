@@ -16,7 +16,8 @@ public final class QueryProjectionTestDatabase {
 
   /** Opens and migrates only an isolated test database after validating its ownership. */
   public static DriverManagerDataSource open() {
-    final DriverManagerDataSource dataSource = postgres(PostgresFixture.CONTAINER.getDatabaseName());
+    final DriverManagerDataSource dataSource =
+        postgres(PostgresFixture.CONTAINER.getDatabaseName());
     migrate(dataSource);
     return dataSource;
   }
@@ -33,7 +34,8 @@ public final class QueryProjectionTestDatabase {
 
   /** Creates and migrates a separate owned database for schema and reset tests. */
   public static DriverManagerDataSource openIsolated() {
-    final String database = "simplematch_query_jdbc_" + UUID.randomUUID().toString().replace("-", "");
+    final String database =
+        "simplematch_query_jdbc_" + UUID.randomUUID().toString().replace("-", "");
     final var admin = credentials(PostgresFixture.CONTAINER.getDatabaseName());
     final var jdbc = new JdbcTemplate(admin);
     jdbc.execute("CREATE DATABASE \"" + database + "\"");
@@ -56,7 +58,8 @@ public final class QueryProjectionTestDatabase {
     final var container = PostgresFixture.CONTAINER;
     final var source = new DriverManagerDataSource();
     source.setDriverClassName("org.postgresql.Driver");
-    source.setUrl(container.getJdbcUrl().replace("/" + container.getDatabaseName(), "/" + database));
+    source.setUrl(
+        container.getJdbcUrl().replace("/" + container.getDatabaseName(), "/" + database));
     source.setUsername(container.getUsername());
     source.setPassword(container.getPassword());
     return source;
@@ -98,10 +101,12 @@ public final class QueryProjectionTestDatabase {
     private PostgresFixture() {}
 
     private static PostgreSQLContainer start() {
-      final PostgreSQLContainer container = new PostgreSQLContainer("postgres:18.4")
-          .withDatabaseName("simplematch_query_jdbc_" + UUID.randomUUID().toString().replace("-", ""))
-          .withUsername("query_test")
-          .withPassword(UUID.randomUUID().toString());
+      final PostgreSQLContainer container =
+          new PostgreSQLContainer("postgres:18.4")
+              .withDatabaseName(
+                  "simplematch_query_jdbc_" + UUID.randomUUID().toString().replace("-", ""))
+              .withUsername("query_test")
+              .withPassword(UUID.randomUUID().toString());
       container.start();
       final DriverManagerDataSource dataSource = new DriverManagerDataSource(
           container.getJdbcUrl(), container.getUsername(), container.getPassword());

@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.Cursor;
@@ -44,8 +45,8 @@ class RedisQueryReadCacheTest {
 
     cache.clear();
 
-    final org.mockito.ArgumentCaptor<ScanOptions> options =
-        org.mockito.ArgumentCaptor.forClass(ScanOptions.class);
+    final ArgumentCaptor<ScanOptions> options =
+        ArgumentCaptor.forClass(ScanOptions.class);
     verify(template).scan(options.capture());
     assertThat(options.getValue().getPattern()).isEqualTo("query:v1:*");
     verify(template).delete(List.of("query:v1:order:1", "query:v1:order:2"));
@@ -81,7 +82,7 @@ class RedisQueryReadCacheTest {
   }
 
   @Test
-  void malformedJsonIsEvictedAndTreatedAsAMiss() {
+  void malformedJsonIsEvictedAndTreatedAsMiss() {
     when(template.opsForValue()).thenReturn(values);
     when(values.get("query:v1:order:1"))
         .thenReturn("invalid JSON".getBytes(StandardCharsets.UTF_8));

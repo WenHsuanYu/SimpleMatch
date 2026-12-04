@@ -149,7 +149,7 @@ class QueryHttpSecurityIntegrationTest {
   }
 
   @Test
-  void forgedIdentityHeadersCannotEstablishAPrincipal() throws Exception {
+  void forgedIdentityHeadersCannotEstablishPrincipal() throws Exception {
     http.perform(
             get("/api/v1/freshness")
                 .header("X-Principal", FIXTURES.principalId("operations"))
@@ -159,13 +159,13 @@ class QueryHttpSecurityIntegrationTest {
   }
 
   @Test
-  void operatorCredentialCannotEstablishAQueryPrincipal() throws Exception {
+  void operatorCredentialCannotEstablishQueryPrincipal() throws Exception {
     http.perform(get("/api/v1/freshness").header("Authorization", "Bearer " + OPERATOR_TOKEN))
         .andExpect(status().isUnauthorized());
   }
 
   @Test
-  void explicitAuthenticationDoesNotCreateASessionOrAuthorizeTheNextRequest() throws Exception {
+  void explicitAuthenticationDoesNotCreateSessionOrAuthorizeTheNextRequest() throws Exception {
     http.perform(authenticated(get("/api/v1/freshness"), "operations"))
         .andExpect(status().isOk())
         .andExpect(header().doesNotExist("Set-Cookie"));

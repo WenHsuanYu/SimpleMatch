@@ -34,6 +34,8 @@ final class QueryAccountHttpFixtures {
         .setReservedNotional(TwdNotional.newBuilder().setUnits(notional))
         .build();
     projections.projectAccountLifecycle(
-        event, event.toByteArray(), new QueryProjectionSource("account.lifecycle", 0, offset, 1000));
+        event,
+        event.toByteArray(),
+        new QueryProjectionSource("account.lifecycle", 0, offset, 1000));
   }
 }

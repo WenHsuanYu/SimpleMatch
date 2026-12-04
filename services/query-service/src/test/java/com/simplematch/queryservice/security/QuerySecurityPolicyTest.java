@@ -50,7 +50,7 @@ class QuerySecurityPolicyTest {
   }
 
   @Test
-  void aRetiredPrincipalCannotBeRecreatedByItsStillValidCredential() {
+  void retiredPrincipalCannotBeRecreatedByItsStillValidCredential() {
     final QuerySecurityFixtures fixture =
         new QuerySecurityFixtures().property("principals[4].status", "RETIRED");
     final QuerySecurityPolicy policy = new QuerySecurityPolicy(fixture.bind(), Clock.systemUTC());

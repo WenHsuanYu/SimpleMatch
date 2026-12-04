@@ -86,10 +86,15 @@ class QueryMarketSnapshotHttpTest {
       awaitWriter(committed);
     });
     try (var executor = Executors.newSingleThreadExecutor()) {
-      final var inFlight = executor.submit(() -> http.perform(
-          get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
-              .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
-          .andExpect(status().isOk()).andReturn());
+      final var inFlight =
+          executor.submit(() ->
+              http.perform(
+                      get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
+                          .header(
+                              "Authorization",
+                              "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
+                  .andExpect(status().isOk())
+                  .andReturn());
       try {
         assertThat(selected.await(3, TimeUnit.SECONDS)).isTrue();
         final TransactionTemplate writer = new TransactionTemplate(transactionManager);
@@ -113,8 +118,12 @@ class QueryMarketSnapshotHttpTest {
       assertThat(response.at("/freshness/projectionState").asText()).isEqualTo("NO_GAP_RECORDED");
       assertThat(response.at("/freshness").size()).isEqualTo(1);
     }
-    final var next = http.perform(get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
-        .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")));
+    final var next =
+        http.perform(
+            get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
+                .header(
+                    "Authorization",
+                    "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")));
     if (delete) {
       next.andExpect(status().isNotFound()).andExpect(content().string(""));
     } else {

@@ -47,13 +47,27 @@ final class QueryOrderHttpFixtures {
   }
 
   private static void seedExecution(JdbcTemplate jdbc, Order order, String side, String eventId) {
-    jdbc.update("INSERT INTO query_service.execution_read_model "
-        + "(execution_id, order_id, account_id, venue_mic, symbol, side, fill_quantity_shares, "
-        + "fill_price_units, cumulative_quantity_shares, leaves_quantity_shares, average_price_units, "
-        + "source_event_id, source_partition_id, source_offset_value, executed_at_unix_ms) "
-        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        order.executionId(), order.orderId(), order.accountId(), "XTAI", "2330", side,
-        5L, 100L, 5L, 5L, 100L, eventId, 0, 4L, 1000L);
+    jdbc.update(
+        "INSERT INTO query_service.execution_read_model (execution_id, order_id, account_id,"
+            + " venue_mic, symbol, side, fill_quantity_shares, fill_price_units,"
+            + " cumulative_quantity_shares, leaves_quantity_shares, average_price_units,"
+            + " source_event_id, source_partition_id, source_offset_value, executed_at_unix_ms)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        order.executionId(),
+        order.orderId(),
+        order.accountId(),
+        "XTAI",
+        "2330",
+        side,
+        5L,
+        100L,
+        5L,
+        5L,
+        100L,
+        eventId,
+        0,
+        4L,
+        1000L);
   }
 
   private static Order order(String name, String accountId, boolean executed) {

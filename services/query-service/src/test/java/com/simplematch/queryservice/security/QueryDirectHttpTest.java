@@ -68,7 +68,7 @@ class QueryDirectHttpTest {
   }
 
   @Test
-  void callerHeadersCannotTurnAnExternalErrorPathIntoATrustedErrorDispatch() throws Exception {
+  void callerHeadersCannotTurnAnExternalErrorPathIntoTrustedErrorDispatch() throws Exception {
     final HttpRequest request =
         HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/error"))
             .timeout(Duration.ofSeconds(5))
@@ -83,11 +83,14 @@ class QueryDirectHttpTest {
   }
 
   @Test
-  void directMarketCallsAuthenticateBeforeSelectorValidationWithoutAccountGrants() throws Exception {
+  void directMarketCallsAuthenticateBeforeSelectorValidationWithoutAccountGrants()
+      throws Exception {
     final URI uri = URI.create("http://127.0.0.1:" + port + "/api/v1/market-reference/invalid-day/XTAI/2330");
     try (HttpClient client = HttpClient.newHttpClient()) {
-      final var anonymous = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).GET().build();
-      assertThat(client.send(anonymous, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+      final var anonymous =
+          HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5)).GET().build();
+      assertThat(client.send(anonymous, HttpResponse.BodyHandlers.discarding()).statusCode())
+          .isEqualTo(401);
       final var identified = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(5))
           .header("Authorization", "Bearer " + FIXTURES.token("client-d")).GET().build();
       final var response = client.send(identified, HttpResponse.BodyHandlers.ofString());

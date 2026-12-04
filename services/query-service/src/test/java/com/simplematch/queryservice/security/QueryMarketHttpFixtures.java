@@ -1,6 +1,7 @@
 package com.simplematch.queryservice.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.ArtifactChecksum;
 import com.simplematch.marketreference.ArtifactIdentity;
 import com.simplematch.marketreference.MarketReferenceArtifactCodec;
@@ -26,7 +27,7 @@ final class QueryMarketHttpFixtures {
   static VerifiedMarketReferenceArtifact replacement() throws IOException {
     final var mapper = new ObjectMapper();
     final var tree = mapper.readTree(bytes());
-    final var instrument = (com.fasterxml.jackson.databind.node.ObjectNode)
+    final var instrument = (ObjectNode)
         tree.path("marketSnapshot").path("instruments").get(0);
     instrument.put("referencePriceUnits", 2_000_000);
     instrument.put("lowerPriceLimitUnits", 1_800_000);

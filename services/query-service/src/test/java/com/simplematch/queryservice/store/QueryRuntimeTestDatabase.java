@@ -78,8 +78,14 @@ final class QueryRuntimeTestDatabase implements AutoCloseable {
 
   int install() throws SQLException {
     try (var admin = administrator(); var runtime = login(Principal.QUERY_RUNTIME)) {
-      return PostgresMigration.install(admin, ownership(), source(Principal.QUERY_MIGRATOR),
-          runtime, Owner.QUERY, "classpath:db/migration/query-service", QueryRuntimeGrants.current());
+      return PostgresMigration.install(
+          admin,
+          ownership(),
+          source(Principal.QUERY_MIGRATOR),
+          runtime,
+          Owner.QUERY,
+          "classpath:db/migration/query-service",
+          QueryRuntimeGrants.current());
     }
   }
 

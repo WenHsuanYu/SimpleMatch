@@ -4,15 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.simplematch.queryservice.QueryServiceApplication;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
-import com.simplematch.queryservice.store.QueryProjectionStore;
 import com.simplematch.queryservice.store.QueryProjectionSource;
+import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.util.UUID;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.AfterEach;
@@ -24,8 +24,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -96,8 +96,8 @@ class QueryExecutionsHttpTest {
     "client-d,X-with-executions,404", "client-d,X-empty,404",
     "client-d,Y-with-executions,404", "client-d,Y-empty,404"
   })
-  void appliesGrantsBeforeReturningAnEmptyOrNonemptyCollection(String principal, String name, int expected)
-      throws Exception {
+  void appliesGrantsBeforeReturningAnEmptyOrNonemptyCollection(
+      String principal, String name, int expected) throws Exception {
     final var order = QueryOrderHttpFixtures.named(name);
     final var result = http.perform(get("/api/v1/orders/{id}/executions", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token(principal)))
@@ -118,7 +118,7 @@ class QueryExecutionsHttpTest {
   }
 
   @Test
-  void aMissingParentCannotBeAnAuthorizedEmptyCollectionOrCachedSuccess() throws Exception {
+  void missingParentCannotBeAnAuthorizedEmptyCollectionOrCachedSuccess() throws Exception {
     cache.seedLegacyExecutions(QueryOrderHttpFixtures.MISSING_PARENT.toString(),
         QueryOrderHttpFixtures.MISSING_PARENT.toString(), QueryAccountHttpFixtures.X);
     http.perform(get("/api/v1/orders/{id}/executions", QueryOrderHttpFixtures.MISSING_PARENT)
@@ -136,10 +136,12 @@ class QueryExecutionsHttpTest {
     http.perform(get("/api/v1/orders/{id}/executions", supplied))
         .andExpect(status().isUnauthorized()).andExpect(content().string(""))
         .andExpect(header().string("WWW-Authenticate", "Bearer realm=\"query\""));
-    http.perform(get("/api/v1/orders/{id}/executions", supplied)
-        .header("Authorization", "Bearer " + new QuerySecurityFixtures().token("client-a")))
+    http.perform(
+            get("/api/v1/orders/{id}/executions", supplied)
+                .header("Authorization", "Bearer " + new QuerySecurityFixtures().token("client-a")))
         .andExpect(status().isUnauthorized())
-        .andExpect(header().string("WWW-Authenticate", "Bearer realm=\"query\", error=\"invalid_token\""));
+        .andExpect(
+            header().string("WWW-Authenticate", "Bearer realm=\"query\", error=\"invalid_token\""));
     http.perform(get("/api/v1/orders/{id}/executions", supplied)
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isBadRequest()).andExpect(content().string(""));
@@ -162,14 +164,18 @@ class QueryExecutionsHttpTest {
     final var foreign = QueryOrderHttpFixtures.Y_EXECUTED;
     cache.seedLegacyExecutions(selected.orderId().toString(), foreign.orderId().toString(),
         foreign.accountId().toString());
-    http.perform(get("/api/v1/orders/{id}/executions", selected.orderId())
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
+    http.perform(
+            get("/api/v1/orders/{id}/executions", selected.orderId())
+                .header(
+                    "Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.data[0].orderId").value(selected.orderId().toString()))
         .andExpect(jsonPath("$.data[0].accountId").value(selected.accountId().toString()))
         .andExpect(jsonPath("$.data[0].fillQuantityShares").value(5))
         .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-        .andExpect(content().string(Matchers.not(Matchers.containsString(foreign.accountId().toString()))));
+        .andExpect(
+            content()
+                .string(Matchers.not(Matchers.containsString(foreign.accountId().toString()))));
     cache.seedLegacyExecutions(selected.orderId().toString(), selected.orderId().toString(),
         selected.accountId().toString());
     http.perform(get("/api/v1/orders/{id}/executions", selected.orderId())
@@ -180,9 +186,10 @@ class QueryExecutionsHttpTest {
   }
 
   @Test
-  void unavailableOwnershipCannotFallBackToAWarmCollection() throws Exception {
+  void unavailableOwnershipCannotFallBackToWarmCollection() throws Exception {
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    cache.seedLegacyExecutions(order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
+    cache.seedLegacyExecutions(
+        order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
     dataSource.unavailable(true);
     http.perform(get("/api/v1/orders/{id}/executions", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
@@ -193,7 +200,8 @@ class QueryExecutionsHttpTest {
   @Test
   void mismatchedParentIdentityCannotAuthorizeItsCollection() throws Exception {
     final var parent = QueryOrderHttpFixtures.X_EXECUTED;
-    dataSource.returnedOrderIdentity(QueryOrderHttpFixtures.Y_EXECUTED.orderId(), parent.accountId());
+    dataSource.returnedOrderIdentity(
+        QueryOrderHttpFixtures.Y_EXECUTED.orderId(), parent.accountId());
     http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
@@ -224,17 +232,24 @@ class QueryExecutionsHttpTest {
   }
 
   @Test
-  void preservesDeterministicSourceOrderingForAValidMultirowCollection() throws Exception {
+  void preservesDeterministicSourceOrderingForValidMultirowCollection() throws Exception {
     final var parent = QueryOrderHttpFixtures.X_EXECUTED;
     final UUID laterExecution = UUID.randomUUID();
     addExecution(parent, laterExecution, parent.accountId());
-    http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(2))
+    http.perform(
+            get("/api/v1/orders/{id}/executions", parent.orderId())
+                .header(
+                    "Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.length()").value(2))
         .andExpect(jsonPath("$.data[0].executionId").value(parent.executionId().toString()))
         .andExpect(jsonPath("$.data[1].executionId").value(laterExecution.toString()))
-        .andExpect(jsonPath("$.data[*].orderId").value(Matchers.everyItem(Matchers.is(parent.orderId().toString()))))
-        .andExpect(jsonPath("$.data[*].accountId").value(Matchers.everyItem(Matchers.is(parent.accountId().toString()))));
+        .andExpect(
+            jsonPath("$.data[*].orderId")
+                .value(Matchers.everyItem(Matchers.is(parent.orderId().toString()))))
+        .andExpect(
+            jsonPath("$.data[*].accountId")
+                .value(Matchers.everyItem(Matchers.is(parent.accountId().toString()))));
   }
 
   @ParameterizedTest
@@ -263,14 +278,18 @@ class QueryExecutionsHttpTest {
   }
 
   private void addExecution(QueryOrderHttpFixtures.Order parent, UUID executionId, UUID accountId) {
-    jdbc.update("INSERT INTO query_service.execution_read_model "
-        + "(execution_id, order_id, account_id, venue_mic, symbol, side, fill_quantity_shares, "
-        + "fill_price_units, cumulative_quantity_shares, leaves_quantity_shares, average_price_units, "
-        + "source_event_id, source_partition_id, source_offset_value, executed_at_unix_ms) "
-        + "SELECT ?, order_id, ?, venue_mic, symbol, side, fill_quantity_shares, "
-        + "fill_price_units, cumulative_quantity_shares, leaves_quantity_shares, average_price_units, "
-        + "source_event_id, source_partition_id, source_offset_value, executed_at_unix_ms + 1 "
-        + "FROM query_service.execution_read_model WHERE execution_id = ?",
-        executionId, accountId, parent.executionId());
+    jdbc.update(
+        "INSERT INTO query_service.execution_read_model (execution_id, order_id, account_id,"
+            + " venue_mic, symbol, side, fill_quantity_shares, fill_price_units,"
+            + " cumulative_quantity_shares, leaves_quantity_shares, average_price_units,"
+            + " source_event_id, source_partition_id, source_offset_value, executed_at_unix_ms)"
+            + " SELECT ?, order_id, ?, venue_mic, symbol, side, fill_quantity_shares,"
+            + " fill_price_units, cumulative_quantity_shares, leaves_quantity_shares,"
+            + " average_price_units, source_event_id, source_partition_id, source_offset_value,"
+            + " executed_at_unix_ms + 1 FROM query_service.execution_read_model WHERE execution_id"
+            + " = ?",
+        executionId,
+        accountId,
+        parent.executionId());
   }
 }
