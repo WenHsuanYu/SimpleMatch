@@ -1,6 +1,7 @@
 package com.simplematch.tools.postgresql;
 
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.UUID;
 
 /** One-shot, environment-injected administrator phase for critical CDC publications. */
@@ -28,7 +29,7 @@ public final class PostgresPublicationsMain {
         PostgresPublications.provision(admin, ownership);
       }
       System.out.println("Critical CDC publication and role inventory verified");
-    } catch (java.sql.SQLException | RuntimeException exception) {
+    } catch (SQLException | RuntimeException exception) {
       System.err.println("Critical CDC publication phase rejected; no credential details emitted");
       System.exit(1);
     }

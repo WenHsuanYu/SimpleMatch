@@ -6,12 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -771,8 +771,10 @@ class PostgresBootstrapIntegrationTest {
       } finally {
         Arrays.fill(adminPassword, '\0');
       }
-      try (var admin = admin(); var statement = admin.createStatement();
-          var rows = statement.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
+      try (var admin = admin();
+          var statement = admin.createStatement();
+          var rows =
+              statement.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
         assertTrue(rows.next());
         systemIdentifier = rows.getString(1);
       }

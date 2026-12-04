@@ -16,7 +16,8 @@ final class VerifiedMigratorDataSource implements DataSource {
   private final Owner owner;
   private final RunOwnership ownership;
 
-  VerifiedMigratorDataSource(DataSource delegate, Owner owner, RunOwnership ownership) {
+  VerifiedMigratorDataSource(
+      final DataSource delegate, final Owner owner, final RunOwnership ownership) {
     this.delegate = Objects.requireNonNull(delegate);
     this.owner = Objects.requireNonNull(owner);
     this.ownership = Objects.requireNonNull(ownership);
@@ -41,7 +42,8 @@ final class VerifiedMigratorDataSource implements DataSource {
   }
 
   @Override
-  public Connection getConnection(String username, String password) throws SQLException {
+  public Connection getConnection(final String username, final String password)
+      throws SQLException {
     throw new SQLFeatureNotSupportedException("Explicit credential override is prohibited");
   }
 
@@ -51,12 +53,12 @@ final class VerifiedMigratorDataSource implements DataSource {
   }
 
   @Override
-  public void setLogWriter(PrintWriter writer) throws SQLException {
+  public void setLogWriter(final PrintWriter writer) throws SQLException {
     throw new SQLFeatureNotSupportedException("Migration JDBC logging is prohibited");
   }
 
   @Override
-  public void setLoginTimeout(int seconds) throws SQLException {
+  public void setLoginTimeout(final int seconds) throws SQLException {
     delegate.setLoginTimeout(seconds);
   }
 
@@ -71,12 +73,12 @@ final class VerifiedMigratorDataSource implements DataSource {
   }
 
   @Override
-  public <T> T unwrap(Class<T> type) throws SQLException {
+  public <T> T unwrap(final Class<T> type) throws SQLException {
     throw new SQLFeatureNotSupportedException("Migration connection unwrap is prohibited");
   }
 
   @Override
-  public boolean isWrapperFor(Class<?> type) {
+  public boolean isWrapperFor(final Class<?> type) {
     return false;
   }
 }

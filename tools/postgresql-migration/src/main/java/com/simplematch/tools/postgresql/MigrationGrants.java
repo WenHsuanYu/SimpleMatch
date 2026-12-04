@@ -14,7 +14,7 @@ import java.util.Set;
 final class MigrationGrants {
   private MigrationGrants() {}
 
-  static void verifyDefaults(Connection migrator) throws SQLException {
+  static void verifyDefaults(final Connection migrator) throws SQLException {
     final Set<String> missingOwners = new HashSet<>();
     for (var owner : Owner.values()) {
       missingOwners.add(owner.migratorRole());
@@ -35,7 +35,7 @@ final class MigrationGrants {
     }
   }
 
-  private static void verifyDefaultEntry(ResultSet rows, Set<String> missingOwners)
+  private static void verifyDefaultEntry(final ResultSet rows, final Set<String> missingOwners)
       throws SQLException {
     if (!missingOwners.remove(rows.getString(1)) || rows.getLong(2) != 0
         || !"f".equals(rows.getString(3)) || !rows.getBoolean(4)) {
@@ -43,7 +43,8 @@ final class MigrationGrants {
     }
   }
 
-  static void authorize(Connection migrator, Owner owner, Policy policy) throws SQLException {
+  static void authorize(final Connection migrator, final Owner owner, final Policy policy)
+      throws SQLException {
     if (!migrator.getAutoCommit()) {
       throw new IllegalArgumentException("Owner authorizer requires an auto-commit session");
     }
@@ -75,7 +76,7 @@ final class MigrationGrants {
     migrator.setAutoCommit(true);
   }
 
-  private static void rollbackAndRestore(Connection migrator, Exception original) {
+  private static void rollbackAndRestore(final Connection migrator, final Exception original) {
     try {
       migrator.rollback();
     } catch (SQLException rollbackFailure) {
@@ -89,12 +90,13 @@ final class MigrationGrants {
     }
   }
 
-  private static String privilegeList(Set<? extends Enum<?>> privileges) {
+  private static String privilegeList(final Set<? extends Enum<?>> privileges) {
     return privileges.stream().map(Enum::name).sorted()
         .collect(java.util.stream.Collectors.joining(", "));
   }
 
-  static void verify(Connection migrator, Connection runtime, Owner owner, Policy policy)
+  static void verify(
+      final Connection migrator, final Connection runtime, final Owner owner, final Policy policy)
       throws SQLException {
     MigrationCatalogVerifier.verifyCatalog(migrator, owner, policy, true);
     MigrationEffectivePrivileges.verifyEffective(runtime, owner, policy);

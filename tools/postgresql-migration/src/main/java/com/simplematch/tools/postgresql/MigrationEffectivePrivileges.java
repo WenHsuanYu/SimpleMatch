@@ -12,7 +12,7 @@ import java.util.Set;
 final class MigrationEffectivePrivileges {
   private MigrationEffectivePrivileges() {}
 
-  static void verifyEffective(Connection runtime, Owner owner, Policy policy)
+  static void verifyEffective(final Connection runtime, final Owner owner, final Policy policy)
       throws SQLException {
     requirePrivilege(runtime, "SELECT has_schema_privilege(current_user, ?, 'USAGE')",
         owner.schema(), null, true);
@@ -43,8 +43,9 @@ final class MigrationEffectivePrivileges {
     }
   }
 
-  private static void verifyRuntimeTable(Connection runtime, Owner owner, String table,
-      Set<String> privileges) throws SQLException {
+  private static void verifyRuntimeTable(
+      final Connection runtime, final Owner owner, final String table,
+      final Set<String> privileges) throws SQLException {
     for (TablePrivilege privilege : TablePrivilege.values()) {
       requirePrivilege(runtime, "SELECT has_table_privilege(current_user, ?, ?)",
           SqlIdentifiers.qualified(owner.schema(), table), privilege.name(),
@@ -54,8 +55,9 @@ final class MigrationEffectivePrivileges {
         SqlIdentifiers.qualified(owner.schema(), table), null, false);
   }
 
-  private static void requirePrivilege(Connection runtime, String statement, String name,
-      String privilege, boolean expected) throws SQLException {
+  private static void requirePrivilege(
+      final Connection runtime, final String statement, final String name,
+      final String privilege, final boolean expected) throws SQLException {
     try (var sql = runtime.prepareStatement(statement)) {
       sql.setString(1, name);
       if (privilege != null) {

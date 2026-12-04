@@ -14,8 +14,9 @@ import java.util.Set;
 final class MigrationSchemaGuard {
   private MigrationSchemaGuard() {}
 
-  static void verifyRoleIdentity(Connection connection, String role, String schema,
-      RunOwnership ownership, boolean migrator) throws SQLException {
+  static void verifyRoleIdentity(
+      final Connection connection, final String role, final String schema,
+      final RunOwnership ownership, final boolean migrator) throws SQLException {
     try (var sql = connection.prepareStatement(
         "SELECT current_database(), current_setting('cluster_name'), "
             + "system_identifier::text, current_user, session_user, "
@@ -34,21 +35,22 @@ final class MigrationSchemaGuard {
     }
   }
 
-  private static boolean matchingCluster(ResultSet rows, RunOwnership ownership)
+  private static boolean matchingCluster(final ResultSet rows, final RunOwnership ownership)
       throws SQLException {
     return ownership.database().equals(rows.getString(1))
         && ownership.database().equals(rows.getString(2))
         && ownership.systemIdentifier().equals(rows.getString(3));
   }
 
-  private static boolean matchingLogin(ResultSet rows, String role, boolean migrator)
+  private static boolean matchingLogin(
+      final ResultSet rows, final String role, final boolean migrator)
       throws SQLException {
     return role.equals(rows.getString(4)) && role.equals(rows.getString(5))
         && rows.getBoolean(6) && rows.getBoolean(7) == migrator
         && !rows.getBoolean(8);
   }
 
-  static void verifyRoleBoundaries(Connection ownerConnection, Owner owner)
+  static void verifyRoleBoundaries(final Connection ownerConnection, final Owner owner)
       throws SQLException {
     final String query = "SELECT (SELECT pg_get_userbyid(nspowner) FROM pg_namespace "
         + "WHERE nspname=?), (SELECT count(*) FROM pg_auth_members m "
@@ -74,7 +76,7 @@ final class MigrationSchemaGuard {
     MigrationReservedBoundaryVerifier.verify(ownerConnection);
   }
 
-  private static void verifyCrossSchemaBoundaries(Connection connection, Owner owner)
+  private static void verifyCrossSchemaBoundaries(final Connection connection, final Owner owner)
       throws SQLException {
     final String query = "SELECT n.nspname, "
         + "has_schema_privilege(?, n.oid, 'USAGE'), "
@@ -105,8 +107,8 @@ final class MigrationSchemaGuard {
     }
   }
 
-  private static void verifyCrossSchemaRow(ResultSet rows, Owner owner,
-      Set<String> unseen) throws SQLException {
+  private static void verifyCrossSchemaRow(final ResultSet rows, final Owner owner,
+      final Set<String> unseen) throws SQLException {
     final String schema = rows.getString(1);
     if (!unseen.remove(schema) || (!owner.schema().equals(schema)
         && (rows.getBoolean(2) || rows.getBoolean(3)
@@ -115,7 +117,7 @@ final class MigrationSchemaGuard {
     }
   }
 
-  private static void verifySchemaGrants(Connection connection, Owner owner)
+  private static void verifySchemaGrants(final Connection connection, final Owner owner)
       throws SQLException {
     final String query = "SELECT CASE WHEN a.grantee=0 THEN 'PUBLIC' "
         + "ELSE pg_get_userbyid(a.grantee) END, a.privilege_type, a.is_grantable "
@@ -139,7 +141,7 @@ final class MigrationSchemaGuard {
     }
   }
 
-  private static boolean approvedSchemaLogin(Owner owner, String grantee) {
+  private static boolean approvedSchemaLogin(final Owner owner, final String grantee) {
     for (var principal : Principal.values()) {
       if (principal.schema().equals(owner.schema())
           && !principal.role().equals(owner.migratorRole())
@@ -150,7 +152,7 @@ final class MigrationSchemaGuard {
     return false;
   }
 
-  static boolean historyExists(Connection connection, Owner owner) throws SQLException {
+  static boolean historyExists(final Connection connection, final Owner owner) throws SQLException {
     try (var sql = connection.prepareStatement(
         "SELECT EXISTS (SELECT 1 FROM pg_class c "
             + "JOIN pg_namespace n ON n.oid=c.relnamespace "
@@ -167,7 +169,8 @@ final class MigrationSchemaGuard {
     }
   }
 
-  static void requireEmptySchema(Connection migrator, String schema) throws SQLException {
+  static void requireEmptySchema(final Connection migrator, final String schema)
+      throws SQLException {
     final String query = "SELECT (SELECT count(*) FROM pg_class c "
         + "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=?) + "
         + "(SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "

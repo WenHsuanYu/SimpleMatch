@@ -4,13 +4,13 @@ package com.simplematch.tools.postgresql;
 final class SqlIdentifiers {
   private SqlIdentifiers() {}
 
-  static void checkName(String name) {
+  static void checkName(final String name) {
     if (name == null || !name.matches("[a-z][a-z0-9_]*")) {
       throw new IllegalArgumentException("Invalid PostgreSQL object identifier");
     }
   }
 
-  static void checkFunction(String signature) {
+  static void checkFunction(final String signature) {
     if (signature == null || !signature.matches("[a-z][a-z0-9_]*\\("
         + "(?:[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)?"
         + "(?:, ?[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)?)*)?\\)")) {
@@ -18,7 +18,7 @@ final class SqlIdentifiers {
     }
   }
 
-  static String qualified(String schema, String name) {
+  static String qualified(final String schema, final String name) {
     checkName(schema);
     checkName(name);
     return "\"" + schema + "\".\"" + name + "\"";

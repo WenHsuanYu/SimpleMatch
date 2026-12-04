@@ -1,6 +1,7 @@
 package com.simplematch.tools.postgresql;
 
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.UUID;
 
 /** Controlled one-shot bootstrap entry point with environment-injected credentials. */
@@ -33,7 +34,7 @@ public final class PostgresBootstrapMain {
                 .toCharArray());
       }
       System.out.println("PostgreSQL role and schema inventory verified");
-    } catch (java.sql.SQLException | RuntimeException exception) {
+    } catch (SQLException | RuntimeException exception) {
       System.err.println("PostgreSQL bootstrap rejected; no credential details emitted");
       System.exit(1);
     }

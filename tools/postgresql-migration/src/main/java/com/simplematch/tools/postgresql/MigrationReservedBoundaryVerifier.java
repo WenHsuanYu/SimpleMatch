@@ -10,7 +10,7 @@ import java.util.Arrays;
 final class MigrationReservedBoundaryVerifier {
   private MigrationReservedBoundaryVerifier() {}
 
-  static void verify(Connection connection) throws SQLException {
+  static void verify(final Connection connection) throws SQLException {
     final String query = "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN "
         + "('pg_catalog','pg_toast','information_schema','public',"
         + "'simplematch_bootstrap','risk_service','account_service',"
@@ -45,7 +45,7 @@ final class MigrationReservedBoundaryVerifier {
     }
   }
 
-  private static void verifyExactAcl(Connection connection, Array principals)
+  private static void verifyExactAcl(final Connection connection, final Array principals)
       throws SQLException {
     final String query = "SELECT (SELECT count(*) FROM pg_database d "
         + "CROSS JOIN LATERAL aclexplode(d.datacl) a "

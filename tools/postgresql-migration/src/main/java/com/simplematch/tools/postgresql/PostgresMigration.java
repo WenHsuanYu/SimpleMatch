@@ -26,7 +26,7 @@ public final class PostgresMigration {
     private final Principal migrator;
     private final Principal runtime;
 
-    Owner(Principal migrator, Principal runtime) {
+    Owner(final Principal migrator, final Principal runtime) {
       this.migrator = migrator;
       this.runtime = runtime;
     }
@@ -105,7 +105,7 @@ public final class PostgresMigration {
       }
     }
 
-    private static void rejectDuplicates(List<String> names) {
+    private static void rejectDuplicates(final List<String> names) {
       final Set<String> seen = new HashSet<>();
       for (String name : names) {
         if (!seen.add(name)) {
@@ -134,9 +134,9 @@ public final class PostgresMigration {
    * @return number of migrations executed; zero means a verified idempotent rerun
    * @throws SQLException when PostgreSQL rejects an operation or authorization check
    */
-  public static int install(Connection administrator, RunOwnership ownership,
-      DataSource migratorDataSource, Connection runtime, Owner owner,
-      String migrationLocation, Policy policy) throws SQLException {
+  public static int install(final Connection administrator, final RunOwnership ownership,
+      final DataSource migratorDataSource, final Connection runtime, final Owner owner,
+      final String migrationLocation, final Policy policy) throws SQLException {
     Objects.requireNonNull(administrator);
     Objects.requireNonNull(ownership);
     Objects.requireNonNull(migratorDataSource);
