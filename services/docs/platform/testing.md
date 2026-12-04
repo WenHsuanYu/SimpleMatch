@@ -9,8 +9,8 @@ This is the canonical target specification for SimpleMatch's verification layers
   compatibility where real dependencies are needed for confidence.
 - Certification and smoke tests exercise externally visible service entry points, including the FIX
   gateway when it is in scope.
-- Documentation changes require `git diff --check` and factual comparison with
-  current source and evidence. Automated Markdown link checking was retired.
+- Documentation changes require `git diff --check`, validation of active
+  references and factual comparison with current source and evidence.
 
 ## Recovery and boundary verification
 
@@ -35,7 +35,8 @@ for the canonical invariants.
 Each change runs the narrowest relevant check first, followed by the affected module or service
 suite. Java, native, and Flyway validation remain required when those respective implementation
 surfaces change. For documentation-only changes, follow the current workflow's
-`git diff --check` and manual claim verification. Do not revive the retired link-check gate.
+`git diff --check` and manual claim verification. No separate mandatory
+automated Markdown link-check gate is selected.
 
 Current commands, CI execution records, phase gates, and certification evidence are execution-state
 material. They intentionally remain outside this target specification so the target verification

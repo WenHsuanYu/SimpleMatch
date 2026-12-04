@@ -183,17 +183,16 @@ Run validation in the order that gives the fastest useful feedback.
 ### Markdown changes
 
 Run `git diff --check` for Markdown changes. Compare factual claims with the relevant source and evidence.
-The owner retired automated Markdown link checking and its dedicated regression suite on 2026-10-28.
-Do not restore these checks as a default documentation gate.
-Historical verification records retain the results of checks that ran before retirement.
+There is no mandatory automated Markdown link-checking gate; validate active
+links and factual claims against current files when changing documentation.
 
 ### Local commit hygiene
 
 Before committing, run `git diff --cached --check` on the intended staged changes.
 Use `git diff --check` for unstaged changes. These checks detect whitespace errors and
 introduced conflict markers; they do not establish source identity or business correctness.
-Follow the [CI policy decision](../plans/verification-ci-scope-decision.md#ci-policy-2026-12-02)
-for the retired CDC history-based hygiene gate. The existing `.githooks/pre-commit`
+Follow the [CI policy decision](../plans/verification-ci-scope-decision.md#local-commit-hygiene)
+for staged hygiene and GitHub source identity. The existing `.githooks/pre-commit`
 also runs the staged check when installed via `git config core.hooksPath .githooks`.
 The unstaged check is a separate local command. These native Git checks cover the
 local changes being committed; they do not retrospectively check every commit in

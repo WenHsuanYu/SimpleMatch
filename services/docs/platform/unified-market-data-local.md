@@ -1,17 +1,16 @@
 # Local Unified Market Data — source-backed operation and rebuild
 
-Status: #282 isolated Java successor and rendered Local target; **not deployed or certified**.
-The earlier #270 Local implementation is retained as historical source context.
-ADR-0015 and `docs/plans/local-unified-market-data-spec.md` govern this original
-Local implementation. ADR-0018 subsequently accepts the same five-owner Unified
-Market Data architecture as the project-wide target. The retained Standard 15/150
-Projection/Streamer source is legacy, not an accepted parallel runtime.
-This procedure describes the five-owner / 400-book target and its mandatory
-source checks, not a completed or authorized Local cutover.
+Status: Local Unified Java implementation and rendered five-owner target;
+**deployment and complete-Local certification are blocked**. ADR-0018 and
+ADR-0019 govern the five-owner/400-book runtime and PostgreSQL authority
+requirements. The separate Projection/Streamer source remains selected by
+some dependency regressions but is not the accepted parallel Local runtime.
+This procedure describes the applicable source and rebuild contracts, not
+an already certified deployment.
 
 ## Source and public contracts
 
-The isolated candidate renders a single `unified-market-data` `Recreate`
+The Local manifest renders a single `unified-market-data` `Recreate`
 Deployment and gRPC `MarketDataService` on port 50053 from the dedicated
 `:services:unified-market-data` Java 25 application and
 `simplematch/unified-market-data:local` image definition. The image has
@@ -124,19 +123,16 @@ export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
 ```
 
 A host shell export does **not** automatically propagate into Kubernetes Pods.
-The Local-only overlay therefore sets the same `KAFKA_OPTS` JVM flag explicitly
-for the three Kafka brokers and the two critical Kafka Connect workers. The
-broker's `kafka-server-start.sh` and Connect's Kafka launcher consume that
-variable. Staging/Production and Standard 15/150 templates were outside the
-original #270 implementation scope. Their ADR-0018 migration is separately gated.
-NMT enabled at JVM startup is distinct from proof that an image contains and
-permits `jcmd`; cgroup current/peak/limits, process RSS, OOM and workload
-identity must still be measured. `PARTIAL_JVM_UNVERIFIED` is not a full resource
-certification, and existing strict resource tests remain strict.
+The current Local manifest does not require NMT or `jcmd` in the Kafka
+brokers or critical Connect workers. The acceptance requirement is measured,
+run-owned cgroup current/peak/limits, process RSS, OOM and workload identity.
+Missing or inconsistent core metrics fail closed; host NMT is a separate
+diagnostic and not a substitute for resource evidence.
 
 Source-backed PostgreSQL 18.4 and isolated Kafka 4.4.0 transport tests,
-real gRPC subscriber/bootstrap tests, source-negative tests and Local/Standard
-manifest render assertions are component/integration evidence only. They are
+real gRPC subscriber/bootstrap tests, source-negative tests, a successful
+Local manifest render and negative rejection tests for non-Local profiles
+are component/integration evidence only. They are
 **not** a deployment of the approved Local generation, full #267 five-owner
 stress/resource certification, #268 four-phase public FIX fault acceptance,
 or #269 clean-source `verifyAll`. The withdrawn 30,000,000,000-byte aggregate
@@ -161,3 +157,12 @@ Matching 五分區一致性、operator rebuild、具代表性的 Local retained-
 load、五 owner 壓測、故障恢復與 `verifyAll` 尚未 PASS。完整 30 天 production
 replay 與維運 SLA 不列為額外 Local gate；既有 Kafka retention/capacity 契約不變。
 不可新增每版 gRPC 必達承諾，也不可讓 Market Data 阻擋 admission。
+
+**OPEN — 部署與驗證缺口：** `RiskCommandDeployment` 在 #285
+專屬 PostgreSQL runtime/migrator 身分、mTLS、來源世代與 bootstrap
+驗證完成前，會拒絕 Unified Local 部署。另外目前的 Kubernetes
+Unified 驗證仍引用 Projection image、`market_data_projection.unified_*`
+舊 schema、明文 gRPC observer，且 source oracle 尚未比對
+PostgreSQL `source_provenance_sha256` 與獨立計算值。這些測試契約
+缺口必須修正並重跑完整 `verifyAll`，不能拿 Java 元件層 PASS
+替代部署的安全、來源與資源證明。

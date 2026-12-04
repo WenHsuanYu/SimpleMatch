@@ -1,17 +1,16 @@
 # RM-1 Risk-to-Matching deployed E2E verification
 
-`./gradlew verifyKubernetes` builds current images and uses Jupiter to prove one fresh BUY command
+`./gradlew verifyKubernetes` is designed to build current images and use
+Jupiter to prove one fresh BUY command
 crosses the durable Risk admission/outbox boundary, Debezium, and `matching.commands`. The host
 adapter creates real kind nodes in the selected Docker engine and deploys real PostgreSQL, Kafka,
 Account, Risk, Connect and verifier workloads. This is local deployed evidence; its scope ends at
 the command topic. Matching execution and aggregate `full-local` certification
 have separate scope and entry points; this command-topic check establishes no HA proof.
-The fifteen-partition assertions below belong to the retained command-topic
-fixture. ADR-0018 accepts five fixed owners and Unified Market Data as the
-project-wide target. Neither this historical profile nor a command-topic
-smoke run proves the final topology or complete Local certification.
-The former separate Risk/Kafka Connect restart-and-equivalent-replay gate is retired
-under [S5](../plans/archive/shell-test-reduction-s5.md), not an additional current gate.
+The current command-topic verifier retains a `STANDARD_15_150`
+15-partition default incompatible with the five-partition
+`LOCAL_5_400` target. This is an outstanding probe/profile defect,
+not an accepted 15-owner Local requirement or a certified scenario.
 
 ## Ownership and design
 
@@ -24,8 +23,10 @@ The host reuses that verifier rather than duplicating its protocol assertions.
 `deploy/k8s/verification/risk-matching-e2e-verifier-job.yaml` owns the verifier's execution policy,
 security, resource limits, mounts and CLI arguments. `matching-open-barrier-job.yaml` invokes the
 native fixture publisher before Risk starts. Run ConfigMaps are immutable and contain only test
-inputs. Versioned Account/Risk Flyway migrations, canonical RF3 Kafka topics with 15 command
-partitions, and the Risk outbox connector remain required.
+inputs. Versioned Account/Risk Flyway migrations and the Risk outbox connector
+remain required. The command-topic Kafka observer's 15-partition default
+must be replaced with the selected five-owner Local profile and validated
+before the actual Local path can certify its RF3 transport contract.
 
 The selected boundary needs no Redis, Account outbox connector or running Matching fleet. The
 native Open Barrier still carries the actual built Matching image identity. Removing these unused
@@ -43,10 +44,10 @@ Run from the repository root with the project's Java/Gradle toolchain, Docker, k
 Ruby, jq, GNU tar and timeout available. The command does not install software or acquire credentials.
 Image builds and initial platform-image pulls need their normal dependency network access.
 
-Select the Docker engine explicitly. On this workstation use the Native Docker Engine via
-`docker context use default` and `DOCKER_CONTEXT=default`. Its Docker data root is on the host
-ext4 filesystem at `/run/media/alexyu/250g_ext4/docker-data`. The harness uses its own private
-kubeconfig, so the current kubectl context does not choose its target.
+Use the Native Docker `default` context with a local Unix socket. The
+harness uses its own private kubeconfig, so the current `kubectl` context
+does not select the deployment target. Check context and daemon identity
+without changing the workstation's default context as a side effect.
 
 The verifier uses a private per-run kubeconfig under
 `/tmp/simplematch-kubernetes-coordination`. It does not write ownership receipts or adopt
@@ -57,7 +58,7 @@ Native Docker does not require Docker Desktop file sharing.
 The selected workload profile supplies a declared resource inventory and, for
 `LOCAL_5_400`, a planned memory budget. Current preflight checks the selected topology,
 owned-resource constraints, required tools and native Docker filesystem, but does **not**
-enforce the historical eight-CPU, 4 GiB reserve, available-host-memory or worker-disk
+enforce a fixed eight-CPU, 4 GiB reserve, available-host-memory or worker-disk
 75% capacity gates. The scenario still requires observable scheduling, startup,
 memory and cleanup evidence. Requests describe declared scheduling requirements;
 they are not measurements of peak RSS.
@@ -159,9 +160,11 @@ the canonical shared cluster are not cleanup targets.
 Connect registration uses REST inside an owned Ready Connect Pod. Its ingress policy permits
 Connect peers on port 8083; the API Service Proxy originates on the control-plane node and is
 not an authorized peer. The harness preserves that policy, checks any existing connector's
-configuration, does not blindly repeat an uncertain POST, and requires the connector and its
-tasks to reach `RUNNING` before admission. A namespace or service rollout is not sufficient
-proof that the harness's chosen management path is reachable.
+configuration, does not blindly repeat a POST, and requires the connector and
+its tasks to reach `RUNNING` before admission. An initial POST exception
+currently propagates before REST reconciliation, so ambiguous registration
+completion is not proven recovered by this path. A namespace or service
+rollout is not sufficient proof that the management path is reachable.
 
 ## Business assertion
 
@@ -220,10 +223,10 @@ visible without replacing the original business/setup failure.
 
 ## Certification boundary
 
-The former separate retained-environment Risk/Kafka Connect restart/equivalent-replay gate
-was retired under the [S5 scope decision](../plans/archive/shell-test-reduction-s5.md).
-This Jupiter entry does not reproduce the combined Pod replacement, stable offsets during
-restart, and terminal equivalent replay proof; a command-topic PASS must not inherit it.
-The [capability inventory](../status/archive/phase-1-capability-inventory.md#rm-1-load-the-artifact-in-risk-and-publish-matching-commands)
-records source-specific RM-1 status. An executable entry or a passing adapter fixture does not
-establish deployed, aggregate or production acceptance for a new source revision.
+This Jupiter entry proves command-topic publication, not combined Kafka
+Connect Pod replacement, stable offsets through restart and terminal
+equivalent replay. An adapter fixture or a command-topic PASS cannot establish
+aggregate five-owner, deployed Matching execution or Production acceptance.
+The source-selected test also remains subject to the Local PostgreSQL
+bootstrap prerequisites in [#285](local-production-like-certification.md#current-blocking-dependency);
+without satisfying that preflight, an executable entry is not a deployed PASS.

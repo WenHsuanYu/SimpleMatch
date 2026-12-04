@@ -9,7 +9,9 @@ This task does not install host tools or start Docker resources.
 CMake and CTest remain the native build and assertion owners.
 Gradle calls them directly without a Shell launcher or a Java copy of their tests.
 Normal dependency and compilation caches remain available.
-CTest executes on every invocation and rejects empty, failed, skipped, or disabled results.
+CTest executes its discovered tests on every invocation. Gradle `nativeTest`
+rejects empty, failed, skipped or disabled CTest results from the generated
+JUnit XML; CTest alone does not reject every skipped GoogleTest.
 
 | Property | Meaning |
 | --- | --- |
@@ -28,11 +30,11 @@ Configure, build, and test commands have separate bounded process deadlines.
 Their failures propagate through Gradle.
 An interrupted invocation provides no PASS and requires a new evidence path.
 
-The existing CTest capacity benchmark checks actual native command/event integrity and deterministic replay.
-The runtime-driver suite also includes bounded 10,000-command local-day replay.
-S5 retires the separate ten-cycle Shell loop and its aggregate schema.
-See the [disposition](../plans/archive/shell-test-reduction-s5.md) for the intentional verification loss.
-Native results do not prove Kafka delivery, Kubernetes recovery, a wall-clock soak, or production capacity.
+The CTest capacity benchmark checks native command/event integrity and deterministic
+replay. The runtime-driver suite also includes bounded 10,000-command local-day replay.
+These core-only tests do not prove Kafka delivery, Kubernetes recovery,
+a wall-clock soak or production capacity. The broker-backed tests below
+separately verify bounded Kafka producer/consumer and offset behavior.
 
 ## Isolated Kafka Broker tests
 
@@ -77,14 +79,7 @@ The Gradle `nativeTest` task rejects skipped tests. Do not count a skipped Broke
 CTest serializes only these two Broker tests with a shared `RESOURCE_LOCK`, because
 they operate on the same disposable topic and would otherwise race on end offsets
 when Native test parallelism exceeds one. Other CTest cases remain parallelizable.
-The old `SIMPLEMATCH_KAFKA_CPP_API_STABLE_GROUP` setting is no longer required.
-
-The 2026-11-27 isolated Kafka 4.3.1 run passed both Broker tests.
-The source-aligned Debug suite passed **215/215** tests. ASan/UBSan also passed **215/215**, with no skips.
-The source hash and the final test logs are in
-`out/verification/native-kafka-stable-offset-20261127/`.
-The source-current independent Standards and Spec review found no remaining P0–P2 issue.
-This evidence covers one isolated Broker. It does not certify multi-Broker failover,
+These tests cover one isolated Broker. They do not certify multi-Broker failover,
 Consumer Group generation fencing, or a complete Matching Driver restart.
 
 ## Optional 150-book saturation check

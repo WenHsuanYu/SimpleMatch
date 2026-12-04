@@ -21,19 +21,17 @@
 
 資料夾表示文件用途，不代表規範效力。服務現況與仍適用但未完成的要求集中到各服務入口；`AGENTS.md` 保留 repository 工作規則，`CONTEXT.md` 與 `GLOSSARY.md` 保留跨服務契約。其餘已完成、過時或無現行維護價值的文件移入**原分類的 `archive/`**，保留原始日期、SHA、失敗與限制供追溯。
 
-### 目前文件審查與驗收範圍：Local only（2026-12-01）
+### 目前文件審查與驗收範圍：Local only
 
-本輪只判斷 **Local** 使用的 source、設定、單一五-owner／400-book topology、操作與驗收。
+目前只將 **Local** source、設定、單一五-owner／400-book topology、操作與驗收作為完整驗收目標。
 Staging／Production 的部署、憑證、HA、容量及 promotion-template 工作不構成目前 Local
 文件或 `verifyAll` 的完成前置條件；原歷史內容保留供日後獨立決策，不因此宣告已實作或通過。
 相同的核心身分、持久化、fencing、replay 與 fail-closed 規則若在 Local 生效，仍須驗證。
-**現行工具差異（尚未修復）：**`gradle/complete-verification.gradle.kts` 的 `verifyAll`
-仍依賴 `manifestCheck`；`tools/kubernetes-tests` 的 `ManifestSchemaTest`
-仍執行 `local`、`staging`、`production` 三種 render／static assertions，
-包含歷史 Standard 15-owner profile。這是目前程式碼的實際測試選擇，
-不能因文件採 Local-only 準則就宣稱已排除非 Local 測試。
-如需真正縮小驗證執行範圍，必須另外修改並驗證具體測試 owner，
-而非跳過 `manifestCheck`、關閉 CI 或把未執行測試填成 PASS。
+`verifyAll` 仍選取 `manifestCheck`；其中 `ManifestSchemaTest`
+正向驗證 Local render，並以負向測試明確拒絕
+`test`、`staging`、`production` 作為驗證 profile，
+**並未**驗證那些環境的 manifest。這些是目前 source-selected
+的必要測試，不可為縮小 Local 範圍而跳過或改寫成 PASS。
 
 ADR／plan 的待辦適用性須**先**依現行 source、後繼決策和 Local 驗收契約判斷，
 再決定是否存在未完成義務。已被取代的設計即使原文曾標示 `accepted`，
@@ -89,9 +87,9 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 - [Market Reference 核准流程](operations/market-reference-approval-workflow.md)：candidate、review、approval 與每日 artifact 的交付。
 - [本機 registry 與資源生命週期](operations/local-registry-resource-lifecycle.md)：映像、建置快取、digest 保留、namespace ownership 與清理順序。
 
-### 驗證、認證與執行紀錄
+### 目前的驗證與驗收入口
 
-[本機 complete-local 驗證 runbook](verification/local-production-like-certification.md) 說明 `./gradlew verifyAll` 的唯一完整驗證入口。`verifyAllScope` 檢查已提交來源碼、所選 profile 與 Shell 數量門檻。部署前先完成適用的[部署測試預檢](development/development-workflow.md#deployment-tests)。[ADR 0011](adr/0011-local-production-like-certification-boundary.md) 定義本機程序、特定來源版本的執行紀錄，以及 staging／production promotion templates 的適用邊界。檔名中的 live 或 certification 須連同文件的環境和證據契約解讀。
+[Complete Local 驗證 runbook](verification/local-production-like-certification.md) 定義 `./gradlew verifyAll` 的唯一完整驗收入口。部署前須通過對應[預檢](development/development-workflow.md#deployment-tests)；`verifyAllScope` 檢查已提交的來源與必要執行前提。目前 `resting-buy` 部署仍受 [#285 PostgreSQL 身分與 bootstrap 契約](verification/local-production-like-certification.md#current-blocking-dependency) 阻擋，不可宣稱完整 Local PASS。[ADR-0020](adr/0020-native-verification-gates-not-custom-verdicts.md) 定義原生 Gate、證據與資源清理權威；歷史實驗與驗收紀錄統一由[封存索引](archive/README.md)查找。
 
 | 要驗證或查核的範圍 | 文件及角色 |
 | --- | --- |
@@ -99,15 +97,11 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 | 靜態 Kubernetes manifest 契約 | [Manifest validation](verification/manifest-validation.md)：`manifestCheck` 驗證 Kustomize render 和 schema/probe 規則；不代表實際部署、資源或恢復行為已通過。 |
 | GitHub focused CI | [Focused CI contract](verification/focused-ci-contract.md)：各 workflow 的 source-filter、測試與 evidence 分工；hosted workflow PASS 不等於目前 clean-source `verifyAll` 或完整 Local 驗收。 |
 | Risk → Account reservation | [Account v2 live verification](verification/account-reservation-v2-live-verification.md)：跨 gRPC、Account、DB 與 outbox 的本機驗收程序。 |
-| Risk → Matching 與 replay | [Risk-to-Matching deployed E2E](verification/risk-matching-command-e2e.md)：保留公開命令與實際 Kafka delivery；Risk／Kafka Connect 聯合重啟後的 equivalent replay 舊 operator 已依 [S5 範圍決策](plans/archive/shell-test-reduction-s5.md)退役，不視為目前部署測試的證明。 |
+| Risk → Matching 命令 | [Risk-to-Matching deployed E2E](verification/risk-matching-command-e2e.md)：focused Kubernetes/Jupiter 命令鏈契約；目前仍有 PostgreSQL bootstrap 與 Local 五分區 probe/profile 的執行阻礙，不代表完整 Matching replay 或 Local 驗收。 |
 | CDC publication | [Risk／Account CDC verification](verification/cdc-publication-verification.md)：應用交易與 Connect／Kafka 觀察的證據分層、retained evidence 與共用觀察介面。 |
-| Critical Matching Event consumers | [Repository verification 紀錄](verification/critical-matching-event-consumer-verification.md)、[S5 最終驗收](plans/archive/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff)：服務層 durable restart、`verifyKubernetes` 真實 PostgreSQL 故障／恢復及 Persistence 單 Pod 進度恢復。最終可執行來源 `1a3fa704` 的完整 P6 已於 2026-11-08 PASS；舊多 Pod／Kafka 無流量重啟矩陣仍屬刻意退役範圍。 |
-| Gateway admission 與 FIX 整合 | [Gateway admission](verification/gateway-admission-verification.md)：目前契約、驗證方式與有日期的證據；[QuickFIX/J integration evidence](verification/archive/quickfixj-integration-evidence.md)：repository 內 FIX simulator 的整合驗證。 |
-| Query 與 runtime market data | [Query certification](verification/archive/query-service-certification.md) 保留原 S5 雙副本／Redis 測試的歷史界線；現行 Local Query 為單副本且停用 Redis。[Unified Market Data Local 操作契約](../services/docs/platform/unified-market-data-local.md) 描述現行五分區來源、PostgreSQL 及 gRPC；[舊 Projection certification](verification/archive/runtime-market-data-projection-certification.md) 僅保留歷史證據，不是 Unified 驗收。 |
-| 已退役的 Shell aggregate | [歷史 phase graph 與證據界線](verification/archive/local-certification-phase-dag.md)、[已退役的執行框架與 focused helper](verification/archive/local-certification-phase-dag-implementation.md)、[歷史重用量測](verification/archive/local-certification-reuse-measurement.md)。 |
-| 2026-10-20 歷史開發驗證與吞吐量 | [Current development verification（歷史紀錄）](verification/archive/current-local-certification.md)：保留當時的 source、aggregate manifest、公開介面與復原 verdict，以及吞吐量量測。[S5 P6 紀錄](plans/archive/shell-test-reduction-s5.md#2026-11-09-final-s5-p6-evidence-and-handoff) 僅為當時來源的歷史驗收結果；現行完整本地驗收必須依 runbook 以當前已提交來源重新執行 `verifyAll`、核對證據及清理。[S6 CI 選擇與責任對照](plans/archive/shell-test-reduction-s6.md) 記錄 hosted 驗收範圍。 |
-| 歷史認證證據的可用性 | [Evidence audit](verification/archive/local-certification-evidence-audit.md)：2026-10-18 歷史查核快照，區分 r13 完整歷史紀錄、r14 無法確認的整體完成狀態，以及原始檔缺失的引用；這些歷史來源的結果不代表現行 source 的 PASS。 |
-| Schema 修改與當時驗證 | [Cleanup record](verification/archive/schema-contract-cleanup-record.md)、[Follow-up record](verification/archive/schema-contract-followup-record.md)、[Hardening record](verification/archive/schema-contract-hardening-record.md)：不同來源批次的 schema 決策與檢查紀錄。 |
+| Critical Matching Event consumers | [Critical consumer verification](verification/critical-matching-event-consumer-verification.md)：查閱 Persistence、Account、Gateway 的 durable consumption/restart 契約；對應實際測試與 Local 部署前提查核。 |
+| Gateway admission 與 FIX 整合 | [Gateway admission](verification/gateway-admission-verification.md)：目前的 admission/FIX 契約與驗證；測試以當前服務來源與 JUnit owner 為準。 |
+| Query 與 Unified Market Data | [Unified Market Data Local 契約](../services/docs/platform/unified-market-data-local.md)：五分區資料來源、PostgreSQL、gRPC；[Query service 契約](../services/docs/query-service/README.md)：現行查詢與授權邊界。既有 Streamer／Redis 測試仍依 `verifyAll` owner matrix 執行。 |
 
 ### 能力狀態與演進計畫
 
@@ -124,7 +118,7 @@ AI 協作者先依根目錄 [AGENTS.md](../AGENTS.md) 執行 repository 工作�
 
 ## 依系統主題交叉查找
 
-先從該主題的目標規格確認責任和契約，再按工作需要選擇實作參考、操作或驗證入口；所有主題的 capability 現況都回到 [Phase 1 能力清單](status/archive/phase-1-capability-inventory.md)。
+先從該主題的現行規格確認責任與契約，再選擇實作、操作或驗證入口；實際完成狀態以目前來源碼、現行 Issues 與有效 Gate 結果為準，[Phase 1 能力清單](status/archive/phase-1-capability-inventory.md) 只供歷史基線查考。
 
 | 主題 | 目標架構與契約入口 | 實作、操作或驗證入口 |
 | --- | --- | --- |
@@ -132,7 +126,7 @@ AI 協作者先依根目錄 [AGENTS.md](../AGENTS.md) 執行 repository 工作�
 | 每日 Market Reference 與 routing | [離線 Builder 契約](../config/market-reference/README.md)、[Artifact 契約](reference/market-reference-artifact-contract.md) | [官方來源](reference/market-reference-official-source-contract.md)、[核准流程](operations/market-reference-approval-workflow.md)；[舊架構說明](../services/docs/architecture/archive/routing-policy-projection.md)僅供歷史查考 |
 | FIX Gateway 與 admission | [Gateway 規格](../services/quickfix-gateway/docs/README.md)、[Gateway admission operations](../services/docs/platform/gateway-admission-operations.md) | [Admission 驗證](verification/gateway-admission-verification.md)、[QuickFIX/J 整合](verification/archive/quickfixj-integration-evidence.md)、[封存的 Scale-out 研究](plans/archive/quickfix-gateway-session-scale-out.md) |
 | Risk 與 Account | [Risk 現況契約](../services/risk-service/docs/README.md)、[Account 現況契約](../services/account-service/docs/README.md)、[v2 wire contracts](../services/docs/contracts/v2-domain-contracts.md) | [Phase 6/7 歷史紀錄](reference/archive/account-reservation-authority.md)、[Reservation 驗證](verification/account-reservation-v2-live-verification.md) |
-| Native Matching、Kafka 與恢復 | [Matching ingress](../services/docs/architecture/matching-ingress.md)、[Matching fleet recovery](../services/docs/platform/matching-fleet-recovery.md)、[Kafka events](../services/docs/contracts/kafka-events.md) | [Kafka durability profile](reference/kafka-matching-durability-profile.md)、[Risk-to-Matching E2E](verification/risk-matching-command-e2e.md)、[Consumer durable restart 驗證](verification/critical-matching-event-consumer-verification.md)、[現行 R11 故障驗收](plans/archive/shell-test-reduction-s5.md) |
+| Native Matching、Kafka 與恢復 | [Matching ingress](../services/docs/architecture/matching-ingress.md)、[Matching fleet recovery](../services/docs/platform/matching-fleet-recovery.md)、[Kafka events](../services/docs/contracts/kafka-events.md) | [Kafka durability profile](reference/kafka-matching-durability-profile.md)、[Risk-to-Matching E2E](verification/risk-matching-command-e2e.md)、[Consumer durable restart 驗證](verification/critical-matching-event-consumer-verification.md) |
 | Projection、Query 與市場資料 | [Persistence 規格](../services/persistence/docs/README.md)、[Query 規格](../services/docs/query-service/README.md)、[Unified Market Data Local](../services/docs/platform/unified-market-data-local.md) | [Query 驗證與歷史 S5 範圍](verification/archive/query-service-certification.md)、[舊 Projection rebuild](../services/docs/platform/archive/marketdata-projection-rebuild.md) 與[歷史 certification](verification/archive/runtime-market-data-projection-certification.md)；後兩者不可用於現行 Unified 復原 |
 | DB、交易與 CDC | [Database topology](../services/docs/platform/database-architecture.md)、[Consistency／recovery 契約](../services/docs/platform/consistency-recovery-identity-and-errors.md) | [交易政策](reference/transaction-and-consistency-policy.md)、[DB 實作指引](development/database-implementation-guide.md)、[CDC verification](verification/cdc-publication-verification.md) |
 | 本機環境、部署與驗證 | [開發流程](development/development-workflow.md)、[依賴與工具鏈](development/dependencies.md)、[Deployment](../services/docs/platform/deployment.md)、[Testing](../services/docs/platform/testing.md) | [最小本機開發](onboarding/local-development.md)、[操作手冊](operations/operation-manual.zh-TW.md)、[完整本機認證](verification/local-production-like-certification.md) |

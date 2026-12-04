@@ -10,7 +10,7 @@ acceptance remains `./gradlew --no-daemon verifyAll` under the clean-source,
 full-native, disposable-Kubernetes, evidence and cleanup prerequisites of
 the [runbook](local-production-like-certification.md).
 
-The rebuild retains all selected tests and independent failure verdicts.
+All selected tests and their native failure propagation remain required.
 Do not skip broken tests, add `continue-on-error` to mandatory checks, or
 replace real integration behavior with a manifest-only assertion.
 
@@ -23,7 +23,7 @@ replace real integration behavior with a manifest-only assertion.
 | `ci-native-clang-tidy.yml` | Pinned LLVM 21 advisory analysis; warnings are not a blocking style gate |
 | `ci-flyway.yml` | Flyway, disposable PostgreSQL, JDBC and bootstrap/migration integration via `verifyPostgres` |
 | `ci-cdc.yml` | GitHub checkout SHA identity, manifest validation and real `verifyCdc` |
-| `ci-business-kind.yml` | Disposable focused `risk-command` Kubernetes; `status`, `assertions`, `diagnostics` and `cleanup` must all equal `PASS` |
+| `ci-business-kind.yml` | Disposable focused `risk-command` Kubernetes; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
 | `ci-local-resource-lifecycle.yml` | Four existing lifecycle shell contracts plus CI tooling unit tests |
 | `dependency-submission.yml` | Dependency graph publication; `contents: write` belongs only to its publication job |
 
@@ -71,36 +71,17 @@ After CI changes run:
 python3 -m unittest discover -s tools/ci -p 'test_*.py'
 ```
 
-The dedicated `GithubCiWorkflowContractTest.kt` structural suite was retired
-at the developer's request: no broad in-repo suite now attempts to interpret
-GitHub Actions YAML, its shell steps, workflow permissions and triggers as an
-executable CI contract. GitHub-hosted runs remain the authority for actual
-job selection and task outcomes. The independent `tools/ci` Python tests still
-exercise sampling and corrupt or inaccessible host evidence; build-logic PMD
-and other unit tests remain selected.
+## Verification authority
 
-## CI workflow test retirement (2026-12-03)
+The GitHub workflow files and actual hosted job outcomes are the authorities
+for effective triggers, permissions, selected tests and completion. Local
+Gradle/build-logic and `tools/ci` Python tests exercise their own logic;
+they do not parse arbitrary GitHub Actions YAML or prove remote dispatch.
+Keep assertions and cleanup in the owning domain/integration tests, without
+a second workflow-verdict parser.
 
-The former `GithubCiWorkflowContractTest.kt` interpreted GitHub Actions YAML,
-shell commands, permissions and triggers with a bespoke test parser. It was
-removed entirely, along with its one CI invocation and unused test dependency,
-because it duplicated hosted validation at high maintenance cost. CI still
-executes the actual manifest, Java quality, PMD, integration and certification
-tasks; infrastructure behavior is verified by the owning integration suites.
-Historical assertions and their previous test outcomes remain in Git history.
-
-## Retrospective
-
-Flyway formerly missed the new PostgreSQL integration owners and declared
-Docker/Compose inputs. The earlier CDC `git diff --check HEAD^1 HEAD`
-covered only the last commit of a multi-commit push. A later event-range
-checker required full Git history and failed when the event's before commit
-was unavailable; #290 retired that style prerequisite, its exclusive Python
-tests and its Gradle assertion. The native local staged check belongs to the
-existing Git hook; the CI checkout still verifies GitHub source identity.
-The Kubernetes workflow formerly embedded nontrivial awk/jq host-evidence
-policy in YAML; its testable host-evidence module remains.
-Independent Standards and Spec reviewers reported no P0/P1 in the initial
-rebuild. Their nonblocking recommendations prompted additional source-filter,
-cache-key, token-override, source-history and advisory-evidence regression
-coverage. Local test PASS does not supersede hosted CI or full Local acceptance.
+This document describes the currently configured scope, not evidence that
+every hosted workflow has passed at a particular source revision. A passing
+focused job never supersedes a complete-Local `verifyAll` result.
+The CI redesign history and source-scoped audits are preserved in the
+[archived policy decision](../plans/archive/verification-ci-scope-decision-legacy.md).
