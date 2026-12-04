@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
@@ -38,7 +39,8 @@ class PostgresMigrationIntegrationTest {
       try (var migrator = fixture.login(Principal.RISK_MIGRATOR)) {
         for (var connection : List.of(migrator, runtime)) {
           try (var sql = connection.createStatement();
-              var rows = sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
+              var rows =
+                  sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
             assertTrue(rows.next());
             assertEquals(fixture.systemIdentifier, rows.getString(1));
           }
@@ -57,7 +59,8 @@ class PostgresMigrationIntegrationTest {
 
       try (var sql = runtime.createStatement()) {
         assertEquals(1, sql.executeUpdate("INSERT INTO risk_service.sample_event VALUES (7,'ok')"));
-        try (var rows = sql.executeQuery("SELECT payload FROM risk_service.sample_event WHERE id=7")) {
+        try (var rows =
+            sql.executeQuery("SELECT payload FROM risk_service.sample_event WHERE id=7")) {
           assertTrue(rows.next());
           assertEquals("ok", rows.getString(1));
         }
@@ -69,9 +72,14 @@ class PostgresMigrationIntegrationTest {
           assertTrue(rows.next());
           assertEquals(1L, rows.getLong(1));
         }
-        assertEquals("42501", assertThrows(SQLException.class,
-            () -> sql.executeUpdate("UPDATE risk_service.sample_event SET payload='bad' WHERE id=7"))
-            .getSQLState());
+        assertEquals(
+            "42501",
+            assertThrows(
+                    SQLException.class,
+                    () ->
+                        sql.executeUpdate(
+                            "UPDATE risk_service.sample_event SET payload='bad' WHERE id=7"))
+                .getSQLState());
         assertEquals("42501", assertThrows(SQLException.class,
             () -> sql.executeUpdate("DELETE FROM risk_service.sample_event WHERE id=7"))
             .getSQLState());
@@ -188,24 +196,45 @@ class PostgresMigrationIntegrationTest {
 
   @Test
   void identityInsertDoesNotRequireDirectIdentitySequencePrivileges() throws Exception {
-    try (var fixture = new Fixture(); var admin = fixture.admin();
+    try (var fixture = new Fixture();
+        var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME)) {
       assertEquals(1, fixture.installRisk(admin, runtime));
       try (var sql = runtime.createStatement()) {
-        try (var rows = sql.executeQuery("INSERT INTO risk_service.sample_identity (payload) "
-            + "VALUES ('identity') RETURNING id")) {
+        try (var rows =
+            sql.executeQuery(
+                "INSERT INTO risk_service.sample_identity (payload) "
+                    + "VALUES ('identity') RETURNING id")) {
           assertTrue(rows.next());
           assertEquals(1L, rows.getLong(1));
         }
-        assertEquals("42501", assertThrows(SQLException.class,
-            () -> sql.executeQuery("SELECT nextval('risk_service.sample_identity_id_seq')"))
-            .getSQLState());
-        assertEquals("42501", assertThrows(SQLException.class,
-            () -> sql.execute("UPDATE risk_service.sample_identity "
-                + "SET payload='forbidden' WHERE id=1")).getSQLState());
-        assertEquals("42501", assertThrows(SQLException.class,
-            () -> sql.execute("DELETE FROM risk_service.sample_identity WHERE id=1"))
-            .getSQLState());
+        assertEquals(
+            "42501",
+            assertThrows(
+                    SQLException.class,
+                    () -> {
+                      try (var ignored =
+                          sql.executeQuery(
+                              "SELECT nextval('risk_service.sample_identity_id_seq')")) {
+                        fail("runtime must not access the identity sequence");
+                      }
+                    })
+                .getSQLState());
+        assertEquals(
+            "42501",
+            assertThrows(
+                    SQLException.class,
+                    () ->
+                        sql.execute(
+                            "UPDATE risk_service.sample_identity "
+                                + "SET payload='forbidden' WHERE id=1"))
+                .getSQLState());
+        assertEquals(
+            "42501",
+            assertThrows(
+                    SQLException.class,
+                    () -> sql.execute("DELETE FROM risk_service.sample_identity WHERE id=1"))
+                .getSQLState());
       }
       assertEquals(0, fixture.installRisk(admin, runtime));
     }
@@ -213,18 +242,34 @@ class PostgresMigrationIntegrationTest {
 
   @Test
   void runtimeSearchPathCannotExpandPrivilegesOrInvalidateOwnerReentry() throws Exception {
-    try (var fixture = new Fixture(); var admin = fixture.admin();
+    try (var fixture = new Fixture();
+        var admin = fixture.admin();
         var accountRuntime = fixture.login(Principal.ACCOUNT_RUNTIME);
         var adminSql = admin.createStatement()) {
-      final var accountPolicy = new PostgresMigration.Policy(
-          List.of(new PostgresMigration.TableGrant("owner_fixture", Set.of(
-              PostgresMigration.TablePrivilege.SELECT, PostgresMigration.TablePrivilege.INSERT))),
-          List.of(), List.of());
-      assertEquals(1, PostgresMigration.install(admin, fixture.ownership(),
-          fixture.migrator(Principal.ACCOUNT_MIGRATOR), accountRuntime,
-          PostgresMigration.Owner.ACCOUNT, "classpath:pg275/account", accountPolicy));
-      adminSql.execute("ALTER ROLE risk_service_runtime IN DATABASE " + fixture.database
-          + " SET search_path = account_service, public");
+      final var accountPolicy =
+          new PostgresMigration.Policy(
+              List.of(
+                  new PostgresMigration.TableGrant(
+                      "owner_fixture",
+                      Set.of(
+                          PostgresMigration.TablePrivilege.SELECT,
+                          PostgresMigration.TablePrivilege.INSERT))),
+              List.of(),
+              List.of());
+      assertEquals(
+          1,
+          PostgresMigration.install(
+              admin,
+              fixture.ownership(),
+              fixture.migrator(Principal.ACCOUNT_MIGRATOR),
+              accountRuntime,
+              PostgresMigration.Owner.ACCOUNT,
+              "classpath:pg275/account",
+              accountPolicy));
+      adminSql.execute(
+          "ALTER ROLE risk_service_runtime IN DATABASE "
+              + fixture.database
+              + " SET search_path = account_service, public");
 
       try (var runtime = fixture.login(Principal.RISK_RUNTIME);
           var runtimeSql = runtime.createStatement()) {
@@ -233,16 +278,40 @@ class PostgresMigrationIntegrationTest {
           assertEquals("account_service, public", rows.getString(1));
         }
         assertEquals(1, fixture.installRisk(admin, runtime));
-        assertEquals("42P01", assertThrows(SQLException.class,
-            () -> runtimeSql.executeQuery("SELECT * FROM sample_event")).getSQLState());
-        assertEquals("42501", assertThrows(SQLException.class,
-            () -> runtimeSql.executeQuery("SELECT * FROM account_service.owner_fixture"))
-            .getSQLState());
-        assertEquals(1, runtimeSql.executeUpdate(
-            "INSERT INTO risk_service.sample_event VALUES (51,'qualified')"));
-        assertEquals("42501", assertThrows(SQLException.class,
-            () -> runtimeSql.executeUpdate("UPDATE risk_service.sample_event "
-                + "SET payload='denied' WHERE id=51")).getSQLState());
+        assertEquals(
+            "42P01",
+            assertThrows(
+                    SQLException.class,
+                    () -> {
+                      try (var ignored = runtimeSql.executeQuery("SELECT * FROM sample_event")) {
+                        fail("runtime must not resolve an unqualified relation");
+                      }
+                    })
+                .getSQLState());
+        assertEquals(
+            "42501",
+            assertThrows(
+                    SQLException.class,
+                    () -> {
+                      try (var ignored =
+                          runtimeSql.executeQuery("SELECT * FROM account_service.owner_fixture")) {
+                        fail("runtime must not select another owner's table");
+                      }
+                    })
+                .getSQLState());
+        assertEquals(
+            1,
+            runtimeSql.executeUpdate(
+                "INSERT INTO risk_service.sample_event VALUES (51,'qualified')"));
+        assertEquals(
+            "42501",
+            assertThrows(
+                    SQLException.class,
+                    () ->
+                        runtimeSql.executeUpdate(
+                            "UPDATE risk_service.sample_event "
+                                + "SET payload='denied' WHERE id=51"))
+                .getSQLState());
 
         runtimeSql.execute("SET search_path TO account_service, risk_service, public");
         try (var rows = runtimeSql.executeQuery("SHOW search_path")) {
@@ -281,7 +350,8 @@ class PostgresMigrationIntegrationTest {
         if (owner == PostgresMigration.Owner.RISK) {
           continue;
         }
-        final String location = "classpath:pg275/" + owner.name().toLowerCase(java.util.Locale.ROOT);
+        final String location =
+            "classpath:pg275/" + owner.name().toLowerCase(java.util.Locale.ROOT);
         try (var runtime = fixture.loginRole(owner.runtimeRole())) {
           assertEquals(1, PostgresMigration.install(admin, fixture.ownership(),
               fixture.migratorRole(owner.migratorRole()), runtime, owner, location, policy));
@@ -432,7 +502,8 @@ class PostgresMigrationIntegrationTest {
           foreign.getUsername(), foreign.getPassword())) {
         final String otherSystemIdentifier;
         try (var sql = otherAdmin.createStatement();
-            var rows = sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
+            var rows =
+                sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
           assertTrue(rows.next());
           otherSystemIdentifier = rows.getString(1);
         }
@@ -542,9 +613,12 @@ class PostgresMigrationIntegrationTest {
           "INSERT INTO risk_service.sample_event VALUES (17,'before')"));
       adminSql.execute("GRANT UPDATE(payload) ON risk_service.sample_event "
           + "TO risk_service_runtime");
-      try (var rows = runtimeSql.executeQuery("SELECT "
-          + "has_table_privilege(current_user, 'risk_service.sample_event', 'UPDATE'), "
-          + "has_column_privilege(current_user, 'risk_service.sample_event', 'payload', 'UPDATE')")) {
+      try (var rows =
+          runtimeSql.executeQuery(
+              "SELECT "
+                  + "has_table_privilege(current_user, 'risk_service.sample_event', 'UPDATE'), "
+                  + "has_column_privilege(current_user, 'risk_service.sample_event', "
+                  + "'payload', 'UPDATE')")) {
         assertTrue(rows.next());
         assertFalse(rows.getBoolean(1));
         assertTrue(rows.getBoolean(2));
@@ -557,12 +631,21 @@ class PostgresMigrationIntegrationTest {
 
   @Test
   void migrationThatGrantsPublicSchemaUsageFailsDuringFirstInstallation() throws Exception {
-    try (var fixture = new Fixture(); var admin = fixture.admin();
+    try (var fixture = new Fixture();
+        var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME)) {
-      final var failure = assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
-          fixture.ownership(), fixture.migrator(Principal.RISK_MIGRATOR), runtime,
-          PostgresMigration.Owner.RISK, "classpath:pg275/unsafe-schema",
-          new PostgresMigration.Policy(List.of(), List.of(), List.of())));
+      final var failure =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  PostgresMigration.install(
+                      admin,
+                      fixture.ownership(),
+                      fixture.migrator(Principal.RISK_MIGRATOR),
+                      runtime,
+                      PostgresMigration.Owner.RISK,
+                      "classpath:pg275/unsafe-schema",
+                      new PostgresMigration.Policy(List.of(), List.of(), List.of())));
       assertEquals("Unexpected PostgreSQL service schema grant", failure.getMessage());
     }
   }
@@ -572,29 +655,54 @@ class PostgresMigrationIntegrationTest {
     try (var fixture = new Fixture(); var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME);
         var sql = admin.createStatement(); var runtimeSql = runtime.createStatement()) {
-      final var policy = new PostgresMigration.Policy(
-          List.of(new PostgresMigration.TableGrant("sample_event", Set.of(
-              PostgresMigration.TablePrivilege.SELECT, PostgresMigration.TablePrivilege.INSERT))),
-          List.of(), List.of());
-      assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
-          fixture.ownership(), fixture.migrator(Principal.RISK_MIGRATOR), runtime,
-          PostgresMigration.Owner.RISK, "classpath:pg275/unsafe-missing-usage", policy));
-      try (var rows = sql.executeQuery("SELECT has_schema_privilege("
-          + "'risk_service_runtime', 'risk_service', 'USAGE'), has_table_privilege("
-          + "'risk_service_runtime', 'risk_service.sample_event', 'SELECT')")) {
+      final var policy =
+          new PostgresMigration.Policy(
+              List.of(
+                  new PostgresMigration.TableGrant(
+                      "sample_event",
+                      Set.of(
+                          PostgresMigration.TablePrivilege.SELECT,
+                          PostgresMigration.TablePrivilege.INSERT))),
+              List.of(),
+              List.of());
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              PostgresMigration.install(
+                  admin,
+                  fixture.ownership(),
+                  fixture.migrator(Principal.RISK_MIGRATOR),
+                  runtime,
+                  PostgresMigration.Owner.RISK,
+                  "classpath:pg275/unsafe-missing-usage",
+                  policy));
+      try (var rows =
+          sql.executeQuery(
+              "SELECT has_schema_privilege("
+                  + "'risk_service_runtime', 'risk_service', 'USAGE'), has_table_privilege("
+                  + "'risk_service_runtime', 'risk_service.sample_event', 'SELECT')")) {
         assertTrue(rows.next());
         assertFalse(rows.getBoolean(1));
         assertFalse(rows.getBoolean(2));
       }
-      assertEquals("42501", assertThrows(SQLException.class,
-          () -> runtimeSql.executeQuery("SELECT * FROM risk_service.sample_event"))
-          .getSQLState());
+      assertEquals(
+          "42501",
+          assertThrows(
+                  SQLException.class,
+                  () -> {
+                    try (var ignored =
+                        runtimeSql.executeQuery("SELECT * FROM risk_service.sample_event")) {
+                      fail("runtime must not select a table without schema usage");
+                    }
+                  })
+              .getSQLState());
     }
   }
 
   @Test
   void revokedRuntimeSchemaUsageBlocksExistingInstallationReentry() throws Exception {
-    try (var fixture = new Fixture(); var admin = fixture.admin();
+    try (var fixture = new Fixture();
+        var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME);
         var sql = admin.createStatement()) {
       assertEquals(1, fixture.installRisk(admin, runtime));
@@ -608,20 +716,42 @@ class PostgresMigrationIntegrationTest {
     try (var fixture = new Fixture(); var admin = fixture.admin();
         var runtime = fixture.login(Principal.RISK_RUNTIME);
         var adminSql = admin.createStatement(); var runtimeSql = runtime.createStatement()) {
-      final var policy = new PostgresMigration.Policy(List.of(), List.of(),
-          List.of(new PostgresMigration.FunctionGrant("definer_writer()")));
-      final var failure = assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
-          fixture.ownership(), fixture.migrator(Principal.RISK_MIGRATOR), runtime,
-          PostgresMigration.Owner.RISK, "classpath:pg275/unsafe-definer", policy));
+      final var policy =
+          new PostgresMigration.Policy(
+              List.of(),
+              List.of(),
+              List.of(new PostgresMigration.FunctionGrant("definer_writer()")));
+      final var failure =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  PostgresMigration.install(
+                      admin,
+                      fixture.ownership(),
+                      fixture.migrator(Principal.RISK_MIGRATOR),
+                      runtime,
+                      PostgresMigration.Owner.RISK,
+                      "classpath:pg275/unsafe-definer",
+                      policy));
       assertEquals("SECURITY DEFINER functions require explicit review", failure.getMessage());
-      try (var rows = adminSql.executeQuery("SELECT payload FROM risk_service.private_event WHERE id=1")) {
+      try (var rows =
+          adminSql.executeQuery("SELECT payload FROM risk_service.private_event WHERE id=1")) {
         assertTrue(rows.next());
         assertEquals("initial", rows.getString(1));
       }
-      assertEquals("42501", assertThrows(SQLException.class,
-          () -> runtimeSql.executeQuery("SELECT risk_service.definer_writer()"))
-          .getSQLState());
-      try (var rows = adminSql.executeQuery("SELECT payload FROM risk_service.private_event WHERE id=1")) {
+      assertEquals(
+          "42501",
+          assertThrows(
+                  SQLException.class,
+                  () -> {
+                    try (var ignored =
+                        runtimeSql.executeQuery("SELECT risk_service.definer_writer()")) {
+                      fail("runtime must not invoke a security-definer function");
+                    }
+                  })
+              .getSQLState());
+      try (var rows =
+          adminSql.executeQuery("SELECT payload FROM risk_service.private_event WHERE id=1")) {
         assertTrue(rows.next());
         assertEquals("initial", rows.getString(1));
       }
@@ -710,11 +840,21 @@ class PostgresMigrationIntegrationTest {
       final var validation = pendingFlyway.validateWithResult();
       assertFalse(validation.validationSuccessful);
       assertEquals(1, validation.invalidMigrations.size());
-      assertEquals("RESOLVED_VERSIONED_MIGRATION_NOT_APPLIED",
+      assertEquals(
+          "RESOLVED_VERSIONED_MIGRATION_NOT_APPLIED",
           validation.invalidMigrations.getFirst().errorDetails.errorCode.toString());
-      final var failure = assertThrows(IllegalStateException.class, () -> PostgresMigration.install(admin,
-          fixture.ownership(), fixture.migrator(Principal.RISK_MIGRATOR), runtime,
-          PostgresMigration.Owner.RISK, "classpath:pg275/pending-version", fixture.riskPolicy()));
+      final var failure =
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  PostgresMigration.install(
+                      admin,
+                      fixture.ownership(),
+                      fixture.migrator(Principal.RISK_MIGRATOR),
+                      runtime,
+                      PostgresMigration.Owner.RISK,
+                      "classpath:pg275/pending-version",
+                      fixture.riskPolicy()));
       assertEquals("Versioned owner migration rejected", failure.getMessage());
       try (var rows = sql.executeQuery("SELECT to_regclass('risk_service.pending_v2')")) {
         assertTrue(rows.next());
@@ -991,11 +1131,15 @@ class PostgresMigrationIntegrationTest {
         var runtime = fixture.login(Principal.RISK_RUNTIME);
         var sql = admin.createStatement()) {
       assertEquals(1, fixture.installRisk(admin, runtime));
-      sql.execute("CREATE FUNCTION risk_service.transferred_marker() RETURNS integer "
-          + "LANGUAGE SQL AS $$ SELECT 12 $$");
-      sql.execute("ALTER FUNCTION risk_service.transferred_marker() OWNER TO risk_service_migrator");
-      try (var rows = sql.executeQuery("SELECT has_function_privilege("
-          + "'risk_service_runtime','risk_service.transferred_marker()','EXECUTE')")) {
+      sql.execute(
+          "CREATE FUNCTION risk_service.transferred_marker() RETURNS integer "
+              + "LANGUAGE SQL AS $$ SELECT 12 $$");
+      sql.execute(
+          "ALTER FUNCTION risk_service.transferred_marker() OWNER TO risk_service_migrator");
+      try (var rows =
+          sql.executeQuery(
+              "SELECT has_function_privilege("
+                  + "'risk_service_runtime','risk_service.transferred_marker()','EXECUTE')")) {
         assertTrue(rows.next());
         assertTrue(rows.getBoolean(1));
       }
@@ -1093,8 +1237,10 @@ class PostgresMigrationIntegrationTest {
         for (var principal : Principal.values()) {
           passwords.put(principal, ("test-275-" + UUID.randomUUID()).toCharArray());
         }
-        try (var admin = admin(); var sql = admin.createStatement();
-            var rows = sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
+        try (var admin = admin();
+            var sql = admin.createStatement();
+            var rows =
+                sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
           assertTrue(rows.next());
           systemIdentifier = rows.getString(1);
           PostgresBootstrap.provision(admin, ownership(),
@@ -1158,12 +1304,20 @@ class PostgresMigrationIntegrationTest {
 
     private PostgresMigration.Policy riskPolicy() {
       return new PostgresMigration.Policy(
-          List.of(new PostgresMigration.TableGrant("sample_event", Set.of(
-                  PostgresMigration.TablePrivilege.SELECT, PostgresMigration.TablePrivilege.INSERT)),
-              new PostgresMigration.TableGrant("sample_identity", Set.of(
-                  PostgresMigration.TablePrivilege.SELECT, PostgresMigration.TablePrivilege.INSERT))),
-          List.of(new PostgresMigration.SequenceGrant("sample_sequence", Set.of(
-              PostgresMigration.SequencePrivilege.USAGE))),
+          List.of(
+              new PostgresMigration.TableGrant(
+                  "sample_event",
+                  Set.of(
+                      PostgresMigration.TablePrivilege.SELECT,
+                      PostgresMigration.TablePrivilege.INSERT)),
+              new PostgresMigration.TableGrant(
+                  "sample_identity",
+                  Set.of(
+                      PostgresMigration.TablePrivilege.SELECT,
+                      PostgresMigration.TablePrivilege.INSERT))),
+          List.of(
+              new PostgresMigration.SequenceGrant(
+                  "sample_sequence", Set.of(PostgresMigration.SequencePrivilege.USAGE))),
           List.of(new PostgresMigration.FunctionGrant("sample_marker()")));
     }
 
