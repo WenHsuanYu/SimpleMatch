@@ -600,9 +600,10 @@ Follow the [Docker preflight](../development/development-workflow.md#deployment-
 Each profile creates a new run-owned network and containers. Kafka and Connect use dynamically
 selected loopback ports that remain bound to their containers across real stop/start faults.
 The live task always executes again. Normal build and dependency caches remain available.
-A run report records the source fingerprint, actual image config IDs, repository digests, and exact
-publication evidence. It writes `PASS` only after verifying removal of every owned container and
-network. Reports are in `tools/dependency-tests/build/reports/dependency-tests/cdc/<run-id>/`.
+JUnit assertions verify the source fingerprint, actual Kafka publications and exact removal of
+run-owned containers, volumes and network. The test produces no separate JSON PASS verdict.
+Bounded intermediate recovery observations may still be stored for pre-send auditability and
+failure diagnosis under `tools/dependency-tests/build/reports/dependency-tests/cdc/<run-id>/`.
 This is dependency transport evidence. It does not establish a complete application path or
 Kubernetes recovery certification.
 

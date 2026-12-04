@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -40,23 +41,51 @@ class OwnedNamespaceTest {
       for (String kind : List.of("namespace", "storageclass")) {
         assertTrue(
             client.find("get", kind, "missing", "--ignore-not-found", "-o", "json").isEmpty());
-        assertThrows(IOException.class,
+        assertThrows(
+            IOException.class,
             () -> client.read("get", kind, "missing", "--ignore-not-found", "-o", "json"));
       }
-      api.put("/api/v1/namespaces/kube-system", namespace("kube-system", "cluster", "system"));
-      final var nodes = List.of("a", "b", "c", "d").stream().map(s -> s.repeat(64)).toList();
-      final var owner = new KubernetesOwnership("run",
-          new DockerIdentity(new DockerContext("desktop-linux"), "daemon"),
-          new KubernetesOwnership.Cluster("fixture", "cluster", false, true, nodes, List.of()),
-          "scenario", "original", KindMode.DEDICATED, temporary.resolve("kubeconfig.json"));
-      KubernetesNamespace.retained(client, owner).cleanup(temporary);
+      new OwnedNamespace(client, "missing", "expected-uid", "run").requestDeletion();
       assertTrue(api.deletions.isEmpty());
     }
   }
 
+  @Test
+  void deletionRejectsMissingOrNontextualApiResourceVersion() throws Exception {
+    try (var api = new KubernetesApiFixture(temporary)) {
+      final var target = new OwnedNamespace(api.client(), "scenario", "original", "run");
+      for (int variant = 0; variant < 3; variant++) {
+        final var document =
+            (ObjectNode) api.json.valueToTree(namespace("scenario", "original", "run"));
+        final var metadata = (ObjectNode) document.path("metadata");
+        switch (variant) {
+          case 0 -> metadata.remove("resourceVersion");
+          case 1 -> metadata.put("resourceVersion", "");
+          case 2 -> metadata.put("resourceVersion", 42);
+          default -> throw new AssertionError("unreachable version variant");
+        }
+        api.put("/api/v1/namespaces/scenario", document);
+        assertThrows(IllegalStateException.class, target::requestDeletion);
+        assertTrue(api.deletions.isEmpty());
+      }
+    }
+  }
+
   private Map<String, Object> namespace(String name, String uid, String owner) {
-    return Map.of("apiVersion", "v1", "kind", "Namespace", "metadata",
-        Map.of("name", name, "uid", uid, "resourceVersion", "42", "labels",
+    return Map.of(
+        "apiVersion",
+        "v1",
+        "kind",
+        "Namespace",
+        "metadata",
+        Map.of(
+            "name",
+            name,
+            "uid",
+            uid,
+            "resourceVersion",
+            "42",
+            "labels",
             Map.of(OwnedNamespace.OWNER_LABEL, owner)));
   }
 }

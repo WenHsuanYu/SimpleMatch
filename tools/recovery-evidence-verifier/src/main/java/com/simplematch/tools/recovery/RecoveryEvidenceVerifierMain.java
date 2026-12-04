@@ -13,15 +13,17 @@ public final class RecoveryEvidenceVerifierMain {
    * @param arguments operation and its evidence files, or {@code --help}
    */
   public static void main(String[] arguments) {
+    final var output = System.out;
+    final var error = System.err;
     if (arguments.length == 1 && arguments[0].equals("--help")) {
-      System.out.println("Usage: recovery-evidence-verifier OPERATION EVIDENCE_FILES");
+      output.println("Usage: recovery-evidence-verifier OPERATION EVIDENCE_FILES");
       return;
     }
     try {
       final String result = execute(arguments);
-      System.out.println(result);
+      output.println(result);
     } catch (IOException | IllegalArgumentException failure) {
-      System.err.println("Recovery evidence rejected: " + failure.getMessage());
+      error.println("Recovery evidence rejected: " + failure.getMessage());
       System.exit(1);
     }
   }
@@ -34,11 +36,6 @@ public final class RecoveryEvidenceVerifierMain {
         yield new DependencyRecoveryVerifier().verify(arguments[1], Path.of(arguments[2]));
       }
       case "cdc" -> CdcCommands.execute(arguments);
-      case "market-data" -> {
-        ReportFields.require(
-            arguments.length == 3, "Provide Market Data evidence and verdict paths.");
-        yield new MarketDataEvidenceVerifier().write(Path.of(arguments[1]), Path.of(arguments[2]));
-      }
       default -> throw new IllegalArgumentException("Unknown recovery operation.");
     };
   }

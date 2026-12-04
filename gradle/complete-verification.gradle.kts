@@ -1,13 +1,14 @@
 import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
-import groovy.json.JsonSlurper
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
-import javax.xml.parsers.DocumentBuilderFactory
 
-// Existing tasks retain scenario, resource-lifecycle and verdict ownership.
+// Required verification tasks and resource cleanup fail through their native task results.
 fun requireLocalPreflightCommand(label: String, vararg command: String): String {
     val process = try {
         ProcessBuilder(*command).redirectErrorStream(true).start()
@@ -42,9 +43,8 @@ val scope = tasks.register("verifyAllScope") {
             == "full-native-dev") { "Complete verification requires full-native-dev." }
         check(providers.gradleProperty("kubernetesScenario").orElse("resting-buy").get()
             == "resting-buy") { "Complete verification requires the resting-buy Kubernetes scenario." }
-        check(providers.gradleProperty("kubernetesRetain").orElse("false").get()
-            .equals("false", ignoreCase = true)) {
-            "Complete verification requires Kubernetes cleanup. kubernetesRetain must be false."
+        check(!providers.gradleProperty("kubernetesRetain").isPresent) {
+            "Retired kubernetesRetain is not supported; every Local run cleans up."
         }
         check(providers.gradleProperty("kubernetesDockerContext").orElse("default").get()
             == "default") {
@@ -53,8 +53,7 @@ val scope = tasks.register("verifyAllScope") {
         }
         check(providers.gradleProperty("kubernetesMode").orElse("disposable").get()
             == "disposable") {
-            "Complete verification requires a disposable Kubernetes mode. " +
-                "Use -PkubernetesMode=disposable; dedicated is only for explicit standalone runs."
+            "Complete verification supports disposable Kubernetes runs only."
         }
         // Gradle applies --tests filters after task configuration, so check the
         // selected task graph at execution time, before any test can run.
@@ -115,90 +114,75 @@ val scope = tasks.register("verifyAllScope") {
         }
     }
 }
+// Keep the acceptance owner matrix explicit; Gradle executes each task rather than
+// interpreting a second layer of JUnit XML after the test engines have completed.
+val requiredJUnitOwners = listOf(
+    ":services:account-service" to "test",
+    ":services:risk-service" to "test",
+    ":services:persistence" to "test",
+    ":services:quickfix-gateway" to "test",
+    ":services:quickfix-gateway" to "certificationTest",
+    ":services:market-data-projection" to "test",
+    ":services:unified-market-data" to "test",
+    ":services:marketdata-streamer" to "test",
+    ":services:query-service" to "test",
+    ":services:query-service" to "redisSecurityTest",
+    ":tools:kubernetes-tests" to "test",
+    ":tools:kubernetes-tests" to "manifestTest",
+    ":tools:kubernetes-tests" to "kubernetesTest",
+    ":tools:dependency-tests" to "test",
+    ":tools:dependency-tests" to "postgresTest",
+    ":tools:dependency-tests" to "cdcTest",
+    ":tools:recovery-evidence-verifier" to "test",
+    ":tools:risk-matching-e2e-verifier" to "test"
+)
 val complete = tasks.register("verifyAll") {
     group = "verification"
-    description = "Runs complete local verification and checks the final Kubernetes cleanup verdict."
+    description = "Runs complete local verification, including mandatory Kubernetes cleanup."
     dependsOn(scope, "staticAnalysis", "nativeTest", "manifestCheck", "verifyDependencies",
         "verifyKubernetes", ":services:quickfix-gateway:certificationTest")
     doLast {
-        // A successful test task with no discovered tests is not complete acceptance.
-        // These owners are required by the S5 retained-scope matrix.
-        val requiredJUnitOwners = listOf(
-            ":services:account-service" to "test",
-            ":services:risk-service" to "test",
-            ":services:persistence" to "test",
-            ":services:quickfix-gateway" to "test",
-            ":services:quickfix-gateway" to "certificationTest",
-            ":services:market-data-projection" to "test",
-            ":services:unified-market-data" to "test",
-            ":services:marketdata-streamer" to "test",
-            ":services:query-service" to "test",
-            ":services:query-service" to "redisSecurityTest",
-            ":tools:kubernetes-tests" to "test",
-            ":tools:kubernetes-tests" to "manifestTest",
-            ":tools:kubernetes-tests" to "kubernetesTest",
-            ":tools:dependency-tests" to "test",
-            ":tools:dependency-tests" to "postgresTest",
-            ":tools:dependency-tests" to "cdcTest",
-            ":tools:recovery-evidence-verifier" to "test",
-            ":tools:query-evidence-verifier" to "test",
-            ":tools:risk-matching-e2e-verifier" to "test"
-        )
-        val factory = DocumentBuilderFactory.newInstance()
-        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         for ((projectPath, taskName) in requiredJUnitOwners) {
-            val owner = project(projectPath)
-            val testTask = owner.tasks.named<Test>(taskName).get()
-            check(!testTask.state.skipped) {
-                "Complete verification did not execute required owner $projectPath:$taskName."
-            }
-            val results = owner.file("build/test-results/$taskName")
-                .listFiles { file -> file.isFile && file.name.startsWith("TEST-") &&
-                    file.name.endsWith(".xml") }?.toList().orEmpty()
-            check(results.isNotEmpty()) {
-                "Complete verification has no JUnit XML for $projectPath:$taskName."
-            }
-            if (projectPath == ":tools:kubernetes-tests" && taskName == "test") {
-                // These tests replace independent Shell/Ruby safety owners. Do not allow
-                // an unrelated successful JUnit suite to stand in for their execution.
-                for (name in listOf("HardResetSafetyTest", "MatchingFleetLiveSafetyTest")) {
-                    val report = results.singleOrNull {
-                        it.name == "TEST-com.simplematch.tools.kubernetes.$name.xml"
-                    } ?: error("Complete verification requires the $name safety contract.")
-                    val suite = factory.newDocumentBuilder().parse(report).documentElement
-                    check((suite.getAttribute("tests").toIntOrNull() ?: 0) > 0) {
-                        "Complete verification requires nonempty $name assertions."
-                    }
-                }
-            }
-            var testCases = 0
-            for (result in results) {
-                val suite = factory.newDocumentBuilder().parse(result).documentElement
-                testCases += suite.getAttribute("tests").toIntOrNull()
-                    ?: error("JUnit XML lacks a valid test count: $projectPath:$taskName")
-                for (failure in listOf("failures", "errors", "skipped")) {
-                    check(suite.getAttribute(failure) == "0") {
-                        "Required JUnit owner $projectPath:$taskName contains $failure."
-                    }
-                }
-            }
-            check(testCases > 0) {
-                "Complete verification discovered no tests in $projectPath:$taskName."
+            check(!project(projectPath).tasks.named<Test>(taskName).get().state.skipped) {
+                "Required JUnit owner $projectPath:$taskName was skipped."
             }
         }
-        val kubernetesTask = project(":tools:kubernetes-tests").tasks
-            .named<Test>("kubernetesTest").get()
-        val evidencePath = checkNotNull(kubernetesTask.systemProperties["kubernetesEvidence"]) {
-            "Complete verification has no Kubernetes evidence path."
-        }.toString()
-        val report = rootProject.file(evidencePath).resolve("summary.json")
-        check(report.isFile) {
-            "Complete verification requires a current Kubernetes summary.json."
-        }
-        val summary = JsonSlurper().parse(report) as Map<*, *>
-        for (field in listOf("status", "assertions", "diagnostics", "cleanup")) {
-            check(summary[field] == "PASS") {
-                "Complete verification requires Kubernetes $field=PASS."
+    }
+}
+// Gradle 9.7 exposes the executed result directly. Enforce the original
+// nonempty/zero-skipped and critical safety-class contracts without XML parsing.
+gradle.projectsEvaluated {
+    for ((projectPath, taskName) in requiredJUnitOwners) {
+        val owner = project(projectPath).tasks.named<Test>(taskName)
+        complete.configure { dependsOn(owner) }
+        if (completeInvocation) {
+            owner.configure {
+                failOnNoDiscoveredTests.set(true)
+                filter.isFailOnNoMatchingTests = true
+                val requiredSafetyClasses = if (projectPath == ":tools:kubernetes-tests" &&
+                    taskName == "test") setOf("HardResetSafetyTest", "MatchingFleetLiveSafetyTest")
+                    else emptySet()
+                val observedSafetyClasses = mutableSetOf<String>()
+                addTestListener(object : TestListener {
+                    override fun beforeSuite(suite: TestDescriptor) = Unit
+                    override fun beforeTest(test: TestDescriptor) = Unit
+                    override fun afterTest(test: TestDescriptor, result: TestResult) {
+                        test.className?.substringAfterLast('.')?.let(observedSafetyClasses::add)
+                    }
+                    override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+                        if (suite.parent != null) return
+                        check(result.testCount > 0L) {
+                            "Required JUnit owner $projectPath:$taskName executed zero tests."
+                        }
+                        check(result.skippedTestCount == 0L) {
+                            "Required JUnit owner $projectPath:$taskName skipped tests."
+                        }
+                        check(observedSafetyClasses.containsAll(requiredSafetyClasses)) {
+                            "Required Kubernetes safety tests did not run: " +
+                                (requiredSafetyClasses - observedSafetyClasses)
+                        }
+                    }
+                })
             }
         }
     }

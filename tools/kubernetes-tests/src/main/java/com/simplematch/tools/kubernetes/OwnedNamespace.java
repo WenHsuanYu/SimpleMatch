@@ -13,15 +13,33 @@ record OwnedNamespace(KubernetesClient client, String name, String uid, String r
       return;
     }
     final var metadata = current.orElseThrow().path("metadata");
-    if (!uid.equals(metadata.path("uid").asText())
-        || !runId.equals(metadata.path("labels").path(OWNER_LABEL).asText())) {
+    final var observedUid = metadata.path("uid");
+    final var version = metadata.path("resourceVersion");
+    if (!observedUid.isTextual()
+        || !uid.equals(observedUid.asText())
+        || !name.equals(metadata.path("name").asText())
+        || !runId.equals(metadata.path("labels").path(OWNER_LABEL).asText())
+        || !version.isTextual()
+        || version.asText().isBlank()) {
       throw new IllegalStateException(
-          "The namespace UID or owner label differs from this run. Namespace deletion is blocked.");
+          "Namespace identity, owner label or resource version cannot authorize deletion.");
     }
-    final var options = Map.of("apiVersion", "v1", "kind", "DeleteOptions",
-        "propagationPolicy", "Foreground", "preconditions", Map.of("uid", uid,
-            "resourceVersion", metadata.path("resourceVersion").asText()));
-    client.run(new ObjectMapper().writeValueAsString(options), "delete", "--raw",
-        "/api/v1/namespaces/" + name, "-f", "-");
+    final var options =
+        Map.of(
+            "apiVersion",
+            "v1",
+            "kind",
+            "DeleteOptions",
+            "propagationPolicy",
+            "Foreground",
+            "preconditions",
+            Map.of("uid", uid, "resourceVersion", version.asText()));
+    client.run(
+        new ObjectMapper().writeValueAsString(options),
+        "delete",
+        "--raw",
+        "/api/v1/namespaces/" + name,
+        "-f",
+        "-");
   }
 }

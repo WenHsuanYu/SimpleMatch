@@ -85,20 +85,17 @@ This task selects the Java, static analysis, native CTest, Flyway/dependency,
 QuickFIX and run-owned Kubernetes `resting-buy` owners. Its `verifyAllScope`
 preflight requires an unchanged committed source tree, native
 `full-native-dev`, Kubernetes `resting-buy` and the S5 Shell limits.
-The Local Kubernetes verifier defaults to a run-owned `disposable` kind cluster
-regardless of the selected topology profile. `dedicated` requires an explicit
-`-PkubernetesMode=dedicated`; the Local 5/400 profile rejects that mode.
+The Local Kubernetes verifier only supports a fresh run-owned `disposable` kind cluster,
+regardless of topology profile; dedicated-cluster adoption and retention are not supported.
 Before the full run, review the selected Gradle tasks, source revision, and image inputs.
 Use the normal Gradle and image-builder caches.
 Before complete-local certification, export an absolute `VCPKG_ROOT` pointing to a
 bootstrapped checkout and ensure `kind` is on `PATH`. The pinned ast-grep 0.45.0
 is an optional, explicit local developer check (`./gradlew sourceLint`), not a
 prerequisite or dependency of `staticAnalysis` or `verifyAll`. Run
-`./gradlew --no-daemon verifyAllScope -PkubernetesMode=disposable` to check those
+`./gradlew --no-daemon verifyAllScope` to check those
 prerequisites, the reachable Docker `default` context with a local Unix socket,
-and committed source before
-the full invocation. The complete `verifyAll` task requires `disposable` even
-when standalone Kubernetes verification explicitly selects `dedicated`. Query
+and committed source before the full invocation. Query
 JUnit and static analysis must pass before Kubernetes image acquisition begins;
 all other complete-local test owners and cleanup assertions remain required.
 `manifestCheck` selects strict Local renders and verification workload schemas;
@@ -144,9 +141,10 @@ records below remain separate from this local verification entry.
 ### Evidence and reruns
 
 Use a new run-owned Kubernetes evidence directory for each complete-local run.
-Report a complete-local PASS only after `verifyAll` succeeds for the required source with current evidence and successful cleanup.
-Report focused, interrupted, and retained-environment runs within their observed scope.
-For a retained-environment diagnostic, verify current state, input identity, and ownership as specified by its procedure.
+Report a complete-local PASS only after `verifyAll` succeeds for the required source, including all mandatory JUnit, static-analysis, native and run-owned cleanup gates.
+Report focused and interrupted runs only within their observed scope. Current automatic Local
+verification creates a new disposable kind cluster and never adopts or retains a prior cluster.
+Any manually managed environment diagnostic is outside `verifyAll` and cannot certify its cleanup.
 
 Review the affected contracts and fixtures when execution or acceptance semantics change.
 Integrate related scenario changes into one source revision before the final `verifyAll` run.

@@ -72,7 +72,7 @@ class KubernetesImageLoadingTest {
       final var docker = new DockerContext("desktop-linux");
       final var settings = new KubernetesSettings(root, evidence, temporary,
           LocalDate.of(2026, 8, 17), evidence, "test", KindMode.DISPOSABLE,
-          false, docker, "risk-command",
+          docker, "risk-command",
           com.simplematch.marketreference.MatchingTopologyProfile.STANDARD_15_150);
       final var kind = new KindEnvironment(settings,
           new VerificationContext("test-run-12345", evidence), new DockerIdentity(docker, "test"));

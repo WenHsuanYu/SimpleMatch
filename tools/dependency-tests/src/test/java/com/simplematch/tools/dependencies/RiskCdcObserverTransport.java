@@ -116,7 +116,7 @@ final class RiskCdcObserverTransport {
             committed, jdbc, first, conflict);
       }
     }
-    evidence.complete(environment, List.of());
+    evidence.complete(environment);
   }
 
   private static ApplicationContextRunner observerContext(

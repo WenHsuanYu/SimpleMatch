@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 public final class RiskMatchingE2eVerifierMain {
   private RiskMatchingE2eVerifierMain() {}
 
-  /** Runs one bounded deployed verification and writes machine-readable evidence. */
+  /** Runs one bounded deployed verification and writes cross-process business observations. */
   public static void main(String[] args) throws Exception {
     final VerifierArguments arguments = VerifierArguments.parse(args);
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
@@ -32,14 +32,7 @@ public final class RiskMatchingE2eVerifierMain {
     VerificationEvidenceDirectory.prepare(evidenceDir);
     final VerificationEvidenceWriter evidence = new VerificationEvidenceWriter(json, evidenceDir);
 
-    try {
-      run(arguments, json, evidence);
-    } catch (Exception failure) {
-      if (!Files.exists(evidenceDir.resolve("verifier-verdict.json"))) {
-        evidence.writeFailure(failure, null);
-      }
-      throw failure;
-    }
+    run(arguments, json, evidence);
   }
 
   private static void run(
@@ -59,12 +52,7 @@ public final class RiskMatchingE2eVerifierMain {
     evidence.writeSelectedInstrument(scenario);
     evidence.writeRequest(scenario.request());
 
-    try {
-      verifyInitialScenario(arguments, scenario, deadline, evidence);
-    } catch (Exception failure) {
-      evidence.writeFailure(failure, scenario.command().commandId().toString());
-      throw failure;
-    }
+    verifyInitialScenario(arguments, scenario, deadline, evidence);
   }
 
   private static void verifyInitialScenario(
@@ -99,7 +87,6 @@ public final class RiskMatchingE2eVerifierMain {
 
       evidence.writeRecord(observed);
       evidence.writeMatchingCommand(observed.command());
-      evidence.writePass(admission, observed);
     } finally {
       closeRiskChannel(channel);
     }

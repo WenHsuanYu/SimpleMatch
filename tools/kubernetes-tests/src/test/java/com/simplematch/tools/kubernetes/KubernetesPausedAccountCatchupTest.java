@@ -1,5 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -19,6 +20,22 @@ import org.junit.jupiter.api.Test;
 /** Rejects false catch-up from a broker position lacking the exact durable Account event. */
 class KubernetesPausedAccountCatchupTest {
   private final ObjectMapper json = new ObjectMapper();
+
+  @Test
+  void publishedFixturePayloadCanBeVerifiedWithoutParsingJobLogs() {
+    final var seed = new KubernetesPausedAccountPublisher.Seed(
+        "12345678-1234-1234-1234-123456789012",
+        "87654321-4321-4321-4321-210987654321", 0, 3000, 1700000000000L);
+    final byte[] payload = KubernetesPausedAccountPublisher.payload(seed);
+    assertArrayEquals(payload, KubernetesPausedAccountPublisher.payload(seed),
+        "Publishing the same fixture must produce identical broker payload bytes");
+    final var event = org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+        () -> AccountLifecycleEvent.parseFrom(payload));
+    assertEquals(seed.accountId(), event.getAccountId());
+    assertEquals(seed.eventId(), event.getMetadata().getEventId());
+    assertEquals(seed.createdAtUnixMs(), event.getMetadata().getCreatedAtUnixMs());
+    assertEquals(seed.reservedNotionalUnits(), event.getReservedNotional().getUnits());
+  }
 
   @Test
   void emittedPausedPublisherJobHasExplicitBoundedMemoryEnvelope() {
@@ -56,41 +73,45 @@ class KubernetesPausedAccountCatchupTest {
 
   @Test
   void requiresReceiptInboxCheckpointAndAccountViewToAgree() throws Exception {
-    final var receipt = new KubernetesPausedAccountCatchup.Receipt(
-        UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, 5,
-        "a".repeat(64), 3000);
+    final var seed = new KubernetesPausedAccountPublisher.Seed(
+        UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, 3000,
+        1700000000000L);
+    final String payloadHash = KubernetesPausedAccountCatchup.payloadHash(seed);
     final var checkpoints =
         json.readTree(
             """
             [{"partition":0,"offset":5,"state":"READY"}]
             """);
     final var observed = json.valueToTree(Map.of(
-        "inbox", List.of(Map.of("eventId", receipt.eventId(), "topic", "account.lifecycle",
-            "partition", 0, "offset", 5, "payloadSha256", receipt.payloadSha256())),
-        "accounts", List.of(Map.of("accountId", receipt.accountId(),
-            "eventId", receipt.eventId(), "state", "ACCOUNT_LIFECYCLE_STATE_RESERVED",
+        "inbox", List.of(Map.of("eventId", seed.eventId(), "topic", "account.lifecycle",
+            "partition", 0, "offset", 5, "payloadSha256", payloadHash)),
+        "accounts", List.of(Map.of("accountId", seed.accountId(),
+            "eventId", seed.eventId(), "state", "ACCOUNT_LIFECYCLE_STATE_RESERVED",
             "notional", 3000))));
     assertTrue(KubernetesPausedAccountCatchup.caughtUp(
-        checkpoints, observed, Map.of(0, 6L), List.of(receipt)));
+        checkpoints, observed, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
-        checkpoints, observed, Map.of(0, 7L), List.of(receipt)));
+        checkpoints, observed, Map.of(0, 5L), Map.of(0, 7L), List.of(seed)));
     final var ahead =
         json.readTree(
             """
             [{"partition":0,"offset":6,"state":"READY"}]
             """);
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
-        ahead, observed, Map.of(0, 6L), List.of(receipt)));
+        ahead, observed, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
+    assertFalse(KubernetesPausedAccountCatchup.caughtUp(
+        ahead, observed, Map.of(0, 5L), Map.of(0, 7L), List.of(seed)),
+        "an unrelated extra Kafka append must not substitute for the publisher ACK offset");
     final var wrongEvent = observed.deepCopy();
     ((ObjectNode) wrongEvent.at("/inbox/0"))
         .put("payloadSha256", "b".repeat(64));
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
-        checkpoints, wrongEvent, Map.of(0, 6L), List.of(receipt)));
+        checkpoints, wrongEvent, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
     final var wrongAccount = observed.deepCopy();
     ((ObjectNode) wrongAccount.at("/accounts/0"))
         .put("eventId", UUID.randomUUID().toString());
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
-        checkpoints, wrongAccount, Map.of(0, 6L), List.of(receipt)));
+        checkpoints, wrongAccount, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
   }
 
   @Test
@@ -100,10 +121,10 @@ class KubernetesPausedAccountCatchupTest {
     final String event = UUID.randomUUID().toString();
     final var fixture = json.valueToTree(Map.of("seeds", List.of(
         Map.of("accountId", account, "eventId", event, "partition", 0,
-            "reservedNotionalUnits", 3000),
+            "reservedNotionalUnits", 3000, "createdAtUnixMs", 1700000000000L),
         Map.of("accountId", UUID.randomUUID().toString(),
             "eventId", UUID.randomUUID().toString(), "partition", 1,
-            "reservedNotionalUnits", 4000))));
+            "reservedNotionalUnits", 4000, "createdAtUnixMs", 1700000000000L))));
     final var seeds = KubernetesPausedAccountPublisher.seeds(fixture);
     assertEquals(2, seeds.size());
     final String deployedFixture = json.writeValueAsString(Map.of("seeds", seeds));

@@ -42,13 +42,9 @@ class LocalMemoryBudgetTest {
   }
 
   @Test
-  void localFiveOwnerVerificationCannotTouchDedicatedClusterEvenBeforePreflight() {
-    assertThrows(IllegalStateException.class, () -> KubernetesPrerequisites.requireLocalMode(
-        MatchingTopologyProfile.LOCAL_5_400, KindMode.DEDICATED));
-    KubernetesPrerequisites.requireLocalMode(
-        MatchingTopologyProfile.LOCAL_5_400, KindMode.DISPOSABLE);
-    KubernetesPrerequisites.requireLocalMode(
-        MatchingTopologyProfile.STANDARD_15_150, KindMode.DEDICATED);
+  void automatedVerificationRejectsDedicatedClusterSelection() {
+    assertThrows(IllegalArgumentException.class, () -> KindMode.parse("dedicated"));
+    assertEquals(KindMode.DISPOSABLE, KindMode.parse("disposable"));
   }
 
   @Test

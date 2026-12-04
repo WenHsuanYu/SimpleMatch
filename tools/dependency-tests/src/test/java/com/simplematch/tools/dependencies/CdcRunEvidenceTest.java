@@ -22,18 +22,6 @@ class CdcRunEvidenceTest {
   @TempDir Path directory;
 
   @Test
-  void largeDirtyGitWorktreeDoesNotBlockSourceIdentification() throws Exception {
-    final Path repository = Files.createDirectory(directory.resolve("repository"));
-    final Process init = new ProcessBuilder("git", "init", "-q", repository.toString()).start();
-    assertEquals(0, init.waitFor());
-    final String suffix = "x".repeat(110);
-    for (int index = 0; index < 700; index++) {
-      Files.createFile(repository.resolve("untracked-" + index + "-" + suffix));
-    }
-    assertTrue(CdcRunEvidence.isWorktreeDirty(repository));
-  }
-
-  @Test
   void failedProgressSerializationPreservesLastCompleteReport() throws Exception {
     final var evidence = new CdcRunEvidence(directory,
         mapper.createObjectNode().put("run_id", "atomicity"), "fixture-network");

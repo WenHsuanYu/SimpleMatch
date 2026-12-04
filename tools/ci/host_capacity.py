@@ -185,7 +185,6 @@ def collect_final_host(workspace: Path) -> str:
 def finalise(
     directory: Path,
     receipt: Path,
-    evidence: Path,
     source_sha: str,
     attempt: int,
     workspace: Path,
@@ -199,7 +198,6 @@ def finalise(
         "source_sha": source_sha,
         "run_attempt": attempt,
         "build_stage": receipt_stage(receipt),
-        "summary_present": (evidence / "summary.json").is_file(),
         "scope": "risk-command-hosted",
         "host_samples_status": status,
         "host_sample_count": count,
@@ -224,7 +222,6 @@ def main() -> None:
     collector = subcommands.add_parser("finalise")
     collector.add_argument("--directory", type=Path, required=True)
     collector.add_argument("--receipt", type=Path, required=True)
-    collector.add_argument("--evidence", type=Path, required=True)
     collector.add_argument("--source-sha", required=True)
     collector.add_argument("--attempt", type=int, required=True)
     collector.add_argument("--workspace", type=Path, required=True)
@@ -235,7 +232,6 @@ def main() -> None:
     report = finalise(
         directory=arguments.directory,
         receipt=arguments.receipt,
-        evidence=arguments.evidence,
         source_sha=arguments.source_sha,
         attempt=arguments.attempt,
         workspace=arguments.workspace,

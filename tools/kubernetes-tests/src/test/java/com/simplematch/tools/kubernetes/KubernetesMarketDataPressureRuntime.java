@@ -39,9 +39,7 @@ final class KubernetesMarketDataPressureRuntime {
   KubernetesMarketDataPressureRuntime(KubernetesBusinessEnvironment.PublicOrder context)
       throws Exception {
     target = context.target();
-    ownership =
-        KubernetesOwnership.read(
-            target.run().evidence().resolve("ownership.json"), context.settings().coordination());
+    ownership = target.ownership();
     require(
         ownership.mode() == KindMode.DISPOSABLE
             && ownership.cluster().created()

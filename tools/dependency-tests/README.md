@@ -74,9 +74,10 @@ certify the final five-owner implementation or its UMD pipeline.
 
 Each live task executes again. A run owns its containers and network by a unique run ID.
 Kafka and Connect keep run-selected loopback port bindings across actual restart faults.
-Reports in `build/reports/dependency-tests/cdc/<run-id>/report.json` retain source revision,
-input fingerprint, actual image config IDs and repository digests, and publication digests.
-A report becomes `PASS` only after exact container and network removal checks.
+JUnit tests check the source fingerprint, Kafka publication correctness, and exact owned
+container/network/volume cleanup directly; no additional JSON PASS report is produced.
+Intermediate recovery observations are retained only where they protect pre-send auditability
+or failure diagnosis.
 JUnit XML remains available in `build/test-results/cdcTest/`.
 
 The `recovery-evidence-verifier cdc` Java CLI retains an interface for evidence verification,

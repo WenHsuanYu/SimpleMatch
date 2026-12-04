@@ -5,7 +5,7 @@ import java.util.Map;
 
 /** Carries the validated scenario endpoint without coupling its probes to cluster creation. */
 record KubernetesScenarioTarget(KubernetesClient client, String namespace,
-    VerificationContext run, Map<String, String> replacements) {
+    VerificationContext run, KubernetesOwnership ownership, Map<String, String> replacements) {
   KubernetesScenarioTarget {
     replacements = Map.copyOf(replacements);
   }

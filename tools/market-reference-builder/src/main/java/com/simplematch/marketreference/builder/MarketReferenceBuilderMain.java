@@ -21,7 +21,8 @@ public final class MarketReferenceBuilderMain {
     try {
       run(arguments, Clock.systemUTC());
     } catch (MarketReferenceBuildException exception) {
-      System.err.println("Market Reference build failed: " + exception.getMessage());
+      final var error = System.err;
+      error.println("Market Reference build failed: " + exception.getMessage());
       System.exit(2);
     }
   }
@@ -120,7 +121,8 @@ public final class MarketReferenceBuilderMain {
         workflow.createCandidate(sources, commandLine.tradingDay(), previousArtifact);
     new ApprovedArtifactStore(mapper)
         .writeCandidate(Path.of(commandLine.requiredValue("output-dir")), candidate);
-    System.out.println(
+    final var output = System.out;
+    output.println(
         "Wrote non-deployable candidate with checksum " + candidate.contentSha256());
   }
 
@@ -140,7 +142,8 @@ public final class MarketReferenceBuilderMain {
             commandLine.value("oci-data-image"));
     new ApprovedArtifactStore(mapper)
         .writeFinal(Path.of(commandLine.requiredValue("approved-root")), finalArtifact);
-    System.out.println("Wrote approved final artifact " + finalArtifact.identity().value());
+    final var output = System.out;
+    output.println("Wrote approved final artifact " + finalArtifact.identity().value());
   }
 
 }

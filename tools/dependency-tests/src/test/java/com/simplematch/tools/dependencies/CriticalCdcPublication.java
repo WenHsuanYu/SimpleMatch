@@ -72,7 +72,7 @@ final class CriticalCdcPublication {
         }
       }
     }
-    evidence.complete(environment, observations);
+    evidence.complete(environment);
   }
 
   void verifyFailClosedBeforeStartingConnect() throws Exception {

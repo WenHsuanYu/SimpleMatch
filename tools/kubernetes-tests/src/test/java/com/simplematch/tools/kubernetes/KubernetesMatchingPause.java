@@ -28,8 +28,7 @@ final class KubernetesMatchingPause implements AutoCloseable {
   private KubernetesMatchingPause(KubernetesBusinessEnvironment.PublicOrder context, int partition)
       throws Exception {
     this.context = context;
-    owner = KubernetesOwnership.read(context.target().run().evidence().resolve("ownership.json"),
-        context.settings().coordination());
+    owner = context.target().ownership();
     if (!owner.runId().equals(context.target().run().runId())
         || !owner.namespace().equals(context.target().namespace())) {
       throw new IllegalStateException("Matching fault receipt differs from this run");

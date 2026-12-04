@@ -9,13 +9,17 @@ import java.time.LocalDate;
  * Historical artifacts keep their original trading day.
  */
 record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate day,
-    Path delivery, String tag, KindMode mode, boolean retain, DockerContext dockerContext,
+    Path delivery, String tag, KindMode mode, DockerContext dockerContext,
     String scenario, MatchingTopologyProfile topologyProfile) {
   static Path coordinationDirectory() {
     return Path.of("/tmp/simplematch-kubernetes-coordination");
   }
 
   static KubernetesSettings selected() {
+    if (System.getProperty("kubernetesRetain") != null) {
+      throw new IllegalArgumentException(
+          "kubernetesRetain was retired: Local runs always clean up");
+    }
     final Path root = Path.of(System.getProperty("verificationRepoRoot")).toAbsolutePath();
     final String day = System.getProperty("kubernetesTradingDay", "2026-08-17");
     final String evidence = System.getProperty("kubernetesEvidence");
@@ -40,7 +44,6 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
         coordinationDirectory(),
         LocalDate.parse(day), root.resolve(System.getProperty("kubernetesDeliveryManifest",
             approvedDelivery)), tag, mode,
-        Boolean.parseBoolean(System.getProperty("kubernetesRetain", "false")),
         new DockerContext(System.getProperty("kubernetesDockerContext", "default")),
         scenario, topologyProfile);
   }

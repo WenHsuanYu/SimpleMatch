@@ -56,12 +56,13 @@ for unstaged changes.
 
 `tools/ci/host_capacity.py` collects 15-second Linux host samples for CPU
 jiffies, MemAvailable, workspace/Docker free bytes and network counters.
-`stage.json` records SHA, attempt, build stage, sample count/continuity and
-whether the Kubernetes summary exists. A missing, stale or corrupt sample is
-`MISSING` or `INVALID`, never invented. Host measurements are advisory:
-they are **not** container memory, image transfer bytes, Kafka durability or
-business success. The separate Kubernetes `summary.json` remains a mandatory
-all-fields-`PASS` gate, including run-owned cleanup.
+`stage.json` records SHA, attempt, build stage, and sample count/continuity.
+A missing, stale or corrupt sample is `MISSING` or `INVALID`, never invented.
+Host measurements are advisory: they are **not** container memory, image
+transfer bytes, Kafka durability, or business success. The Kubernetes JUnit
+test task is the required Hosted gate, including run-owned cleanup: a failed
+assertion or cleanup fails Gradle and therefore the CI job without an additional
+JSON verdict parser.
 
 After CI changes run:
 

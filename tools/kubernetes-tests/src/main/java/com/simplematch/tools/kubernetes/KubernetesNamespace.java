@@ -27,18 +27,32 @@ final class KubernetesNamespace {
 
   void create() throws Exception {
     attempted = true;
-    client.create(new ObjectMapper().valueToTree(Map.of("apiVersion", "v1", "kind", "Namespace",
-        "metadata", Map.of("name", name, "labels", Map.of(OwnedNamespace.OWNER_LABEL, runId)))));
-    uid = observedOwner().orElseThrow(
-        () -> new IllegalStateException("created namespace is absent")).path("uid").asText();
-  }
-
-  static KubernetesNamespace retained(KubernetesClient client, KubernetesOwnership owner) {
-    final var namespace = new KubernetesNamespace(
-        client, owner.namespace(), owner.runId(), owner.cluster().uid());
-    namespace.uid = owner.namespaceUid();
-    namespace.attempted = true;
-    return namespace;
+    final var created =
+        client.createNamespace(
+            new ObjectMapper()
+                .valueToTree(
+                    Map.of(
+                        "apiVersion",
+                        "v1",
+                        "kind",
+                        "Namespace",
+                        "metadata",
+                        Map.of(
+                            "name", name, "labels", Map.of(OwnedNamespace.OWNER_LABEL, runId)))));
+    final var metadata = created.path("metadata");
+    final var creationUidValue = metadata.path("uid");
+    final String creationUid = creationUidValue.asText();
+    if (!"Namespace".equals(created.path("kind").asText())
+        || !name.equals(metadata.path("name").asText())
+        || !runId.equals(metadata.path("labels").path(OwnedNamespace.OWNER_LABEL).asText())
+        || !creationUidValue.isTextual()
+        || creationUid.isBlank()) {
+      throw new IllegalStateException("Kubernetes namespace creation UID or ownership is missing");
+    }
+    uid = creationUid;
+    if (observedOwner().isEmpty()) {
+      throw new IllegalStateException("created namespace is absent");
+    }
   }
 
   private Optional<JsonNode> observedOwner() throws Exception {
@@ -47,7 +61,11 @@ final class KubernetesNamespace {
       return Optional.empty();
     }
     final var metadata = current.orElseThrow().path("metadata");
-    if (!runId.equals(metadata.path("labels").path(OwnedNamespace.OWNER_LABEL).asText())
+    final var observedUid = metadata.path("uid");
+    if (!observedUid.isTextual()
+        || observedUid.asText().isBlank()
+        || !name.equals(metadata.path("name").asText())
+        || !runId.equals(metadata.path("labels").path(OwnedNamespace.OWNER_LABEL).asText())
         || (!uid.isEmpty() && !uid.equals(metadata.path("uid").asText()))) {
       throw new IllegalStateException(
           "The namespace owner label or UID differs from this run. "
@@ -60,14 +78,22 @@ final class KubernetesNamespace {
     if (!attempted) {
       return;
     }
-    final String observed = client.read("get", "namespace", "kube-system", "-o", "json")
-        .path("metadata").path("uid").asText();
+    final String observed =
+        client
+            .read("get", "namespace", "kube-system", "-o", "json")
+            .path("metadata")
+            .path("uid")
+            .asText();
     if (!clusterUid.equals(observed)) {
       throw new IllegalStateException(
           "The kube-system namespace UID differs from the recorded cluster UID. "
               + "Namespace cleanup is blocked.");
     }
     final var metadata = observedOwner();
+    if (metadata.isPresent() && uid.isBlank()) {
+      throw new IllegalStateException(
+          "Namespace creation UID was not established; manual cleanup is required");
+    }
     final List<String> volumes = new ArrayList<>();
     for (var volume : client.read("get", "pv", "-o", "json").path("items")) {
       if (name.equals(volume.path("spec").path("claimRef").path("namespace").asText())) {
@@ -76,14 +102,22 @@ final class KubernetesNamespace {
     }
     if (metadata.isPresent()) {
       KindHealth.requireStable(client, evidence, "before-cleanup");
-      new OwnedNamespace(client, name, metadata.orElseThrow().path("uid").asText(), runId)
-          .requestDeletion();
-      client.execute("", Duration.ofMinutes(4), "wait", "--for=delete", "namespace/" + name,
-          "--timeout=180s").checked();
+      new OwnedNamespace(client, name, uid, runId).requestDeletion();
+      client
+          .execute(
+              "",
+              Duration.ofMinutes(4),
+              "wait",
+              "--for=delete",
+              "namespace/" + name,
+              "--timeout=180s")
+          .checked();
     }
     for (String volume : volumes) {
-      client.execute("", Duration.ofMinutes(4), "wait", "--for=delete", "pv/" + volume,
-          "--timeout=180s").checked();
+      client
+          .execute(
+              "", Duration.ofMinutes(4), "wait", "--for=delete", "pv/" + volume, "--timeout=180s")
+          .checked();
     }
   }
 

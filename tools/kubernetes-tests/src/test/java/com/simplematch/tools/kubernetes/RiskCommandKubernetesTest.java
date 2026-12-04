@@ -28,7 +28,6 @@ class RiskCommandKubernetesTest {
             assertEquals(
                 facts.expected().path("artifactContentSha256"),
                 selected.path("artifactContentSha256")),
-        () -> assertEquals("PASS", facts.verifier().path("status").asText()),
         () -> assertEquals("ACCEPTED", facts.outcome().path("terminalStatus").asText()),
         () -> assertEquals("ACCEPTED", admission.path("state").asText()),
         () -> assertEquals(facts.request().path("commandId"), admission.path("commandId")),

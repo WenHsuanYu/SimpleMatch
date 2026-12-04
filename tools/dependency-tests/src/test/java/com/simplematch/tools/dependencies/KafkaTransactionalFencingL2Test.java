@@ -464,13 +464,11 @@ final class KafkaTransactionalFencingL2Test {
       previousProducer.beginTransaction();
       append(previousProducer, events, "A-staged-before-rebalance");
       stageOffset(previousProducer, commands, 2, previous.groupMetadata());
-      System.out.println("L2_OLD_STAGED phase=old_offset_staged");
 
       // A's transaction remains open while its group membership is revoked.
       previous.unsubscribe();
       current.subscribe(List.of(commands));
       awaitAssigned(current, partition);
-      System.out.println("L2_OLD_STAGED phase=new_owner_assigned");
       currentProducer.initTransactions();
       currentProducer.beginTransaction();
       append(currentProducer, events, "B-new-generation");
@@ -480,10 +478,8 @@ final class KafkaTransactionalFencingL2Test {
       // Distinct transactional IDs avoid reverse PID fencing but preserve
       // this old in-flight transaction, even after a new holder is assigned.
       previousProducer.commitTransaction();
-      System.out.println("L2_OLD_STAGED phase=old_commit_after_new_generation");
       stageOffset(currentProducer, commands, 4, current.groupMetadata());
       currentProducer.commitTransaction();
-      System.out.println("L2_OLD_STAGED phase=new_commit_complete");
       assertEquals(4, committedNext(commands, group));
       assertEquals(
           List.of("A-staged-before-rebalance", "B-new-generation"),

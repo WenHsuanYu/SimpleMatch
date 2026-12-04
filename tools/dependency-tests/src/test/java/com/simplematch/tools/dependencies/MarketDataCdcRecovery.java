@@ -72,7 +72,6 @@ final class MarketDataCdcRecovery {
 
   void verify() throws Exception {
     final CdcEnvironment environment = CdcEnvironment.marketDataRecovery();
-    System.out.println("Market Data recovery run " + environment.runId);
     CdcRunEvidence evidence = null;
     final List<JsonNode> observations;
     try (environment) {
@@ -160,7 +159,7 @@ final class MarketDataCdcRecovery {
       }
       throw failure;
     }
-    evidence.complete(environment, observations);
+    evidence.complete(environment);
   }
 
   /** Exercises a separate shared-dependency pressure profile through the same T06 recovery. */
@@ -176,7 +175,6 @@ final class MarketDataCdcRecovery {
   private void verifyLostSlot(boolean resourcePressure) throws Exception {
     final CdcEnvironment environment = resourcePressure
         ? CdcEnvironment.marketDataPressure() : CdcEnvironment.marketDataRecovery();
-    System.out.println("Market Data lost-slot run " + environment.runId);
     CdcRunEvidence evidence = null;
     final List<JsonNode> observations;
     try (environment) {
@@ -351,7 +349,7 @@ final class MarketDataCdcRecovery {
       }
       throw failure;
     }
-    evidence.complete(environment, observations);
+    evidence.complete(environment);
   }
 
   /** A separate connection must fail to acquire the table lock needed by an intent insert. */

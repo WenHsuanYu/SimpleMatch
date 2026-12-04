@@ -21,8 +21,7 @@ final class KubernetesQueryStopFence {
 
   KubernetesQueryStopFence(KubernetesBusinessEnvironment.PublicOrder context) throws Exception {
     target = context.target();
-    ownership = KubernetesOwnership.read(
-        target.run().evidence().resolve("ownership.json"), context.settings().coordination());
+    ownership = target.ownership();
     assertEquals(target.run().runId(), ownership.runId());
     assertEquals(target.namespace(), ownership.namespace());
     docker = ownership.docker().context().commands(context.settings().root());

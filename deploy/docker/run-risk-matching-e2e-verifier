@@ -15,9 +15,8 @@ fi
 mkdir -p "$evidence_dir"
 rm -f "$evidence_dir/.ready" "$evidence_dir/.collected" "$evidence_dir/.exit-code"
 
-# Do not use `set -e` around the verifier. A failed verification still owns valuable JSON evidence
-# (especially verifier-verdict.json), and the outer harness must be allowed to collect it before the
-# Job becomes terminal.
+# Do not use `set -e` around the verifier. A failed verification may leave useful business
+# observations, and the outer harness must collect them before the Job becomes terminal.
 set +e
 /app/bin/risk-matching-e2e-verifier "$@"
 verifier_status=$?

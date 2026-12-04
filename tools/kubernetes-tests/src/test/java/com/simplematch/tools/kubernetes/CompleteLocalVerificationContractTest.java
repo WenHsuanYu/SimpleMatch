@@ -21,7 +21,7 @@ class CompleteLocalVerificationContractTest {
     final var result = run("mode", "verifyAllScope", "-PkubernetesMode=dedicated");
     assertEquals(1, result.exitCode(), result.output());
     assertTrue(
-        result.output().contains("Complete verification requires a disposable Kubernetes mode"),
+        result.output().contains("Complete verification supports disposable Kubernetes runs only"),
         result.output());
   }
 

@@ -1,8 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.nio.file.Files;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -15,36 +13,6 @@ final class KindTopology {
 
   static void preflight(KubernetesSettings settings, BoundedCommand commands) throws Exception {
     OwnedKindCluster.requireNoAbandoned(commands, settings.dockerContext());
-    if (settings.mode() == KindMode.DEDICATED) {
-      final String cluster = settings.mode().cluster("");
-      final String clusters = commands.run(List.of("kind", "get", "clusters"), "",
-          Duration.ofSeconds(20)).checked();
-      if (clusters.lines().anyMatch(cluster::equals)) {
-        requireExisting(settings, commands, cluster);
-      }
-    }
-  }
-
-  private static void requireExisting(KubernetesSettings settings, BoundedCommand commands,
-      String cluster) throws Exception {
-    if (Files.isSymbolicLink(settings.coordination())) {
-      throw new IllegalArgumentException("coordination directory must not be a symlink");
-    }
-    Files.createDirectories(settings.coordination());
-    final var config = Files.createTempFile(settings.coordination(), "preflight-", ".kubeconfig");
-    try {
-      Files.writeString(config, commands.run(List.of("kind", "get", "kubeconfig", "--name",
-          cluster), "", Duration.ofSeconds(20)).checked());
-      final var client = new KubernetesClient(
-          settings.root(), config, "kind-" + cluster, "default");
-      final var nodes = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
-      validate(client, nodes, cluster);
-      KubernetesOwnership.requireReusable(settings, nodes,
-          client.read("get", "namespace", "kube-system", "-o", "json")
-              .path("metadata").path("uid").asText());
-    } finally {
-      Files.deleteIfExists(config);
-    }
   }
 
   static void validate(KubernetesClient client, List<JsonNode> nodes, String cluster)

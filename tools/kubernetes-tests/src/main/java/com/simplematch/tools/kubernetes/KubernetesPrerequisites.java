@@ -17,7 +17,6 @@ record KubernetesPrerequisites(DockerIdentity docker, KubernetesInput input,
     KubernetesProfile profile, String scenario, String sourceFingerprint,
     String verificationFingerprint, Optional<LocalMemoryBudget.Plan> memoryPlan) {
   static KubernetesPrerequisites observe(KubernetesSettings settings) throws Exception {
-    requireLocalMode(settings.topologyProfile(), settings.mode());
     if (Files.exists(settings.evidence(), LinkOption.NOFOLLOW_LINKS)) {
       throw new IllegalArgumentException(
           "The evidence path already exists. Select an unused evidence path.");
@@ -69,13 +68,6 @@ record KubernetesPrerequisites(DockerIdentity docker, KubernetesInput input,
 
   String daemonId() {
     return docker.daemonId();
-  }
-
-  static void requireLocalMode(MatchingTopologyProfile selected, KindMode mode) {
-    if (selected == MatchingTopologyProfile.LOCAL_5_400 && mode != KindMode.DISPOSABLE) {
-      throw new IllegalStateException(
-          "Local 5/400 verification requires an owned disposable cluster");
-    }
   }
 
   /**

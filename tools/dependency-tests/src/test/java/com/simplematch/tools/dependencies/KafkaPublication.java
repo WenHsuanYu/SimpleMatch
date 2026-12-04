@@ -31,7 +31,6 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 final class KafkaPublication implements AutoCloseable {
   private final KafkaConsumer<byte[], byte[]> consumer;
   private final Admin metadata;
-  private final List<JsonNode> publications = new ArrayList<>();
   private final ObjectMapper mapper = new ObjectMapper();
 
   KafkaPublication(String bootstrap) {
@@ -112,7 +111,6 @@ final class KafkaPublication implements AutoCloseable {
                           .put("name", header.key())
                           .put("value_hex", HexFormat.of().formatHex(header.value())));
           final var result = CdcPublicationVerifier.verify(probe, baseline, fact);
-          publications.add(result);
           return result;
         }
       }
@@ -162,10 +160,6 @@ final class KafkaPublication implements AutoCloseable {
     return description(owner.topic()).partitions().stream()
         .map(partition -> new TopicPartition(owner.topic(), partition.partition()))
         .toList();
-  }
-
-  List<JsonNode> publications() {
-    return List.copyOf(publications);
   }
 
   /** Closes the ephemeral observer within its own deadline. */

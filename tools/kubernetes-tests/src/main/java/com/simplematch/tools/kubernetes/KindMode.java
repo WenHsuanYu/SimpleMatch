@@ -1,16 +1,14 @@
 package com.simplematch.tools.kubernetes;
 
-/** Owns the two current cluster naming and deletion policies. */
+/** Restricts automated verification to a fresh disposable kind cluster. */
 enum KindMode {
-  DEDICATED,
   DISPOSABLE;
 
   static KindMode parse(String value) {
     return switch (value) {
-      case "dedicated" -> DEDICATED;
       case "disposable" -> DISPOSABLE;
       default -> throw new IllegalArgumentException(
-          "kubernetesMode must be dedicated or disposable");
+          "Automated verification only supports kubernetesMode=disposable");
     };
   }
 
@@ -19,11 +17,7 @@ enum KindMode {
   }
 
   String cluster(String runId) {
-    return this == DEDICATED ? "simplematch-live" : namespace(runId);
-  }
-
-  boolean mayDelete(boolean created, boolean prepared) {
-    return created && (this == DISPOSABLE || !prepared);
+    return namespace(runId);
   }
 
   String value() {

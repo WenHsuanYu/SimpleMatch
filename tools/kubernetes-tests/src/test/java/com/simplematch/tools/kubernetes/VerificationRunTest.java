@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,7 +33,7 @@ class VerificationRunTest {
             IOException.class,
             () ->
                 VerificationRun.verify(
-                    new VerificationRequest(evidence, temporary.resolve("leases"), false),
+                    request(evidence),
                     resources,
                     run -> {
                       throw new AssertionError("setup did not complete");
@@ -48,16 +46,16 @@ class VerificationRunTest {
   }
 
   @Test
-  void reportsSuccessOnlyAfterAssertionsDiagnosticsAndOwnedCleanup() throws Exception {
+  void reportsSuccessThroughAssertionsAndOwnedCleanupWithoutCustomVerdict() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     final Path evidence = temporary.resolve("success");
-    VerificationRun.verify(new VerificationRequest(evidence, temporary.resolve("leases"), false),
-        resources, run -> assertEquals("owned resource",
-            Files.readString(resources.owned.resolve("state"))));
+    VerificationRun.verify(
+        request(evidence),
+        resources,
+        run -> assertEquals("owned resource", Files.readString(resources.owned.resolve("state"))));
 
-    final JsonNode report = new ObjectMapper().readTree(evidence.resolve("summary.json").toFile());
-    assertEquals("PASS", report.path("status").asText());
-    assertEquals("PASS", report.path("cleanup").asText());
+    assertFalse(Files.exists(evidence.resolve("summary.json")));
+    assertFalse(Files.exists(evidence.resolve("diagnostic.txt")));
     assertFalse(Files.exists(resources.owned));
     assertEquals("foreign owner", Files.readString(resources.external.resolve("foreign")));
   }
@@ -75,7 +73,7 @@ class VerificationRunTest {
             IOException.class,
             () ->
                 VerificationRun.verify(
-                    new VerificationRequest(evidence, temporary.resolve("leases"), false),
+                    request(evidence),
                     resources,
                     run -> {
                       throw primary;
@@ -83,28 +81,51 @@ class VerificationRunTest {
 
     assertSame(primary, failure);
     assertArrayEquals(new Throwable[] {cleanup}, failure.getSuppressed());
-    final JsonNode report = new ObjectMapper().readTree(evidence.resolve("summary.json").toFile());
-    assertEquals("FAIL", report.path("status").asText());
-    assertEquals("FAIL", report.path("cleanup").asText());
-    assertTrue(report.path("primary_failure").asText().contains("business assertion failed"));
-    assertTrue(report.path("cleanup_failure").asText().contains("owned cleanup failed"));
-    assertFalse(report.toString().contains("primary-secret"));
-    assertFalse(report.toString().contains("cleanup-secret"));
+    assertFalse(Files.exists(evidence.resolve("summary.json")));
+    assertEquals("owned resource", Files.readString(evidence.resolve("diagnostic.txt")));
     assertTrue(Files.exists(resources.owned));
   }
 
   @Test
-  void diagnosticFailureKeepsItsCauseAndStillCleansTheOwnedResource() throws Exception {
+  void diagnosticFailureIsSuppressedOnPrimaryAndStillCleansTheOwnedResource() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
+    final IOException primary = new IOException("scenario failure");
+    resources.diagnosticFailure = new IOException("diagnostic collection unavailable");
     final Path evidence = temporary.resolve("missing-diagnostic-source");
-    assertThrows(IOException.class, () -> VerificationRun.verify(
-        new VerificationRequest(evidence, temporary.resolve("leases"), false), resources,
-        run -> Files.createDirectory(run.evidence().resolve("diagnostic.txt"))));
-    final var report = new ObjectMapper().readTree(evidence.resolve("summary.json").toFile());
-    assertEquals("FAIL", report.path("status").asText());
-    assertEquals("FAIL", report.path("diagnostics").asText());
-    assertEquals("PASS", report.path("cleanup").asText());
-    assertTrue(report.path("diagnostic_failure").asText().contains("diagnostic.txt"));
+    final IOException failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                VerificationRun.verify(
+                    request(evidence),
+                    resources,
+                    run -> {
+                      throw primary;
+                    }));
+    assertSame(primary, failure);
+    assertArrayEquals(new Throwable[] {resources.diagnosticFailure}, failure.getSuppressed());
+    assertFalse(Files.exists(evidence.resolve("summary.json")));
+    assertFalse(Files.exists(resources.owned));
+  }
+
+  @Test
+  void diagnosticAssertionErrorCannotPreventOwnedCleanup() throws Exception {
+    final var resources = new ResourceFixture(temporary.resolve("external"));
+    final IOException primary = new IOException("business failed");
+    final AssertionError diagnostic = new AssertionError("diagnostic probe failed");
+    resources.diagnosticAssertion = diagnostic;
+    final IOException observed =
+        assertThrows(
+            IOException.class,
+            () ->
+                VerificationRun.verify(
+                    request(temporary.resolve("error-diagnostic")),
+                    resources,
+                    run -> {
+                      throw primary;
+                    }));
+    assertSame(primary, observed);
+    assertArrayEquals(new Throwable[] {diagnostic}, observed.getSuppressed());
     assertFalse(Files.exists(resources.owned));
   }
 
@@ -113,27 +134,34 @@ class VerificationRunTest {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     resources.cleanupFailure = new IOException("owned cleanup failed");
     final Path evidence = temporary.resolve("cleanup-failed");
-    assertThrows(IOException.class, () -> VerificationRun.verify(
-        new VerificationRequest(evidence, temporary.resolve("leases"), false), resources,
-        run -> assertTrue(Files.exists(resources.owned))));
-
-    final JsonNode report = new ObjectMapper().readTree(evidence.resolve("summary.json").toFile());
-    assertEquals("PASS", report.path("assertions").asText());
-    assertEquals("FAIL", report.path("status").asText());
+    final IOException cleanup =
+        assertThrows(
+            IOException.class,
+            () ->
+                VerificationRun.verify(
+                    request(evidence),
+                    resources,
+                    run -> assertTrue(Files.exists(resources.owned))));
+    assertSame(resources.cleanupFailure, cleanup);
+    assertFalse(Files.exists(evidence.resolve("summary.json")));
   }
 
   @Test
-  void explicitRetentionPreservesOwnedResourcesAndReportsRetention() throws Exception {
+  void everyRunCleansUpAndReleasesTheEnvironmentLease() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
-    final Path evidence = temporary.resolve("retained");
-    VerificationRun.verify(new VerificationRequest(evidence, temporary.resolve("leases"), true),
-        resources, run -> assertTrue(Files.exists(resources.owned)));
+    final Path evidence = temporary.resolve("first-run");
+    VerificationRun.verify(
+        request(evidence), resources, run -> assertTrue(Files.exists(resources.owned)));
 
-    final JsonNode report = new ObjectMapper().readTree(evidence.resolve("summary.json").toFile());
-    assertEquals("RETAINED", report.path("status").asText());
-    assertEquals("RETAINED", report.path("cleanup").asText());
-    assertTrue(Files.exists(resources.owned));
-    assertEquals("owned resource", Files.readString(evidence.resolve("diagnostic.txt")));
+    assertFalse(Files.exists(evidence.resolve("summary.json")));
+    assertFalse(Files.exists(resources.owned));
+    assertFalse(Files.exists(evidence.resolve("diagnostic.txt")));
+    final var next = new ResourceFixture(temporary.resolve("other-external"));
+    VerificationRun.verify(
+        request(temporary.resolve("second-run")),
+        next,
+        run -> assertTrue(Files.exists(next.owned)));
+    assertFalse(Files.exists(next.owned));
   }
 
   @Test
@@ -145,8 +173,7 @@ class VerificationRunTest {
             TimeoutException.class,
             () ->
                 VerificationRun.verify(
-                    new VerificationRequest(
-                        temporary.resolve("timeout"), temporary.resolve("leases"), false),
+                    request(temporary.resolve("timeout")),
                     resources,
                     run -> {
                       throw timeout;
@@ -161,18 +188,21 @@ class VerificationRunTest {
     final var started = new CountDownLatch(1);
     final var failure = new AtomicReference<Exception>();
     final var interrupted = new AtomicBoolean();
-    final Thread worker = new Thread(() -> {
-      try {
-        VerificationRun.verify(new VerificationRequest(temporary.resolve("cancelled"),
-            temporary.resolve("leases"), false), resources, run -> {
-              started.countDown();
-              Thread.sleep(30_000);
-            });
-      } catch (Exception cancelled) {
-        failure.set(cancelled);
-        interrupted.set(Thread.currentThread().isInterrupted());
-      }
-    });
+    final Thread worker =
+        new Thread(() -> {
+          try {
+            VerificationRun.verify(
+                request(temporary.resolve("cancelled")),
+                resources,
+                run -> {
+                  started.countDown();
+                  Thread.sleep(30_000);
+                });
+          } catch (Exception cancelled) {
+            failure.set(cancelled);
+            interrupted.set(Thread.currentThread().isInterrupted());
+          }
+        });
     worker.start();
     try {
       assertTrue(started.await(5, TimeUnit.SECONDS));
@@ -188,11 +218,17 @@ class VerificationRunTest {
     }
   }
 
+  private VerificationRequest request(Path evidence) {
+    return new VerificationRequest(evidence, temporary.resolve("leases"));
+  }
+
   private static final class ResourceFixture implements VerificationResources {
     private final Path external;
     private Path owned;
     private IOException setupFailure;
     private IOException cleanupFailure;
+    private IOException diagnosticFailure;
+    private AssertionError diagnosticAssertion;
 
     ResourceFixture(Path external) throws IOException {
       this.external = Files.createDirectory(external);
@@ -216,8 +252,14 @@ class VerificationRunTest {
 
     @Override
     public void diagnose(VerificationContext run) throws IOException {
-      Files.writeString(run.evidence().resolve("diagnostic.txt"),
-          Files.readString(owned.resolve("state")));
+      if (diagnosticAssertion != null) {
+        throw diagnosticAssertion;
+      }
+      if (diagnosticFailure != null) {
+        throw diagnosticFailure;
+      }
+      Files.writeString(
+          run.evidence().resolve("diagnostic.txt"), Files.readString(owned.resolve("state")));
     }
 
     @Override

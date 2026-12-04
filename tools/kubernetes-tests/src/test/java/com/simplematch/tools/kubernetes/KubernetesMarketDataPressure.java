@@ -55,9 +55,6 @@ final class KubernetesMarketDataPressure {
 
   /** Advances only after each sampled interval and actual critical observation succeeds. */
   void verify() throws Exception {
-    assertFalse(
-        context.settings().retain(),
-        "Pressure experiment requires disposable cleanup even after an interrupted phase");
     final var healthy = begin("healthy", false, false);
     assertTrue(healthy.before().slot(OLD_SLOT).active());
     proof.awaitProjection(critical("healthy"));

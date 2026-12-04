@@ -54,15 +54,11 @@ final class RiskCommandProbe {
         request.path("commandId").asText()).toString());
     final JsonNode admission = json.readTree(sql(postgres, "admission.sql", command));
     final JsonNode outbox = json.readTree(sql(postgres, "outbox.sql", command));
-    Files.write(target.run().evidence().resolve("risk-admission.json"),
-        json.writeValueAsBytes(admission));
-    Files.write(target.run().evidence().resolve("risk-outbox.json"),
-        json.writeValueAsBytes(outbox));
     final var expected = json.valueToTree(Map.of("accountId", accountId.toString(),
         "tradingDay", settings.day().toString(), "runId", target.run().runId(),
         "artifactContentSha256", inputs.input().artifact().identity().contentSha256()));
     return new Facts(expected, read(evidence, "selected-instrument.json"),
-        admission, outbox, read(evidence, "verifier-verdict.json"),
+        admission, outbox,
         read(evidence, "admission-outcome.json"), request,
         read(evidence, "matching-command-record.json"));
   }
@@ -116,5 +112,5 @@ final class RiskCommandProbe {
   }
 
   record Facts(JsonNode expected, JsonNode selected, JsonNode admission, JsonNode outbox,
-      JsonNode verifier, JsonNode outcome, JsonNode request, JsonNode record) {}
+      JsonNode outcome, JsonNode request, JsonNode record) {}
 }

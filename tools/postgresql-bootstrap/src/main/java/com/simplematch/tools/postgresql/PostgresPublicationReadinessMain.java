@@ -18,6 +18,8 @@ public final class PostgresPublicationReadinessMain {
    * @param args must be empty
    */
   public static void main(String[] args) {
+    final var output = System.out;
+    final var error = System.err;
     try {
       if (args.length != 0) {
         throw new IllegalArgumentException("Command-line arguments are not supported");
@@ -38,9 +40,9 @@ public final class PostgresPublicationReadinessMain {
           var accountCdc = DriverManager.getConnection(url, accountUser, accountPassword)) {
         PostgresPublications.verifyConnectorReadiness(admin, ownership, riskCdc, accountCdc);
       }
-      System.out.println("Critical CDC startup prerequisites verified");
+      output.println("Critical CDC startup prerequisites verified");
     } catch (SQLException | RuntimeException rejected) {
-      System.err.println("Critical CDC startup prerequisites rejected");
+      error.println("Critical CDC startup prerequisites rejected");
       System.exit(1);
     }
   }

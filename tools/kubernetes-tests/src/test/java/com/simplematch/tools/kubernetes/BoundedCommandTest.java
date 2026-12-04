@@ -26,8 +26,9 @@ class BoundedCommandTest {
   void timeoutStopsTheOwnedCommandAndItsChild() throws Exception {
     final Path identities = temporary.resolve("owned-pids");
     final var command = new BoundedCommand(temporary, Map.of());
-    assertThrows(TimeoutException.class, () -> command.run(
-        fixture("wait", identities.toString()), "", Duration.ofSeconds(2)));
+    assertThrows(
+        TimeoutException.class,
+        () -> command.run(fixture("wait", identities.toString()), "", Duration.ofSeconds(2)));
     assertTrue(Files.isRegularFile(identities));
     for (String pid : Files.readAllLines(identities)) {
       assertFalse(ProcessHandle.of(Long.parseLong(pid)).map(ProcessHandle::isAlive).orElse(false));
@@ -50,9 +51,14 @@ class BoundedCommandTest {
 
   @Test
   void longFailureKeepsTheActualTerminalCauseAndRedactsBothEnds() {
-    final var failure = new BoundedCommand.Result(1, "",
-        "password=head-secret " + "image progress\n".repeat(1_000)
-            + "terminal import cause password=tail-secret", false);
+    final var failure =
+        new BoundedCommand.Result(
+            1,
+            "",
+            "password=head-secret "
+                + "image progress\n".repeat(1_000)
+                + "terminal import cause password=tail-secret",
+            false);
     final String message = assertThrows(IOException.class, failure::checked).getMessage();
     assertTrue(message.contains("terminal import cause"));
     assertFalse(message.contains("head-secret"));
@@ -76,14 +82,15 @@ class BoundedCommandTest {
     final var command = new BoundedCommand(temporary, Map.of());
     final var failure = new AtomicReference<Exception>();
     final var interrupted = new AtomicBoolean();
-    final Thread worker = new Thread(() -> {
-      try {
-        command.run(fixture("wait", identities.toString()), "", Duration.ofSeconds(20));
-      } catch (Exception cancelled) {
-        failure.set(cancelled);
-        interrupted.set(Thread.currentThread().isInterrupted());
-      }
-    });
+    final Thread worker =
+        new Thread(() -> {
+          try {
+            command.run(fixture("wait", identities.toString()), "", Duration.ofSeconds(20));
+          } catch (Exception cancelled) {
+            failure.set(cancelled);
+            interrupted.set(Thread.currentThread().isInterrupted());
+          }
+        });
     worker.setDaemon(true);
     worker.start();
     try {
@@ -108,10 +115,16 @@ class BoundedCommandTest {
   }
 
   private List<String> fixture(String mode, String value) throws Exception {
-    final String classes = new File(CommandProcess.class.getProtectionDomain()
-        .getCodeSource().getLocation().toURI()).getPath();
-    return List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-        "-cp", classes, CommandProcess.class.getName(), mode, value);
+    final String classes =
+        new File(CommandProcess.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+            .getPath();
+    return List.of(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-cp",
+        classes,
+        CommandProcess.class.getName(),
+        mode,
+        value);
   }
 
   /** Real child JVM used to exercise the external process boundary. */
@@ -120,14 +133,17 @@ class BoundedCommandTest {
 
     /** Publishes exact owned PIDs before waiting for the command deadline. */
     public static void main(String[] args) throws Exception {
+      final var output = System.out;
+      final var error = System.err;
       switch (args[0]) {
-        case "copy" -> System.out.write(System.in.readAllBytes());
+        case "copy" -> output.write(System.in.readAllBytes());
         case "reject" -> {
-          System.err.println("password=s3cr3t postgresql://owner:other-secret@localhost/db "
-              + "Authorization: Bearer sample-bearer");
+          error.println(
+              "password=s3cr3t postgresql://owner:other-secret@localhost/db "
+                  + "Authorization: Bearer sample-bearer");
           System.exit(17);
         }
-        case "flood" -> System.out.print("x".repeat(2 * 1024 * 1024 + 100));
+        case "flood" -> output.print("x".repeat(2 * 1024 * 1024 + 100));
         case "wait" -> {
           final Process child = new ProcessBuilder("sleep", "30").start();
           Files.writeString(Path.of(args[1]), ProcessHandle.current().pid() + "\n" + child.pid());

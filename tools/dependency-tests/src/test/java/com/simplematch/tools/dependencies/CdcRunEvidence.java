@@ -14,7 +14,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -23,7 +22,7 @@ import java.util.TreeSet;
 import java.util.concurrent.TimeUnit;
 import org.testcontainers.containers.GenericContainer;
 
-/** Captures observed identities and writes success only after exact owned-resource cleanup. */
+/** Checks exact CDC resource cleanup and preserves failure-critical recovery observations. */
 final class CdcRunEvidence {
   private ObjectNode report;
   private final List<String> containers = new ArrayList<>();
@@ -41,14 +40,9 @@ final class CdcRunEvidence {
     report.setAll(
         mapper
             .createObjectNode()
-            .put("schema_version", 1)
             .put("run_id", environment.runId)
-            .put("replication_factor", environment.replication)
             .put("source_revision", source.revision())
-            .put("worktree_dirty", source.dirty())
-            .put("source_input_sha256", source.fingerprint())
-            .put("source_captured_before_startup_at", source.capturedAt().toString())
-            .put("observed_at", Instant.now().toString()));
+            .put("source_input_sha256", source.fingerprint()));
     report.put("network_id", network);
     final var images = report.putArray("containers");
     final var owned = new ArrayList<GenericContainer<?>>();
@@ -87,7 +81,7 @@ final class CdcRunEvidence {
     volumes.forEach(ownedVolumes::add);
   }
 
-  /** Uses the same reporting implementation for an observed run and a persisted audit. */
+  /** Captures source and run ownership for durable pre-send recovery observations. */
   CdcRunEvidence(Path directory, ObjectNode report, String network) {
     this.directory = directory;
     this.report = report.deepCopy();
@@ -109,41 +103,18 @@ final class CdcRunEvidence {
     publish("progress.json", candidate);
   }
 
-  void failed(CdcEnvironment environment, Throwable failure) throws Exception {
-    final ObjectNode candidate = report.deepCopy();
-    candidate.put("status", "FAIL").put("failure_type", failure.getClass().getName());
+  void failed(CdcEnvironment environment, Throwable failure) {
     try {
       verifyCleanup(environment);
-      candidate.put("cleanup", "COMPLETE");
     } catch (AssertionError | RuntimeException cleanupFailure) {
-      candidate.put("cleanup", "FAILED");
       suppressCleanupFailure(failure, cleanupFailure);
     }
-    publish("failure.json", candidate);
   }
 
-  void complete(CdcEnvironment environment, KafkaPublication kafka) throws Exception {
-    complete(environment, kafka.publications());
-  }
-
-  void complete(CdcEnvironment environment, List<JsonNode> publications)
-      throws Exception {
+  void complete(CdcEnvironment environment) throws Exception {
     verifyCleanup(environment);
     final SourceIdentity finalSource = captureSource(environment.workers.size() == 2);
     environment.sourceIdentity().requireUnchanged(finalSource);
-    final ObjectNode candidate = report.deepCopy();
-    candidate.put("cleanup", "COMPLETE").put("status", "PASS")
-        .put("source_revision_after", finalSource.revision())
-        .put("source_input_sha256_after", finalSource.fingerprint());
-    final var events = candidate.putArray("publications");
-    publications.forEach(publication -> events.add(publication.deepCopy()));
-    publish("report.json", candidate);
-    System.out.println(
-        "CDC run "
-            + environment.runId
-            + " RF"
-            + environment.replication
-            + " passed with verified cleanup");
   }
 
   private void verifyCleanup(CdcEnvironment environment) {
@@ -197,11 +168,10 @@ final class CdcRunEvidence {
   /** Source observation starts before provisioning, not before Gradle compilation. */
   static SourceIdentity captureSource(boolean marketData) throws Exception {
     final Path root = FlywayOwners.root();
-    return new SourceIdentity(git(root, "rev-parse", "HEAD"),
-        fingerprint(marketData), isWorktreeDirty(root), Instant.now());
+    return new SourceIdentity(git(root, "rev-parse", "HEAD"), fingerprint(marketData));
   }
 
-  record SourceIdentity(String revision, String fingerprint, boolean dirty, Instant capturedAt) {
+  record SourceIdentity(String revision, String fingerprint) {
     void requireUnchanged(SourceIdentity observed) {
       assertEquals(
           revision, observed.revision(), "Source revision changed during CDC verification");
@@ -287,10 +257,6 @@ final class CdcRunEvidence {
     }
     digest.update(System.getProperty("dependencyFlywayOwners").getBytes(StandardCharsets.UTF_8));
     return HexFormat.of().formatHex(digest.digest());
-  }
-
-  static boolean isWorktreeDirty(Path root) throws Exception {
-    return !git(root, "status", "--porcelain").isEmpty();
   }
 
   private static String git(Path root, String... arguments) throws Exception {

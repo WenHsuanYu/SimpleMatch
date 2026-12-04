@@ -30,7 +30,6 @@ include(
     ":services:risk-service",
     ":tools:market-reference-builder",
     ":tools:risk-matching-e2e-verifier",
-    ":tools:query-evidence-verifier",
     ":tools:recovery-evidence-verifier",
     ":tools:dependency-tests",
     ":tools:postgresql-bootstrap",
@@ -51,7 +50,6 @@ project(":services:quickfix-gateway").projectDir = file("services/quickfix-gatew
 project(":services:risk-service").projectDir = file("services/risk-service")
 project(":tools:market-reference-builder").projectDir = file("tools/market-reference-builder")
 project(":tools:risk-matching-e2e-verifier").projectDir = file("tools/risk-matching-e2e-verifier")
-project(":tools:query-evidence-verifier").projectDir = file("tools/query-evidence-verifier")
 project(":tools:recovery-evidence-verifier").projectDir = file("tools/recovery-evidence-verifier")
 
 project(":tools:dependency-tests").projectDir = file("tools/dependency-tests")

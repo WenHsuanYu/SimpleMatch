@@ -22,7 +22,6 @@ on:
       - 'docs/verification/**'
       - 'docs/operations/**'
       - 'docs/agents/**'
-      - 'tools/query-evidence-verifier/src/test/resources/**'
       - 'tools/recovery-evidence-verifier/**'
       - 'tools/kubernetes-tests/**'
       - 'tools/ci/**'

@@ -851,9 +851,6 @@ class KafkaVerifiedSourceStartupTest {
       assertThat(outputBytes.toString(StandardCharsets.UTF_8))
           .contains("new_generation=" + replacement.id())
           .contains("records=31 bytes=").contains("proof_ms=").contains("replay_ms=");
-      System.out.println("UMD_REBUILD_EVIDENCE "
-          + outputBytes.toString(StandardCharsets.UTF_8).lines()
-              .filter(line -> line.startsWith("records=")).findFirst().orElseThrow());
       assertThat(replacement.id()).isNotEqualTo(original.id());
       assertThat(replacement.tradingSessionId()).isEqualTo(original.tradingSessionId());
       assertThat(admin.listConsumerGroupOffsets(session.source().groupId())

@@ -7,9 +7,7 @@ import com.simplematch.contracts.common.v2.EventMetadata;
 import com.simplematch.contracts.common.v2.TwdNotional;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -34,7 +32,6 @@ public final class QueryLifecycleFixtureMain {
     }
     final var mapper = new ObjectMapper();
     final var identities = mapper.readTree(Files.readAllBytes(Path.of(arguments[0])));
-    final var receipts = mapper.createArrayNode();
     final boolean checkConfiguration = arguments[1].equals("check-configuration");
     final Map<String, Object> configuration = Map.of(
         "bootstrap.servers", checkConfiguration ? "127.0.0.1:1" : "kafka:9092",
@@ -63,20 +60,10 @@ public final class QueryLifecycleFixtureMain {
         final byte[] bytes = event.toByteArray();
         final var delivered = producer.send(new ProducerRecord<>(
             "account.lifecycle", partition, accountId, bytes)).get(35, TimeUnit.SECONDS);
-        receipts
-            .addObject()
-            .put("account", alias)
-            .put("accountId", accountId)
-            .put("eventId", eventId)
-            .put("partition", delivered.partition())
-            .put("offset", delivered.offset())
-            .put("notional", notional)
-            .put(
-                "payloadSha256",
-                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)));
+        if (delivered.partition() != partition || delivered.offset() < 0) {
+          throw new IllegalStateException("Kafka did not acknowledge the fixture partition");
+        }
       }
     }
-    System.out.println("QUERY_SECURITY_FIXTURE=" + mapper.writeValueAsString(
-        Map.of("synthetic", true, "batch", arguments[1], "records", receipts)));
   }
 }

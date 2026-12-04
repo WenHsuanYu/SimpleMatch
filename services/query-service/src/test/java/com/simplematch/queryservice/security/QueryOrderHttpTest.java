@@ -14,7 +14,6 @@ import com.simplematch.queryservice.QueryServiceApplication;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.store.QueryProjectionSource;
 import com.simplematch.queryservice.store.QueryProjectionStore;
-import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -263,11 +262,6 @@ class QueryOrderHttpTest {
     http.perform(get("/api/v1/orders/{id}", QueryOrderHttpFixtures.MISSING_PARENT)
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isNotFound());
-    System.out.println("QS1_03_FIXTURE_RELATIONSHIPS="
-        + new ObjectMapper().writeValueAsString(Map.of(
-            "accounts", Map.of("X", QueryAccountHttpFixtures.X, "Y", QueryAccountHttpFixtures.Y),
-            "orders", QueryOrderHttpFixtures.ORDERS,
-            "missingParentOrderId", QueryOrderHttpFixtures.MISSING_PARENT)));
   }
 
   @Test

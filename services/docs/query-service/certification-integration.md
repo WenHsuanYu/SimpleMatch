@@ -109,10 +109,11 @@ After explicitly enabling the independent rebuild adapter, all five Query creden
 rebuild, and the operator credential must fail Account reads as either a Bearer or operator
 header. The subsequent legitimate reset/replay proves operator functionality. Generated Query
 and Gateway operator tokens travel through stdin and immutable Secret references rather than
-process arguments or captured Deployment environment values. The Query verdict contract
-`query-security-phase1/2` requires matrix, obsolete-cache and operator-separation evidence in
-addition to the existing recovery gates. Each scenario must pass in its own runtime; focused
-lifecycle PASS is never relabeled as full-system certification PASS.
+process arguments or captured Deployment environment values. The supported Query
+verification is owned directly by service JUnit tests and the selected Local
+Kubernetes business scenario, not by an additional JSON verdict evaluator.
+Each scenario must pass in its own runtime; focused lifecycle PASS is never
+relabeled as full-system certification PASS.
 
 ## Secured full-environment inputs
 
@@ -213,10 +214,11 @@ handshake, including rejection of a client without a certificate. The former
 `apply_local_kubernetes_inputs` adapter. That old synthetic `kubectl` seam is no longer a
 current verification owner.
 
-The retired Shell replay verdict declared `contractVersion: query-security-phase1/2`, validated minimal business
-envelopes in baseline/Redis-outage/rebuilt snapshots, and reports `postgresReadsDuringRedisOutage`
-instead of the old fallback name. It retains the existing deterministic replay, operations
-checkpoints and trading-isolation/active-processing conditions.
+The retired Shell replay verdict declared `contractVersion: query-security-phase1/2`
+and compared the former Redis-outage JSON snapshots. Its Java compatibility
+verifier and fixture tests were also retired after validation. Current source
+tests and the run-owned Kubernetes business scenario assert Query replay,
+authorization, and critical-path isolation without that secondary verdict.
 
 Placement report schema 2 records `query-operations-read` versus `anonymous-health`, checks linked
 Freshness bodies, and rejects schema 1 as current evidence. Reports stay diagnostic-only. Historical

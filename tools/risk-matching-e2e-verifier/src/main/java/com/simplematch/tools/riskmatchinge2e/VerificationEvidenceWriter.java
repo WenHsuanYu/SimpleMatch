@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Owns the stable JSON evidence contract emitted by the deployed RM-1 verifier. */
+/** Writes business observations consumed across the RM-1 verifier process boundary. */
 final class VerificationEvidenceWriter {
   private final ObjectMapper json;
   private final Path evidenceDir;
@@ -154,41 +154,6 @@ final class VerificationEvidenceWriter {
     evidence.put("orderType", order.getOrderType().name());
     evidence.put("timeInForce", order.getTimeInForce().name());
     write("matching-command-decoded.json", evidence);
-  }
-
-  void writePass(
-      AdmissionObservation admission,
-      KafkaMatchingCommandProbe.ProbeResult observed) throws IOException {
-    final Map<String, Object> verdict = new LinkedHashMap<>();
-    verdict.put("status", "PASS");
-    verdict.put("stage", "COMPLETE");
-    verdict.put("mode", "INITIAL");
-    verdict.put("commandId", admission.commandId());
-    verdict.put("admissionPath", admission.path().name());
-    verdict.put("partition", observed.partition());
-    verdict.put("physicalDeliveryCount", observed.physicalDeliveryCount());
-    verdict.put("payloadSha256", observed.payloadSha256());
-    write("verifier-verdict.json", verdict);
-  }
-
-  void writeFailure(Throwable failure, String commandId) throws IOException {
-    final Map<String, Object> verdict = new LinkedHashMap<>();
-    verdict.put("status", "FAIL");
-    if (failure instanceof VerificationFailure verification) {
-      verdict.put("stage", verification.stage().name());
-      verdict.put("failureCode", verification.code().name());
-    } else {
-      verdict.put("stage", "UNEXPECTED");
-      verdict.put("failureCode", "UNEXPECTED_FAILURE");
-    }
-    final String message = failure.getMessage();
-    verdict.put(
-        "reason",
-        message == null || message.isBlank() ? failure.getClass().getName() : message);
-    if (commandId != null && !commandId.isBlank()) {
-      verdict.put("commandId", commandId);
-    }
-    write("verifier-verdict.json", verdict);
   }
 
   private void write(String fileName, Object value) throws IOException {

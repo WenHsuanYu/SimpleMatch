@@ -89,14 +89,10 @@ class HostCapacityTest(unittest.TestCase):
     def test_finaliser_preserves_advisory_status_and_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            evidence = root / "evidence"
-            evidence.mkdir()
-            (evidence / "summary.json").write_text('{"status":"PASS"}')
             with patch("host_capacity.collect_final_host", return_value="host sample\n"):
                 result = finalise(
                     directory=root,
                     receipt=root / "missing-inputs.json",
-                    evidence=evidence,
                     source_sha="a" * 40,
                     attempt=3,
                     workspace=root,
@@ -105,7 +101,7 @@ class HostCapacityTest(unittest.TestCase):
             self.assertEqual(result["host_samples_status"], "MISSING")
             self.assertEqual(result["host_sample_count"], 0)
             self.assertEqual(result["build_stage"], "NO_BUILD_RECEIPT")
-            self.assertTrue(result["summary_present"])
+            self.assertNotIn("summary_present", result)
             self.assertEqual(result["source_sha"], "a" * 40)
             self.assertEqual(json.loads((root / "stage.json").read_text()), result)
             self.assertEqual((root / "final-host.txt").read_text(), "host sample\n")

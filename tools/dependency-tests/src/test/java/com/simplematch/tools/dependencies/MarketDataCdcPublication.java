@@ -71,7 +71,6 @@ final class MarketDataCdcPublication {
 
   void verify() throws Exception {
     final CdcEnvironment environment = CdcEnvironment.marketData();
-    final List<JsonNode> observations;
     final CdcRunEvidence evidence;
     try (environment) {
       environment.start();
@@ -93,10 +92,10 @@ final class MarketDataCdcPublication {
 
         final Map<String, Intent> intents =
             readIntents(jdbc, projectAssigned(environment, evidence));
-        observations = observe(consumer, intents);
+        observe(consumer, intents);
       }
     }
-    evidence.complete(environment, observations);
+    evidence.complete(environment);
   }
 
   JsonNode awaitCapture(CdcEnvironment environment, JdbcTemplate jdbc) throws Exception {

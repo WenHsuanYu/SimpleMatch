@@ -14,6 +14,8 @@ public final class PostgresPublicationsMain {
    * @param args must be empty; credentials never travel through process arguments
    */
   public static void main(String[] args) {
+    final var output = System.out;
+    final var error = System.err;
     try {
       if (args.length != 0) {
         throw new IllegalArgumentException("Command-line arguments are not supported");
@@ -28,9 +30,9 @@ public final class PostgresPublicationsMain {
           required("SIMPLEMATCH_BOOTSTRAP_ADMIN_PASSWORD"))) {
         PostgresPublications.provision(admin, ownership);
       }
-      System.out.println("Critical CDC publication and role inventory verified");
+      output.println("Critical CDC publication and role inventory verified");
     } catch (SQLException | RuntimeException exception) {
-      System.err.println("Critical CDC publication phase rejected; no credential details emitted");
+      error.println("Critical CDC publication phase rejected; no credential details emitted");
       System.exit(1);
     }
   }

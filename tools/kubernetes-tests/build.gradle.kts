@@ -3,6 +3,9 @@ import org.springframework.boot.gradle.tasks.bundling.BootJar
 import java.util.UUID
 import org.gradle.process.CommandLineArgumentProvider
 import com.github.spotbugs.snom.SpotBugsTask
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 
 plugins {
     id("simplematch.java-conventions")
@@ -91,6 +94,19 @@ val manifestTest = tasks.register<Test>("manifestTest") {
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("manifest") }
+    failOnNoDiscoveredTests.set(true)
+    filter.isFailOnNoMatchingTests = true
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) = Unit
+        override fun beforeTest(test: TestDescriptor) = Unit
+        override fun afterTest(test: TestDescriptor, result: TestResult) = Unit
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent != null) return
+            check(result.testCount > 0L && result.skippedTestCount == 0L) {
+                "Kubernetes manifest verification must execute nonempty, unskipped tests."
+            }
+        }
+    })
     inputs.dir(rootProject.file("deploy/k8s"))
     inputs.file(rootProject.file("config/manifest-check.json"))
     outputs.upToDateWhen { false }
@@ -115,6 +131,25 @@ val kubernetesTest = tasks.register<Test>("kubernetesTest") {
             if (scenario == "resting-buy") "RestingBuyKubernetesTest" else "RiskCommandKubernetesTest")
     }
     outputs.upToDateWhen { false }
+    failOnNoDiscoveredTests.set(true)
+    filter.isFailOnNoMatchingTests = true
+    val selectedClass = if (scenario == "resting-buy") "RestingBuyKubernetesTest"
+        else "RiskCommandKubernetesTest"
+    val executedClasses = mutableSetOf<String>()
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) = Unit
+        override fun beforeTest(test: TestDescriptor) = Unit
+        override fun afterTest(test: TestDescriptor, result: TestResult) {
+            test.className?.substringAfterLast('.')?.let(executedClasses::add)
+        }
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent != null) return
+            check(result.testCount > 0L && result.skippedTestCount == 0L &&
+                selectedClass in executedClasses) {
+                "Kubernetes verification must execute the selected scenario without skips: $selectedClass"
+            }
+        }
+    })
     maxParallelForks = 1
     providers.gradlePropertiesPrefixedBy("kubernetes").get().forEach { (name, value) ->
         systemProperty(name, value)
@@ -132,6 +167,23 @@ val kubernetesUnifiedFocusedTest = tasks.register<Test>("kubernetesUnifiedFocuse
     filter {
         includeTestsMatching("com.simplematch.tools.kubernetes.UnifiedMarketDataIsolationKubernetesTest")
     }
+    failOnNoDiscoveredTests.set(true)
+    filter.isFailOnNoMatchingTests = true
+    val executedClasses = mutableSetOf<String>()
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) = Unit
+        override fun beforeTest(test: TestDescriptor) = Unit
+        override fun afterTest(test: TestDescriptor, result: TestResult) {
+            test.className?.substringAfterLast('.')?.let(executedClasses::add)
+        }
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent != null) return
+            check(result.testCount > 0L && result.skippedTestCount == 0L &&
+                "UnifiedMarketDataIsolationKubernetesTest" in executedClasses) {
+                "Focused Unified verification must execute its selected scenario without skips."
+            }
+        }
+    })
     outputs.upToDateWhen { false }
     maxParallelForks = 1
     providers.gradlePropertiesPrefixedBy("kubernetes").get().forEach { (name, value) ->
@@ -244,25 +296,23 @@ rootProject.tasks.register("verifyKubernetesUnifiedFocused") {
     group = "verification"
     description = "Builds source-bound Local images and runs #270 focused owned fault verification."
     dependsOn(buildInputs, kubernetesUnifiedFocusedTest)
+    doLast {
+        check(kubernetesUnifiedFocusedTest.get().state.executed &&
+            !kubernetesUnifiedFocusedTest.get().state.skipped &&
+            manifestTest.get().state.executed && !manifestTest.get().state.skipped) {
+            "Focused Unified scenario and manifest tests must execute."
+        }
+    }
 }
 rootProject.tasks.register("verifyKubernetes") {
     group = "verification"
     description = "Builds source-bound images and verifies the selected run-owned kind scenario."
     dependsOn(buildInputs, kubernetesTest)
+    doLast {
+        check(kubernetesTest.get().state.executed && !kubernetesTest.get().state.skipped &&
+            manifestTest.get().state.executed && !manifestTest.get().state.skipped) {
+            "Required Kubernetes scenario or manifest tests did not execute."
+        }
+    }
 }
 kubernetesTest.configure { mustRunAfter(buildInputs) }
-
-val cleanup = tasks.register<JavaExec>("cleanupRetainedRun") {
-    group = "verification"
-    workingDir(rootProject.projectDir)
-    classpath = sourceSets.main.get().runtimeClasspath
-    mainClass.set("com.simplematch.tools.kubernetes.KubernetesRetainedCleanup")
-    systemProperties(runProperties + mapOf("kubernetesCleanupEvidence" to
-        providers.gradleProperty("kubernetesCleanupEvidence")
-            .orElse("out/verification/kubernetes-cleanup/" + UUID.randomUUID()).get()))
-}
-rootProject.tasks.register("cleanupKubernetesRun") {
-    group = "verification"
-    description = "Cleans an explicitly selected retained run after revalidating its exact ownership."
-    dependsOn(cleanup)
-}

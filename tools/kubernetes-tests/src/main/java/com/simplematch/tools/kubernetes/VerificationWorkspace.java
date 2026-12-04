@@ -88,9 +88,7 @@ public final class VerificationWorkspace implements AutoCloseable {
     }
     Files.createDirectories(parent);
     Files.createDirectory(destination);
-    final String run = UUID.randomUUID().toString();
-    Files.writeString(destination.resolve("run-id"), run, StandardOpenOption.CREATE_NEW);
-    return run;
+    return UUID.randomUUID().toString();
   }
 
   private static String key(String identity) {

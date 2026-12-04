@@ -17,6 +17,8 @@ public final class PostgresBootstrapMain {
    * @param args must be empty; secrets are never accepted on the command line
    */
   public static void main(String[] args) {
+    final var output = System.out;
+    final var error = System.err;
     try {
       if (args.length != 0) {
         throw new IllegalArgumentException("Command-line arguments are not supported");
@@ -33,9 +35,9 @@ public final class PostgresBootstrapMain {
             principal -> required("SIMPLEMATCH_PG_" + principal.name() + "_PASSWORD")
                 .toCharArray());
       }
-      System.out.println("PostgreSQL role and schema inventory verified");
+      output.println("PostgreSQL role and schema inventory verified");
     } catch (SQLException | RuntimeException exception) {
-      System.err.println("PostgreSQL bootstrap rejected; no credential details emitted");
+      error.println("PostgreSQL bootstrap rejected; no credential details emitted");
       System.exit(1);
     }
   }

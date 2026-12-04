@@ -96,7 +96,7 @@ class OutboxCdcIntegrationTest {
         kafka.verify(original, baseline);
       }
     }
-    evidence.complete(environment, kafka);
+    evidence.complete(environment);
   }
 
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
@@ -155,7 +155,7 @@ class OutboxCdcIntegrationTest {
         redelivery(environment, outbox, kafka);
       }
     }
-    evidence.complete(environment, observations);
+    evidence.complete(environment);
   }
 
   private void redelivery(CdcEnvironment environment, CdcOutbox outbox, KafkaPublication kafka)

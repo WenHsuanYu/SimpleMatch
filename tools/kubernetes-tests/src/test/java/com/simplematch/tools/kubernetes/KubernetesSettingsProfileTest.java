@@ -1,6 +1,7 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Path;
@@ -39,7 +40,8 @@ class KubernetesSettingsProfileTest {
               + "2026-08-17/delivery/manifest.yaml").toAbsolutePath(), standard.delivery());
 
       System.setProperty("kubernetesMode", "dedicated");
-      assertEquals(KindMode.DEDICATED, KubernetesSettings.selected().mode());
+      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected,
+          "Automated verification must not adopt the canonical shared cluster");
       System.setProperty("kubernetesMode", "disposable");
       assertEquals(KindMode.DISPOSABLE, KubernetesSettings.selected().mode());
     } finally {

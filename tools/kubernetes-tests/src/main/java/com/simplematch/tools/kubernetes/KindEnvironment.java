@@ -41,68 +41,131 @@ final class KindEnvironment {
   }
 
   void prepare() throws Exception {
-    Files.createDirectory(privateDirectory, PosixFilePermissions.asFileAttribute(
-        PosixFilePermissions.fromString("rwx------")));
-    Files.writeString(privateDirectory.resolve("owner"), run.runId());
-    writeOwnership("");
-    final String clusters = commands.run(List.of("kind", "get", "clusters"), "",
-        Duration.ofSeconds(30)).checked();
+    Files.createDirectory(
+        privateDirectory,
+        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+    final String clusters =
+        commands.run(List.of("kind", "get", "clusters"), "", Duration.ofSeconds(30)).checked();
     if (clusters.lines().noneMatch(cluster::equals)) {
-      created = true;
-      writeOwnership(""); // Persist ownership intent before kind can create even a partial node.
       final var yaml = new ObjectMapper(new YAMLFactory());
-      final ObjectNode config = (ObjectNode) yaml.readTree(
-          settings.root().resolve("deploy/kind/simplematch-live.yaml").toFile());
+      final ObjectNode config =
+          (ObjectNode)
+              yaml.readTree(settings.root().resolve("deploy/kind/simplematch-live.yaml").toFile());
       config.put("name", cluster);
-      for (var node : config.withArray("nodes")) {
-        ((ObjectNode) node).putArray("extraMounts").addObject()
-            .put("hostPath", privateDirectory.resolve("owner").toString())
-            .put("containerPath", "/etc/simplematch-verification-owner").put("readOnly", true);
-      }
       final Path configuration = privateDirectory.resolve("kind.json");
       Files.writeString(configuration, new ObjectMapper().writeValueAsString(config));
-      commands.run(List.of("kind", "create", "cluster", "--retain", "--name", cluster,
-          "--config", configuration.toString(), "--kubeconfig", kubeconfig.toString(),
-          "--wait", "300s"), "", Duration.ofMinutes(8)).checked();
-    } else {
-      if (settings.mode() == KindMode.DISPOSABLE) {
-        throw new IllegalStateException(
-            "The disposable kind cluster already exists. The tool cannot adopt that cluster.");
+      try (var anchor = DockerEventAnchor.create(commands, docker, run.runId())) {
+        commands
+            .run(
+                List.of(
+                    "kind",
+                    "create",
+                    "cluster",
+                    "--retain",
+                    "--name",
+                    cluster,
+                    "--config",
+                    configuration.toString(),
+                    "--kubeconfig",
+                    kubeconfig.toString(),
+                    "--wait",
+                    "300s"),
+                "",
+                Duration.ofMinutes(8))
+            .checked();
+        // Failed or interrupted creation is never adopted or deleted on an ownership guess.
+        created = true;
+        docker.requireCurrent(commands);
+        final var createdNodes =
+            OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+        OwnedKindCluster.requireCreatedByDocker(
+            commands,
+            settings.dockerContext(),
+            createdNodes,
+            cluster,
+            anchor.since(),
+            java.time.Instant.now(),
+            anchor.name());
+        docker.requireCurrent(commands);
+        nodes = List.copyOf(createdNodes);
       }
-      Files.writeString(kubeconfig, commands.run(List.of("kind", "get", "kubeconfig",
-          "--name", cluster), "", Duration.ofSeconds(30)).checked());
+    } else {
+      throw new IllegalStateException(
+          "The disposable kind cluster already exists. The verifier cannot adopt it.");
     }
     Files.setPosixFilePermissions(kubeconfig, PosixFilePermissions.fromString("rw-------"));
-    nodes = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+    final var observedNodes = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+    OwnedKindCluster.requireSameNodes(nodes, observedNodes, cluster);
     client = new KubernetesClient(settings.root(), kubeconfig, "kind-" + cluster, namespace);
-    client.execute("", Duration.ofMinutes(6), "wait", "--for=condition=Ready", "nodes",
-        "--all", "--timeout=300s").checked();
+    client
+        .execute(
+            "",
+            Duration.ofMinutes(6),
+            "wait",
+            "--for=condition=Ready",
+            "nodes",
+            "--all",
+            "--timeout=300s")
+        .checked();
     KindTopology.validate(client, nodes, cluster);
     KindHealth.requireStable(client, run.evidence(), "initial");
-    clusterUid = client.read("get", "namespace", "kube-system", "-o", "json")
-        .path("metadata").path("uid").asText();
-    if (!created) {
-      KubernetesOwnership.requireReusable(settings, nodes, clusterUid);
+    clusterUid =
+        client
+            .read("get", "namespace", "kube-system", "-o", "json")
+            .path("metadata")
+            .path("uid")
+            .asText();
+    if (clusterUid.isBlank()) {
+      throw new IllegalStateException("Cannot establish the disposable cluster API identity");
     }
+    final var finalNodes = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+    docker.requireCurrent(commands);
+    OwnedKindCluster.requireSameNodes(nodes, finalNodes, cluster);
     prepared = true;
-    writeOwnership("");
   }
 
-  void writeOwnership(String namespaceUid) throws Exception {
-    new KubernetesOwnership(run.runId(), docker, state(), namespace, namespaceUid,
-        settings.mode(), kubeconfig).write(run.evidence());
+  KubernetesOwnership ownership(String namespaceUid) {
+    if (!created || !prepared || nodes.size() != 4) {
+      throw new IllegalStateException("Only a prepared disposable run has runtime ownership");
+    }
+    return new KubernetesOwnership(
+        run.runId(), docker, state(), namespace, namespaceUid, KindMode.DISPOSABLE, kubeconfig);
   }
 
   KubernetesOwnership.Cluster state() {
-    return new KubernetesOwnership.Cluster(cluster, clusterUid, created, prepared,
+    return new KubernetesOwnership.Cluster(
+        cluster,
+        clusterUid,
+        created,
+        prepared,
         nodes.stream().map(node -> node.path("Id").asText()).toList(),
         OwnedKindCluster.volumes(nodes));
   }
 
   Optional<OwnedKindCluster> cleanupTarget() {
-    return settings.mode().mayDelete(created, prepared) ? Optional.of(
-        new OwnedKindCluster(commands, settings.dockerContext(), state(), kubeconfig, run.runId()))
-        : Optional.empty();
+    if (!created) {
+      return Optional.empty();
+    }
+    if (!prepared || clusterUid.isBlank()) {
+      throw new IllegalStateException(
+          "Kind API ownership was not established; manual cleanup " + "is required for " + cluster);
+    }
+    if (nodes.size() != 4) {
+      throw new IllegalStateException(
+          "Kind creation did not yield four proven node IDs; "
+              + "manual cleanup is required for "
+              + cluster);
+    }
+    return Optional.of(new OwnedKindCluster(commands, docker, state(), kubeconfig, run.runId()));
+  }
+
+  void releasePrivateFiles() throws IOException {
+    if (!created || nodes.size() != 4) {
+      throw new IllegalStateException("Private kind files require proven cluster teardown");
+    }
+    Files.deleteIfExists(kubeconfig);
+    Files.deleteIfExists(privateDirectory.resolve("kind.json"));
+    Files.delete(privateDirectory);
   }
 
   Path temporaryImageArchive() throws IOException {
@@ -132,22 +195,36 @@ final class KindEnvironment {
 
   void diagnoseSetup() throws Exception {
     if (!created) {
-      Files.writeString(run.evidence().resolve("diagnostics-setup.txt"),
-          "The existing dedicated cluster failed validation. The run claimed no new nodes.\n");
+      Files.writeString(
+          run.evidence().resolve("diagnostics-setup.txt"),
+          "Cluster creation did not complete. Inspect any partial disposable cluster manually.\n");
       return;
     }
-    nodes = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+    if (nodes.size() != 4) {
+      Files.writeString(
+          run.evidence().resolve("diagnostics-setup.txt"),
+          "Docker node ownership was not proven. Inspect the disposable cluster manually.\n");
+      return;
+    }
+    final var current = OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+    final var expectedIds =
+        nodes.stream()
+            .map(node -> node.path("Id").asText())
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     Exception first = null;
-    for (var node : nodes) {
+    for (var node : current) {
       try {
-        if (!OwnedKindCluster.hasOwnerMount(node, privateDirectory.resolve("owner"),
-            settings.dockerContext())) {
-          throw new IllegalStateException("setup diagnostic node has a foreign ownership marker");
+        if (!OwnedKindCluster.matchesOriginalNode(node, cluster, expectedIds)) {
+          throw new IllegalStateException("setup diagnostic node identity differs from owned run");
         }
         final String id = node.path("Id").asText();
-        final var logs = commands.run(settings.dockerContext().command("logs", "--tail", "200",
-            id), "", Duration.ofSeconds(15));
-        Files.writeString(run.evidence().resolve("setup-node-" + id + ".log"),
+        final var logs =
+            commands.run(
+                settings.dockerContext().command("logs", "--tail", "200", id),
+                "",
+                Duration.ofSeconds(15));
+        Files.writeString(
+            run.evidence().resolve("setup-node-" + id + ".log"),
             DiagnosticText.redact(logs.output() + logs.error()));
         logs.checked();
       } catch (Exception failure) {
@@ -158,7 +235,6 @@ final class KindEnvironment {
         }
       }
     }
-    writeOwnership("");
     if (first != null) {
       throw first;
     }

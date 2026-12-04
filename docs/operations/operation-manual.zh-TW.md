@@ -998,12 +998,9 @@ KAFKA_OPTS="${KAFKA_OPTS:-}"
 export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
 
 # 4. 執行 S5 完整本機驗證（須先滿足 verifyAllScope 和工具前提）
-./gradlew --no-daemon verifyAll -PnativePreset=full-native-dev \
-  -PkubernetesScenario=resting-buy -PkubernetesRetain=false \
-  -PkubernetesDockerContext=default -PkubernetesMode=disposable \
-  -PkubernetesTradingDay=2026-08-17
+./gradlew --no-daemon verifyAll
 
-# 5. 核對 cleanup receipt、來源與映像身分、RSS/cgroup/OOM 證據；JVM NMT 非 Local gate
+# 5. 核對原生 Gradle/JUnit 驗收、成功 cleanup、映像身分與 RSS/cgroup/OOM 檢查；JVM NMT 非 Local gate
 ```
 
 `-PkubernetesDockerContext=default` 明確覆蓋使用者層級 Gradle properties 可能留存的

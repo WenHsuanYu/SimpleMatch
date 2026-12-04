@@ -42,6 +42,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -86,6 +88,8 @@ import quickfix.fix44.TestRequest;
 
 @ExtendWith(OutputCaptureExtension.class)
 class QuickFixCertificationEvidenceTest {
+  private static final Logger LOGGER =
+      LoggerFactory.getLogger(QuickFixCertificationEvidenceTest.class);
   private static final Instant FIXED_INSTANT = Instant.parse("2024-03-27T08:09:10.123Z");
   private static final Clock FIXED_CLOCK = Clock.fixed(FIXED_INSTANT, ZoneOffset.UTC);
   private static final String ACCOUNT_ID = "0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c13";
@@ -99,8 +103,7 @@ class QuickFixCertificationEvidenceTest {
     final int port = reservePort();
     final Path dictionary = workspaceRoot().resolve("config/quickfix/fix-spec/FIX44.xml");
     final Path config = writeAcceptorConfig(port, dictionary);
-    final InboundFixMessageHandler handler =
-        Mockito.mock(InboundFixMessageHandler.class);
+    final InboundFixMessageHandler handler = Mockito.mock(InboundFixMessageHandler.class);
     final var acceptor =
         new QuickFixAcceptorLifecycle(
             new QuickFixApplicationAdapter(handler),
@@ -114,14 +117,12 @@ class QuickFixCertificationEvidenceTest {
         FixTestSecurity.clientContext(FixTestSecurity.tlsStore(tempDir), clientIdentity);
     try {
       acceptor.start();
-      try (var socket =
-          (SSLSocket) client.getSocketFactory().createSocket("127.0.0.1", port)) {
+      try (var socket = (SSLSocket) client.getSocketFactory().createSocket("127.0.0.1", port)) {
         socket.setSoTimeout(5000);
         socket.setEnabledProtocols(new String[] {"TLSv1.2"});
         // The peer may close during the client's handshake write before its TLS alert is read.
         Assertions.assertThatThrownBy(socket::startHandshake)
-            .isInstanceOfAny(
-                SSLHandshakeException.class, SocketException.class);
+            .isInstanceOfAny(SSLHandshakeException.class, SocketException.class);
       }
       Mockito.verifyNoInteractions(handler);
     } finally {
@@ -158,11 +159,10 @@ class QuickFixCertificationEvidenceTest {
       try {
         acceptor.start();
         final var finished =
-            executor.submit(
-                () -> {
-                  client.runPreparedSubmission();
-                  return null;
-                });
+            executor.submit(() -> {
+              client.runPreparedSubmission();
+              return null;
+            });
         awaitFile(tempDir.resolve("ready"));
         Files.writeString(tempDir.resolve("release"), "release");
         awaitFile(tempDir.resolve("submit.json"));
@@ -238,9 +238,8 @@ class QuickFixCertificationEvidenceTest {
     while (System.nanoTime() < deadline) {
       if (Files.readString(wireLog)
           .lines()
-          .anyMatch(
-              line ->
-                  line.contains("35=0\u0001") && line.contains("112=" + requestId + "\u0001"))) {
+          .anyMatch(line ->
+              line.contains("35=0\u0001") && line.contains("112=" + requestId + "\u0001"))) {
         return;
       }
       Thread.sleep(20);
@@ -395,12 +394,11 @@ class QuickFixCertificationEvidenceTest {
                   + "58=INSUFFICIENT_BUYING_POWER: available cash is insufficient");
       assertThat(walAppender.readAll())
           .singleElement()
-          .satisfies(
-              walRecord -> {
-                assertThat(walRecord.orderId()).isEqualTo("O-C1");
-                assertThat(walRecord.clOrdId()).isEqualTo("C1");
-                assertThat(walRecord.accountId()).isEqualTo(ACCOUNT_ID);
-              });
+          .satisfies(walRecord -> {
+            assertThat(walRecord.orderId()).isEqualTo("O-C1");
+            assertThat(walRecord.clOrdId()).isEqualTo("C1");
+            assertThat(walRecord.accountId()).isEqualTo(ACCOUNT_ID);
+          });
     } finally {
       safeStop(initiator);
       acceptorLifecycle.stop();
@@ -588,7 +586,7 @@ class QuickFixCertificationEvidenceTest {
     try {
       initiator.stop();
     } catch (Exception stopFailure) {
-      System.err.println("best-effort initiator stop failed: " + stopFailure.getMessage());
+      LOGGER.warn("QuickFIX initiator could not be stopped during test cleanup", stopFailure);
     }
   }
 

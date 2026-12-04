@@ -7,6 +7,7 @@ import java.security.KeyStore;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -16,6 +17,8 @@ import quickfix.fix44.Logon;
 
 /** Provisions disposable test credentials and a self-signed TLS identity for socket simulators. */
 final class FixTestSecurity {
+  private static final String TLS_STORE_PASSWORD = UUID.randomUUID().toString();
+
   private FixTestSecurity() {}
 
   static FixSessionAccess access(String accountId, OrderSessionRegistry registry) {
@@ -45,9 +48,9 @@ final class FixTestSecurity {
     final String store = tlsStore(directory).toString();
     return Map.of(
         "SIMPLEMATCH_LIVE_FIX_KEY_STORE", store,
-        "SIMPLEMATCH_LIVE_FIX_KEY_STORE_PASSWORD", "test-password",
+        "SIMPLEMATCH_LIVE_FIX_KEY_STORE_PASSWORD", TLS_STORE_PASSWORD,
         "SIMPLEMATCH_LIVE_FIX_TRUST_STORE", store,
-        "SIMPLEMATCH_LIVE_FIX_TRUST_STORE_PASSWORD", "test-password",
+        "SIMPLEMATCH_LIVE_FIX_TRUST_STORE_PASSWORD", TLS_STORE_PASSWORD,
         "SIMPLEMATCH_LIVE_FIX_USERNAME", "test-trader",
         "SIMPLEMATCH_LIVE_FIX_PASSWORD", "test-password");
   }
@@ -60,12 +63,12 @@ final class FixTestSecurity {
         KeyStoreType=PKCS12
         TrustStoreType=PKCS12
         SocketKeyStore=%1$s
-        SocketKeyStorePassword=test-password
+        SocketKeyStorePassword=%2$s
         SocketTrustStore=%1$s
-        SocketTrustStorePassword=test-password
+        SocketTrustStorePassword=%2$s
         LogMessageWhenSessionNotFound=N
         """
-            .formatted(tlsStore(directory));
+        .formatted(tlsStore(directory), TLS_STORE_PASSWORD);
   }
 
   static Path tlsStore(Path directory) throws IOException, InterruptedException {
@@ -92,9 +95,9 @@ final class FixTestSecurity {
                   "-keystore",
                   store.toString(),
                   "-storepass",
-                  "test-password",
+                  TLS_STORE_PASSWORD,
                   "-keypass",
-                  "test-password",
+                  TLS_STORE_PASSWORD,
                   "-noprompt")
               .redirectErrorStream(true)
               .start();
@@ -117,7 +120,7 @@ final class FixTestSecurity {
     if (clientIdentity != null) {
       final KeyManagerFactory identity =
           KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-      identity.init(loadStore(clientIdentity), "test-password".toCharArray());
+      identity.init(loadStore(clientIdentity), TLS_STORE_PASSWORD.toCharArray());
       keys = identity.getKeyManagers();
     }
     final SSLContext context = SSLContext.getInstance("TLS");
@@ -128,7 +131,7 @@ final class FixTestSecurity {
   private static KeyStore loadStore(Path path) throws Exception {
     final KeyStore store = KeyStore.getInstance("PKCS12");
     try (var input = Files.newInputStream(path)) {
-      store.load(input, "test-password".toCharArray());
+      store.load(input, TLS_STORE_PASSWORD.toCharArray());
     }
     return store;
   }

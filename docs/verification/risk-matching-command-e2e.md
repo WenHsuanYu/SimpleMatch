@@ -48,12 +48,11 @@ Select the Docker engine explicitly. On this workstation use the Native Docker E
 ext4 filesystem at `/run/media/alexyu/250g_ext4/docker-data`. The harness uses its own private
 kubeconfig, so the current kubectl context does not choose its target.
 
-The adapter stores private per-run ownership markers and kubeconfigs under
-`/tmp/simplematch-kubernetes-coordination`. The latest creation receipt is atomically mirrored there
-before updating evidence, so interrupted dedicated creation cannot be adopted as prepared and an
-old partial receipt cannot later delete a completed dedicated cluster. Each new node receives its run's
-UUID marker as a read-only bind mount. Keep this directory and the original ownership receipt until
-retained resources have been cleaned. Native Docker does not require Docker Desktop file sharing.
+The verifier uses a private per-run kubeconfig under
+`/tmp/simplematch-kubernetes-coordination`. It does not write ownership receipts or adopt
+existing clusters. If ownership cannot be proven after interrupted creation, cleanup fails closed
+and the operator must inspect the exact disposable resources manually.
+Native Docker does not require Docker Desktop file sharing.
 
 The selected workload profile supplies a declared resource inventory and, for
 `LOCAL_5_400`, a planned memory budget. Current preflight checks the selected topology,
@@ -74,41 +73,26 @@ The ordinary `test` task excludes the `kubernetes-live` tag. Its process, filesy
 kubectl/API-fixture tests validate adapter behavior; only `verifyKubernetes` executes the deployed
 business scenario.
 
-## Run with a dedicated or disposable cluster
+## Run with a disposable cluster
 
-Use Docker Context `default` (Native Docker Engine) for all future kind clusters and
-image builds on this workstation. Select it with `docker context use default`; use
-`DOCKER_CONTEXT=default` and `-PkubernetesDockerContext=default` when running tools.
+Use Docker Context `default` (Native Docker Engine) for kind clusters and image builds.
+The verifier selects this context automatically; prepare the environment once rather than
+passing per-run `-P` options.
 The Kubernetes context `kind-simplematch-live` is separate from the Docker context.
 Verify that all kind node `/var` filesystems are disk-backed and not tmpfs.
 
-The historical `dedicated` mode validates and reuses `simplematch-live`, or creates it when missing.
-It requires one Ready control-plane node and three Ready workers with the canonical pool and unique
-slots `0`, `1`, `2`, bound to the original kind Docker containers. Each invocation still creates a
-fresh namespace and data. Successful preparation preserves the dedicated cluster after namespace
-and PVC/PV cleanup. A partial cluster created by this run can be removed only with its exact owner
-proof; an existing dedicated cluster is never deleted by this harness.
-Gate 4's default `LOCAL_5_400` run requires `disposable`; its preflight rejects
-`LOCAL_5_400` with `dedicated` before any cluster mutation. Use no dedicated
-cluster for the current five-owner certification.
+Every invocation uses a new disposable four-node kind cluster with a unique run-derived
+name and isolated namespace. Existing clusters are never adopted. The manually managed
+`simplematch-live` cluster is outside the automatic verification lifecycle.
 
-Use a new evidence path on every invocation:
+Run without custom Gradle properties:
 
 ```bash
-JAVA_TOOL_OPTIONS='-Xms32m -Xmx512m -XX:+UseSerialGC' \
-./gradlew verifyKubernetes --no-daemon --max-workers=2 \
-  -Dorg.gradle.jvmargs='-Xmx512m -Xms32m -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC -Dfile.encoding=UTF-8' \
-  -PkubernetesDockerContext=default \
-  -PkubernetesMode=disposable \
-  -PkubernetesTopologyProfile=LOCAL_5_400 \
-  -PkubernetesTradingDay=2026-08-17 \
-  -PkubernetesDeliveryManifest=config/market-reference/approved/local/2026-08-17/delivery/manifest.yaml \
-  -PkubernetesEvidence=out/verification/rm1-local5-disposable-01
+export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
+./gradlew verifyKubernetes
 ```
 
-The bounded Gradle heap and host-side child JVM options avoid reserving the workstation's larger
-default heaps during capacity-sensitive work. These options do not enter the deployed application
-Pods. They do not lower any workload request. The selected Local FINAL Artifact must
+The selected Local FINAL Artifact must
 match the explicitly chosen trading day and topology. The Local preflight inventories
 declared resources but does not enforce a fixed aggregate memory cap. A passing
 verification requires real workload and applicable test completion without OOMKilled,
@@ -122,10 +106,8 @@ fifteen-partition metadata requirement prevents reliable Local RM-1 execution.
 The Local invocation above is not a complete certification path until the verifier and
 Job propagate and validate the selected profile. Do not claim a Local RM-1 PASS from it.
 
-Set `-PkubernetesMode=disposable` to create a unique four-node `simplematch-s3-<run-prefix>` cluster.
-Normal teardown removes its namespace/PVs and its exact owned node containers and volumes.
-Disposable mode is the isolation boundary for node-level faults; a namespace in the dedicated
-cluster does not isolate shared nodes.
+Normal teardown removes the namespace/PVs and original, exact node container IDs and volumes.
+Disposable mode isolates node-level faults from any shared cluster.
 
 The normal entry acquires platform images, builds the selected application/helper images using
 ordinary deterministic caches, and writes a new build-input receipt. Every invocation executes the
@@ -144,8 +126,8 @@ run: `kubernetesBuildPreflight` starts a new source/daemon/scenario receipt,
 `acquireKubernetesPlatformImages` pulls the platform prerequisites, the named
 BootBuildImage/Docker tasks compile application and helper images, and
 `kubernetesBuildInputs` binds their observed image identities. Only then does
-`kubernetesTest` execute the selected deployment and business assertions; its
-run-owned teardown and summary remain part of the required verdict. The receipt
+`kubernetesTest` executes the selected deployment and business assertions; a failed
+assertion or run-owned teardown fails Gradle directly. The build-input receipt
 begins with an exclusive create operation, so rerunning only the build phase
 against the same receipt is invalid. The Hosted workflow intentionally retains
 a single `verifyKubernetes` invocation and continuous capacity sampling across
@@ -164,31 +146,15 @@ The fingerprints establish local input identity; only the later image/config,
 worker-execution and Pod-identity checks establish that the selected images
 actually executed.
 
-## Retention and exact cleanup
+## Exact cleanup
 
-Add `-PkubernetesRetain=true` for explicit local inspection. `summary.json` records the business
-assertion result and `cleanup: RETAINED`; retention never counts as successful cleanup. Do not
-manually start another conflicting run against retained resources.
-
-To clean that run, pass its original `ownership.json` and a new cleanup-report destination:
-
-```bash
-./gradlew cleanupKubernetesRun --no-daemon \
-  -Dorg.gradle.jvmargs='-Xmx1g -Xms128m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8' \
-  -PkubernetesOwnership="$PWD/out/verification/rm1-dedicated-01/ownership.json" \
-  -PkubernetesCleanupEvidence="$PWD/out/verification/rm1-cleanup-01"
-```
-
-Cleanup rechecks the recorded Docker engine, exact node IDs, cluster/namespace identities, current
-creation state and read-only owner mounts. Disposable teardown addresses each validated full
-container ID directly; it does not reselect targets through a cluster-name deletion command. Namespace and disposable-node cleanup have independent attempts, so an
-unavailable API does not block deletion when independent Docker ownership is proven. An already
-removed disposable target succeeds without querying its old API. A prepared dedicated cluster
-remains intact. Unrelated images, named volumes and Desktop system containers are preserved.
-
-The cleanup command writes a separate cleanup-only result and never changes the original run's
-business verdict. If an ownership check fails, preserve the evidence and investigate that exact
-resource; do not use a blanket prune or delete another cluster to obtain a green report.
+The verifier always attempts namespace and disposable-cluster teardown, including after a
+failed assertion. It uses the in-process original container IDs, observed Docker daemon,
+kind labels and Kubernetes UID rather than a retained ownership JSON. A failure to prove
+the target identity blocks deletion. If creation was interrupted before complete ownership
+was observed, the verifier reports the remaining cluster for **manual inspection**; it never
+adopts an orphan by its name prefix or runs a broad prune. Unrelated images, volumes and
+the canonical shared cluster are not cleanup targets.
 
 Connect registration uses REST inside an owned Ready Connect Pod. Its ingress policy permits
 Connect peers on port 8083; the API Service Proxy originates on the control-plane node and is
@@ -229,17 +195,17 @@ certify that controller.
 
 ## Evidence and failure handling
 
-The evidence root contains `preflight.json`, `ownership.json`, `summary.json`, observed worker image
-and filesystem identities, control-plane stability observations, bounded diagnostics, and the durable
-`risk-admission.json` / `risk-outbox.json` cross-check inputs. `summary.json` separates `assertions`,
-`diagnostics` and `cleanup`, and retains redacted primary, diagnostic and cleanup failure causes.
-A required failure prevents overall PASS.
+The Gradle/JUnit task result is the authoritative verification outcome, including required
+business assertions, operational safety and cleanup. No run-level `summary.json`,
+`ownership.json` or `preflight.json` is required. The verifier currently retains selected
+run-owned business cross-check inputs and bounded failure diagnostics; these are not a
+second PASS/FAIL gate.
 
 The `verifier/` subdirectory contains `selected-instrument.json`, `request.json`,
 `admission-submit.json`, `admission-outcome.json`, `matching-offsets-before.json`,
-`matching-command-record.json`, `matching-command-decoded.json` and `verifier-verdict.json`.
-The typed verdict must pass, the normalized outcome must be terminal `ACCEPTED`, and the outer
-Jupiter assertions and lifecycle must succeed. A helper's marker file is not a business verdict.
+`matching-command-record.json` and `matching-command-decoded.json`.
+The existing in-Job typed verifier must pass its own domain checks, and its normalized
+outcome must be terminal `ACCEPTED`; outer Jupiter assertions and teardown remain required.
 
 The image wrapper writes `.exit-code` and `.ready`, waits while the host copies `/tmp/evidence`,
 and exits with the verifier status after `.collected`. This bounded hand-off exists because
@@ -248,9 +214,9 @@ and exits with the verifier status after `.collected`. This bounded hand-off exi
 Before deletion, diagnostics preserve bounded inventory, events, owned Job/Pod termination state
 and available logs, including failed attempts of retryable migration Jobs. A successful retry
 satisfies the canonical Job policy; an earlier failed attempt remains visible in the evidence.
-The verifier itself retains `backoffLimit: 0`. Partial kind creation retains owned nodes long enough
-for diagnostics before exact teardown. Diagnostics and cleanup failures remain separate from the
-original business/setup failure.
+The verifier itself retains `backoffLimit: 0`. Partial kind creation may leave nodes for
+manual inspection when exact ownership cannot be established. Cleanup failures remain
+visible without replacing the original business/setup failure.
 
 ## Certification boundary
 

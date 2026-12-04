@@ -96,8 +96,7 @@ final class KubernetesQueryPolicyReplacement {
     evidence = Files.createDirectory(target.run().evidence().resolve("query-policy"));
     image = target.replacements().get("simplematch/" + WORKLOAD + ":local");
     assertFalse(image == null || image.isBlank(), "run has no locked Query image");
-    ownership = KubernetesOwnership.read(target.run().evidence().resolve("ownership.json"),
-        context.settings().coordination());
+    ownership = target.ownership();
     assertEquals(target.run().runId(), ownership.runId());
     assertEquals(target.namespace(), ownership.namespace());
     docker = ownership.docker().context().commands(context.settings().root());
@@ -330,7 +329,7 @@ final class KubernetesQueryPolicyReplacement {
     // Both policy generations must demonstrate live stopped-window
     // Account input and independent durable Query catch-up.
     final var catchup = new KubernetesPausedAccountCatchup(
-        context, image, evidence, generation.version());
+        context, image, generation.version());
     catchup.publishWhileStopped(fence, tasks);
     requireNamespace();
     final var previousSecret = currentSecret();
