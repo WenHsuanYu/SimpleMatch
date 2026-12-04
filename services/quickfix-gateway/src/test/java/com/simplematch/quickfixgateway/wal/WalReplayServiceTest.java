@@ -303,7 +303,8 @@ class WalReplayServiceTest {
       final ObjectNode legacy = (ObjectNode) new ObjectMapper().readTree(lines.getLast());
       legacy.put("schemaVersion", "v1");
       legacy.remove("authenticatedSessionId");
-      Files.write(wal.walPath(), List.of(lines.getFirst(), legacy.toString()), StandardCharsets.UTF_8);
+      Files.write(
+          wal.walPath(), List.of(lines.getFirst(), legacy.toString()), StandardCharsets.UTF_8);
       final byte[] originalBytes = Files.readAllBytes(wal.walPath());
       final RiskSubmissionClient risk = mock(RiskSubmissionClient.class);
       final RiskReconciliationClient reconciliation = mock(RiskReconciliationClient.class);

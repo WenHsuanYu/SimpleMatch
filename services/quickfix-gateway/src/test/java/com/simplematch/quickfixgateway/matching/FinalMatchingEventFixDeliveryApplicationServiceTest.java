@@ -190,7 +190,8 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
     final FinalMatchingEventEnvelope envelope = tradeEnvelope(1_000_000L);
 
     assertThat(persist(service, envelope)).isEqualTo(FinalMatchingEventFixDeliveryOutcome.APPLIED);
-    assertThat(persist(service, envelope)).isEqualTo(FinalMatchingEventFixDeliveryOutcome.DUPLICATE);
+    assertThat(persist(service, envelope))
+        .isEqualTo(FinalMatchingEventFixDeliveryOutcome.DUPLICATE);
 
     assertThat(count("fix_delivery_intents")).isEqualTo(2);
   }
@@ -244,7 +245,8 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
   }
 
   private FinalMatchingEventFixDeliveryOutcome persist(
-      FinalMatchingEventFixDeliveryApplicationService service, FinalMatchingEventEnvelope envelope) {
+      FinalMatchingEventFixDeliveryApplicationService service,
+      FinalMatchingEventEnvelope envelope) {
     return transactions.execute(status -> service.persist(envelope, 0, 0L));
   }
 
@@ -256,7 +258,11 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
   }
 
   private void register(
-      OrderSessionRegistry registry, String orderId, String accountId, Side side, String clientOrderId) {
+      OrderSessionRegistry registry,
+      String orderId,
+      String accountId,
+      Side side,
+      String clientOrderId) {
     registry.registerAcceptedOrder(
         new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT"),
         walRecord(orderId, clientOrderId, accountId, side),
@@ -270,7 +276,11 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
   private WalRecord walRecord(
       String orderId, String clientOrderId, String accountId, Side side) {
     return new WalRecord(
-        new WalMetadata(WalMetadata.CURRENT_SCHEMA_VERSION, UUID.randomUUID().toString(), 1L, "quickfix-gateway"),
+        new WalMetadata(
+            WalMetadata.CURRENT_SCHEMA_VERSION,
+            UUID.randomUUID().toString(),
+            1L,
+            "quickfix-gateway"),
         new FixSessionIdentity("CLIENT", "SIMPLEMATCH", "FIX.4.4:SIMPLEMATCH->CLIENT"),
         new WalOrderReference(orderId, clientOrderId, "", accountId),
         new WalCommand.NewOrder(
@@ -329,7 +339,9 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
         MatchingEvent.newBuilder()
             .setSchemaVersion(1)
             .setIdentityVersion(1)
-            .setEventId(ByteString.copyFrom(MatchingEventIdentityV1.eventId("2026-08-11-regular", 0, COMMAND_UUID, 0)))
+            .setEventId(
+                ByteString.copyFrom(
+                    MatchingEventIdentityV1.eventId("2026-08-11-regular", 0, COMMAND_UUID, 0)))
             .setTradingSessionId("2026-08-11-regular")
             .setPartitionId(0)
             .setSourceCommandId(COMMAND_ID)
@@ -340,9 +352,13 @@ class FinalMatchingEventFixDeliveryApplicationServiceTest {
             .setEventType(MatchingEventType.MATCHING_EVENT_TYPE_TRADE_EXECUTED)
             .setTradeExecuted(
                 TradeExecuted.newBuilder()
-                    .setTradeId(ByteString.copyFrom(MatchingEventIdentityV1.tradeId("2026-08-11-regular", 0, COMMAND_UUID, 0)))
+                    .setTradeId(
+                        ByteString.copyFrom(
+                            MatchingEventIdentityV1.tradeId(
+                                "2026-08-11-regular", 0, COMMAND_UUID, 0)))
                     .setMatchIndex(0)
-                    .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330"))
+                    .setInstrument(
+                        VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330"))
                     .setAggressorSide(Side.SIDE_BUY)
                     .setQuantityShares(quantityShares)
                     .setPriceUnits(priceUnits)

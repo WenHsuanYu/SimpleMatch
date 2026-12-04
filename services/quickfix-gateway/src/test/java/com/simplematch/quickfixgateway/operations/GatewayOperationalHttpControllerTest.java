@@ -1,9 +1,9 @@
 package com.simplematch.quickfixgateway.operations;
 
-import com.simplematch.marketreference.MatchingTopologyProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.QuickFixGatewayOperationsProperties;
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import java.time.Clock;

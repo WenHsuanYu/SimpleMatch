@@ -14,7 +14,7 @@ class FixSessionOwnershipTest {
       new SessionID("FIX.4.4", "CLIENT1", "SIMPLEMATCH");
 
   @Test
-  void oneOwnerMayClaimAndReleaseASessionButAConflictCannotProjectMessages() throws Exception {
+  void oneOwnerMayClaimAndReleaseSessionButConflictCannotProjectMessages() throws Exception {
     final FixSessionOwnership ownership = new FixSessionOwnership();
     assertThat(ownership.tryClaim(SESSION_ID, "owner-a")).isTrue();
     assertThat(ownership.tryClaim(SESSION_ID, "owner-a")).isTrue();

@@ -28,7 +28,7 @@ final class TradingSystemAssessment {
     pauses.add(reason);
   }
 
-  void warn(String warning) {
+  void recordWarning(String warning) {
     warnings.add(warning);
   }
 

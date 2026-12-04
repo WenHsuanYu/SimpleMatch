@@ -71,7 +71,7 @@ class TradingSystemStatusEvaluatorTest {
   }
 
   @Test
-  void staleComponentStatusRequiresANewOrderPause() {
+  void staleComponentStatusRequiresNewOrderPause() {
     final TradingSystemStatus status =
         evaluator.evaluate(
             TradingSystemStatusFixtures.readyObservation(NOW.minusSeconds(6)), NOW);

@@ -1,6 +1,7 @@
 package com.simplematch.quickfixgateway.matching;
 
 import com.simplematch.contracts.DeterministicTextIdentity;
+import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.contracts.matching.runtime.v1.OrderRested;
@@ -229,7 +230,7 @@ public final class FinalMatchingEventFixDeliveryPlanner {
       String orderId,
       String accountId,
       String symbol,
-      com.simplematch.contracts.common.v2.Side side) {
+      Side side) {
     final OrderSessionState state =
         orderSessionRegistry
             .find(orderId)

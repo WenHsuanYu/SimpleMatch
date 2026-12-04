@@ -53,18 +53,19 @@ final class FixTestSecurity {
   }
 
   static String acceptorSettings(Path directory) throws Exception {
-    return """
-    SocketUseSSL=Y
-    NeedClientAuth=Y
-    KeyStoreType=PKCS12
-    TrustStoreType=PKCS12
-    SocketKeyStore=%1$s
-    SocketKeyStorePassword=test-password
-    SocketTrustStore=%1$s
-    SocketTrustStorePassword=test-password
-    LogMessageWhenSessionNotFound=N
-    """
-        .formatted(tlsStore(directory));
+    return
+        """
+        SocketUseSSL=Y
+        NeedClientAuth=Y
+        KeyStoreType=PKCS12
+        TrustStoreType=PKCS12
+        SocketKeyStore=%1$s
+        SocketKeyStorePassword=test-password
+        SocketTrustStore=%1$s
+        SocketTrustStorePassword=test-password
+        LogMessageWhenSessionNotFound=N
+        """
+            .formatted(tlsStore(directory));
   }
 
   static Path tlsStore(Path directory) throws IOException, InterruptedException {

@@ -12,6 +12,7 @@ import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
 import com.simplematch.quickfixgateway.operations.TradingReadiness;
 import com.simplematch.quickfixgateway.operations.TradingSystemObservation;
+import com.simplematch.quickfixgateway.operations.TradingSystemStatus;
 import com.simplematch.quickfixgateway.operations.TradingSystemStatusEvaluator;
 import java.time.Duration;
 import java.time.Instant;
@@ -90,7 +91,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
-  void missingMatchingCommitForANonEmptyCommandLogFailsClosed() {
+  void missingMatchingCommitForNonEmptyCommandLogFailsClosed() {
     final Fixture fixture = fixture(NOW);
     fixture.commandEndOffsets().put(0, 2L);
     fixture.matchingCommits().remove(0);
@@ -101,7 +102,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
-  void staleSourceFactsRequireAPause() {
+  void staleSourceFactsRequirePause() {
     final Fixture fixture = fixture(NOW.minusSeconds(6));
 
     assertThat(evaluate(fixture.collector().collect(), NOW).readiness())
@@ -109,7 +110,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
-  void missingPartitionDocumentFailsClosedWithoutAPartialObservation() {
+  void missingPartitionDocumentFailsClosedWithoutPartialObservation() {
     final Fixture fixture = fixture(NOW);
     fixture.documents().remove("matching-9");
 
@@ -128,7 +129,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
-  void incompleteMatchingRecoveryRequiresAPause() {
+  void incompleteMatchingRecoveryRequiresPause() {
     final Fixture fixture = fixture(NOW);
     fixture.documents().put("matching-4", matchingStatus(4, "owner-4", false, NOW));
 
@@ -147,7 +148,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
-  void consumerQuarantineInterruptsWithoutAConsumerTradingIdentity() {
+  void consumerQuarantineInterruptsWithoutConsumerTradingIdentity() {
     final Fixture fixture = fixture(NOW);
     ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
 
@@ -307,12 +308,12 @@ class LiveTradingSystemObservationCollectorTest {
     return Map.copyOf(offsets);
   }
 
-  private static com.simplematch.quickfixgateway.operations.TradingSystemStatus evaluate(
+  private static TradingSystemStatus evaluate(
       TradingSystemObservation observation, Instant now) {
     return evaluate(observation, now, MatchingTopologyProfile.STANDARD_15_150);
   }
 
-  private static com.simplematch.quickfixgateway.operations.TradingSystemStatus evaluate(
+  private static TradingSystemStatus evaluate(
       TradingSystemObservation observation, Instant now, MatchingTopologyProfile profile) {
     return new TradingSystemStatusEvaluator(
             profile, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2))

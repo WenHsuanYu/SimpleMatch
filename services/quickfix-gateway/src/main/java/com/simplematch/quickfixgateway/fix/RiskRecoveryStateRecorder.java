@@ -9,7 +9,7 @@ import org.slf4j.LoggerFactory;
 
 /** Persists best-effort local recovery knowledge without changing authoritative Risk outcomes. */
 final class RiskRecoveryStateRecorder {
-  private static final Logger logger = LoggerFactory.getLogger(RiskRecoveryStateRecorder.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(RiskRecoveryStateRecorder.class);
 
   private final WalRecoveryJournal recoveryJournal;
 
@@ -22,12 +22,14 @@ final class RiskRecoveryStateRecorder {
       recoveryJournal.appendAndFlush(
           walRecord.recordId(), WalRecoveryState.fromSubmission(submission));
     } catch (RuntimeException failure) {
-      logger.error(
-          "Gateway could not save the WAL recovery state. command_id={} order_id={} outcome={}",
-          walRecord.recordId(),
-          walRecord.orderId(),
-          submission.outcome(),
-          failure);
+      if (LOGGER.isErrorEnabled()) {
+        LOGGER.error(
+            "Gateway could not save the WAL recovery state. command_id={} order_id={} outcome={}",
+            walRecord.recordId(),
+            walRecord.orderId(),
+            submission.outcome(),
+            failure);
+      }
     }
   }
 }

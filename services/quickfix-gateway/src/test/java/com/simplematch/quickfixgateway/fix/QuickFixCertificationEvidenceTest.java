@@ -14,6 +14,8 @@ import com.simplematch.quickfixgateway.wal.WalAppender;
 import com.simplematch.quickfixgateway.wal.WalRecord;
 import com.simplematch.quickfixgateway.wal.WalReplayService;
 import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +31,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSocket;
+import org.assertj.core.api.Assertions;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +41,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -54,16 +61,28 @@ import quickfix.SessionSettings;
 import quickfix.SocketInitiator;
 import quickfix.UnsupportedMessageType;
 import quickfix.field.Account;
+import quickfix.field.AvgPx;
 import quickfix.field.ClOrdID;
+import quickfix.field.CumQty;
+import quickfix.field.ExecID;
+import quickfix.field.ExecType;
 import quickfix.field.HandlInst;
+import quickfix.field.LeavesQty;
 import quickfix.field.MsgType;
+import quickfix.field.OrdStatus;
 import quickfix.field.OrdType;
+import quickfix.field.OrderID;
 import quickfix.field.OrderQty;
+import quickfix.field.OrigClOrdID;
 import quickfix.field.Price;
+import quickfix.field.Side;
 import quickfix.field.Symbol;
+import quickfix.field.TestReqID;
 import quickfix.field.TransactTime;
+import quickfix.fix44.ExecutionReport;
 import quickfix.fix44.NewOrderSingle;
 import quickfix.fix44.OrderCancelRequest;
+import quickfix.fix44.TestRequest;
 
 @ExtendWith(OutputCaptureExtension.class)
 class QuickFixCertificationEvidenceTest {
@@ -81,7 +100,7 @@ class QuickFixCertificationEvidenceTest {
     final Path dictionary = workspaceRoot().resolve("config/quickfix/fix-spec/FIX44.xml");
     final Path config = writeAcceptorConfig(port, dictionary);
     final InboundFixMessageHandler handler =
-        org.mockito.Mockito.mock(InboundFixMessageHandler.class);
+        Mockito.mock(InboundFixMessageHandler.class);
     final var acceptor =
         new QuickFixAcceptorLifecycle(
             new QuickFixApplicationAdapter(handler),
@@ -96,14 +115,15 @@ class QuickFixCertificationEvidenceTest {
     try {
       acceptor.start();
       try (var socket =
-          (javax.net.ssl.SSLSocket) client.getSocketFactory().createSocket("127.0.0.1", port)) {
+          (SSLSocket) client.getSocketFactory().createSocket("127.0.0.1", port)) {
         socket.setSoTimeout(5000);
         socket.setEnabledProtocols(new String[] {"TLSv1.2"});
         // The peer may close during the client's handshake write before its TLS alert is read.
-        org.assertj.core.api.Assertions.assertThatThrownBy(socket::startHandshake)
-            .isInstanceOfAny(javax.net.ssl.SSLHandshakeException.class, java.net.SocketException.class);
+        Assertions.assertThatThrownBy(socket::startHandshake)
+            .isInstanceOfAny(
+                SSLHandshakeException.class, SocketException.class);
       }
-      org.mockito.Mockito.verifyNoInteractions(handler);
+      Mockito.verifyNoInteractions(handler);
     } finally {
       acceptor.stop();
     }
@@ -170,7 +190,7 @@ class QuickFixCertificationEvidenceTest {
   private Map<String, String> preparedClientEnvironment(int port, boolean completionRequested)
       throws Exception {
     final Map<String, String> environment =
-        new java.util.HashMap<>(
+        new HashMap<>(
             Map.ofEntries(
                 Map.entry("SIMPLEMATCH_LIVE_FIX_HOST", "127.0.0.1"),
                 Map.entry("SIMPLEMATCH_LIVE_FIX_PORT", Integer.toString(port)),
@@ -210,7 +230,7 @@ class QuickFixCertificationEvidenceTest {
   private void assertPreparedClientResponds(String requestId) throws Exception {
     assertThat(
             Session.sendToTarget(
-                new quickfix.fix44.TestRequest(new quickfix.field.TestReqID(requestId)),
+                new TestRequest(new TestReqID(requestId)),
                 new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT")))
         .isTrue();
     final Path wireLog = tempDir.resolve("client/log/FIX.4.4-CLIENT-SIMPLEMATCH.messages.log");
@@ -230,11 +250,11 @@ class QuickFixCertificationEvidenceTest {
 
   private void sendPreparedFinalReport(String execId) throws Exception {
     final var report =
-        new quickfix.fix44.ExecutionReport(
-            new quickfix.field.OrderID("O-PREPARED-ORDER"), new quickfix.field.ExecID(execId),
-            new quickfix.field.ExecType('0'), new quickfix.field.OrdStatus('0'),
-            new quickfix.field.Side('1'), new quickfix.field.LeavesQty(10),
-            new quickfix.field.CumQty(0), new quickfix.field.AvgPx(0));
+        new ExecutionReport(
+            new OrderID("O-PREPARED-ORDER"), new ExecID(execId),
+            new ExecType('0'), new OrdStatus('0'),
+            new Side('1'), new LeavesQty(10),
+            new CumQty(0), new AvgPx(0));
     report.setString(ClOrdID.FIELD, "PREPARED-ORDER");
     assertThat(Session.sendToTarget(report, new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT")))
         .isTrue();
@@ -421,7 +441,7 @@ class QuickFixCertificationEvidenceTest {
   private OrderCancelRequest newCancelRequest(
       String originalClientOrderId, String cancelClientOrderId, String account) {
     final OrderCancelRequest cancel = new OrderCancelRequest();
-    cancel.setString(quickfix.field.OrigClOrdID.FIELD, originalClientOrderId);
+    cancel.setString(OrigClOrdID.FIELD, originalClientOrderId);
     cancel.setString(ClOrdID.FIELD, cancelClientOrderId);
     cancel.setString(Account.FIELD, account);
     cancel.setString(TransactTime.FIELD, "20240327-08:09:10.123");
@@ -521,7 +541,7 @@ class QuickFixCertificationEvidenceTest {
     final NewOrderSingle order = new NewOrderSingle();
     order.setString(ClOrdID.FIELD, clientOrderId);
     order.setString(Symbol.FIELD, symbol);
-    order.setChar(quickfix.field.Side.FIELD, '1');
+    order.setChar(Side.FIELD, '1');
     order.setString(OrderQty.FIELD, quantity);
     order.setChar(OrdType.FIELD, '2');
     order.setString(Price.FIELD, price);
@@ -532,7 +552,7 @@ class QuickFixCertificationEvidenceTest {
   }
 
   private int reservePort() throws IOException {
-    try (java.net.ServerSocket serverSocket = new java.net.ServerSocket(0)) {
+    try (ServerSocket serverSocket = new ServerSocket(0)) {
       return serverSocket.getLocalPort();
     }
   }
@@ -602,7 +622,7 @@ class QuickFixCertificationEvidenceTest {
   }
 
   private static final class IdempotentRiskSubmissionClient implements RiskSubmissionClient {
-    private final Map<String, RiskSubmissionResult> outcomes = new java.util.HashMap<>();
+    private final Map<String, RiskSubmissionResult> outcomes = new HashMap<>();
     private int newDecisions;
     private int cancelDecisions;
 

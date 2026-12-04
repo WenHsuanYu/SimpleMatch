@@ -3,10 +3,12 @@ package com.simplematch.quickfixgateway.fix;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.contracts.common.v2.Side;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import quickfix.SessionID;
 
 class FixOrderSnapshotTest {
   @ParameterizedTest
@@ -16,8 +18,11 @@ class FixOrderSnapshotTest {
         new FixOrderSnapshot.OrderId("O-C1"), new FixOrderSnapshot.ClientOrderId("C1"),
         new FixOrderSnapshot.Symbol("2330"), Side.SIDE_BUY,
         new FixOrderSnapshot.Quantity(quantity));
-    assertThatThrownBy(() -> new FinalFixDeliveryRecipient(
-        java.util.UUID.randomUUID(), new quickfix.SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT"), order))
+    assertThatThrownBy(() ->
+            new FinalFixDeliveryRecipient(
+                UUID.randomUUID(),
+                new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT"),
+                order))
         .isInstanceOf(IllegalArgumentException.class);
   }
 

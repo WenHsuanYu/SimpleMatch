@@ -102,8 +102,12 @@ final class TradingSystemStatusFixtures {
       int partitionId,
       Duration oldestUnprocessedAge) {
     final List<CriticalConsumerStatus> consumers = new ArrayList<>(source.criticalConsumers());
-    final int index = consumers.indexOf(
-        consumers.stream().filter(status -> status.component() == component).findFirst().orElseThrow());
+    final int index =
+        consumers.indexOf(
+            consumers.stream()
+                .filter(status -> status.component() == component)
+                .findFirst()
+                .orElseThrow());
     final CriticalConsumerStatus current = consumers.get(index);
     final List<ConsumerPartitionProgress> progress = new ArrayList<>(current.partitionProgress());
     final ConsumerPartitionProgress existing = progress.get(partitionId);
@@ -167,7 +171,8 @@ final class TradingSystemStatusFixtures {
       CriticalConsumer component, Instant observedAt, int partitionCount) {
     final List<ConsumerPartitionProgress> progress =
         IntStream.range(0, partitionCount)
-            .mapToObj(partitionId -> new ConsumerPartitionProgress(partitionId, 500, 500, Optional.empty()))
+            .mapToObj(partitionId ->
+                new ConsumerPartitionProgress(partitionId, 500, 500, Optional.empty()))
             .toList();
     return new CriticalConsumerStatus(
         component, OperationalComponentState.READY, progress, observedAt, "READY");

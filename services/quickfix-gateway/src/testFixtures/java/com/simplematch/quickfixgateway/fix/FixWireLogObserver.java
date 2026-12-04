@@ -9,8 +9,8 @@ import java.util.function.Predicate;
 import quickfix.Log;
 import quickfix.LogFactory;
 import quickfix.SessionID;
-import quickfix.field.ClOrdID;
 import quickfix.field.BeginSeqNo;
+import quickfix.field.ClOrdID;
 import quickfix.field.EndSeqNo;
 import quickfix.field.ExecID;
 import quickfix.field.ExecType;
@@ -89,7 +89,9 @@ final class FixWireLogObserver implements LogFactory {
   }
 
   private WireMessage awaitMessage(
-      LinkedBlockingQueue<WireMessage> messages, Predicate<WireMessage> predicate, int timeoutSeconds)
+      LinkedBlockingQueue<WireMessage> messages,
+      Predicate<WireMessage> predicate,
+      int timeoutSeconds)
       throws InterruptedException {
     final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
     while (System.nanoTime() < deadline) {

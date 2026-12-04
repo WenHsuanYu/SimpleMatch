@@ -4,6 +4,7 @@ import com.simplematch.config.delivery.CriticalConsumerProgressTracker;
 import com.simplematch.config.delivery.DeliveryPosition;
 import java.time.Clock;
 import java.util.Map;
+import java.util.Optional;
 
 /** Holds Gateway final-event consumer state without treating an idle market as unhealthy. */
 public final class QuickFixFinalMatchingEventStatus {
@@ -41,7 +42,7 @@ public final class QuickFixFinalMatchingEventStatus {
   }
 
   /** Returns the exact record requiring an operator recovery, if the consumer is quarantined. */
-  public java.util.Optional<DeliveryPosition> quarantinePosition() {
+  public Optional<DeliveryPosition> quarantinePosition() {
     return progress.quarantinePosition();
   }
 

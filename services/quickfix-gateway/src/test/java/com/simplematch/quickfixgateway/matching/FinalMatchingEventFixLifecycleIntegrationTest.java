@@ -180,21 +180,23 @@ class FinalMatchingEventFixLifecycleIntegrationTest {
   }
 
   private void register(
-      OrderSessionRegistry registry, String orderId, TimeInForce timeInForce, String clientOrderId) {
+      OrderSessionRegistry registry,
+      String orderId,
+      TimeInForce timeInForce,
+      String clientOrderId) {
     registry.registerAcceptedOrder(
         new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT"),
         new WalRecord(
-            new WalMetadata(WalMetadata.CURRENT_SCHEMA_VERSION, UUID.randomUUID().toString(), 1L, "quickfix-gateway"),
+            new WalMetadata(
+                WalMetadata.CURRENT_SCHEMA_VERSION,
+                UUID.randomUUID().toString(),
+                1L,
+                "quickfix-gateway"),
             new FixSessionIdentity("CLIENT", "SIMPLEMATCH", "FIX.4.4:SIMPLEMATCH->CLIENT"),
             new WalOrderReference(orderId, clientOrderId, "", ACCOUNT_ID),
             new WalCommand.NewOrder(
                 new WalOrderTerms(
-                    "2330",
-                    Side.SIDE_BUY,
-                    "100",
-                    "100",
-                    OrderType.ORDER_TYPE_LIMIT,
-                    timeInForce)),
+                    "2330", Side.SIDE_BUY, "100", "100", OrderType.ORDER_TYPE_LIMIT, timeInForce)),
             new RawFixMessage("raw")),
         'A');
   }
@@ -232,7 +234,8 @@ class FinalMatchingEventFixLifecycleIntegrationTest {
             .setLeavesQuantityShares(leavesQuantity)
             .setReason(reason)
             .build();
-    final MatchingEvent.Builder event = eventBase(outputIndex, sourceOffset).setEventType(eventType);
+    final MatchingEvent.Builder event =
+        eventBase(outputIndex, sourceOffset).setEventType(eventType);
     if (eventType == MatchingEventType.MATCHING_EVENT_TYPE_ORDER_CANCELLED) {
       event.setOrderCancelled(terminal);
     } else {

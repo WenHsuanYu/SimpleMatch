@@ -141,54 +141,72 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
 
   private static void assertCurrentBusinessDml(Connection runtime) throws SQLException {
     try (var sql = runtime.createStatement()) {
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.matching_event_inbox
-            (consumer_name, event_id, payload_sha256, raw_payload, received_at_unix_ms)
-          VALUES ('quickfix-final-matching-events', decode(repeat('01',32),'hex'),
-            decode(repeat('02',32),'hex'), decode('03','hex'), 10)
-          """));
+      assertEquals(
+          1,
+          sql.executeUpdate(
+              """
+              INSERT INTO quickfix_gateway.matching_event_inbox
+                (consumer_name, event_id, payload_sha256, raw_payload, received_at_unix_ms)
+              VALUES ('quickfix-final-matching-events', decode(repeat('01',32),'hex'),
+                decode(repeat('02',32),'hex'), decode('03','hex'), 10)
+              """));
       assertThat(scalar(runtime, "SELECT COUNT(*) FROM quickfix_gateway.matching_event_inbox"))
           .isEqualTo("1");
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.fix_delivery_intents (
-            delivery_id, event_id, recipient_order_id, delivery_index, source_partition,
-            source_offset, session_id, order_id, client_order_id, symbol, side, order_quantity,
-            exec_id, exec_type, ord_status, last_quantity, last_price_units, cumulative_quantity,
-            leaves_quantity, average_price_units, text, status, created_at_unix_ms
-          ) VALUES (decode(repeat('04',32),'hex'), decode(repeat('01',32),'hex'),
-            gen_random_uuid(), 0, 0, 1, 'FIX.4.4:SIMPLEMATCH->CLIENT', 'O-C1', 'C1',
-            '2330', 1, 100, 'E1', '0', '0', 0, 0, 0, 100, 0, '', 'PENDING', 10)
-          """));
+      assertEquals(
+          1,
+          sql.executeUpdate(
+              """
+              INSERT INTO quickfix_gateway.fix_delivery_intents (
+                delivery_id, event_id, recipient_order_id, delivery_index, source_partition,
+                source_offset, session_id, order_id, client_order_id, symbol, side, order_quantity,
+                exec_id, exec_type, ord_status, last_quantity, last_price_units, cumulative_quantity,
+                leaves_quantity, average_price_units, text, status, created_at_unix_ms
+              ) VALUES (decode(repeat('04',32),'hex'), decode(repeat('01',32),'hex'),
+                gen_random_uuid(), 0, 0, 1, 'FIX.4.4:SIMPLEMATCH->CLIENT', 'O-C1', 'C1',
+                '2330', 1, 100, 'E1', '0', '0', 0, 0, 0, 100, 0, '', 'PENDING', 10)
+              """));
       assertEquals(1, sql.executeUpdate(
           "UPDATE quickfix_gateway.fix_delivery_intents "
               + "SET status='SENT', sent_at_unix_ms=11 WHERE status='PENDING'"));
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.matching_consumer_progress
-            (consumer_name, partition_id, last_processed_offset, updated_at_unix_ms)
-          VALUES ('quickfix-final-matching-events', 0, 1, 11)
-          """));
+      assertEquals(
+          1,
+          sql.executeUpdate(
+              """
+              INSERT INTO quickfix_gateway.matching_consumer_progress
+                (consumer_name, partition_id, last_processed_offset, updated_at_unix_ms)
+              VALUES ('quickfix-final-matching-events', 0, 1, 11)
+              """));
       assertEquals(1, sql.executeUpdate(
           "UPDATE quickfix_gateway.matching_consumer_progress "
               + "SET last_processed_offset=2 WHERE partition_id=0"));
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.matching_consumer_quarantines
-            (consumer_name, topic, partition_id, offset_value, payload_sha256, reason,
-              status, quarantined_at_unix_ms)
-          VALUES ('quickfix', 'matching.events', 0, 2, decode(repeat('02',32),'hex'),
-            'invalid event', 'QUARANTINED', 11)
-          """));
-      assertEquals(1, sql.executeUpdate("""
-          UPDATE quickfix_gateway.matching_consumer_quarantines
-          SET status='RECOVERED', recovered_at_unix_ms=12
-          WHERE partition_id=0 AND offset_value=2
-          """));
-      assertEquals(1, sql.executeUpdate("""
-          INSERT INTO quickfix_gateway.gateway_operation_audit
-            (audit_id, operation, actor, reason, outcome, gate_state, readiness,
-              recorded_at_unix_ms)
-          VALUES (gen_random_uuid(), 'OPEN', 'operator', 'ready',
-            'ACCEPTED', 'OPEN', 'OPEN_ELIGIBLE', 12)
-          """));
+      assertEquals(
+          1,
+          sql.executeUpdate(
+              """
+              INSERT INTO quickfix_gateway.matching_consumer_quarantines
+                (consumer_name, topic, partition_id, offset_value, payload_sha256, reason,
+                  status, quarantined_at_unix_ms)
+              VALUES ('quickfix', 'matching.events', 0, 2, decode(repeat('02',32),'hex'),
+                'invalid event', 'QUARANTINED', 11)
+              """));
+      assertEquals(
+          1,
+          sql.executeUpdate(
+              """
+              UPDATE quickfix_gateway.matching_consumer_quarantines
+              SET status='RECOVERED', recovered_at_unix_ms=12
+              WHERE partition_id=0 AND offset_value=2
+              """));
+      assertEquals(
+          1,
+          sql.executeUpdate(
+              """
+              INSERT INTO quickfix_gateway.gateway_operation_audit
+                (audit_id, operation, actor, reason, outcome, gate_state, readiness,
+                  recorded_at_unix_ms)
+              VALUES (gen_random_uuid(), 'OPEN', 'operator', 'ready',
+                'ACCEPTED', 'OPEN', 'OPEN_ELIGIBLE', 12)
+              """));
     }
   }
 

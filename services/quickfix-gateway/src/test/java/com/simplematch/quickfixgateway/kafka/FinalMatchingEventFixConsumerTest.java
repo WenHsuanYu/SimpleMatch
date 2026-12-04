@@ -36,6 +36,7 @@ import com.simplematch.quickfixgateway.wal.WalRecord;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -137,7 +138,8 @@ class FinalMatchingEventFixConsumerTest {
       assertThat(observer.queryForObject("SELECT current_user", String.class))
           .isEqualTo(Principal.QUICKFIX_RUNTIME.role());
       final var migrator = new JdbcTemplate(database.source(Principal.QUICKFIX_MIGRATOR));
-      migrator.execute("""
+      migrator.execute(
+          """
           ALTER TABLE quickfix_gateway.matching_consumer_progress
           ADD CONSTRAINT fixture_reject_progress CHECK (last_processed_offset > 0)
           """);
@@ -149,14 +151,18 @@ class FinalMatchingEventFixConsumerTest {
             assertThat(context).hasNotFailed();
             final var position = new DeliveryPosition(partition.topic(), partition.partition(), 0);
             final var status = context.getBean(QuickFixFinalMatchingEventStatus.class);
-            await("rollback quarantine at offset 0",
+            await(
+                "rollback quarantine at offset 0",
                 () -> status.quarantinePosition().filter(position::equals).isPresent());
             assertThat(committedOffset(inspector, partition)).isEqualTo(-1);
             assertThat(quarantineReason(observer, 0)).contains("fixture_reject_progress");
             assertFactCounts(observer, 0, 0, 0);
-            context.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers()
+            context
+                .getBean(KafkaListenerEndpointRegistry.class)
+                .getListenerContainers()
                 .forEach(container -> container.stop());
-            migrator.execute("""
+            migrator.execute(
+                """
                 ALTER TABLE quickfix_gateway.matching_consumer_progress
                 DROP CONSTRAINT fixture_reject_progress
                 """);
@@ -239,7 +245,7 @@ class FinalMatchingEventFixConsumerTest {
               context.getEnvironment().getPropertySources().addLast(source);
             }
           } catch (IOException failure) {
-            throw new java.io.UncheckedIOException(failure);
+            throw new UncheckedIOException(failure);
           }
         })
         .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
@@ -309,14 +315,18 @@ class FinalMatchingEventFixConsumerTest {
   }
 
   private static String quarantineReason(JdbcTemplate observer, long offset) {
-    return observer.queryForObject("""
+    return observer.queryForObject(
+        """
         SELECT reason FROM quickfix_gateway.matching_consumer_quarantines
         WHERE partition_id=0 AND offset_value=? AND status='QUARANTINED'
-        """, String.class, offset);
+        """,
+        String.class,
+        offset);
   }
 
   private static List<Map<String, Object>> deliveryFacts(JdbcTemplate observer) {
-    return observer.queryForList("""
+    return observer.queryForList(
+        """
         SELECT encode(delivery_id, 'hex') AS delivery_id,
           recipient_order_id::text AS recipient_order_id, exec_id, session_id,
           source_offset, last_price_units, status
@@ -326,12 +336,15 @@ class FinalMatchingEventFixConsumerTest {
 
   private static void assertCommittedTrade(JdbcTemplate observer, long offset) {
     assertFactCounts(observer, 1, 2, 1);
-    assertThat(observer.queryForObject(
-        "SELECT last_processed_offset FROM quickfix_gateway.matching_consumer_progress", Long.class))
+    assertThat(
+            observer.queryForObject(
+                "SELECT last_processed_offset FROM quickfix_gateway.matching_consumer_progress",
+                Long.class))
         .isEqualTo(offset);
   }
 
-  private static void assertFactCounts(JdbcTemplate observer, int inbox, int intents, int progress) {
+  private static void assertFactCounts(
+      JdbcTemplate observer, int inbox, int intents, int progress) {
     assertThat(observer.queryForObject(
         "SELECT COUNT(*) FROM quickfix_gateway.matching_event_inbox", Integer.class))
         .isEqualTo(inbox);
@@ -406,7 +419,8 @@ class FinalMatchingEventFixConsumerTest {
   @Test
   void restoredQuarantineStopsDeliveryBeforeApplicationTransaction() throws IOException {
     final RecordingQuarantineStore quarantines = new RecordingQuarantineStore();
-    final FinalMatchingEventFixDeliveryHandler handler = mock(FinalMatchingEventFixDeliveryHandler.class);
+    final FinalMatchingEventFixDeliveryHandler handler =
+        mock(FinalMatchingEventFixDeliveryHandler.class);
     final CriticalDeliveryController controller = controller(quarantines, 2);
     final DeliveryPosition blocked = new DeliveryPosition("matching.events", 0, 0L);
     controller.restoreQuarantines(List.of(blocked));
@@ -430,7 +444,8 @@ class FinalMatchingEventFixConsumerTest {
   @Test
   void quarantinesWhenTheKafkaKeyDisagreesWithNativePayloadIdentity() throws IOException {
     final RecordingQuarantineStore quarantines = new RecordingQuarantineStore();
-    final FinalMatchingEventFixDeliveryHandler handler = mock(FinalMatchingEventFixDeliveryHandler.class);
+    final FinalMatchingEventFixDeliveryHandler handler =
+        mock(FinalMatchingEventFixDeliveryHandler.class);
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final FinalMatchingEventFixConsumer finalEventConsumer =
@@ -477,7 +492,11 @@ class FinalMatchingEventFixConsumerTest {
     registry.registerAcceptedOrder(
         new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT"),
         new WalRecord(
-            new WalMetadata(WalMetadata.CURRENT_SCHEMA_VERSION, UUID.randomUUID().toString(), 1L, "quickfix-gateway"),
+            new WalMetadata(
+                WalMetadata.CURRENT_SCHEMA_VERSION,
+                UUID.randomUUID().toString(),
+                1L,
+                "quickfix-gateway"),
             new FixSessionIdentity("CLIENT", "SIMPLEMATCH", "FIX.4.4:SIMPLEMATCH->CLIENT"),
             new WalOrderReference(orderId, clientOrderId, "", ACCOUNT_ID),
             new WalCommand.NewOrder(

@@ -55,7 +55,10 @@ class WalAppenderTest {
     final FileChannel channel = mock(FileChannel.class);
     try (FileChannel delegate =
         FileChannel.open(
-            walPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+            walPath,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.APPEND)) {
       when(channel.write(any(ByteBuffer.class)))
           .thenAnswer(invocation -> {
             final ByteBuffer buffer = invocation.getArgument(0);
@@ -65,11 +68,12 @@ class WalAppenderTest {
             buffer.position(buffer.position() + written);
             return written;
           });
-      doAnswer(invocation -> {
-            assertThat(Files.readString(walPath)).endsWith("\n");
-            delegate.force(false);
-            return null;
-          })
+      doAnswer(
+              invocation -> {
+                assertThat(Files.readString(walPath)).endsWith("\n");
+                delegate.force(false);
+                return null;
+              })
           .when(channel)
           .force(false);
 
@@ -152,7 +156,8 @@ class WalAppenderTest {
       Files.writeString(walPath, invalid + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
       final byte[] originalBytes = Files.readAllBytes(walPath);
 
-      final WalReplayException failure = assertThrows(WalReplayException.class, walAppender::readAll);
+      final WalReplayException failure =
+          assertThrows(WalReplayException.class, walAppender::readAll);
 
       assertThat(failure.lineNumber()).isEqualTo(2);
       assertThat(failure)
@@ -179,7 +184,8 @@ class WalAppenderTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"v1", "v3"})
-  void replayRejectsUnsupportedSchemaWithoutChangingWalBytes(String schemaVersion) throws Exception {
+  void replayRejectsUnsupportedSchemaWithoutChangingWalBytes(String schemaVersion)
+      throws Exception {
     final Path walPath = tempDir.resolve("unsupported-version.wal");
     try (WalAppender walAppender = new WalAppender(walPath, StandardCharsets.UTF_8)) {
       walAppender.appendAndFlush(validNewOrderRecord());
@@ -189,7 +195,8 @@ class WalAppenderTest {
       Files.writeString(walPath, legacy.toString(), StandardCharsets.UTF_8);
       final byte[] originalBytes = Files.readAllBytes(walPath);
 
-      final WalReplayException failure = assertThrows(WalReplayException.class, walAppender::readAll);
+      final WalReplayException failure =
+          assertThrows(WalReplayException.class, walAppender::readAll);
 
       assertThat(failure.lineNumber()).isEqualTo(1);
       assertThat(failure).hasMessageContaining("unsupported WAL schema version: " + schemaVersion);

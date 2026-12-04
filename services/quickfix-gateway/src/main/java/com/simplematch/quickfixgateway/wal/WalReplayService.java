@@ -14,7 +14,7 @@ import quickfix.SessionID;
 
 /** Reconciles locally durable gateway commands with authoritative Risk state at startup. */
 public final class WalReplayService {
-  private static final Logger logger = LoggerFactory.getLogger(WalReplayService.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(WalReplayService.class);
 
   private final WalAppender walAppender;
   private final Path recoveryJournalPath;
@@ -73,11 +73,12 @@ public final class WalReplayService {
       }
       recovered += 1;
     }
-    logger.info(
-        "recovered {} non-terminal WAL records from {} using state journal {}",
-        recovered,
-        walAppender.walPath(),
-        recoveryJournalPath);
+    LOGGER
+        .atInfo()
+        .addArgument(recovered)
+        .addArgument(() -> walAppender.walPath())
+        .addArgument(recoveryJournalPath)
+        .log("recovered {} non-terminal WAL records from {} using state journal {}");
     return records.size();
   }
 

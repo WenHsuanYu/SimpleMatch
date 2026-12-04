@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -96,6 +97,7 @@ class QuickFixRetainedSessionLiveCertificationTest {
                 application, wireObserver, sessionId, evidencePath, clOrdId, timeoutSeconds);
         case RESEND_ONLY ->
             resendOnly(wireObserver, sessionId, evidencePath, clOrdId, timeoutSeconds);
+        default -> throw new IllegalStateException("Unsupported FIX certification phase: " + phase);
       }
     } finally {
       initiator.stop(true);
@@ -324,8 +326,8 @@ class QuickFixRetainedSessionLiveCertificationTest {
   }
 
   private static final class RetainedInitiatorApplication implements Application {
-    private final java.util.concurrent.CountDownLatch logonLatch =
-        new java.util.concurrent.CountDownLatch(1);
+    private final CountDownLatch logonLatch =
+        new CountDownLatch(1);
     private final AtomicReference<SessionID> sessionId = new AtomicReference<>();
     private final LinkedBlockingQueue<Message> applicationMessages = new LinkedBlockingQueue<>();
 

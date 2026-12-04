@@ -86,7 +86,8 @@ final class FixRecoveryProbe {
     request.setInt(BeginSeqNo.FIELD, sequence);
     request.setInt(EndSeqNo.FIELD, sequence);
     assertThat(Session.sendToTarget(request, exchange.sessionId())).isTrue();
-    final var sentRequest = observer.awaitSentResendRequest(sequence, secondsRemaining(deadlineEpochMs));
+    final var sentRequest =
+        observer.awaitSentResendRequest(sequence, secondsRemaining(deadlineEpochMs));
     final var resent = observer.awaitResentExecutionReport(
         clOrdId, sequence, original.getString(ExecID.FIELD), secondsRemaining(deadlineEpochMs));
     evidence.put("sessionId", exchange.sessionId().toString())
@@ -131,8 +132,10 @@ final class FixRecoveryProbe {
   static String bodyDigest(Message order) throws Exception {
     final StringBuilder body = new StringBuilder();
     order.iterator().forEachRemaining(field -> body.append(field).append('\u0001'));
-    return HexFormat.of().formatHex(
-        MessageDigest.getInstance("SHA-256").digest(body.toString().getBytes(StandardCharsets.UTF_8)));
+    return HexFormat.of()
+        .formatHex(
+            MessageDigest.getInstance("SHA-256")
+                .digest(body.toString().getBytes(StandardCharsets.UTF_8)));
   }
 
   private static int secondsRemaining(long deadlineEpochMs) {

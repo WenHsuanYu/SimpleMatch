@@ -13,6 +13,7 @@ import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -44,8 +45,10 @@ import quickfix.field.OrdType;
 import quickfix.field.OrderID;
 import quickfix.field.OrderQty;
 import quickfix.field.Price;
+import quickfix.field.Side;
 import quickfix.field.Symbol;
 import quickfix.field.Text;
+import quickfix.field.TimeInForce;
 import quickfix.field.TransactTime;
 import quickfix.fix44.ExecutionReport;
 import quickfix.fix44.NewOrderSingle;
@@ -122,7 +125,7 @@ public class PreparedFixSubmission {
       final long sentAtEpochMs = Instant.now().toEpochMilli();
       final NewOrderSingle order =
           newOrder(clOrdId, symbol, quantity, price, accountId, timeInForce);
-      order.setChar(quickfix.field.Side.FIELD, side.charAt(0));
+      order.setChar(Side.FIELD, side.charAt(0));
       assertThat(Session.sendToTarget(order, sessionId)).isTrue();
 
       final ExecutionReport report = application.awaitExecutionReport(clOrdId, timeoutSeconds);
@@ -158,8 +161,13 @@ public class PreparedFixSubmission {
     final var report = application.awaitExecutionReport(identity, timeoutSeconds);
     assertThat(report.getChar(ExecType.FIELD)).isEqualTo('8');
     assertThat(report.getChar(OrdStatus.FIELD)).isEqualTo('8');
-    writeEvidence(requiredPath("SIMPLEMATCH_RETAINED_FIX_REJECT_EVIDENCE"), report, sentAt,
-        rejected.getString(Account.FIELD), rejected.getString(quickfix.field.TimeInForce.FIELD), null);
+    writeEvidence(
+        requiredPath("SIMPLEMATCH_RETAINED_FIX_REJECT_EVIDENCE"),
+        report,
+        sentAt,
+        rejected.getString(Account.FIELD),
+        rejected.getString(TimeInForce.FIELD),
+        null);
   }
 
   private void completeDeliveryIfRequested(
@@ -218,7 +226,7 @@ public class PreparedFixSubmission {
     order.setString(OrderQty.FIELD, quantity);
     order.setChar(OrdType.FIELD, '2');
     order.setString(Price.FIELD, price);
-    order.setChar(quickfix.field.TimeInForce.FIELD, timeInForce.charAt(0));
+    order.setChar(TimeInForce.FIELD, timeInForce.charAt(0));
     order.setChar(HandlInst.FIELD, '1');
     order.setString(TransactTime.FIELD, FIX_TIMESTAMP.format(Instant.now()));
     order.setString(Account.FIELD, accountId);
@@ -402,8 +410,8 @@ public class PreparedFixSubmission {
 
   final class PreparedInitiatorApplication implements Application {
     private static final int MAX_DEFERRED_REPORTS = 64;
-    private final java.util.concurrent.CountDownLatch logonLatch =
-        new java.util.concurrent.CountDownLatch(1);
+    private final CountDownLatch logonLatch =
+        new CountDownLatch(1);
     private final AtomicReference<SessionID> sessionId = new AtomicReference<>();
     private final LinkedBlockingQueue<Message> applicationMessages = new LinkedBlockingQueue<>();
     private final ArrayDeque<ExecutionReport> deferredReports = new ArrayDeque<>();

@@ -46,7 +46,7 @@ class FixWireLogObserverTest {
   void observesOnlyTheHeartbeatForTheRequestedRecoveryProbe() throws Exception {
     final FixWireLogObserver observer =
         new FixWireLogObserver(new RecordingLogFactory());
-    final quickfix.Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
+    final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
     log.onIncoming("35=0\u0001112=unrelated\u0001");
     log.onIncoming("35=1\u0001112=recovery-order\u0001");
     log.onIncoming("35=0\u0001112=recovery-order\u0001");
@@ -56,10 +56,10 @@ class FixWireLogObserverTest {
   }
 
   @Test
-  void doesNotTreatARejectedRetryFollowedByAHeartbeatAsRecovery() {
+  void doesNotTreatRejectedRetryFollowedByHeartbeatAsRecovery() {
     final FixWireLogObserver observer =
         new FixWireLogObserver(new RecordingLogFactory());
-    final quickfix.Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
+    final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
     log.onIncoming("35=3\u000145=8\u0001");
     log.onIncoming("35=0\u0001112=recovery-order\u0001");
 

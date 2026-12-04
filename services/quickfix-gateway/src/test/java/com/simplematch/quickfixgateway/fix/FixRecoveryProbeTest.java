@@ -18,6 +18,7 @@ class FixRecoveryProbeTest {
 
     assertThat(FixRecoveryProbe.bodyDigest(retry)).isEqualTo(FixRecoveryProbe.bodyDigest(original));
     retry.setInt(38, 2000);
-    assertThat(FixRecoveryProbe.bodyDigest(retry)).isNotEqualTo(FixRecoveryProbe.bodyDigest(original));
+    assertThat(FixRecoveryProbe.bodyDigest(retry))
+        .isNotEqualTo(FixRecoveryProbe.bodyDigest(original));
   }
 }

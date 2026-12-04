@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.wal;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -37,7 +38,7 @@ public final class WalAppender implements AutoCloseable {
     try {
       this.walPath = walPath;
       this.charset = charset;
-      this.codec = new WalRecordJsonCodec(new com.fasterxml.jackson.databind.ObjectMapper());
+      this.codec = new WalRecordJsonCodec(new ObjectMapper());
       final Path parent = walPath.getParent();
       if (parent != null) {
         Files.createDirectories(parent);

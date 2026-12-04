@@ -9,6 +9,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.simplematch.quickfixgateway.config.QuickFixGatewayRuntime;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
@@ -219,7 +220,7 @@ class QuickFixAcceptorLifecycleTest {
   }
 
   @Test
-  void acceptsACompleteConfiguredIdentityLongerThan256Characters() throws Exception {
+  void acceptsCompleteConfiguredIdentityLongerThan256Characters() throws Exception {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     final String component = "S".repeat(64);
     final String overrides =
@@ -264,24 +265,25 @@ class QuickFixAcceptorLifecycleTest {
         });
   }
 
-  private String settings(String override) throws java.io.IOException {
+  private String settings(String override) throws IOException {
     final Path store = directory.resolve("tls-store.p12");
     Files.write(store, new byte[0]);
-    return """
-    [DEFAULT]
-    BeginString=FIX.4.4
-    SenderCompID=SIMPLEMATCH
-    TargetCompID=CLIENT
-        LogMessageWhenSessionNotFound=N
-    SocketUseSSL=Y
-    NeedClientAuth=Y
-        SocketKeyStore=%1$s
-    SocketKeyStorePassword=test-password
-        SocketTrustStore=%1$s
-    SocketTrustStorePassword=test-password
-    [SESSION]
-        %2$s
-    """
-        .formatted(store, override);
+    return
+        """
+        [DEFAULT]
+        BeginString=FIX.4.4
+        SenderCompID=SIMPLEMATCH
+        TargetCompID=CLIENT
+            LogMessageWhenSessionNotFound=N
+        SocketUseSSL=Y
+        NeedClientAuth=Y
+            SocketKeyStore=%1$s
+        SocketKeyStorePassword=test-password
+            SocketTrustStore=%1$s
+        SocketTrustStorePassword=test-password
+        [SESSION]
+            %2$s
+        """
+            .formatted(store, override);
   }
 }

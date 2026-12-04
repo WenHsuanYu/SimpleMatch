@@ -146,9 +146,11 @@ class AdminKafkaAdmissionClientTest {
   }
 
   private TopicDescription topic(String name) {
-    final List<TopicPartitionInfo> partitions = IntStream.range(0, profile.partitionCount())
-        .mapToObj(partition -> new TopicPartitionInfo(partition, Node.noNode(), List.of(), List.of()))
-        .toList();
+    final List<TopicPartitionInfo> partitions =
+        IntStream.range(0, profile.partitionCount())
+            .mapToObj(
+                partition -> new TopicPartitionInfo(partition, Node.noNode(), List.of(), List.of()))
+            .toList();
     return new TopicDescription(name, false, partitions);
   }
 }

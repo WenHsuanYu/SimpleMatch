@@ -1,8 +1,8 @@
 package com.simplematch.quickfixgateway.operations;
 
-import com.simplematch.marketreference.MatchingTopologyProfile;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import java.time.Clock;
 import java.time.Duration;
@@ -117,7 +117,7 @@ class GatewayOperationalControllerTest {
   }
 
   @Test
-  void expiredPreOpenObservationsDoNotCountWithoutAMonitorCycle() {
+  void expiredPreOpenObservationsDoNotCountWithoutMonitorCycle() {
     final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
     final GatewayAdmissionGate gate = new GatewayAdmissionGate();
     final GatewayOperationalController controller =

@@ -50,7 +50,7 @@ class QuickFixGatewayLiveObservationApplicationTest {
   @Autowired private TradingSystemObservationCollector collector;
 
   @Test
-  void startsLiveAdaptersWithoutAFrameworkJacksonTwoMapper() {
+  void startsLiveAdaptersWithoutFrameworkJacksonTwoMapper() {
     assertThat(liveProperties.enabled()).isTrue();
     assertThat(documents).isInstanceOf(JdkStatusDocumentClient.class);
     assertThat(collector).isInstanceOf(DeadlineTradingSystemObservationCollector.class);

@@ -14,7 +14,8 @@ class TradingSessionCloseCoordinatorTest {
   @Test
   void retriesTemporaryFailureOnBoundedSchedule() {
     final RetryOnceClosePort closePort = new RetryOnceClosePort();
-    final TradingSessionCloseCoordinator coordinator = new TradingSessionCloseCoordinator(closePort);
+    final TradingSessionCloseCoordinator coordinator =
+        new TradingSessionCloseCoordinator(closePort);
     final TradingSystemStatus status = status("2026-08-11-XTAI");
 
     coordinator.request(status, NOW);
@@ -28,7 +29,8 @@ class TradingSessionCloseCoordinatorTest {
   @Test
   void pinsTheFirstTradingSessionIdentityAcrossRetries() {
     final RetryOnceClosePort closePort = new RetryOnceClosePort();
-    final TradingSessionCloseCoordinator coordinator = new TradingSessionCloseCoordinator(closePort);
+    final TradingSessionCloseCoordinator coordinator =
+        new TradingSessionCloseCoordinator(closePort);
 
     coordinator.request(status("2026-08-11-XTAI"), NOW);
     coordinator.request(status("2026-08-12-XTAI"), NOW.plusSeconds(2));
@@ -39,7 +41,8 @@ class TradingSessionCloseCoordinatorTest {
   @Test
   void stopsAfterBoundedTemporaryFailures() {
     final AlwaysRetryableClosePort closePort = new AlwaysRetryableClosePort();
-    final TradingSessionCloseCoordinator coordinator = new TradingSessionCloseCoordinator(closePort);
+    final TradingSessionCloseCoordinator coordinator =
+        new TradingSessionCloseCoordinator(closePort);
     final TradingSystemStatus status = status("2026-08-11-XTAI");
 
     for (int attempt = 0; attempt < 8; attempt++) {
@@ -52,7 +55,8 @@ class TradingSessionCloseCoordinatorTest {
   @Test
   void permanentFailureStopsFurtherAttempts() {
     final PermanentlyFailingClosePort closePort = new PermanentlyFailingClosePort();
-    final TradingSessionCloseCoordinator coordinator = new TradingSessionCloseCoordinator(closePort);
+    final TradingSessionCloseCoordinator coordinator =
+        new TradingSessionCloseCoordinator(closePort);
     final TradingSystemStatus status = status("2026-08-11-XTAI");
 
     coordinator.request(status, NOW);

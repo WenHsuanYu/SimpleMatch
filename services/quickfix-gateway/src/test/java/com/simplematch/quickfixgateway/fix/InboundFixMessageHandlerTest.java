@@ -235,7 +235,8 @@ class InboundFixMessageHandlerTest {
             FixMessageSnapshot.snapshot(
                 secondPendingNew, MsgType.FIELD, 37, 150, 39, 54, 151, 14, 6, 11, 55, 60))
         .isEqualTo(
-            "35=8|37=O-C2|150=A|39=A|54=2|151=20|14=0|6=0|11=C2|55=MSFT|60=2024-03-27T08:09:10.123Z");
+            "35=8|37=O-C2|150=A|39=A|54=2|151=20|14=0|6=0|11=C2|55=MSFT|"
+                + "60=2024-03-27T08:09:10.123Z");
   }
 
   @DisplayName("a different FIX session cannot cancel an owned order")

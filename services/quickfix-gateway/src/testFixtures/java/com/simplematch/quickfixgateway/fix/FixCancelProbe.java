@@ -49,14 +49,16 @@ final class FixCancelProbe {
       Thread.sleep(20L);
     }
     assertThat(release).as("Matching recovery cancel release").exists();
-    final long remaining = Long.parseLong(Files.readString(release).strip()) - System.currentTimeMillis();
+    final long remaining =
+        Long.parseLong(Files.readString(release).strip()) - System.currentTimeMillis();
     assertThat(remaining).as("post-recovery cancel deadline").isPositive();
     final String originalId = exchange.order().getString(ClOrdID.FIELD);
     final OrderCancelRequest request = cancelRequest(exchange.order(), "CAN-" + originalId);
     final long sentAtEpochMs = System.currentTimeMillis();
     assertThat(Session.sendToTarget(request, exchange.sessionId())).isTrue();
     // Final Matching reports address the original FIX order, not the cancel's admission identity.
-    final ExecutionReport report = observer.await(originalId, Math.toIntExact((remaining + 999) / 1000));
+    final ExecutionReport report =
+        observer.await(originalId, Math.toIntExact((remaining + 999) / 1000));
     final Path path = environmentPath("SIMPLEMATCH_RETAINED_FIX_CANCEL_EVIDENCE");
     final Path parent = Objects.requireNonNull(path.toAbsolutePath().getParent(),
         "FIX cancel evidence path must name a file");
@@ -64,11 +66,13 @@ final class FixCancelProbe {
     final Path temporary = Files.createTempFile(parent, "cancel-", ".json");
     new ObjectMapper().writerWithDefaultPrettyPrinter()
         .writeValue(temporary.toFile(), evidence(request, report, sentAtEpochMs));
-    Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    Files.move(
+        temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
   }
 
   /** Uses a distinct ClOrdID without changing the original order's account or terms. */
-  static OrderCancelRequest cancelRequest(NewOrderSingle order, String cancelId) throws FieldNotFound {
+  static OrderCancelRequest cancelRequest(NewOrderSingle order, String cancelId)
+      throws FieldNotFound {
     final var request = new OrderCancelRequest();
     request.setString(ClOrdID.FIELD, cancelId);
     request.setString(OrigClOrdID.FIELD, order.getString(ClOrdID.FIELD));

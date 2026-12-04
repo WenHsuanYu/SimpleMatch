@@ -16,7 +16,7 @@ import quickfix.field.MsgType;
 
 /** Adapts QuickFIX/J application callbacks to the gateway's inbound order handler. */
 public final class QuickFixApplicationAdapter implements Application {
-  private static final Logger logger = LoggerFactory.getLogger(QuickFixApplicationAdapter.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(QuickFixApplicationAdapter.class);
 
   private final InboundFixMessageHandler inboundFixMessageHandler;
   private final FixSessionOwnership sessionOwnership;
@@ -61,23 +61,23 @@ public final class QuickFixApplicationAdapter implements Application {
 
   @Override
   public void onCreate(SessionID sessionId) {
-    logger.info("Gateway created a FIX session. session={}", sessionId);
+    LOGGER.info("Gateway created a FIX session. session={}", sessionId);
   }
 
   @Override
   public void onLogon(SessionID sessionId) {
     if (!sessionAccess.logon(sessionId)) {
-      logger.warn("Gateway ignored FIX Logon without verified credentials. session={}", sessionId);
+      LOGGER.warn("Gateway ignored FIX Logon without verified credentials. session={}", sessionId);
       return;
     }
     if (!sessionOwnership.tryClaim(sessionId, ownerId)) {
       sessionAccess.logout(sessionId);
-      logger.error(
+      LOGGER.error(
           "Gateway rejected FIX Logon because another owner holds the session. session={}",
           sessionId);
       return;
     }
-    logger.info(
+    LOGGER.info(
         "Gateway authenticated FIX Logon and claimed the session. session={} owner={}",
         sessionId,
         ownerId);
@@ -87,17 +87,17 @@ public final class QuickFixApplicationAdapter implements Application {
   public void onLogout(SessionID sessionId) {
     sessionAccess.logout(sessionId);
     sessionOwnership.release(sessionId, ownerId);
-    logger.info("Gateway ended the FIX session. session={}", sessionId);
+    LOGGER.info("Gateway ended the FIX session. session={}", sessionId);
   }
 
   @Override
   public void toAdmin(Message message, SessionID sessionId) {
-    logger.debug("Gateway prepares a FIX administrative message. session={}", sessionId);
+    LOGGER.debug("Gateway prepares a FIX administrative message. session={}", sessionId);
   }
 
   @Override
   public void toApp(Message message, SessionID sessionId) throws DoNotSend {
-    logger.debug("Gateway prepares a FIX application message. session={}", sessionId);
+    LOGGER.debug("Gateway prepares a FIX application message. session={}", sessionId);
   }
 
   @Override
@@ -106,20 +106,20 @@ public final class QuickFixApplicationAdapter implements Application {
     if (MsgType.LOGON.equals(message.getHeader().getString(MsgType.FIELD))) {
       sessionAccess.authenticate(message, sessionId);
     }
-    logger.debug("Gateway received a FIX administrative message. session={}", sessionId);
+    LOGGER.debug("Gateway received a FIX administrative message. session={}", sessionId);
   }
 
   @Override
   public void fromApp(Message message, SessionID sessionId)
       throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType {
     if (!sessionOwnership.tryClaim(sessionId, ownerId)) {
-      logger.warn(
+      LOGGER.warn(
           "Gateway ignored a FIX application message from another session owner. session={}",
           sessionId);
       return;
     }
     sessionAccess.authorize(message, sessionId);
-    logger.info("Gateway received a FIX application message. session={}", sessionId);
+    LOGGER.info("Gateway received a FIX application message. session={}", sessionId);
     inboundFixMessageHandler.handle(message, sessionId);
   }
 }

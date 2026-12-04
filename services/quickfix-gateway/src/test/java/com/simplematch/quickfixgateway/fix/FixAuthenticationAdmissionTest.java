@@ -7,20 +7,26 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.simplematch.contracts.orders.v2.CancelOrderCommand;
 import com.simplematch.contracts.orders.v2.NewOrderCommand;
 import com.simplematch.quickfixgateway.risk.RiskSubmissionClient;
 import com.simplematch.quickfixgateway.risk.RiskSubmissionResult;
 import com.simplematch.quickfixgateway.wal.WalAppender;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 import quickfix.IncorrectTagValue;
 import quickfix.Message;
 import quickfix.RejectLogon;
@@ -30,6 +36,7 @@ import quickfix.field.Password;
 import quickfix.field.Username;
 import quickfix.fix44.Logon;
 import quickfix.fix44.NewOrderSingle;
+import quickfix.fix44.OrderCancelRequest;
 
 /** Exercises the live FIX callback seam before commands can reach durable admission. */
 class FixAuthenticationAdmissionTest {
@@ -86,7 +93,7 @@ class FixAuthenticationAdmissionTest {
   }
 
   @Test
-  void processOwnershipAndLogonCallbacksCannotAuthenticateAPeer() throws Exception {
+  void processOwnershipAndLogonCallbacksCannotAuthenticatePeer() throws Exception {
     try (Boundary fixture = boundary()) {
       fixture.adapter().onCreate(SESSION);
       fixture.adapter().onLogon(SESSION);
@@ -133,7 +140,7 @@ class FixAuthenticationAdmissionTest {
       throws Exception {
     try (Boundary fixture = boundary(OWN_ACCOUNT, OTHER_ACCOUNT)) {
       authenticate(fixture.adapter());
-      fixture.adapter().fromApp(order(OWN_ACCOUNT.toUpperCase(java.util.Locale.ROOT)), SESSION);
+      fixture.adapter().fromApp(order(OWN_ACCOUNT.toUpperCase(Locale.ROOT)), SESSION);
       final Message secondOrder = order(OTHER_ACCOUNT);
       secondOrder.setString(11, "AUTH-SECOND");
       fixture.adapter().fromApp(secondOrder, SESSION);
@@ -157,9 +164,9 @@ class FixAuthenticationAdmissionTest {
       authenticate(fixture.adapter());
       fixture.adapter().fromApp(order(accountId), SESSION);
       assertUnwritten(fixture);
-      final var report = org.mockito.ArgumentCaptor.forClass(Message.class);
-      org.mockito.Mockito.verify(fixture.sender())
-          .send(org.mockito.ArgumentMatchers.eq(SESSION), report.capture());
+      final var report = ArgumentCaptor.forClass(Message.class);
+      Mockito.verify(fixture.sender())
+          .send(ArgumentMatchers.eq(SESSION), report.capture());
       assertThat(report.getValue().getString(58)).contains("INVALID_NEW_ORDER");
     }
   }
@@ -174,7 +181,7 @@ class FixAuthenticationAdmissionTest {
               assertThat(wal.readAll()).isNotEmpty();
               return new RiskSubmissionResult("accepted", true, "", "");
             });
-    when(risk.submitCancel(any(com.simplematch.contracts.orders.v2.CancelOrderCommand.class)))
+    when(risk.submitCancel(any(CancelOrderCommand.class)))
         .thenReturn(new RiskSubmissionResult("accepted", true, "", ""));
     final FixSessionMessageSender sender = mock(FixSessionMessageSender.class);
     final OrderSessionRegistry registry = new OrderSessionRegistry();
@@ -203,7 +210,7 @@ class FixAuthenticationAdmissionTest {
       authenticate(fixture.adapter());
       fixture.adapter().fromApp(order(OTHER_ACCOUNT), SESSION);
       fixture.adapter().onLogout(SESSION);
-      org.mockito.Mockito.clearInvocations(fixture.risk());
+      Mockito.clearInvocations(fixture.risk());
       final var revoked =
           new FixCounterparty(SESSION.toString(), "trader", "secret", Set.of(OWN_ACCOUNT));
       final var reconnected =
@@ -213,7 +220,7 @@ class FixAuthenticationAdmissionTest {
               "after-policy-rotation",
               new FixSessionAccess(List.of(revoked), fixture.registry()));
       authenticate(reconnected);
-      final var cancel = new quickfix.fix44.OrderCancelRequest();
+      final var cancel = new OrderCancelRequest();
       cancel.setString(11, "REVOKED-CANCEL");
       cancel.setString(41, "AUTH-ORDER");
 
@@ -229,7 +236,7 @@ class FixAuthenticationAdmissionTest {
     try (Boundary fixture = boundary()) {
       authenticate(fixture.adapter());
       fixture.adapter().fromApp(order(OWN_ACCOUNT), SESSION);
-      final var cancel = new quickfix.fix44.OrderCancelRequest();
+      final var cancel = new OrderCancelRequest();
       cancel.setString(11, "AUTHORIZED-CANCEL");
       cancel.setString(41, "AUTH-ORDER");
 
@@ -237,8 +244,8 @@ class FixAuthenticationAdmissionTest {
 
       assertThat(fixture.wal().readAll()).hasSize(2);
       assertThat(fixture.wal().readAll().getLast().accountId()).isEqualTo(OWN_ACCOUNT);
-      org.mockito.Mockito.verify(fixture.risk())
-          .submitCancel(any(com.simplematch.contracts.orders.v2.CancelOrderCommand.class));
+      Mockito.verify(fixture.risk())
+          .submitCancel(any(CancelOrderCommand.class));
     }
   }
 
@@ -284,7 +291,7 @@ class FixAuthenticationAdmissionTest {
       QuickFixApplicationAdapter adapter)
       implements AutoCloseable {
     @Override
-    public void close() throws java.io.IOException {
+    public void close() throws IOException {
       wal.close();
     }
   }

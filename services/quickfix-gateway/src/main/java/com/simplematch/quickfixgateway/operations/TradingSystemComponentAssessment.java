@@ -70,7 +70,7 @@ final class TradingSystemComponentAssessment {
     oldestUnprocessedAge.ifPresent(
         age -> {
           if (age.compareTo(thresholds.warningOldestEventAfter()) >= 0) {
-            assessment.warn(component + "_OLDEST_EVENT_WARNING");
+            assessment.recordWarning(component + "_OLDEST_EVENT_WARNING");
           }
           if (age.compareTo(thresholds.pauseOldestEventAfter()) >= 0) {
             assessment.pause(component + "_OLDEST_EVENT_EXCEEDED");
