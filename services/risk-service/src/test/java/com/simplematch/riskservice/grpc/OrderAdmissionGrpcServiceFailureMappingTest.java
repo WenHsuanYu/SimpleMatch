@@ -51,7 +51,8 @@ class OrderAdmissionGrpcServiceFailureMappingTest {
   @MethodSource("failureCases")
   void submissionAndReconciliationUseTheSameSafeErrorStatus(
       String caseName, RuntimeException failure, Status.Code code, String description) {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     when(admissions.admit(any(NewOrderCommand.class))).thenThrow(failure);
     when(admissions.admitCancel(any(CancelOrderCommand.class))).thenThrow(failure);
     when(admissions.findOutcome(COMMAND_ID)).thenThrow(failure);
@@ -76,7 +77,8 @@ class OrderAdmissionGrpcServiceFailureMappingTest {
   @DisplayName("invalid submissions remain business rejections in the v2 protobuf response")
   @Test
   void invalidSubmissionsKeepTheirProtobufBusinessRejection() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final AdmissionValidationException invalid =
         new AdmissionValidationException(AdmissionFailure.invalidCommand("invalid order facts"));
     when(admissions.admit(any(NewOrderCommand.class))).thenThrow(invalid);
@@ -106,10 +108,12 @@ class OrderAdmissionGrpcServiceFailureMappingTest {
     assertBusinessRejection(cancel, CANCEL_COMMAND_ID);
   }
 
-  @DisplayName("durable rejected submissions retain the submitted instrument and authoritative identity")
+  @DisplayName(
+      "durable rejected submissions retain the submitted instrument and authoritative identity")
   @Test
   void durableRejectedSubmissionsKeepTheirProtobufContract() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final AdmissionResult rejected = mock(AdmissionResult.class);
     when(rejected.state()).thenReturn(AdmissionState.REJECTED);
     when(rejected.commandId()).thenReturn(COMMAND_ID);
@@ -147,7 +151,8 @@ class OrderAdmissionGrpcServiceFailureMappingTest {
   @DisplayName("accepted new orders and cancels retain the existing v2 protobuf response")
   @Test
   void acceptedSubmissionsKeepTheirProtobufResponse() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final AdmissionResult accepted = mock(AdmissionResult.class);
     when(accepted.state()).thenReturn(AdmissionState.ACCEPTED);
     when(accepted.commandId()).thenReturn(COMMAND_ID);
@@ -177,7 +182,8 @@ class OrderAdmissionGrpcServiceFailureMappingTest {
             "admission business identity already exists"),
         Arguments.of(
             "account dependency unavailable",
-            new AdmissionUnavailableException(new IllegalStateException("secret dependency detail")),
+            new AdmissionUnavailableException(
+                new IllegalStateException("secret dependency detail")),
             Status.Code.UNAVAILABLE,
             "account reservation is temporarily unavailable"),
         Arguments.of(

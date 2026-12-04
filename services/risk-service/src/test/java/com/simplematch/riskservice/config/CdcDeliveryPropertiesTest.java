@@ -10,10 +10,9 @@ class CdcDeliveryPropertiesTest {
   @Test
   @DisplayName("rejects a CDC query timeout above the probe boundary")
   void rejectsQueryTimeoutAboveProbeBoundary() {
-    assertThatThrownBy(
-            () ->
-                new CdcDeliveryProperties(
-                    true, false, "risk-cdc-delivery", Duration.ofSeconds(5), Duration.ofSeconds(11)))
+    assertThatThrownBy(() ->
+            new CdcDeliveryProperties(
+                true, false, "risk-cdc-delivery", Duration.ofSeconds(5), Duration.ofSeconds(11)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("queryTimeout must not exceed 10 seconds");
   }

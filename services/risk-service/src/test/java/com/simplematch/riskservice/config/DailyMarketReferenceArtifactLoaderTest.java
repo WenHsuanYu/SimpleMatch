@@ -14,7 +14,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
 
-/** Tests the single startup read that turns mounted artifact files into the Risk routing authority. */
+/**
+ * Tests the single startup read that turns mounted artifact files into the Risk routing authority.
+ */
 class DailyMarketReferenceArtifactLoaderTest {
   private static final String ARTIFACT = "classpath:/market-reference/market_reference.json";
   private static final String CHECKSUM = "classpath:/market-reference/market_reference.sha256";
@@ -73,8 +75,12 @@ class DailyMarketReferenceArtifactLoaderTest {
     final DailyMarketReferenceArtifactLoader loader =
         new DailyMarketReferenceArtifactLoader(new DefaultResourceLoader(), new ObjectMapper());
 
-    assertThat(loader.load(properties, MatchingTopologyProfile.LOCAL_5_400).artifact().routingPolicy()
-            .partitionCount())
+    assertThat(
+            loader
+                .load(properties, MatchingTopologyProfile.LOCAL_5_400)
+                .artifact()
+                .routingPolicy()
+                .partitionCount())
         .isEqualTo(5);
     assertThatThrownBy(() -> loader.load(properties, MatchingTopologyProfile.STANDARD_15_150))
         .isInstanceOf(MarketReferenceValidationException.class)

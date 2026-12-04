@@ -31,7 +31,8 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsPendingForDurableInFlightAdmission() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final AdmissionResult pending = result(AdmissionState.PENDING, "", "");
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.of(pending));
     final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
@@ -49,7 +50,8 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsAcceptedForTerminalAdmission() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final AdmissionResult accepted = result(AdmissionState.ACCEPTED, "", "");
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.of(accepted));
     final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
@@ -65,7 +67,8 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsRejectedWithAuthoritativeReason() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final AdmissionResult rejected =
         result(AdmissionState.REJECTED, "ACCOUNT_LIMIT", "available limit is insufficient");
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.of(rejected));
@@ -83,8 +86,9 @@ class OrderAdmissionGrpcServiceReconciliationTest {
   }
 
   @Test
-  void reconciliationReturnsNotFoundAsANormalOutcome() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+  void reconciliationReturnsNotFoundAsNormalOutcome() {
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.empty());
     final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
@@ -100,7 +104,8 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationRejectsInvalidCommandIdentity() {
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
 

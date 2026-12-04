@@ -167,7 +167,8 @@ class AccountReservationSagaRecoveryIntegrationTest {
   }
 
   private String riskState() {
-    return riskJdbc.queryForObject("SELECT state FROM risk_service.admission_journal", String.class);
+    return riskJdbc.queryForObject(
+        "SELECT state FROM risk_service.admission_journal", String.class);
   }
 
   private int count(JdbcTemplate jdbc, String table) {

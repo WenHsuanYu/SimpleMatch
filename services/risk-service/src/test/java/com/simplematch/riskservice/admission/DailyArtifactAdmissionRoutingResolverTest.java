@@ -29,10 +29,10 @@ class DailyArtifactAdmissionRoutingResolverTest {
     final DailyArtifactAdmissionRoutingResolver resolver =
         new DailyArtifactAdmissionRoutingResolver(artifact);
 
-    assertThat(resolver.resolve(command("2330", TRADING_DAY), Instant.parse("2026-08-11T01:00:00Z")))
+    assertThat(
+            resolver.resolve(command("2330", TRADING_DAY), Instant.parse("2026-08-11T01:00:00Z")))
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(
-                artifact.identity(), "stable-least-loaded-v1", 0));
+            AdmissionDeliveryRoute.assigned(artifact.identity(), "stable-least-loaded-v1", 0));
   }
 
   @DisplayName("fails closed when an admission carries a different trading day")

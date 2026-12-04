@@ -42,7 +42,8 @@ class CdcDeliveryMonitorTest {
 
     monitor.refresh();
 
-    assertThat(store.refreshes).containsExactly("matching.commands|matching.commands|1788307205000");
+    assertThat(store.refreshes)
+        .containsExactly("matching.commands|matching.commands|1788307205000");
     assertThat(metrics.observation(CONNECTOR_LAG_EVENTS, "risk-cdc-delivery"))
         .isEqualTo(7L);
     assertThat(metrics.observation(OUTBOX_AGE_MILLIS, "risk-cdc-delivery"))

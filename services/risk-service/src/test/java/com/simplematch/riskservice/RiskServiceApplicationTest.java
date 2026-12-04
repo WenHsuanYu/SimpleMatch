@@ -24,10 +24,14 @@ import org.springframework.transaction.support.TransactionTemplate;
     properties = {
       "simplematch.risk-service.grpc.enabled=false",
       "simplematch.risk-service.scheduling-enabled=false",
-      "simplematch.risk-service.market-reference.artifact-location=classpath:/market-reference/market_reference.json",
-      "simplematch.risk-service.market-reference.checksum-location=classpath:/market-reference/market_reference.sha256",
+      "simplematch.risk-service.market-reference.artifact-location="
+          + "classpath:/market-reference/market_reference.json",
+      "simplematch.risk-service.market-reference.checksum-location="
+          + "classpath:/market-reference/market_reference.sha256",
       "simplematch.risk-service.market-reference.trading-day=2026-08-11",
-      "simplematch.risk-service.market-reference.matching-image-digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "simplematch.risk-service.market-reference.matching-image-digest=sha256:"
+          + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "spring.main.web-application-type=none"
     })
 @ActiveProfiles("test")

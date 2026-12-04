@@ -61,7 +61,8 @@ class MatchingBarrierOutboxFactoryTest {
     }
   }
 
-  @DisplayName("repeated barrier construction is byte-identical and close uses the same partition map")
+  @DisplayName(
+      "repeated barrier construction is byte-identical and close uses the same partition map")
   @Test
   void createsStableOpenAndCloseBarriers() throws Exception {
     final List<OutboxRecord> firstOpen = factory.open("2026-08-11-regular");
@@ -70,10 +71,13 @@ class MatchingBarrierOutboxFactoryTest {
 
     assertThat(replayOpen).isEqualTo(firstOpen);
     assertThat(close).hasSize(15);
-    assertThat(MatchingCommand.parseFrom(close.get(0).payloadEnvelope().payload()).hasCloseBarrier())
+    assertThat(
+            MatchingCommand.parseFrom(close.get(0).payloadEnvelope().payload()).hasCloseBarrier())
         .isTrue();
-    assertThat(close).extracting(record -> record.routing().kafkaPartitionId())
-        .containsExactlyElementsOf(firstOpen.stream().map(record -> record.routing().kafkaPartitionId()).toList());
+    assertThat(close)
+        .extracting(record -> record.routing().kafkaPartitionId())
+        .containsExactlyElementsOf(
+            firstOpen.stream().map(record -> record.routing().kafkaPartitionId()).toList());
   }
 
   @DisplayName("approved Local artifact creates exactly five pinned Open and Close Barriers")
@@ -192,7 +196,9 @@ class MatchingBarrierOutboxFactoryTest {
       return new MarketReferenceArtifactStartupValidator(new ObjectMapper())
           .validate(
               resource("/market-reference/market_reference.json"),
-              new String(resource("/market-reference/market_reference.sha256"), StandardCharsets.US_ASCII)
+              new String(
+                      resource("/market-reference/market_reference.sha256"),
+                      StandardCharsets.US_ASCII)
                   .trim(),
               LocalDate.of(2026, 8, 11));
     } catch (IOException failure) {

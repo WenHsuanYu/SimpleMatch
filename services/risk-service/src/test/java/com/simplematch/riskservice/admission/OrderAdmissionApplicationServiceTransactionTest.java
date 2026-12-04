@@ -9,14 +9,18 @@ import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.account.v2.AccountReservationServiceGrpc;
 import com.simplematch.contracts.account.v2.ReservationCommand;
 import com.simplematch.contracts.common.v2.Currency;
+import com.simplematch.contracts.common.v2.EventMetadata;
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.SessionState;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.common.v2.TimeInForce;
+import com.simplematch.contracts.common.v2.TradingDay;
+import com.simplematch.contracts.common.v2.TwdPrice;
 import com.simplematch.contracts.common.v2.VenueInstrument;
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.orders.v2.CancelOrderCommand;
 import com.simplematch.contracts.orders.v2.NewOrderCommand;
+import com.simplematch.contracts.orders.v2.ShareQuantity;
 import com.simplematch.contracts.risk.v2.AdmissionOutcomeStatus;
 import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeRequest;
 import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeResponse;
@@ -45,7 +49,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -221,12 +227,14 @@ class OrderAdmissionApplicationServiceTransactionTest {
     final NewOrderCommand command = command();
     final UUID commandId = UUID.fromString(command.getCommandId());
     lifecycleTransactions.beginAdmission(validator.validate(command));
-    final var stale = new JdbcAdmissionJournalRepository(jdbcTemplate) {
-      @Override
-      public void update(AdmissionJournalEntry entry, long expectedVersion) {
-        throw new OptimisticLockingFailureException("admission journal optimistic version conflict");
-      }
-    };
+    final var stale =
+        new JdbcAdmissionJournalRepository(jdbcTemplate) {
+          @Override
+          public void update(AdmissionJournalEntry entry, long expectedVersion) {
+            throw new OptimisticLockingFailureException(
+                "admission journal optimistic version conflict");
+          }
+        };
     final var transactions = new AdmissionLifecycleTransactions(
         stale, new JdbcOutboxRepository(jdbcTemplate),
         new AdmissionOutboxFactory("matching.commands", clock),
@@ -247,7 +255,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
   @Test
   void commitsAcceptedAdmissionAtomically() throws Exception {
     final NewOrderCommand command = command();
-    final AdmissionResult pending = lifecycleTransactions.beginAdmission(validator.validate(command));
+    final AdmissionResult pending =
+        lifecycleTransactions.beginAdmission(validator.validate(command));
     final AdmissionResult accepted =
         lifecycleTransactions.finalizeAdmission(
             UUID.fromString(command.getCommandId()),
@@ -255,10 +264,12 @@ class OrderAdmissionApplicationServiceTransactionTest {
 
     assertThat(pending.decision()).isInstanceOf(AdmissionDecision.Pending.class);
     assertThat(pending.route())
-        .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
     assertThat(accepted.decision()).isInstanceOf(AdmissionDecision.AcceptedNew.class);
     assertThat(accepted.route())
-        .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
     assertThat(routingResolver.calls).isEqualTo(1);
     assertThat(routingResolver.lastSymbol).isEqualTo("2330");
     assertThat(
@@ -304,7 +315,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
     final NewOrderCommand command = command();
 
     final AdmissionResult first = lifecycleTransactions.beginAdmission(validator.validate(command));
-    final AdmissionResult replay = lifecycleTransactions.beginAdmission(validator.validate(command));
+    final AdmissionResult replay =
+        lifecycleTransactions.beginAdmission(validator.validate(command));
 
     assertThat(replay).isEqualTo(first);
     assertThat(
@@ -320,12 +332,15 @@ class OrderAdmissionApplicationServiceTransactionTest {
 
     final AdmissionResult first = lifecycleTransactions.beginAdmission(validator.validate(command));
     routingResolver.partition = 11;
-    final AdmissionResult replay = lifecycleTransactions.beginAdmission(validator.validate(command));
+    final AdmissionResult replay =
+        lifecycleTransactions.beginAdmission(validator.validate(command));
 
     assertThat(first.route())
-        .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
     assertThat(replay.route())
-        .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
     assertThat(routingResolver.calls).isEqualTo(1);
     assertThat(
             jdbcTemplate.queryForObject(
@@ -367,10 +382,13 @@ class OrderAdmissionApplicationServiceTransactionTest {
     final AdmissionLifecycleTransactions transactions = concurrentBeginTransactions();
 
     try (var executor = Executors.newFixedThreadPool(2)) {
-      final var firstResult = executor.submit(() -> beginWithoutConflict(transactions, firstCommand));
+      final var firstResult =
+          executor.submit(() -> beginWithoutConflict(transactions, firstCommand));
       final var secondResult =
           executor.submit(() -> beginWithoutConflict(transactions, secondCommand));
-      assertThat(List.of(firstResult.get(12, TimeUnit.SECONDS), secondResult.get(12, TimeUnit.SECONDS)))
+      assertThat(
+              List.of(
+                  firstResult.get(12, TimeUnit.SECONDS), secondResult.get(12, TimeUnit.SECONDS)))
           .containsExactlyInAnyOrder(true, false);
     }
     assertThat(
@@ -413,7 +431,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .isEqualTo(1);
   }
 
-  @DisplayName("a repository duplicate-key error is not reclassified as an Admission identity conflict")
+  @DisplayName(
+      "a repository duplicate-key error is not reclassified as an Admission identity conflict")
   @Test
   void repositoryDuplicateKeyFailurePropagates() {
     final DuplicateKeyException databaseFailure =
@@ -458,7 +477,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .isZero();
   }
 
-  @DisplayName("an incomplete resolved route fails before journal persistence and Account reservation")
+  @DisplayName(
+      "an incomplete resolved route fails before journal persistence and Account reservation")
   @Test
   void incompleteResolvedRouteFailsBeforePersistenceAndAccount() {
     routingResolver.routeOverride = AdmissionDeliveryRoute.assigned(7);
@@ -521,8 +541,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .isEqualTo(ARTIFACT_IDENTITY.contentSha256());
   }
 
-  private static java.util.stream.Stream<Arguments> validProfilePartitions() {
-    return java.util.stream.Stream.of(
+  private static Stream<Arguments> validProfilePartitions() {
+    return Stream.of(
         Arguments.of(MatchingTopologyProfile.LOCAL_5_400, 4),
         Arguments.of(MatchingTopologyProfile.STANDARD_15_150, 14));
   }
@@ -654,15 +674,18 @@ class OrderAdmissionApplicationServiceTransactionTest {
     final AdmissionResult second =
         lifecycleTransactions.beginAdmission(validator.validate(secondCommand));
     lifecycleTransactions.finalizeAdmission(
-        UUID.fromString(firstCommand.getCommandId()), ReservationOutcome.accepted(UUID.randomUUID()));
+        UUID.fromString(firstCommand.getCommandId()),
+        ReservationOutcome.accepted(UUID.randomUUID()));
     lifecycleTransactions.finalizeAdmission(
         UUID.fromString(secondCommand.getCommandId()),
         ReservationOutcome.accepted(UUID.randomUUID()));
 
     assertThat(first.route())
-        .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
     assertThat(second.route())
-        .isEqualTo(AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+        .isEqualTo(
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM risk_service.outbox WHERE kafka_partition_id = 7",
@@ -748,7 +771,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .isZero();
   }
 
-  @DisplayName("an unnormalized Account validation cannot issue a terminal rejection after journaling")
+  @DisplayName(
+      "an unnormalized Account validation cannot issue a terminal rejection after journaling")
   @Test
   void unexpectedAccountValidationKeepsPendingForReconciliation() {
     final String privateDetail = "private account schema=restricted_reservations";
@@ -920,7 +944,8 @@ class OrderAdmissionApplicationServiceTransactionTest {
           "SELECT COUNT(*) FROM risk_service.outbox", Integer.class)).isZero();
 
       jdbcTemplate.update(
-          "UPDATE risk_service.admission_journal SET created_at_unix_ms = 0, updated_at_unix_ms = 0");
+          "UPDATE risk_service.admission_journal SET created_at_unix_ms = 0, updated_at_unix_ms ="
+              + " 0");
       final PendingAdmissionRecovery actualRecovery =
           new PendingAdmissionRecovery(journal, client, lifecycleTransactions, clock);
       assertThat(actualRecovery.recover()).isEqualTo(1);
@@ -1125,7 +1150,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
             .setSenderCompId("SENDER")
             .setTargetCompId("TARGET")
             .setTradingDay(
-                com.simplematch.contracts.common.v2.TradingDay.newBuilder().setIsoDate("").build())
+                TradingDay.newBuilder().setIsoDate("").build())
             .setSessionState(SessionState.SESSION_STATE_CONTINUOUS)
             .build();
 
@@ -1134,7 +1159,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .hasMessage("INVALID_COMMAND: trading_day must be ISO-8601");
   }
 
-  private static java.util.stream.Stream<Arguments> invalidCommands() {
+  private static Stream<Arguments> invalidCommands() {
     final NewOrderCommand base =
         NewOrderCommand.newBuilder()
             .setCommandId("01971cbe-0f5a-7c69-9d6c-8e7f6a5b4c3d")
@@ -1144,16 +1169,16 @@ class OrderAdmissionApplicationServiceTransactionTest {
                 VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330").build())
             .setSide(Side.SIDE_BUY)
             .setQuantity(
-                com.simplematch.contracts.orders.v2.ShareQuantity.newBuilder()
+                ShareQuantity.newBuilder()
                     .setShares(10)
                     .build())
             .setLimitPrice(
-                com.simplematch.contracts.common.v2.TwdPrice.newBuilder().setUnits(100).build())
+                TwdPrice.newBuilder().setUnits(100).build())
             .setOrderType(OrderType.ORDER_TYPE_LIMIT)
             .setTif(TimeInForce.TIME_IN_FORCE_ROD)
             .setCurrency(Currency.CURRENCY_TWD)
             .setTradingDay(
-                com.simplematch.contracts.common.v2.TradingDay.newBuilder()
+                TradingDay.newBuilder()
                     .setIsoDate("2026-07-28")
                     .build())
             .setSessionState(SessionState.SESSION_STATE_CONTINUOUS)
@@ -1161,7 +1186,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
             .setTargetCompId("TARGET")
             .setClOrdId("CL-1")
             .build();
-    return java.util.stream.Stream.of(
+    return Stream.of(
         Arguments.of(
             "bad command id", base.toBuilder().setCommandId("bad").build(), "INVALID_COMMAND"),
         Arguments.of(
@@ -1175,7 +1200,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
             "zero quantity",
             base.toBuilder()
                 .setQuantity(
-                    com.simplematch.contracts.orders.v2.ShareQuantity.newBuilder()
+                    ShareQuantity.newBuilder()
                         .setShares(0)
                         .build())
                 .build(),
@@ -1188,7 +1213,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
             "zero limit",
             base.toBuilder()
                 .setLimitPrice(
-                    com.simplematch.contracts.common.v2.TwdPrice.newBuilder().setUnits(0).build())
+                    TwdPrice.newBuilder().setUnits(0).build())
                 .build(),
             "INVALID_COMMAND"));
   }
@@ -1196,7 +1221,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
   private NewOrderCommand command() {
     return NewOrderCommand.newBuilder()
         .setMetadata(
-            com.simplematch.contracts.common.v2.EventMetadata.newBuilder()
+            EventMetadata.newBuilder()
                 .setSchemaVersion("v2")
                 .setEventId(UUID.randomUUID().toString())
                 .setCreatedAtUnixMs(clock.millis())
@@ -1207,14 +1232,14 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330").build())
         .setSide(Side.SIDE_BUY)
         .setQuantity(
-            com.simplematch.contracts.orders.v2.ShareQuantity.newBuilder().setShares(10).build())
+            ShareQuantity.newBuilder().setShares(10).build())
         .setLimitPrice(
-            com.simplematch.contracts.common.v2.TwdPrice.newBuilder().setUnits(1000000).build())
+            TwdPrice.newBuilder().setUnits(1000000).build())
         .setOrderType(OrderType.ORDER_TYPE_LIMIT)
         .setTif(TimeInForce.TIME_IN_FORCE_ROD)
         .setCurrency(Currency.CURRENCY_TWD)
         .setTradingDay(
-            com.simplematch.contracts.common.v2.TradingDay.newBuilder()
+            TradingDay.newBuilder()
                 .setIsoDate("2026-07-28")
                 .build())
         .setSessionState(SessionState.SESSION_STATE_CONTINUOUS)
@@ -1236,7 +1261,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
         .setSenderCompId("SENDER")
         .setTargetCompId("TARGET")
         .setTradingDay(
-            com.simplematch.contracts.common.v2.TradingDay.newBuilder()
+            TradingDay.newBuilder()
                 .setIsoDate("2026-07-28")
                 .build())
         .setSessionState(SessionState.SESSION_STATE_CONTINUOUS)
@@ -1254,7 +1279,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
             } catch (InterruptedException interrupted) {
               Thread.currentThread().interrupt();
               throw new IllegalStateException("concurrent insert interrupted", interrupted);
-            } catch (BrokenBarrierException | java.util.concurrent.TimeoutException failure) {
+            } catch (BrokenBarrierException | TimeoutException failure) {
               throw new IllegalStateException("both admissions must reach JDBC insert", failure);
             }
             return super.insert(entry);
@@ -1330,7 +1355,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
       } catch (InterruptedException interrupted) {
         Thread.currentThread().interrupt();
         throw new IllegalStateException("concurrent admission test interrupted", interrupted);
-      } catch (BrokenBarrierException | java.util.concurrent.TimeoutException failure) {
+      } catch (BrokenBarrierException | TimeoutException failure) {
         throw new IllegalStateException("both finalizers must read PENDING first", failure);
       }
       if (firstCommitted != null && entry.lifecycle().state() != preferredWinner) {

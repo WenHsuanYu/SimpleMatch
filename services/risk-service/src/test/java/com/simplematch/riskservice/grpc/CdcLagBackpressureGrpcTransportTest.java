@@ -57,7 +57,8 @@ class CdcLagBackpressureGrpcTransportTest {
     final CdcLagBackpressurePolicy policy =
         new CdcLagBackpressurePolicy(
             ignored -> snapshot, "matching.commands", 10, Duration.ofSeconds(30), CLOCK);
-    final OrderAdmissionApplicationService admissions = mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionApplicationService admissions =
+        mock(OrderAdmissionApplicationService.class);
     when(admissions.admit(any(NewOrderCommand.class)))
         .thenAnswer(
             invocation -> {

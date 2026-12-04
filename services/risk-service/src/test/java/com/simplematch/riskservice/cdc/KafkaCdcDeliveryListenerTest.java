@@ -91,7 +91,7 @@ class KafkaCdcDeliveryListenerTest {
 
   @Test
   @DisplayName("rejects a record without the outbox identity")
-  void rejectsARecordWithoutTheOutboxIdentityAndDoesNotAcknowledgeIt() {
+  void rejectsRecordWithoutTheOutboxIdentityAndDoesNotAcknowledgeIt() {
     final KafkaCdcDeliveryListener listener =
         new KafkaCdcDeliveryListener(new RecordingProgressStore(), CLOCK);
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
@@ -159,7 +159,7 @@ class KafkaCdcDeliveryListenerTest {
 
   @Test
   @DisplayName("does not acknowledge a Debezium event without a durable CDC observation")
-  void doesNotAcknowledgeAnEventWithoutADurableCdcObservation() {
+  void doesNotAcknowledgeAnEventWithoutDurableCdcObservation() {
     final RecordingProgressStore store = new RecordingProgressStore();
     store.result = CdcDeliveryObservationResult.NOT_CORRELATED;
     final KafkaCdcDeliveryListener listener = new KafkaCdcDeliveryListener(store, CLOCK);
@@ -187,7 +187,7 @@ class KafkaCdcDeliveryListenerTest {
 
   @Test
   @DisplayName("does not acknowledge a duplicate event with conflicting metadata")
-  void doesNotAcknowledgeADuplicateEventWithConflictingMetadata() {
+  void doesNotAcknowledgeDuplicateEventWithConflictingMetadata() {
     final RecordingProgressStore store = new RecordingProgressStore();
     store.result = CdcDeliveryObservationResult.CONFLICT;
     final KafkaCdcDeliveryListener listener = new KafkaCdcDeliveryListener(store, CLOCK);

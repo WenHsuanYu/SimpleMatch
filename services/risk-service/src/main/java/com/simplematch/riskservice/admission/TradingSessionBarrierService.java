@@ -1,6 +1,8 @@
 package com.simplematch.riskservice.admission;
 
+import com.simplematch.riskservice.outbox.OutboxRecord;
 import com.simplematch.riskservice.outbox.OutboxRepository;
+import java.util.List;
 import java.util.Objects;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -32,7 +34,7 @@ public final class TradingSessionBarrierService {
     return publish(barriers.close(tradingSessionId));
   }
 
-  private int publish(java.util.List<com.simplematch.riskservice.outbox.OutboxRecord> records) {
+  private int publish(List<OutboxRecord> records) {
     final Integer inserted =
         transactionTemplate.execute(
             status -> {

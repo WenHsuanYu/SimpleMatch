@@ -18,10 +18,10 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class JdbcCdcDeliveryProgressStoreTest {
@@ -87,7 +87,8 @@ class JdbcCdcDeliveryProgressStoreTest {
   @Test
   @DisplayName("rejects refresh when the configured metric row is missing")
   void rejectsRefreshWhenTheConfiguredMetricRowIsMissing() {
-    jdbc.update("DELETE FROM risk_service.cdc_delivery_lag WHERE metric_name = ?", "matching.commands");
+    jdbc.update(
+        "DELETE FROM risk_service.cdc_delivery_lag WHERE metric_name = ?", "matching.commands");
 
     assertThatThrownBy(() -> refresh(5_000L))
         .isInstanceOf(IllegalStateException.class)
@@ -135,7 +136,7 @@ class JdbcCdcDeliveryProgressStoreTest {
 
   @Test
   @DisplayName("accepts the same outbox event redelivered at a later Kafka offset")
-  void acceptsTheSameOutboxEventRedeliveredAtALaterKafkaOffset() {
+  void acceptsTheSameOutboxEventRedeliveredAtLaterKafkaOffset() {
     insertOutbox(DELIVERED, 1_000L, 2);
 
     assertThat(store.observe(observation(DELIVERED, 2, 14, 1_000L, 3_000L)))
@@ -327,16 +328,23 @@ class JdbcCdcDeliveryProgressStoreTest {
     assertThat(store.observe(observation(DELIVERED, 2, 14, 1_000L, 3_000L)))
         .isEqualTo(CdcDeliveryObservationResult.RECORDED);
 
-    final List<CdcDeliveryEnvelope> mismatchedEnvelopes = List.of(
-        new CdcDeliveryEnvelope(DELIVERED, "wrong-key", PAYLOAD, PAYLOAD_TYPE, HEADERS_JSON, 1_000L),
-        new CdcDeliveryEnvelope(DELIVERED, DELIVERED.toString(), new byte[] {9},
-            PAYLOAD_TYPE, HEADERS_JSON, 1_000L),
-        new CdcDeliveryEnvelope(DELIVERED, DELIVERED.toString(), PAYLOAD,
-            "wrong.type", HEADERS_JSON, 1_000L),
-        new CdcDeliveryEnvelope(DELIVERED, DELIVERED.toString(), PAYLOAD,
-            PAYLOAD_TYPE, "{\"wrong\":true}", 1_000L),
-        new CdcDeliveryEnvelope(DELIVERED, DELIVERED.toString(), PAYLOAD,
-            PAYLOAD_TYPE, HEADERS_JSON, 2_000L));
+    final List<CdcDeliveryEnvelope> mismatchedEnvelopes =
+        List.of(
+            new CdcDeliveryEnvelope(
+                DELIVERED, "wrong-key", PAYLOAD, PAYLOAD_TYPE, HEADERS_JSON, 1_000L),
+            new CdcDeliveryEnvelope(
+                DELIVERED,
+                DELIVERED.toString(),
+                new byte[] {9},
+                PAYLOAD_TYPE,
+                HEADERS_JSON,
+                1_000L),
+            new CdcDeliveryEnvelope(
+                DELIVERED, DELIVERED.toString(), PAYLOAD, "wrong.type", HEADERS_JSON, 1_000L),
+            new CdcDeliveryEnvelope(
+                DELIVERED, DELIVERED.toString(), PAYLOAD, PAYLOAD_TYPE, "{\"wrong\":true}", 1_000L),
+            new CdcDeliveryEnvelope(
+                DELIVERED, DELIVERED.toString(), PAYLOAD, PAYLOAD_TYPE, HEADERS_JSON, 2_000L));
     for (CdcDeliveryEnvelope mismatched : mismatchedEnvelopes) {
       assertThat(store.observe(new CdcDeliveryObservation(
               mismatched, new DeliveryPosition("matching.commands", 2, 19), 4_000L)))

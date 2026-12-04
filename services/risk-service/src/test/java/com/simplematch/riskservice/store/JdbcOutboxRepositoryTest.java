@@ -44,11 +44,11 @@ class JdbcOutboxRepositoryTest {
     final OutboxRecord stored =
         jdbcTemplate.queryForObject(
             """
-                        SELECT event_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json,
-                               aggregate_type, aggregate_id, created_at_unix_ms
-                        FROM outbox
-                        WHERE event_id = ?
-                        """,
+            SELECT event_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json,
+                   aggregate_type, aggregate_id, created_at_unix_ms
+            FROM outbox
+            WHERE event_id = ?
+            """,
             (resultSet, rowNum) ->
                 OutboxRecord.create(
                     new OutboxRecord.EventInfo(

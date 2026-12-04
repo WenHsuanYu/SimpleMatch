@@ -11,6 +11,7 @@ import com.simplematch.riskservice.admission.TradingSessionBarrierService;
 import com.simplematch.riskservice.operations.RiskOperationalIdentity;
 import com.simplematch.riskservice.operations.RiskOperationalStatusProvider;
 import com.simplematch.riskservice.outbox.OutboxRepository;
+import java.time.Clock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.health.contributor.Health;
@@ -51,7 +52,7 @@ public class RiskDailyArtifactConfiguration {
   RiskOperationalStatusProvider riskOperationalStatusProvider(
       VerifiedMarketReferenceArtifact artifact,
       MarketReferenceArtifactProperties properties,
-      java.time.Clock riskServiceClock) {
+      Clock riskServiceClock) {
     final String tradingDay = artifact.identity().tradingDay().toString();
     final RiskOperationalIdentity identity =
         new RiskOperationalIdentity(
@@ -71,7 +72,7 @@ public class RiskDailyArtifactConfiguration {
       KafkaProperties kafkaProperties,
       VerifiedMarketReferenceArtifact artifact,
       MarketReferenceArtifactProperties properties,
-      java.time.Clock riskServiceClock,
+      Clock riskServiceClock,
       @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
     return new MatchingBarrierOutboxFactory(
         kafkaProperties.topics().matchingCommands(),

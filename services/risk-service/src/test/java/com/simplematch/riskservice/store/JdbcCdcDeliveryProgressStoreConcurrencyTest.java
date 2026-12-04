@@ -9,6 +9,7 @@ import com.simplematch.riskservice.cdc.CdcDeliveryEnvelope;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservation;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservationResult;
 import com.simplematch.riskservice.cdc.CdcDeliveryProgressStore;
+import com.simplematch.riskservice.cdc.CdcDeliverySnapshot;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -16,6 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
@@ -94,35 +96,37 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
 
   @Test
   @DisplayName("an earlier lag measurement cannot overwrite a newer committed measurement")
-  void earlierMeasurementCannotOverwriteANewerCommittedRefresh() throws Exception {
+  void earlierMeasurementCannotOverwriteNewerCommittedRefresh() throws Exception {
     final CountDownLatch earlierMeasured = new CountDownLatch(1);
     final CountDownLatch releaseEarlier = new CountDownLatch(1);
     final CountDownLatch newerRequested = new CountDownLatch(1);
     final AtomicInteger newerBackendPid = new AtomicInteger();
-    final JdbcTemplate blocked = new JdbcTemplate(source) {
-      @Override
-      public int update(String sql, Object... args) {
-        if (sql.contains("UPDATE risk_service.cdc_delivery_lag")) {
-          earlierMeasured.countDown();
-          try {
-            if (!releaseEarlier.await(15, TimeUnit.SECONDS)) {
-              throw new IllegalStateException("earlier refresh was never released");
+    final JdbcTemplate blocked =
+        new JdbcTemplate(source) {
+          @Override
+          public int update(String sql, Object... args) {
+            if (sql.contains("UPDATE risk_service.cdc_delivery_lag")) {
+              earlierMeasured.countDown();
+              try {
+                if (!releaseEarlier.await(15, TimeUnit.SECONDS)) {
+                  throw new IllegalStateException("earlier refresh was never released");
+                }
+              } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(
+                    "interrupted while holding earlier CDC snapshot", interrupted);
+              }
             }
-          } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while holding earlier CDC snapshot", interrupted);
+            return super.update(sql, args);
           }
-        }
-        return super.update(sql, args);
-      }
-    };
+        };
     final CdcDeliveryProgressStore earlier = new JdbcCdcDeliveryProgressStore(blocked);
     final TransactionTemplate transactions =
         new TransactionTemplate(new DataSourceTransactionManager(source));
     try (var executor = Executors.newFixedThreadPool(2)) {
       final var prior = executor.submit(() -> transactions.execute(
           status -> earlier.refresh("matching.commands", "matching.commands", 1_000L)));
-      java.util.concurrent.Future<com.simplematch.riskservice.cdc.CdcDeliverySnapshot> newer;
+      Future<CdcDeliverySnapshot> newer;
       try {
         assertThat(earlierMeasured.await(10, TimeUnit.SECONDS)).isTrue();
         assertThat(store.observe(observation(14L)))

@@ -61,21 +61,31 @@ class RiskOutboxPreObservationAuthorizationTest {
           "SELECT count(*) FROM risk_service.flyway_schema_history WHERE success",
           Integer.class)).isOne();
 
-      final String sourceFingerprint = auditor.queryForObject("""
-          SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
-          FROM risk_service.outbox o WHERE event_id = ?
-          """, String.class, eventId);
+      final String sourceFingerprint =
+          auditor.queryForObject(
+              """
+              SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
+              FROM risk_service.outbox o WHERE event_id = ?
+              """,
+              String.class,
+              eventId);
       assertDenied(runtime, "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') "
           + "WHERE event_id = ?", eventId);
       assertDenied(runtime, "DELETE FROM risk_service.outbox WHERE event_id = ?", eventId);
       assertDenied(runtime, "TRUNCATE risk_service.outbox CASCADE", null);
-      assertDenied(runtime, "ALTER TABLE risk_service.outbox ADD COLUMN unauthorized integer", null);
+      assertDenied(
+          runtime, "ALTER TABLE risk_service.outbox ADD COLUMN unauthorized integer", null);
       assertDenied(runtime, "SET ROLE risk_service_migrator", null);
 
-      assertThat(auditor.queryForObject("""
-          SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
-          FROM risk_service.outbox o WHERE event_id = ?
-          """, String.class, eventId)).isEqualTo(sourceFingerprint);
+      assertThat(
+              auditor.queryForObject(
+                  """
+                  SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
+                  FROM risk_service.outbox o WHERE event_id = ?
+                  """,
+                  String.class,
+                  eventId))
+          .isEqualTo(sourceFingerprint);
       assertThat(auditor.queryForObject(
           "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
           Integer.class, eventId)).isZero();
@@ -131,7 +141,8 @@ class RiskOutboxPreObservationAuthorizationTest {
   }
 
   private static void appendJournal(JdbcTemplate writer, UUID commandId) {
-    writer.update("""
+    writer.update(
+        """
         INSERT INTO risk_service.admission_journal (
           command_id, order_id, account_id, symbol, venue_mic, side, quantity,
           limit_price_units, order_type, tif, trading_day, sender_comp_id, target_comp_id,
@@ -141,7 +152,11 @@ class RiskOutboxPreObservationAuthorizationTest {
         ) VALUES (?, ?, ?, '2330', 'XTAI', 'SIDE_BUY', 1, 100, 'ORDER_TYPE_LIMIT',
           'TIME_IN_FORCE_ROD', DATE '2026-12-01', 'S', 'T', ?, ?, 0, 'PENDING', 0,
           123, 123, DATE '2026-12-01', repeat('a', 64), 'v1')
-        """, commandId, UUID.randomUUID(), UUID.randomUUID(), commandId.toString(),
+        """,
+        commandId,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        commandId.toString(),
         UUID.randomUUID());
   }
 

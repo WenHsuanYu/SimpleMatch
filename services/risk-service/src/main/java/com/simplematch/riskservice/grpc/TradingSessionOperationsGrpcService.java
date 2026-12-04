@@ -57,10 +57,12 @@ public final class TradingSessionOperationsGrpcService
       StreamObserver<CloseTradingSessionResponse> responseObserver,
       RuntimeException failure) {
     if (isTemporarilyUnavailable(failure)) {
-      log.error(
-          "Risk cannot persist the trading-session Close Barrier now: tradingSessionId={}",
-          request.getTradingSessionId(),
-          failure);
+      if (log.isErrorEnabled()) {
+        log.error(
+            "Risk cannot persist the trading-session Close Barrier now: tradingSessionId={}",
+            request.getTradingSessionId(),
+            failure);
+      }
       responseObserver.onError(
           Status.UNAVAILABLE
               .withDescription(
@@ -69,10 +71,12 @@ public final class TradingSessionOperationsGrpcService
       return;
     }
 
-    log.error(
-        "Risk encountered an unexpected error during trading-session close: tradingSessionId={}",
-        request.getTradingSessionId(),
-        failure);
+    if (log.isErrorEnabled()) {
+      log.error(
+          "Risk encountered an unexpected error during trading-session close: tradingSessionId={}",
+          request.getTradingSessionId(),
+          failure);
+    }
     responseObserver.onError(
         Status.INTERNAL
             .withDescription("unexpected trading-session close failure")

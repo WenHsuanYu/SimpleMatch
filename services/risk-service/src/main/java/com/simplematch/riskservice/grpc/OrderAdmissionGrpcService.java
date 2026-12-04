@@ -60,13 +60,15 @@ public final class OrderAdmissionGrpcService
         | AdmissionBackpressureException expected) {
       responseObserver.onError(AdmissionGrpcFailureMapper.map(expected));
     } catch (RuntimeException failure) {
-      log.error(
-          "Risk encountered an unexpected error during order admission: "
-              + "commandId={}, orderId={}, accountId={}",
-          request.getCommandId(),
-          request.getOrderId(),
-          request.getAccountId(),
-          failure);
+      if (log.isErrorEnabled()) {
+        log.error(
+            "Risk encountered an unexpected error during order admission: "
+                + "commandId={}, orderId={}, accountId={}",
+            request.getCommandId(),
+            request.getOrderId(),
+            request.getAccountId(),
+            failure);
+      }
       responseObserver.onError(AdmissionGrpcFailureMapper.map(failure));
     }
   }
@@ -86,13 +88,15 @@ public final class OrderAdmissionGrpcService
         | AdmissionBackpressureException expected) {
       responseObserver.onError(AdmissionGrpcFailureMapper.map(expected));
     } catch (RuntimeException failure) {
-      log.error(
-          "Risk encountered an unexpected error during cancel admission: "
-              + "commandId={}, orderId={}, accountId={}",
-          request.getCommandId(),
-          request.getOrderId(),
-          request.getAccountId(),
-          failure);
+      if (log.isErrorEnabled()) {
+        log.error(
+            "Risk encountered an unexpected error during cancel admission: "
+                + "commandId={}, orderId={}, accountId={}",
+            request.getCommandId(),
+            request.getOrderId(),
+            request.getAccountId(),
+            failure);
+      }
       responseObserver.onError(AdmissionGrpcFailureMapper.map(failure));
     }
   }
@@ -105,10 +109,12 @@ public final class OrderAdmissionGrpcService
     try {
       outcomeResponder.respond(request, responseObserver);
     } catch (RuntimeException failure) {
-      log.error(
-          "Risk encountered an unexpected error during admission outcome lookup: commandId={}",
-          request.getCommandId(),
-          failure);
+      if (log.isErrorEnabled()) {
+        log.error(
+            "Risk encountered an unexpected error during admission outcome lookup: commandId={}",
+            request.getCommandId(),
+            failure);
+      }
       responseObserver.onError(AdmissionGrpcFailureMapper.map(failure));
     }
   }

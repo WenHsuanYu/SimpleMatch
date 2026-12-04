@@ -47,28 +47,44 @@ class AdmissionJournalConstraintsTest {
       "state = 'ACCEPTED'", "order_type = 'CANCEL'", "tif = 'CANCEL'"
   })
   void rejectsAnInvalidChangeToOtherwiseValidNewOrder(String change) {
-    assertThatThrownBy(() -> jdbcTemplate.update("UPDATE risk_service.admission_journal SET " + change))
+    assertThatThrownBy(
+            () -> jdbcTemplate.update("UPDATE risk_service.admission_journal SET " + change))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   @Test
   void acceptedNewRequiresReservationWhileAcceptedCancelHasNone() {
-    jdbcTemplate.update("UPDATE risk_service.admission_journal SET state = 'ACCEPTED', reservation_id = gen_random_uuid()");
-    jdbcTemplate.update("UPDATE risk_service.admission_journal SET order_type = 'CANCEL', tif = 'CANCEL', reservation_id = NULL, limit_price_units = NULL");
-    assertThatThrownBy(() -> jdbcTemplate.update("UPDATE risk_service.admission_journal SET reservation_id = gen_random_uuid()"))
+    jdbcTemplate.update(
+        "UPDATE risk_service.admission_journal SET state = 'ACCEPTED', reservation_id ="
+            + " gen_random_uuid()");
+    jdbcTemplate.update(
+        "UPDATE risk_service.admission_journal SET order_type = 'CANCEL', tif = 'CANCEL',"
+            + " reservation_id = NULL, limit_price_units = NULL");
+    assertThatThrownBy(() ->
+            jdbcTemplate.update(
+                "UPDATE risk_service.admission_journal SET reservation_id = gen_random_uuid()"))
         .isInstanceOf(DataIntegrityViolationException.class);
-    assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM risk_service.admission_journal WHERE state = 'ACCEPTED' AND reservation_id IS NULL", Integer.class))
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM risk_service.admission_journal WHERE state = 'ACCEPTED' AND"
+                    + " reservation_id IS NULL",
+                Integer.class))
         .isEqualTo(1);
   }
 
   @Test
   void pendingAndRejectedMarketOrdersPermitNoLimitPriceOrReservation() {
-    jdbcTemplate.update("UPDATE risk_service.admission_journal SET order_type = 'ORDER_TYPE_MARKET', limit_price_units = NULL");
-    jdbcTemplate.update("""
+    jdbcTemplate.update(
+        "UPDATE risk_service.admission_journal SET order_type = 'ORDER_TYPE_MARKET',"
+            + " limit_price_units = NULL");
+    jdbcTemplate.update(
+        """
         UPDATE risk_service.admission_journal SET state = 'REJECTED',
           reason_code = 'INVALID_COMMAND', reason_detail = 'Market order rejected'
         """);
-    assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM risk_service.admission_journal", Integer.class))
         .isEqualTo(1);
   }
 }

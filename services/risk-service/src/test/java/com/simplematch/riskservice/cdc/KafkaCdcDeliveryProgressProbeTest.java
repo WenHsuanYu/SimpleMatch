@@ -47,7 +47,7 @@ class KafkaCdcDeliveryProgressProbeTest {
 
   @Test
   @DisplayName("reports behind when a topic head has no committed observer offset")
-  void reportsBehindWhenAHeadHasNoCommittedObserverOffset() {
+  void reportsBehindWhenHeadHasNoCommittedObserverOffset() {
     final Admin admin = adminWithOffsets(Map.of(partition(0), 12L));
 
     final boolean caughtUp =
@@ -71,7 +71,7 @@ class KafkaCdcDeliveryProgressProbeTest {
 
   @Test
   @DisplayName("keeps a non-empty partition behind when its observer offset is missing")
-  void keepsANonEmptyPartitionBehindWhenItsObserverOffsetIsMissing() {
+  void keepsNonEmptyPartitionBehindWhenItsObserverOffsetIsMissing() {
     final Admin admin = adminWithOffsets(Map.of(), Map.of(partition(0), 0L, partition(1), 1L));
 
     final boolean caughtUp =

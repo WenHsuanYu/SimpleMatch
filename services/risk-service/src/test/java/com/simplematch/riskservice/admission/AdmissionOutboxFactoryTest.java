@@ -40,7 +40,8 @@ class AdmissionOutboxFactoryTest {
     final MatchingCommand payload = MatchingCommand.parseFrom(record.payloadEnvelope().payload());
 
     assertThat(record.routing().topic()).isEqualTo("matching.commands");
-    assertThat(record.routing().messageKey()).isEqualTo(entry.command().identity().commandId().value().toString());
+    assertThat(record.routing().messageKey())
+        .isEqualTo(entry.command().identity().commandId().value().toString());
     assertThat(record.routing().kafkaPartitionId()).isEqualTo(7);
     assertThat(payload.getHeader().getPartitionId()).isEqualTo(7);
     assertThat(payload.getHeader().getArtifactIdentity().getTradingDay()).isEqualTo("2026-08-11");
