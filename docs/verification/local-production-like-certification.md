@@ -91,14 +91,14 @@ gap, not an operator flag or a waiver to bypass. Consequently a passing Native,
 Java, manifest or static-analysis slice cannot establish complete Local PASS
 until the source and deployment contract are repaired and the whole gate reruns.
 
-There are additional source-backed Unified verification gaps after the
-bootstrap guard: `KubernetesUnifiedMarketData` expects the Projection
-image, several source assertions query `market_data_projection.unified_*`
-instead of the fresh `unified_market_data` schema, and the gRPC observer
-uses plaintext rather than the target mTLS channel. The physical-source
-oracle does not compare its calculated provenance SHA-256 with PostgreSQL's
-persisted `source_provenance_sha256` checkpoint. Full Local acceptance
-requires closing these gaps and executing the mandatory scenario.
+The Unified image, fresh `unified_market_data` SQL assertions, and physical
+source oracle's persisted `source_provenance_sha256` comparison have focused
+source/test corrections. The oracle also checks zero-offset checkpoints for
+all five fresh V1 partitions. However, the selected Kubernetes scenario still
+uses a legacy plaintext observer: the new mTLS observer requires run-owned
+client credentials and server trust material that #285 must provision and
+wire into the scenario. Full Local acceptance still requires those changes
+and execution of the mandatory deployed scenario.
 
 ## Focused verification (not a substitute)
 

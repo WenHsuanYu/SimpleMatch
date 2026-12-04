@@ -38,7 +38,7 @@ final class KubernetesUnifiedMarketData {
     assertEquals(1, deployment.at("/status/readyReplicas").asInt());
     assertEquals("Recreate", deployment.at("/spec/strategy/type").asText());
     final String expectedImage =
-        target.replacements().get("simplematch/market-data-projection:local");
+        target.replacements().get("simplematch/unified-market-data:local");
     assertFalse(expectedImage == null || expectedImage.isBlank());
     assertEquals(expectedImage, deployment.at("/spec/template/spec/containers/0/image").asText());
 
@@ -57,17 +57,17 @@ final class KubernetesUnifiedMarketData {
                   'snapshot', encode(l.snapshot_payload, 'hex'),
                   'expectedNext', p.expected_next_offset,
                   'inboxFound', EXISTS (
-                    SELECT 1 FROM market_data_projection.unified_source_inbox i
+                    SELECT 1 FROM unified_market_data.unified_source_inbox i
                     WHERE i.partition_id = l.source_partition_id
                       AND i.offset_value = l.source_offset_value
                       AND i.event_id = l.source_event_id
                       AND i.generation_id = l.generation_id)
                 )
-                FROM market_data_projection.unified_instrument_latest l
-                JOIN market_data_projection.unified_partition_progress p
+                FROM unified_market_data.unified_instrument_latest l
+                JOIN unified_market_data.unified_partition_progress p
                   ON p.partition_id = l.source_partition_id
                  AND p.generation_id = l.generation_id
-                JOIN market_data_projection.unified_generation g
+                JOIN unified_market_data.unified_generation g
                   ON g.generation_id = l.generation_id
                 WHERE l.venue_mic = :'venue_mic' AND l.symbol = :'symbol'
                 """,

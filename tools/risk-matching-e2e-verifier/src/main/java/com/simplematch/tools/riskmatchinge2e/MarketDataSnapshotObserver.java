@@ -5,6 +5,10 @@ import com.simplematch.contracts.marketdata.runtime.v1.MarketDataSnapshot;
 import com.simplematch.contracts.marketdata.runtime.v1.SubscribeMarketDataRequest;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
@@ -43,10 +47,33 @@ public final class MarketDataSnapshotObserver {
 
     final ManagedChannel channel =
         ManagedChannelBuilder.forAddress(requiredHost, port).usePlaintext().build();
+    return observeChannel(channel, requiredVenueMic, requiredSymbol, timeout, readySignal);
+  }
+
+  /** Authenticated transport for the Unified Market Data server; never falls back to plaintext. */
+  public static Observation observeTls(String host, int port, String venueMic, String symbol,
+      Duration timeout, Path serverTrust, Path clientCertificate, Path clientPrivateKey)
+      throws IOException {
+    final String requiredHost = requireText(host, "host");
+    final String requiredVenueMic = requireText(venueMic, "venue MIC");
+    final String requiredSymbol = requireText(symbol, "symbol");
+    validateCall(port, timeout, () -> {});
+    final var ssl = GrpcSslContexts.forClient()
+        .trustManager(Objects.requireNonNull(serverTrust, "server trust").toFile())
+        .keyManager(Objects.requireNonNull(clientCertificate, "client certificate").toFile(),
+            Objects.requireNonNull(clientPrivateKey, "client private key").toFile())
+        .build();
+    final ManagedChannel channel = NettyChannelBuilder.forAddress(requiredHost, port)
+        .sslContext(ssl).build();
+    return observeChannel(channel, requiredVenueMic, requiredSymbol, timeout, () -> {});
+  }
+
+  private static Observation observeChannel(ManagedChannel channel, String venueMic,
+      String symbol, Duration timeout, Runnable readySignal) {
     try {
       final SubscribeMarketDataRequest request =
           SubscribeMarketDataRequest.newBuilder()
-              .addSymbols(requiredVenueMic + ":" + requiredSymbol)
+              .addSymbols(venueMic + ":" + symbol)
               .build();
       final var snapshots =
           MarketDataServiceGrpc.newBlockingStub(channel)
@@ -55,7 +82,7 @@ public final class MarketDataSnapshotObserver {
       readySignal.run();
       while (snapshots.hasNext()) {
         final MarketDataSnapshot snapshot = snapshots.next();
-        if (matches(snapshot, requiredVenueMic, requiredSymbol)) {
+        if (matches(snapshot, venueMic, symbol)) {
           return Observation.from(requireCompleteSnapshot(snapshot));
         }
       }

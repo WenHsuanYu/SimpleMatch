@@ -160,9 +160,10 @@ replay 與維運 SLA 不列為額外 Local gate；既有 Kafka retention/capacit
 
 **OPEN — 部署與驗證缺口：** `RiskCommandDeployment` 在 #285
 專屬 PostgreSQL runtime/migrator 身分、mTLS、來源世代與 bootstrap
-驗證完成前，會拒絕 Unified Local 部署。另外目前的 Kubernetes
-Unified 驗證仍引用 Projection image、`market_data_projection.unified_*`
-舊 schema、明文 gRPC observer，且 source oracle 尚未比對
-PostgreSQL `source_provenance_sha256` 與獨立計算值。這些測試契約
-缺口必須修正並重跑完整 `verifyAll`，不能拿 Java 元件層 PASS
+驗證完成前，會拒絕 Unified Local 部署。Kubernetes 的 image、
+fresh `unified_market_data` SQL 與 source oracle 持久化 provenance
+checksum 已完成 focused 修正與測試，且支援 fresh V1 零位移 checkpoint。
+但所選 Kubernetes 情境仍呼叫明文 gRPC observer；新增的 mTLS observer
+尚未接入 #285 必須供應的專屬短效 client 憑證與 server trust。
+上述測試仍須重跑完整 `verifyAll`，不能拿 Java 元件層 PASS
 替代部署的安全、來源與資源證明。

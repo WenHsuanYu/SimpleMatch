@@ -59,6 +59,11 @@ final class KubernetesConnectors {
             .allMatch(task -> state.equals(task.path("state").asText()));
   }
 
+  @FunctionalInterface
+  interface ConnectorRequest {
+    String send(String method, String path, String body, Duration budget) throws Exception;
+  }
+
   /** Registers through an owned Pod's local REST endpoint and reconciles uncertain writes. */
   void register(String name) throws Exception {
     final var json = new ObjectMapper();
@@ -79,23 +84,64 @@ final class KubernetesConnectors {
                 json.readTree(connectRest(pod, "GET", "/connectors", "").checked()).spliterator(),
                 false)
             .anyMatch(value -> name.equals(value.asText()));
-    // An uncertain POST result is resolved by observing the actual configuration, not repeating it.
-    if (!existing) {
-      connectRest(pod, "POST", "/connectors", config);
+    registerAndObserve(name, config, expected.path("config"), existing, Duration.ofMinutes(2),
+        (method, path, body, budget) -> {
+          final var result = connectRest(pod, method, path, body, budget);
+          return "POST".equals(method) ? checkedPostResult(result) : result.checked();
+        });
+  }
+
+  /** Distinguishes an uncertain POST timeout from definitive command failures. */
+  static String checkedPostResult(BoundedCommand.Result result) throws Exception {
+    if (!result.truncated() && result.exitCode() == 28) {
+      throw new TimeoutException("connector POST transport timed out; outcome is uncertain");
     }
-    final long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
-    boolean running = false;
-    do {
-      requireConnectorConfig(pod, name, expected.path("config"));
-      final var status =
-          json.readTree(connectRest(pod, "GET", "/connectors/" + name + "/status", "").checked());
-      running = hasConverged(status, "RUNNING", "market-data-projection-outbox".equals(name));
-      if (!running) {
-        Thread.sleep(Duration.ofSeconds(1));
+    return result.checked();
+  }
+
+  /** On uncertain POST timeout, inspect the server; never submit a second POST. */
+  static void registerAndObserve(String name, String config, JsonNode expected, boolean existing,
+      Duration duration, ConnectorRequest request) throws Exception {
+    final var budget = OperationBudget.start(duration);
+    TimeoutException uncertainPost = null;
+    if (!existing) {
+      try {
+        request.send("POST", "/connectors", config, budget.remaining(Duration.ofSeconds(65)));
+      } catch (TimeoutException timeout) {
+        uncertainPost = timeout;
       }
-    } while (!running && System.nanoTime() < deadline);
-    if (!running) {
-      throw new TimeoutException("connector/tasks did not become RUNNING: " + name);
+    }
+    final var json = new ObjectMapper();
+    try {
+      while (true) {
+        if (uncertainPost != null) {
+          final var listed = json.readTree(request.send("GET", "/connectors", "",
+              budget.remaining(Duration.ofSeconds(65))));
+          if (!listed.isArray()) {
+            throw new IllegalStateException("Kafka Connect connector list is not an array");
+          }
+          if (!StreamSupport.stream(listed.spliterator(), false)
+              .anyMatch(item -> name.equals(item.asText()))) {
+            Thread.sleep(budget.remaining(Duration.ofMillis(250)));
+            continue;
+          }
+        }
+        final var actual = json.readTree(request.send("GET", "/connectors/" + name + "/config",
+            "", budget.remaining(Duration.ofSeconds(65))));
+        requireConnectorConfig(actual, expected);
+        final var status = json.readTree(request.send("GET", "/connectors/" + name + "/status",
+            "", budget.remaining(Duration.ofSeconds(65))));
+        if (hasConverged(status, "RUNNING", "market-data-projection-outbox".equals(name))) {
+          budget.remaining();
+          return;
+        }
+        Thread.sleep(budget.remaining(Duration.ofMillis(250)));
+      }
+    } catch (Exception failure) {
+      if (uncertainPost != null) {
+        failure.addSuppressed(uncertainPost);
+      }
+      throw failure;
     }
   }
 
@@ -167,10 +213,7 @@ final class KubernetesConnectors {
     return target.client().execute(body, budget, args.toArray(String[]::new));
   }
 
-  private void requireConnectorConfig(String pod, String name, JsonNode expected) throws Exception {
-    final var actual =
-        new ObjectMapper()
-            .readTree(connectRest(pod, "GET", "/connectors/" + name + "/config", "").checked());
+  private static void requireConnectorConfig(JsonNode actual, JsonNode expected) {
     for (var entry : expected.properties()) {
       if (!actual.has(entry.getKey())
           || !entry.getValue().asText().equals(actual.path(entry.getKey()).asText())) {

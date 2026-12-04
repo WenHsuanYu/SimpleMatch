@@ -37,7 +37,7 @@ final class KubernetesUnifiedSourceCompletenessOracle {
   }
 
   record PgState(String activeGenerationId, String progressGenerationId, Long expectedNext,
-      String prefixSha256) {}
+      String prefixSha256, String sourceProvenanceSha256) {}
 
   record PgRow(int partition, long offset, String eventIdHex, String payloadSha256,
       long sourceInputOffset, String generationId) {}
@@ -108,8 +108,11 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       } while (next < end);
       requireNoExtraRows(partition, end);
       final String calculated = HEX.formatHex(digests.eventPrefix);
-      if (end > 0 && !calculated.equals(state.prefixSha256())) {
+      if (!calculated.equals(state.prefixSha256())) {
         throw invalid("PostgreSQL source prefix differs from independently hashed Kafka bytes");
+      }
+      if (!HEX.formatHex(digests.sourceProvenance).equals(state.sourceProvenanceSha256())) {
+        throw invalid("PostgreSQL source provenance differs from independently hashed Kafka bytes");
       }
       return new PartitionProof(partition, end, state.activeGenerationId(), calculated,
           HEX.formatHex(digests.sourceProvenance));
@@ -266,27 +269,13 @@ final class KubernetesUnifiedSourceCompletenessOracle {
     }
 
     private static void requireState(long end, PgState state) {
-      if (end == 0) {
-        requireEmptyState(state);
-      } else {
-        requireCommittedState(end, state);
-      }
-    }
-
-    private static void requireEmptyState(PgState state) {
-      if (state.expectedNext() != null || state.progressGenerationId() != null
-          || state.prefixSha256() != null) {
-        throw invalid("empty Kafka partition has unexpected PostgreSQL progress");
-      }
-    }
-
-    private static void requireCommittedState(long end, PgState state) {
       if (state.activeGenerationId() == null
           || !state.activeGenerationId().equals(state.progressGenerationId())
           || state.expectedNext() == null || state.expectedNext() != end) {
         throw invalid("PostgreSQL checkpoint or active generation differs from frozen Kafka end");
       }
       JsonFields.digest(state.prefixSha256());
+      JsonFields.digest(state.sourceProvenanceSha256());
     }
   }
 
@@ -407,26 +396,27 @@ final class KubernetesUnifiedSourceCompletenessOracle {
               (0, :'end0'::bigint), (1, :'end1'::bigint), (2, :'end2'::bigint),
               (3, :'end3'::bigint), (4, :'end4'::bigint)
             ) AS expected(partition_id, source_end)
-          LEFT JOIN market_data_projection.unified_partition_progress p
+          LEFT JOIN unified_market_data.unified_partition_progress p
             ON p.partition_id = expected.partition_id
-          WHERE (expected.source_end = 0 AND p.partition_id IS NOT NULL)
-             OR (expected.source_end > 0
-                 AND p.expected_next_offset IS DISTINCT FROM expected.source_end)
+          WHERE p.expected_next_offset IS DISTINCT FROM expected.source_end
         ))::text;
         """;
     private static final String STATE =
         """
         SELECT json_build_object(
           'activeGenerationId', (SELECT generation_id::text
-            FROM market_data_projection.unified_generation WHERE singleton = TRUE),
+            FROM unified_market_data.unified_generation WHERE singleton = TRUE),
           'progressGenerationId', (SELECT generation_id::text
-            FROM market_data_projection.unified_partition_progress
+            FROM unified_market_data.unified_partition_progress
             WHERE partition_id = :'partition'::integer),
           'expectedNext', (SELECT expected_next_offset
-            FROM market_data_projection.unified_partition_progress
+            FROM unified_market_data.unified_partition_progress
             WHERE partition_id = :'partition'::integer),
           'prefixSha256', (SELECT encode(prefix_sha256, 'hex')
-            FROM market_data_projection.unified_partition_progress
+            FROM unified_market_data.unified_partition_progress
+            WHERE partition_id = :'partition'::integer),
+          'sourceProvenanceSha256', (SELECT encode(source_provenance_sha256, 'hex')
+            FROM unified_market_data.unified_partition_progress
             WHERE partition_id = :'partition'::integer))::text;
         """;
     private static final String PAGE =
@@ -437,7 +427,7 @@ final class KubernetesUnifiedSourceCompletenessOracle {
             encode(payload_sha256, 'hex') AS "payloadSha256",
             source_input_offset AS "sourceInputOffset",
             generation_id::text AS "generationId"
-          FROM market_data_projection.unified_source_inbox
+          FROM unified_market_data.unified_source_inbox
           WHERE partition_id = :'partition'::integer
             AND offset_value >= :'start'::bigint
           ORDER BY offset_value LIMIT :'limit'::integer) source;
@@ -467,7 +457,7 @@ final class KubernetesUnifiedSourceCompletenessOracle {
           Map.of("partition", Integer.toString(partition))));
       return new PgState(nullableText(value, "activeGenerationId"),
           nullableText(value, "progressGenerationId"), nullableLong(value, "expectedNext"),
-          nullableText(value, "prefixSha256"));
+          nullableText(value, "prefixSha256"), nullableText(value, "sourceProvenanceSha256"));
     }
 
     @Override

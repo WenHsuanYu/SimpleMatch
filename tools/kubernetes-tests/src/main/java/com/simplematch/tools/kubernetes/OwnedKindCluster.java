@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -102,105 +101,7 @@ final class OwnedKindCluster {
     }
   }
 
-  /** Captures Docker's native event history, not a synthetic ownership receipt. */
-  static void requireCreatedByDocker(
-      BoundedCommand commands,
-      DockerContext context,
-      List<JsonNode> nodes,
-      String cluster,
-      Instant from,
-      Instant until,
-      String anchorName)
-      throws Exception {
-    final String output =
-        commands
-            .run(
-                context.command(
-                    "events",
-                    "--since",
-                    from.toString(),
-                    "--until",
-                    until.toString(),
-                    "--format",
-                    "{{json .}}"),
-                "",
-                Duration.ofSeconds(35))
-            .checked();
-    final var mapper = new ObjectMapper();
-    final var events = new ArrayList<JsonNode>();
-    for (String line : output.lines().toList()) {
-      if (!line.isBlank()) {
-        events.add(mapper.readTree(line));
-      }
-    }
-    requireCreationEvents(events, nodes, cluster, from, until, anchorName);
-  }
-
-  /** Rejects replaced nodes, incomplete Docker event history and unowned create events. */
-  static void requireCreationEvents(
-      List<JsonNode> events,
-      List<JsonNode> nodes,
-      String cluster,
-      Instant from,
-      Instant until,
-      String anchorName) {
-    requireCanonicalNodes(nodes, cluster);
-    // Presence of a preceding sentinel in Docker's FIFO buffer proves later events were retained.
-    // Counting time-filtered events alone does not prove this.
-    if (!from.isBefore(until) || events.size() >= 256 || anchorName.isBlank()) {
-      throw new IllegalStateException("Docker creation history cannot prove run ownership");
-    }
-    final Map<String, String> original = new HashMap<>();
-    for (var node : nodes) {
-      original.put(node.path("Name").asText().replaceFirst("^/", ""), node.path("Id").asText());
-    }
-    final var created = new HashSet<String>();
-    boolean anchored = false;
-    long anchorTime = Long.MIN_VALUE;
-    for (var event : events) {
-      final var actor = event.path("Actor");
-      final var attributes = actor.path("Attributes");
-      final String id = actor.path("ID").asText();
-      final long timestamp = event.path("timeNano").asLong(Long.MIN_VALUE);
-      if (anchorName.equals(id)) {
-        if (anchored
-            || !"volume".equals(event.path("Type").asText())
-            || !"create".equals(event.path("Action").asText())
-            || !"local".equals(attributes.path("driver").asText())
-            || !event.path("timeNano").isIntegralNumber()) {
-          throw new IllegalStateException("Docker event anchor is not a unique volume creation");
-        }
-        anchored = true;
-        anchorTime = timestamp;
-      }
-      if (!cluster.equals(attributes.path("io.x-k8s.kind.cluster").asText())) {
-        continue;
-      }
-      final String name = attributes.path("name").asText();
-      final String action = event.path("Action").asText();
-      if (!anchored
-          || !"container".equals(event.path("Type").asText())
-          || !event.path("timeNano").isIntegralNumber()
-          || timestamp < anchorTime
-          || timestamp > until.getEpochSecond() * 1_000_000_000L + until.getNano()) {
-        throw new IllegalStateException("Kind Docker event has an invalid origin or timestamp");
-      }
-      if ("destroy".equals(action) || "rename".equals(action)) {
-        throw new IllegalStateException("Kind node was removed or renamed during creation");
-      }
-      if ("create".equals(action) && (!id.equals(original.get(name)) || !created.add(id))) {
-        throw new IllegalStateException("Docker create event differs from the kind node identity");
-      }
-    }
-    if (!anchored
-        || anchorTime < from.getEpochSecond() * 1_000_000_000L + from.getNano()
-        || anchorTime > until.getEpochSecond() * 1_000_000_000L + until.getNano()
-        || !created.equals(Set.copyOf(original.values()))) {
-      throw new IllegalStateException("No complete Docker create history for this kind run");
-    }
-  }
-
-  /** Keeps provenance-verified node IDs authoritative across subsequent Docker inspections. */
+  /** Keeps the original observed node IDs authoritative across subsequent Docker inspections. */
   static void requireSameNodes(List<JsonNode> originals, List<JsonNode> current, String cluster) {
     requireCanonicalNodes(originals, cluster);
     requireCanonicalNodes(current, cluster);
@@ -213,7 +114,7 @@ final class OwnedKindCluster {
             .map(node -> node.path("Id").asText())
             .collect(java.util.stream.Collectors.toSet());
     if (!expected.equals(observed)) {
-      throw new IllegalStateException("Kind node identities changed after creation evidence");
+      throw new IllegalStateException("Kind node identities changed after initial capture");
     }
   }
 

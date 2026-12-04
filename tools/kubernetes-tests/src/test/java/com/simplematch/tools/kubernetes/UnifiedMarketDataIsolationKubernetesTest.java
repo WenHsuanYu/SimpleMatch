@@ -95,12 +95,12 @@ class UnifiedMarketDataIsolationKubernetesTest {
                       SELECT json_build_object(
                         'progress', p.expected_next_offset,
                         'prefixLength', octet_length(p.prefix_sha256),
-                        'matched', EXISTS (SELECT 1 FROM market_data_projection.unified_source_inbox i
+                        'matched', EXISTS (SELECT 1 FROM unified_market_data.unified_source_inbox i
                           WHERE i.partition_id = :'partition'::integer
                             AND i.offset_value = :'offset'::bigint
                             AND encode(i.event_id,'hex') = :'event_id'
                             AND encode(i.payload_sha256,'hex') = :'payload_sha256'))::text
-                      FROM market_data_projection.unified_partition_progress p
+                      FROM unified_market_data.unified_partition_progress p
                       WHERE p.partition_id = :'partition'::integer;
                       """,
                       Map.of(

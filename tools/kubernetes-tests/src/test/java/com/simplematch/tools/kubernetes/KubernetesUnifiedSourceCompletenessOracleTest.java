@@ -28,6 +28,15 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
   @Nested
   class PhysicalLedger {
     @Test
+    void independentlyAttestsFixedPhysicalSourceHashVector() throws Exception {
+      final var proof = oracle(fixture()).verify();
+      assertEquals("d2d4dd51062ae871a583e80a961dff283158c78ba3f23462b0052bd691454e4e",
+          proof.partitions().getFirst().prefixSha256());
+      assertEquals("062868db037191535d010dd6373d6af6336f2cf4abd89b70d77692cd7cd893f2",
+          proof.partitions().getFirst().sourceProvenanceSha256());
+    }
+
+    @Test
     void evidenceDistinguishesDifferentPhysicalInputProvenanceWithIdenticalEventPrefix()
         throws Exception {
       final var original = fixture();
@@ -44,6 +53,7 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       changed.pg.get(0).set(0, new KubernetesUnifiedSourceCompletenessOracle.PgRow(
           inbox.partition(), inbox.offset(), inbox.eventIdHex(), inbox.payloadSha256(),
           inbox.sourceInputOffset() + 5, inbox.generationId()));
+      changed.refreshCheckpoints();
       final JsonNode second = JSON.valueToTree(oracle(changed).verify());
       assertEquals(first.at("/partitions/0/prefixSha256"),
           second.at("/partitions/0/prefixSha256"));
@@ -227,7 +237,15 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       final var source = fixture();
       source.kafka.get(0).clear();
       source.states[0] = new KubernetesUnifiedSourceCompletenessOracle.PgState(
-          GENERATION, null, null, null);
+          GENERATION, null, null, null, null);
+      reject(source);
+    }
+
+    @Test
+    void rejectsCorruptZeroOffsetCheckpointProvenance() {
+      final var source = fixture();
+      source.states[4] = new KubernetesUnifiedSourceCompletenessOracle.PgState(
+          GENERATION, GENERATION, 0L, hex(0), hex(33));
       reject(source);
     }
 
@@ -236,10 +254,19 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       final var source = fixture();
       final var before = source.states[0];
       source.states[0] = new KubernetesUnifiedSourceCompletenessOracle.PgState(
-          GENERATION, GENERATION, 1L, before.prefixSha256());
+          GENERATION, GENERATION, 1L, before.prefixSha256(), before.sourceProvenanceSha256());
       reject(source);
       source.states[0] = new KubernetesUnifiedSourceCompletenessOracle.PgState(
-          GENERATION, GENERATION, 2L, hex(0));
+          GENERATION, GENERATION, 2L, hex(0), before.sourceProvenanceSha256());
+      reject(source);
+    }
+
+    @Test
+    void rejectsCommittedProvenanceDifferentFromRecomputedKafkaSource() {
+      final var source = fixture();
+      final var prior = source.states[0];
+      source.states[0] = new KubernetesUnifiedSourceCompletenessOracle.PgState(
+          GENERATION, GENERATION, prior.expectedNext(), prior.prefixSha256(), hex(42));
       reject(source);
     }
 
@@ -248,7 +275,8 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       final var source = fixture();
       final var prior = source.states[0];
       source.states[0] = new KubernetesUnifiedSourceCompletenessOracle.PgState(
-          GENERATION, OTHER_GENERATION, prior.expectedNext(), prior.prefixSha256());
+          GENERATION, OTHER_GENERATION, prior.expectedNext(), prior.prefixSha256(),
+          prior.sourceProvenanceSha256());
       reject(source);
     }
 
@@ -322,6 +350,21 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     }
   }
 
+  private static byte[] sourceSha(byte[] previous, Event event) {
+    try {
+      final MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      digest.update(previous);
+      digest.update(HEX.parseHex(event.eventId()));
+      digest.update(HEX.parseHex(event.hash()));
+      for (int shift = 56; shift >= 0; shift -= 8) {
+        digest.update((byte) (event.input() >>> shift));
+      }
+      return digest.digest();
+    } catch (NoSuchAlgorithmException unavailable) {
+      throw new IllegalStateException(unavailable);
+    }
+  }
+
   private record Event(int partition, long offset, String key, String eventId,
       String hash, long input) {}
 
@@ -357,14 +400,17 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       for (int partition = 0; partition < 5; partition++) {
         final var records = kafka.get(partition);
         byte[] prefix = new byte[32];
+        byte[] provenance = new byte[32];
         for (Event event : records) {
           prefix = sha(prefix, event.eventId(), event.hash());
+          provenance = sourceSha(provenance, event);
         }
         states[partition] = records.isEmpty()
             ? new KubernetesUnifiedSourceCompletenessOracle.PgState(
-                GENERATION, null, null, null)
+                GENERATION, GENERATION, 0L, hex(0), hex(0))
             : new KubernetesUnifiedSourceCompletenessOracle.PgState(
-                GENERATION, GENERATION, (long) records.size(), HEX.formatHex(prefix));
+                GENERATION, GENERATION, (long) records.size(), HEX.formatHex(prefix),
+                HEX.formatHex(provenance));
       }
     }
 

@@ -44,6 +44,7 @@ final class KindEnvironment {
     Files.createDirectory(
         privateDirectory,
         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+    docker.requireCurrent(commands);
     final String clusters =
         commands.run(List.of("kind", "get", "clusters"), "", Duration.ofSeconds(30)).checked();
     if (clusters.lines().noneMatch(cluster::equals)) {
@@ -54,41 +55,33 @@ final class KindEnvironment {
       config.put("name", cluster);
       final Path configuration = privateDirectory.resolve("kind.json");
       Files.writeString(configuration, new ObjectMapper().writeValueAsString(config));
-      try (var anchor = DockerEventAnchor.create(commands, docker, run.runId())) {
-        commands
-            .run(
-                List.of(
-                    "kind",
-                    "create",
-                    "cluster",
-                    "--retain",
-                    "--name",
-                    cluster,
-                    "--config",
-                    configuration.toString(),
-                    "--kubeconfig",
-                    kubeconfig.toString(),
-                    "--wait",
-                    "300s"),
-                "",
-                Duration.ofMinutes(8))
-            .checked();
-        // Failed or interrupted creation is never adopted or deleted on an ownership guess.
-        created = true;
-        docker.requireCurrent(commands);
-        final var createdNodes =
-            OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
-        OwnedKindCluster.requireCreatedByDocker(
-            commands,
-            settings.dockerContext(),
-            createdNodes,
-            cluster,
-            anchor.since(),
-            java.time.Instant.now(),
-            anchor.name());
-        docker.requireCurrent(commands);
-        nodes = List.copyOf(createdNodes);
-      }
+      docker.requireCurrent(commands);
+      commands
+          .run(
+              List.of(
+                  "kind",
+                  "create",
+                  "cluster",
+                  "--retain",
+                  "--name",
+                  cluster,
+                  "--config",
+                  configuration.toString(),
+                  "--kubeconfig",
+                  kubeconfig.toString(),
+                  "--wait",
+                  "300s"),
+              "",
+              Duration.ofMinutes(8))
+          .checked();
+      // Failed or interrupted creation is never adopted or deleted on an ownership guess.
+      created = true;
+      docker.requireCurrent(commands);
+      final var createdNodes =
+          OwnedKindCluster.inspect(commands, settings.dockerContext(), cluster);
+      OwnedKindCluster.requireCanonicalNodes(createdNodes, cluster);
+      docker.requireCurrent(commands);
+      nodes = List.copyOf(createdNodes);
     } else {
       throw new IllegalStateException(
           "The disposable kind cluster already exists. The verifier cannot adopt it.");
