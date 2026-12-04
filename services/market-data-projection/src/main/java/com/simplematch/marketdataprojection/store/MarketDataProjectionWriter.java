@@ -3,6 +3,7 @@ package com.simplematch.marketdataprojection.store;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
+import com.simplematch.marketdataprojection.runtime.LastTrade;
 import com.simplematch.marketdataprojection.runtime.MarketDataProjectionResult;
 import com.simplematch.marketdataprojection.runtime.MarketDataSnapshotView;
 import java.util.Optional;
@@ -47,7 +48,7 @@ final class MarketDataProjectionWriter {
     final MatchingEvent event = envelope.event();
     final MarketDataBookMutation mutation = orderBookStore.apply(event, envelope.eventIdBytes());
     final MarketDataPreviousView previous = viewStore.findPrevious(mutation.instrument());
-    final Optional<com.simplematch.marketdataprojection.runtime.LastTrade> lastTrade =
+    final Optional<LastTrade> lastTrade =
         mutation.lastTrade().isPresent() ? mutation.lastTrade() : previous.lastTrade();
     final MarketDataSnapshotView view =
         new MarketDataSnapshotView(

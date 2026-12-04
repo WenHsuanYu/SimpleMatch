@@ -15,10 +15,10 @@ import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEventIdentityV1;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import com.simplematch.contracts.matching.runtime.v1.OrderRested;
+import com.simplematch.marketdataprojection.store.JdbcUnifiedMarketDataProjectionStore.SourceCheckpoint;
 import com.simplematch.marketdataprojection.unified.source.UnifiedRetainedEventHistoryVerifier;
 import com.simplematch.marketdataprojection.unified.source.UnifiedSourceHistoryFingerprint;
 import com.simplematch.marketdataprojection.unified.source.VerifiedUnifiedSourceBoundary;
-import com.simplematch.marketdataprojection.store.JdbcUnifiedMarketDataProjectionStore.SourceCheckpoint;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -34,7 +34,7 @@ class UnifiedRetainedEventHistoryVerifierTest {
   private final VerifiedUnifiedSourceBoundary pinned = mock(VerifiedUnifiedSourceBoundary.class);
 
   @Test
-  void acceptsACompleteRetainedSourceRecordAndAllEmptyPartitions() throws Exception {
+  void acceptsCompleteRetainedSourceRecordAndAllEmptyPartitions() throws Exception {
     final FinalMatchingEventEnvelope event = event();
     try (var consumer = source(Map.of(0, 1L), Map.of())) {
       consumer.schedulePollTask(() -> consumer.addRecord(new ConsumerRecord<>(

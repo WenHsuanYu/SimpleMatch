@@ -22,7 +22,8 @@ import org.springframework.kafka.listener.MessageListenerContainer;
 
 class UnifiedMarketDataRebuildQuiescenceTest {
   private final KafkaListenerEndpointRegistry registry = mock(KafkaListenerEndpointRegistry.class);
-  private final MarketDataSnapshotBroadcaster broadcaster = mock(MarketDataSnapshotBroadcaster.class);
+  private final MarketDataSnapshotBroadcaster broadcaster =
+      mock(MarketDataSnapshotBroadcaster.class);
   private final UnifiedMarketDataGrpcServer grpcServer = mock(UnifiedMarketDataGrpcServer.class);
 
   @Test

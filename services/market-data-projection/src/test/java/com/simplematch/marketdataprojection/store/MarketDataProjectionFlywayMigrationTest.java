@@ -100,7 +100,7 @@ class MarketDataProjectionFlywayMigrationTest {
   }
 
   @Test
-  void acceptsAnUninitializedViewWithoutAPendingRedisSnapshot() {
+  void acceptsAnUninitializedViewWithoutPendingRedisSnapshot() {
     assertThat(jdbc.update(
         """
         INSERT INTO market_data_projection.instrument_market_data
@@ -111,7 +111,7 @@ class MarketDataProjectionFlywayMigrationTest {
   }
 
   @Test
-  void acceptsNoTradeAndAPositiveCompleteTrade() {
+  void acceptsNoTradeAndPositiveCompleteTrade() {
     insertValidSnapshot("2330");
 
     assertThat(jdbc.update(

@@ -3,9 +3,10 @@ package com.simplematch.marketdataprojection.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.marketdataprojection.config.MarketDataProjectionProperties;
+import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.marketdataprojection.cache.MarketDataSnapshotCache;
 import com.simplematch.marketdataprojection.cache.MarketDataSnapshotCacheEntry;
+import com.simplematch.marketdataprojection.config.MarketDataProjectionProperties;
 import com.simplematch.marketdataprojection.store.MarketDataProjectionStore;
 import java.util.List;
 import java.util.Optional;
@@ -106,8 +107,8 @@ class MarketDataProjectionRebuildControllerTest {
     private int resetCount;
 
     @Override
-    public com.simplematch.marketdataprojection.runtime.MarketDataProjectionResult project(
-        com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope envelope,
+    public MarketDataProjectionResult project(
+        FinalMatchingEventEnvelope envelope,
         int kafkaPartition,
         long kafkaOffset,
         long observedAtUnixMs) {
@@ -119,7 +120,7 @@ class MarketDataProjectionRebuildControllerTest {
         int kafkaPartition, long failedKafkaOffset, long observedAtUnixMs) {}
 
     @Override
-    public List<com.simplematch.marketdataprojection.cache.MarketDataSnapshotCacheEntry>
+    public List<MarketDataSnapshotCacheEntry>
         pendingRedisSnapshots(int limit) {
       return List.of();
     }

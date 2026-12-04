@@ -3,6 +3,7 @@ package com.simplematch.marketdataprojection.unified.kafka;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.protobuf.ByteString;
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.simplematch.config.GrpcProperties;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.common.v2.Side;
@@ -14,6 +15,7 @@ import com.simplematch.contracts.marketdata.runtime.v1.SubscribeMarketDataReques
 import com.simplematch.contracts.matching.runtime.v1.ArtifactIdentity;
 import com.simplematch.contracts.matching.runtime.v1.CancellationReason;
 import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
+import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
@@ -41,6 +43,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -132,26 +135,36 @@ class UnifiedKafkaPostgresGrpcEndToEndTest {
             assertThat(context).hasNotFailed();
             final var server = context.getBean(UnifiedMarketDataGrpcServer.class);
             assertThat(server.boundPort()).isPositive();
-            final var listener = new UnifiedMarketDataConsumer(
-                projection, context.getBean(MarketDataSnapshotPublisher.class),
-                MatchingTopologyProfile.LOCAL_5_400, pinned);
+            final var listener =
+                new UnifiedMarketDataConsumer(
+                    projection,
+                    context.getBean(MarketDataSnapshotPublisher.class),
+                    MatchingTopologyProfile.LOCAL_5_400,
+                    pinned);
 
             for (int offset = 0; offset < LEVELS; offset++) {
-              deliverAndCommit(listener, physical.get(offset), events, store, jdbc, acknowledgments);
+              deliverAndCommit(
+                  listener, physical.get(offset), events, store, jdbc, acknowledgments);
             }
             assertDurable(jdbc, store, published.get(4), 5, 5, 0, 5);
-            final var request = SubscribeMarketDataRequest.newBuilder()
-                .addSymbols("XTAI:2330").build();
+            final var request =
+                SubscribeMarketDataRequest.newBuilder().addSymbols("XTAI:2330").build();
             final ManagedChannel initial = openChannel(server);
             try {
               final var subscriber = new TcpSubscriber();
-              MarketDataServiceGrpc.newStub(initial).subscribeMarketDataSnapshots(
-                  request, subscriber);
+              MarketDataServiceGrpc.newStub(initial)
+                  .subscribeMarketDataSnapshots(request, subscriber);
               assertSnapshot(subscriber.next(), published.get(4), 5, 5, 0, 4);
               for (int offset = LEVELS; offset < 2 * LEVELS; offset++) {
-                deliverAndCommit(listener, physical.get(offset), events, store, jdbc, acknowledgments);
-                assertSnapshot(subscriber.next(), published.get(offset), offset + 1,
-                    LEVELS, offset + 1 - LEVELS, offset);
+                deliverAndCommit(
+                    listener, physical.get(offset), events, store, jdbc, acknowledgments);
+                assertSnapshot(
+                    subscriber.next(),
+                    published.get(offset),
+                    offset + 1,
+                    LEVELS,
+                    offset + 1 - LEVELS,
+                    offset);
               }
               assertDurable(jdbc, store, published.get(9), 10, 5, 5, 10);
 
@@ -168,15 +181,15 @@ class UnifiedKafkaPostgresGrpcEndToEndTest {
             final ManagedChannel reconnected = openChannel(server);
             try {
               final var subscriber = new TcpSubscriber();
-              MarketDataServiceGrpc.newStub(reconnected).subscribeMarketDataSnapshots(
-                  request, subscriber);
+              MarketDataServiceGrpc.newStub(reconnected)
+                  .subscribeMarketDataSnapshots(request, subscriber);
               assertSnapshot(subscriber.next(), published.get(9), 10, 5, 5, 9);
               assertThat(subscriber.failure.get()).isNull();
             } finally {
               reconnected.shutdownNow();
             }
             assertThat(acknowledgments.get()).isEqualTo(EVENT_COUNT);
-            assertThat(events.committed(java.util.Set.of(SOURCE)).get(SOURCE).offset())
+            assertThat(events.committed(Set.of(SOURCE)).get(SOURCE).offset())
                 .isEqualTo(EVENT_COUNT);
           });
     }
@@ -208,7 +221,7 @@ class UnifiedKafkaPostgresGrpcEndToEndTest {
     final MarketDataSnapshot committed;
     try {
       committed = MarketDataSnapshot.parseFrom(bytes);
-    } catch (com.google.protobuf.InvalidProtocolBufferException invalid) {
+    } catch (InvalidProtocolBufferException invalid) {
       throw new AssertionError("PostgreSQL stored an invalid public protobuf", invalid);
     }
     assertSnapshot(committed, source, expectedSequence, bids, asks, expectedSequence - 1);
@@ -296,7 +309,7 @@ class UnifiedKafkaPostgresGrpcEndToEndTest {
       assertThat(record.value()).isEqualTo(expected.toByteArray());
       FinalMatchingEventTransportValidator.requireKafkaRecord(
           record.key(), record.partition(),
-          com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope.parse(
+          FinalMatchingEventEnvelope.parse(
               record.value()), 5);
     }
     return List.copyOf(records);

@@ -111,7 +111,9 @@ class RuntimeMarketDataPublicationTest {
         MatchingEvent.newBuilder()
             .setSchemaVersion(1)
             .setIdentityVersion(1)
-            .setEventId(ByteString.copyFrom(MatchingEventIdentityV1.eventId("2026-08-11-regular", 0, commandId, 0)))
+            .setEventId(
+                ByteString.copyFrom(
+                    MatchingEventIdentityV1.eventId("2026-08-11-regular", 0, commandId, 0)))
             .setTradingSessionId("2026-08-11-regular")
             .setPartitionId(0)
             .setSourceCommandId(COMMAND_ID)
@@ -128,7 +130,8 @@ class RuntimeMarketDataPublicationTest {
                 OrderRested.newBuilder()
                     .setOrderId("0198a001-0000-7000-8000-000000000011")
                     .setAccountId("0198a001-0000-7000-8000-0000000000aa")
-                    .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330"))
+                    .setInstrument(
+                        VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2330"))
                     .setSide(Side.SIDE_BUY)
                     .setLeavesQuantityShares(100L)
                     .setRestingPriceUnits(100_000L))

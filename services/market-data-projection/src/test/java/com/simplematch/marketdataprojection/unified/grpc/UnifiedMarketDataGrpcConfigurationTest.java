@@ -187,7 +187,8 @@ class UnifiedMarketDataGrpcConfigurationTest {
         return terminated.await(3, TimeUnit.SECONDS);
       } catch (InterruptedException interrupted) {
         Thread.currentThread().interrupt();
-        throw new IllegalStateException("interrupted awaiting old gRPC stream termination", interrupted);
+        throw new IllegalStateException(
+            "interrupted awaiting old gRPC stream termination", interrupted);
       }
     }
 

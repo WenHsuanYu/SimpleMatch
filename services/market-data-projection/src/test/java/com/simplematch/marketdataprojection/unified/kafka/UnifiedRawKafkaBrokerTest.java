@@ -25,6 +25,7 @@ import com.simplematch.marketdataprojection.runtime.UnifiedMarketDataProjectionS
 import com.simplematch.marketdataprojection.store.JdbcUnifiedMarketDataProjectionStore;
 import com.simplematch.marketdataprojection.unified.source.UnifiedRetainedEventHistoryVerifier;
 import com.simplematch.marketdataprojection.unified.source.UnifiedSourceBoundaryVerifier;
+import com.simplematch.marketdataprojection.unified.source.VerifiedUnifiedSourceBoundary;
 import com.simplematch.marketdatastreamer.stream.MarketDataSnapshotPublisher;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.charset.StandardCharsets;
@@ -34,9 +35,11 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -51,10 +54,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Proves the Local wire-level initial boundary despite a legacy String-deserializer factory. */
 @EmbeddedKafka(partitions = 5, topics = {"matching.commands", "matching.events"})
@@ -112,14 +115,14 @@ class UnifiedRawKafkaBrokerTest {
       FinalMatchingEventTransportValidator.requireKafkaRecord(
           wireKey, record.partition(), envelope, 5);
       pinned.requireEvent(envelope);
-      assertThat(events.committed(java.util.Set.of(partition)).get(partition)).isNull();
+      assertThat(events.committed(Set.of(partition)).get(partition)).isNull();
       verifyKafkaCommitAfterRealPostgresTransaction(events, pinned, record, partition);
     }
   }
 
   private static void verifyKafkaCommitAfterRealPostgresTransaction(
-      org.apache.kafka.clients.consumer.Consumer<Object, Object> brokerConsumer,
-      com.simplematch.marketdataprojection.unified.source.VerifiedUnifiedSourceBoundary boundary,
+      Consumer<Object, Object> brokerConsumer,
+      VerifiedUnifiedSourceBoundary boundary,
       ConsumerRecord<Object, Object> record, TopicPartition partition) {
     final var dataSource = PostgresTestDatabase.create("market-data-projection");
     Flyway.configure().dataSource(dataSource)
@@ -137,8 +140,12 @@ class UnifiedRawKafkaBrokerTest {
     final var source = new ConsumerRecord<>(record.topic(), record.partition(), record.offset(),
         (byte[]) record.key(), (byte[]) record.value());
 
-    assertThatThrownBy(() -> listener.onMatchingEvent(source,
-        () -> { throw new IllegalStateException("Kafka ACK coordinator unavailable"); }))
+    assertThatThrownBy(() ->
+            listener.onMatchingEvent(
+                source,
+                () -> {
+                  throw new IllegalStateException("Kafka ACK coordinator unavailable");
+                }))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Kafka ACK coordinator unavailable");
     // Unlike a synthetic callback-only test, the source is a record read from an actual broker
@@ -148,7 +155,7 @@ class UnifiedRawKafkaBrokerTest {
         "SELECT COUNT(*) FROM market_data_projection.unified_source_inbox", Long.class))
         .isEqualTo(1L);
     assertThat(store.latestSnapshots()).hasSize(1);
-    assertThat(brokerConsumer.committed(java.util.Set.of(partition)).get(partition)).isNull();
+    assertThat(brokerConsumer.committed(Set.of(partition)).get(partition)).isNull();
     verify(publisher, times(1)).publish(any());
 
     final var acknowledgments = new AtomicInteger();
@@ -160,7 +167,7 @@ class UnifiedRawKafkaBrokerTest {
         .isEqualTo(1L);
     verify(publisher, times(1)).publish(any());
     brokerConsumer.commitSync(Map.of(partition, new OffsetAndMetadata(1L)));
-    assertThat(brokerConsumer.committed(java.util.Set.of(partition)).get(partition).offset())
+    assertThat(brokerConsumer.committed(Set.of(partition)).get(partition).offset())
         .isEqualTo(1L);
 
     final var retained = new UnifiedRetainedEventHistoryVerifier();

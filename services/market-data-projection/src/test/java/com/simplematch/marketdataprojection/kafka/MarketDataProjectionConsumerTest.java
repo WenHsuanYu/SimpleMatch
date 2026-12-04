@@ -108,12 +108,13 @@ class MarketDataProjectionConsumerTest {
     assertThat(deadLetters.evidence)
         .singleElement()
         .satisfies(value ->
-            assertThat(value.record().eventId()).isEqualTo(HexFormat.of().formatHex(foreignEventId)));
+            assertThat(value.record().eventId())
+                .isEqualTo(HexFormat.of().formatHex(foreignEventId)));
   }
 
   @ParameterizedTest
   @CsvSource({"XTAI,abc", "XTAI,a-b", "XTAI,''", "XTAI,ABCDEFGHIJKLM", "XXXX,2330"})
-  void deadLettersANonCanonicalInstrumentBeforeProjecting(String venueMic, String symbol) {
+  void deadLettersNonCanonicalInstrumentBeforeProjecting(String venueMic, String symbol) {
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final RecordingDeadLetterStore deadLetters = new RecordingDeadLetterStore();
     final MarketDataProjectionHandler handler = mock(MarketDataProjectionHandler.class);
@@ -150,17 +151,17 @@ class MarketDataProjectionConsumerTest {
     return new ConsumerRecord<>("matching.events", 0, offset, key, eventPayload());
   }
 
+  private byte[] eventId(int partition) {
+    return MatchingEventIdentityV1.eventId(
+        "2026-08-11-regular", partition, UUID.fromString(COMMAND_ID), 0);
+  }
+
   private byte[] eventPayload() {
     return eventPayload("XTAI", "2330");
   }
 
   private byte[] eventPayload(String venueMic, String symbol) {
     return eventPayload(0, venueMic, symbol);
-  }
-
-  private byte[] eventId(int partition) {
-    return MatchingEventIdentityV1.eventId(
-        "2026-08-11-regular", partition, UUID.fromString(COMMAND_ID), 0);
   }
 
   private byte[] eventPayload(int partition, String venueMic, String symbol) {

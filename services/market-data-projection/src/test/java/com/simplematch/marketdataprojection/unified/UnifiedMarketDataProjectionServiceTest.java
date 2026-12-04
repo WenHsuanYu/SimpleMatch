@@ -34,6 +34,7 @@ import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -139,7 +140,8 @@ class UnifiedMarketDataProjectionServiceTest {
   @Test
   void rejectsAnUnexpectedInboxPositionBeyondTheDurableCheckpoint() throws Exception {
     service.project(rested(1, 0), 0, 0);
-    jdbc.update("""
+    jdbc.update(
+        """
         INSERT INTO market_data_projection.unified_source_inbox
           (partition_id, offset_value, event_id, payload_sha256,
            source_input_offset, generation_id, received_at_unix_ms)
@@ -155,13 +157,15 @@ class UnifiedMarketDataProjectionServiceTest {
   }
 
   @Test
-  void rejectsAChangedInboxPayloadHashWithAnUnchangedCheckpoint() throws Exception {
+  void rejectsChangedInboxPayloadHashWithAnUnchangedCheckpoint() throws Exception {
     service.project(rested(1, 0), 0, 0);
-    jdbc.update("""
+    jdbc.update(
+        """
         UPDATE market_data_projection.unified_source_inbox
         SET payload_sha256 = ?
         WHERE partition_id = 0 AND offset_value = 0
-        """, new byte[32]);
+        """,
+        new byte[32]);
 
     assertThatThrownBy(() -> store.sourceCheckpoint(0))
         .isInstanceOf(IllegalStateException.class)
@@ -249,7 +253,7 @@ class UnifiedMarketDataProjectionServiceTest {
     final var proof = mock(UnifiedMarketDataRebuildSourceProof.class);
     final var impossibleTrade = trade(2, 0, 100_000);
     doAnswer(invocation -> {
-      final java.util.function.Consumer<VerifiedRecord> replay = invocation.getArgument(1);
+      final Consumer<VerifiedRecord> replay = invocation.getArgument(1);
       replay.accept(new VerifiedRecord(impossibleTrade, 0, 0));
       return null;
     }).when(proof).verifyAndReplay(any(), any());
@@ -350,7 +354,8 @@ class UnifiedMarketDataProjectionServiceTest {
   }
 
   private int count(String table) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM market_data_projection." + table, Integer.class);
+    return jdbc.queryForObject(
+        "SELECT COUNT(*) FROM market_data_projection." + table, Integer.class);
   }
 
   private long nextOffset(int partition) {

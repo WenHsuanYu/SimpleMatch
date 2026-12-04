@@ -29,7 +29,7 @@ class UnifiedMarketDataRebuildSourceProofTest {
   @Mock private Consumer<Object, Object> events;
 
   @Test
-  void refusesToAdoptAReplacedSessionEvenWhenFreshOpenBarriersAreInternallyConsistent() {
+  void refusesToAdoptReplacedSessionEvenWhenFreshOpenBarriersAreInternallyConsistent() {
     final UnifiedSourceBoundaryVerifier verifier = mock(UnifiedSourceBoundaryVerifier.class);
     final VerifiedUnifiedSourceBoundary initial = mock(VerifiedUnifiedSourceBoundary.class);
     final VerifiedUnifiedSourceBoundary current = mock(VerifiedUnifiedSourceBoundary.class);

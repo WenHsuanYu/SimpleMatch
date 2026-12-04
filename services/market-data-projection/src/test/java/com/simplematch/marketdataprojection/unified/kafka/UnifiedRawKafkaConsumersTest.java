@@ -1,6 +1,7 @@
 package com.simplematch.marketdataprojection.unified.kafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
+
 import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;

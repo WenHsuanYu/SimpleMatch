@@ -74,9 +74,11 @@ class MarketDataProjectionApplicationServiceTest {
   }
 
   @Test
-  void publishesACompleteTopFiveSnapshotForEachAppliedMatchingEvent() throws Exception {
-    service.project(rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
-    service.project(rested(SELL_COMMAND_ID, SELL_ORDER_ID, Side.SIDE_SELL, 102_000L, 200L, 11L), 0, 11L);
+  void publishesCompleteTopFiveSnapshotForEachAppliedMatchingEvent() throws Exception {
+    service.project(
+        rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
+    service.project(
+        rested(SELL_COMMAND_ID, SELL_ORDER_ID, Side.SIDE_SELL, 102_000L, 200L, 11L), 0, 11L);
 
     final MarketDataProjectionResult result = service.project(trade(), 0, 12L);
 
@@ -121,7 +123,7 @@ class MarketDataProjectionApplicationServiceTest {
   }
 
   @Test
-  void consumesAnEquivalentReplayAtANewKafkaOffsetWithoutSkippingTheNextEvent()
+  void consumesAnEquivalentReplayAtNewKafkaOffsetWithoutSkippingTheNextEvent()
       throws Exception {
     final FinalMatchingEventEnvelope original =
         rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L);
@@ -138,8 +140,9 @@ class MarketDataProjectionApplicationServiceTest {
     assertThat(count("market_data_events_outbox")).isEqualTo(2);
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT last_processed_offset FROM market_data_projection.partition_projection_progress "
-                    + "WHERE partition_id = 0",
+                "SELECT last_processed_offset FROM"
+                    + " market_data_projection.partition_projection_progress WHERE partition_id ="
+                    + " 0",
                 Long.class))
         .isEqualTo(12L);
     assertThat(
@@ -151,7 +154,7 @@ class MarketDataProjectionApplicationServiceTest {
   }
 
   @Test
-  void duplicateReplayCannotSkipAnOffsetGapOrRestoreAResyncCheckpoint() throws Exception {
+  void duplicateReplayCannotSkipAnOffsetGapOrRestoreResyncCheckpoint() throws Exception {
     final FinalMatchingEventEnvelope original =
         rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L);
     assertThat(service.project(original, 0, 10L).applied()).isTrue();
@@ -163,8 +166,9 @@ class MarketDataProjectionApplicationServiceTest {
 
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT last_processed_offset FROM market_data_projection.partition_projection_progress "
-                    + "WHERE partition_id = 0",
+                "SELECT last_processed_offset FROM"
+                    + " market_data_projection.partition_projection_progress WHERE partition_id ="
+                    + " 0",
                 Long.class))
         .isEqualTo(10L);
     assertThat(
@@ -192,16 +196,19 @@ class MarketDataProjectionApplicationServiceTest {
 
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT last_processed_offset FROM market_data_projection.partition_projection_progress "
-                    + "WHERE partition_id = 0",
+                "SELECT last_processed_offset FROM"
+                    + " market_data_projection.partition_projection_progress WHERE partition_id ="
+                    + " 0",
                 Long.class))
         .isEqualTo(11L);
     assertThat(count("market_data_events_outbox")).isEqualTo(2);
   }
 
   @Test
-  void refusesOneEventIdentityWithDifferentRawBytesWithoutPublishingAnotherSnapshot() throws Exception {
-    service.project(rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
+  void refusesOneEventIdentityWithDifferentRawBytesWithoutPublishingAnotherSnapshot()
+      throws Exception {
+    service.project(
+        rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
 
     assertThatThrownBy(
             () ->
@@ -216,7 +223,8 @@ class MarketDataProjectionApplicationServiceTest {
 
   @Test
   void marksTheProjectionForResyncInsteadOfSilentlyApplyingAnOffsetGap() throws Exception {
-    service.project(rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
+    service.project(
+        rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
 
     assertThatThrownBy(
             () ->
@@ -265,13 +273,14 @@ class MarketDataProjectionApplicationServiceTest {
     final MarketDataSnapshotView rebuilt = replay.project(event, 0, 10L).snapshot().orElseThrow();
     assertThat(rebuilt.instrumentSequence()).isEqualTo(1L);
     assertThat(rebuilt.generatedAtUnixMs())
-        .isEqualTo(MarketDataSnapshot.parseFrom(original.getFirst().payload()).getGeneratedAtUnixMs());
+        .isEqualTo(
+            MarketDataSnapshot.parseFrom(original.getFirst().payload()).getGeneratedAtUnixMs());
     assertThat(rebuilt.bids()).containsExactly(new PriceLevel(100_000L, 100L));
     assertThat(retainedIntents()).containsExactlyElementsOf(original);
     assertThat(store.pendingRedisSnapshots(10))
         .singleElement()
-        .satisfies(
-            entry -> assertThat(entry.payload()).isEqualTo(original.getFirst().payload().toByteArray()));
+        .satisfies(entry ->
+            assertThat(entry.payload()).isEqualTo(original.getFirst().payload().toByteArray()));
     assertThat(count("market_data_events_outbox")).isEqualTo(1);
   }
 
@@ -339,7 +348,7 @@ class MarketDataProjectionApplicationServiceTest {
   }
 
   @Test
-  void refusesARebuiltSourceIdentityWithADifferentInstrumentAndRollsBack() throws Exception {
+  void refusesRebuiltSourceIdentityWithDifferentInstrumentAndRollsBack() throws Exception {
     final FinalMatchingEventEnvelope event =
         rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L);
     service.project(event, 0, 10L);
@@ -409,14 +418,20 @@ class MarketDataProjectionApplicationServiceTest {
     assertThat(count("matching_event_inbox")).isEqualTo(5);
     assertThat(count("order_book_entries")).isEqualTo(5);
     assertThat(retainedIntents()).containsExactlyElementsOf(original);
-    assertThat(service.project(history.getLast(), 0, 15L).snapshot().orElseThrow().instrumentSequence())
+    assertThat(
+            service
+                .project(history.getLast(), 0, 15L)
+                .snapshot()
+                .orElseThrow()
+                .instrumentSequence())
         .isEqualTo(6L);
     assertThat(count("order_book_entries")).isEqualTo(6);
   }
 
   @Test
   void rollsBackAnIntentAndProjectionWhenTheFinalCheckpointWriteFails() throws Exception {
-    service.project(rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
+    service.project(
+        rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L), 0, 10L);
     final JdbcMarketDataProjectionStore store = new JdbcMarketDataProjectionStore(jdbcTemplate);
     final List<RetainedIntent> original = retainedIntents();
     final var originalCache = store.pendingRedisSnapshots(10);
@@ -450,7 +465,8 @@ class MarketDataProjectionApplicationServiceTest {
   }
 
   @Test
-  void independentProjectionInstancesPreserveAssignedPartitionOrderAcrossHandoff() throws Exception {
+  void independentProjectionInstancesPreserveAssignedPartitionOrderAcrossHandoff()
+      throws Exception {
     final JdbcMarketDataProjectionStore store = new JdbcMarketDataProjectionStore(jdbcTemplate);
     final MarketDataProjectionApplicationService other =
         new MarketDataProjectionApplicationService(
@@ -461,25 +477,39 @@ class MarketDataProjectionApplicationServiceTest {
         rested(BUY_COMMAND_ID, BUY_ORDER_ID, Side.SIDE_BUY, 100_000L, 100L, 10L);
     final FinalMatchingEventEnvelope differentInstrument =
         FinalMatchingEventEnvelope.parse(
-            rested(TRADE_COMMAND_ID, "0198a001-0000-7000-8000-000000000013",
-                Side.SIDE_BUY, 50_000L, 300L, 20L).event().toBuilder()
+            rested(
+                    TRADE_COMMAND_ID,
+                    "0198a001-0000-7000-8000-000000000013",
+                    Side.SIDE_BUY,
+                    50_000L,
+                    300L,
+                    20L)
+                .event()
+                .toBuilder()
                 .setPartitionId(1)
-                .setEventId(ByteString.copyFrom(MatchingEventIdentityV1.eventId(
-                    "2026-08-11-regular", 1, UUID.fromString(TRADE_COMMAND_ID), 0)))
-                .setOrderRested(OrderRested.newBuilder()
-                    .setOrderId("0198a001-0000-7000-8000-000000000013")
-                    .setAccountId(ACCOUNT_ID)
-                    .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2331"))
-                    .setSide(Side.SIDE_BUY)
-                    .setRestingPriceUnits(50_000L)
-                    .setLeavesQuantityShares(300L))
-                .build().toByteArray());
+                .setEventId(
+                    ByteString.copyFrom(
+                        MatchingEventIdentityV1.eventId(
+                            "2026-08-11-regular", 1, UUID.fromString(TRADE_COMMAND_ID), 0)))
+                .setOrderRested(
+                    OrderRested.newBuilder()
+                        .setOrderId("0198a001-0000-7000-8000-000000000013")
+                        .setAccountId(ACCOUNT_ID)
+                        .setInstrument(
+                            VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("2331"))
+                        .setSide(Side.SIDE_BUY)
+                        .setRestingPriceUnits(50_000L)
+                        .setLeavesQuantityShares(300L))
+                .build()
+                .toByteArray());
     try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
       final var partitionZero = executor.submit(() -> service.project(first, 0, 10L));
       final var partitionOne = executor.submit(() -> other.project(differentInstrument, 1, 20L));
-      assertThat(partitionZero.get(10, TimeUnit.SECONDS).snapshot().orElseThrow().instrumentSequence())
+      assertThat(
+              partitionZero.get(10, TimeUnit.SECONDS).snapshot().orElseThrow().instrumentSequence())
           .isEqualTo(1L);
-      assertThat(partitionOne.get(10, TimeUnit.SECONDS).snapshot().orElseThrow().instrumentSequence())
+      assertThat(
+              partitionOne.get(10, TimeUnit.SECONDS).snapshot().orElseThrow().instrumentSequence())
           .isEqualTo(1L);
     }
     assertThat(other.project(first, 0, 10L).applied()).isFalse();
@@ -562,7 +592,9 @@ class MarketDataProjectionApplicationServiceTest {
         MatchingEvent.newBuilder()
             .setTradeExecuted(
                 TradeExecuted.newBuilder()
-                    .setTradeId(ByteString.copyFrom(MatchingEventIdentityV1.tradeId("2026-08-11-regular", 0, commandId, 0)))
+                    .setTradeId(
+                        ByteString.copyFrom(
+                            MatchingEventIdentityV1.tradeId("2026-08-11-regular", 0, commandId, 0)))
                     .setMatchIndex(0)
                     .setInstrument(instrument())
                     .setAggressorSide(Side.SIDE_SELL)
