@@ -9,7 +9,7 @@ import java.util.stream.IntStream;
 
 /** Checks the declared fifteen-partition fleet and its Pod, revision, and storage identities. */
 final class MatchingTopologyEvidence {
-  boolean isHealthy(JsonNode topology) {
+  boolean isHealthy(final JsonNode topology) {
     final JsonNode statefulset = topology.path("statefulset");
     final List<JsonNode> pods = JsonChecks.elements(topology.path("pods"));
     return healthyStatefulSet(statefulset)
@@ -22,7 +22,7 @@ final class MatchingTopologyEvidence {
         && topology.path("unexpectedMatchingPods").isEmpty();
   }
 
-  private boolean healthyStatefulSet(JsonNode statefulset) {
+  private boolean healthyStatefulSet(final JsonNode statefulset) {
     return JsonChecks.nonemptyText(statefulset.path("name"))
         && JsonChecks.nonemptyText(statefulset.path("uid"))
         && JsonChecks.number(statefulset.path("desiredReplicas"), 15)
@@ -32,7 +32,8 @@ final class MatchingTopologyEvidence {
             statefulset.path("currentRevision"), statefulset.path("updateRevision"));
   }
 
-  private boolean expectedIdentities(JsonNode topology, List<JsonNode> pods, String name) {
+  private boolean expectedIdentities(
+      final JsonNode topology, final List<JsonNode> pods, final String name) {
     final List<String> ordinals = IntStream.range(0, 15).mapToObj(Integer::toString).toList();
     final Set<String> expectedNames =
         ordinals.stream().map(ordinal -> name + "-" + ordinal).collect(Collectors.toSet());
@@ -51,7 +52,7 @@ final class MatchingTopologyEvidence {
         && pods.stream().map(pod -> pod.path("uid").asText()).distinct().count() == 15;
   }
 
-  private boolean healthyPod(JsonNode pod, JsonNode statefulset) {
+  private boolean healthyPod(final JsonNode pod, final JsonNode statefulset) {
     return pod.path("ready").equals(BooleanNode.TRUE)
         && JsonChecks.nonemptyText(pod.path("ordinal"))
         && JsonChecks.nonemptyText(pod.path("uid"))
@@ -67,7 +68,7 @@ final class MatchingTopologyEvidence {
         && healthyStorage(pod);
   }
 
-  private boolean healthyStorage(JsonNode pod) {
+  private boolean healthyStorage(final JsonNode pod) {
     return JsonChecks.text(pod.path("pvcPhase"), "Bound")
         && JsonChecks.elements(pod.path("pvcAccessModes")).stream()
             .anyMatch(mode -> JsonChecks.text(mode, "ReadWriteOncePod"))

@@ -15,7 +15,7 @@ public final class QueryEvidenceVerifierMain {
    *
    * @param arguments evidence directory and destination file, or {@code --help}
    */
-  public static void main(String[] arguments) {
+  public static void main(final String[] arguments) {
     if (arguments.length == 1 && arguments[0].equals("--help")) {
       System.out.println("Usage: query-evidence-verifier EVIDENCE_DIRECTORY VERDICT_FILE");
       return;

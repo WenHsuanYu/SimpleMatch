@@ -44,7 +44,7 @@ public final class QueryEvidenceVerifier {
    * @return the verdict, including each named check and active-processing status
    * @throws IOException if required evidence is absent or JSON input is malformed
    */
-  public JsonNode evaluate(Path directory) throws IOException {
+  public JsonNode evaluate(final Path directory) throws IOException {
     final Map<String, JsonNode> evidence = readEvidence(directory);
     final JsonNode baseline = evidence.get("baseline");
     final JsonNode outage = evidence.get("redis-outage");
@@ -112,7 +112,7 @@ public final class QueryEvidenceVerifier {
     return verdict;
   }
 
-  private Map<String, JsonNode> readEvidence(Path directory) throws IOException {
+  private Map<String, JsonNode> readEvidence(final Path directory) throws IOException {
     final Map<String, JsonNode> evidence = new HashMap<>();
     for (String name : REQUIRED_FILES) {
       evidence.put(name, readObject(directory.resolve(name + ".json")));
@@ -126,7 +126,7 @@ public final class QueryEvidenceVerifier {
     return evidence;
   }
 
-  private JsonNode readObject(Path path) throws IOException {
+  private JsonNode readObject(final Path path) throws IOException {
     final JsonNode value = mapper.readTree(Files.readAllBytes(path));
     if (value == null || !value.isObject()) {
       throw new IOException("Evidence must contain one JSON object: " + path.getFileName());
@@ -134,7 +134,7 @@ public final class QueryEvidenceVerifier {
     return value;
   }
 
-  private boolean minimalEnvelopes(JsonNode snapshot) {
+  private boolean minimalEnvelopes(final JsonNode snapshot) {
     return BUSINESS_VIEWS.stream()
         .allMatch(
             name -> {
@@ -154,7 +154,7 @@ public final class QueryEvidenceVerifier {
             });
   }
 
-  private JsonNode businessView(JsonNode snapshot) {
+  private JsonNode businessView(final JsonNode snapshot) {
     final ObjectNode result = mapper.createObjectNode();
     for (String name : BUSINESS_VIEWS) {
       final JsonNode data = snapshot.path(name).path("data").deepCopy();
@@ -170,7 +170,7 @@ public final class QueryEvidenceVerifier {
     return result;
   }
 
-  private boolean healthyFreshness(JsonNode snapshot) {
+  private boolean healthyFreshness(final JsonNode snapshot) {
     final List<JsonNode> partitions = JsonChecks.elements(snapshot.at("/freshness/partitions"));
     return !partitions.isEmpty()
         && partitions.stream()
@@ -185,7 +185,7 @@ public final class QueryEvidenceVerifier {
                         && JsonChecks.text(partition.path("recoveryState"), "READY"));
   }
 
-  private void addSecurityChecks(ArrayNode checks, Map<String, JsonNode> evidence) {
+  private void addSecurityChecks(final ArrayNode checks, final Map<String, JsonNode> evidence) {
     final JsonNode boundary = evidence.get("operator-boundary");
     add(
         checks,
@@ -196,7 +196,7 @@ public final class QueryEvidenceVerifier {
                 .allMatch(observation -> JsonChecks.number(observation.path("status"), 401)));
   }
 
-  private void add(ArrayNode checks, String name, boolean passed) {
+  private void add(final ArrayNode checks, final String name, final boolean passed) {
     checks.addObject().put("name", name).put("passed", passed);
   }
 }

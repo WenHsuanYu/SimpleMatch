@@ -56,7 +56,7 @@ class QueryEvidenceVerifierTest {
 
   @ParameterizedTest
   @MethodSource("rejections")
-  void rejectsEvidenceThatDoesNotProveItsNamedCheck(Rejection rejection) throws IOException {
+  void rejectsEvidenceThatDoesNotProveItsNamedCheck(final Rejection rejection) throws IOException {
     writeHealthyEvidence();
     replace(rejection.file(), rejection.pointer(), rejection.value());
 
@@ -115,7 +115,7 @@ class QueryEvidenceVerifierTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"order", "executions"})
-  void rejectsMalformedBusinessDataEvenWhenAllSnapshotsAgree(String view) throws IOException {
+  void rejectsMalformedBusinessDataEvenWhenAllSnapshotsAgree(final String view) throws IOException {
     writeHealthyEvidence();
     final String value = view.equals("executions") ? "[\"invalid\"]" : "\"invalid\"";
     for (String snapshot : List.of("baseline", "redis-outage", "rebuilt")) {
@@ -136,7 +136,7 @@ class QueryEvidenceVerifierTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"{} {}", "{\"a\":1,\"a\":2}"})
-  void refusesAmbiguousEvidenceDocuments(String input) throws IOException {
+  void refusesAmbiguousEvidenceDocuments(final String input) throws IOException {
     writeHealthyEvidence();
     Files.writeString(directory.resolve("baseline.json"), input);
     assertThrows(IOException.class, () -> new QueryEvidenceVerifier().evaluate(directory));
@@ -172,7 +172,7 @@ class QueryEvidenceVerifierTest {
     assertFalse(Files.exists(destination));
   }
 
-  private int command(Path destination) throws Exception {
+  private int command(final Path destination) throws Exception {
     final Process process =
         new ProcessBuilder(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
@@ -207,7 +207,7 @@ class QueryEvidenceVerifierTest {
   }
 
   /** Expands the fixture's one-Pod and one-sample examples into the declared scenario. */
-  private void expandFleet(ObjectNode fixture) {
+  private void expandFleet(final ObjectNode fixture) {
     final ObjectNode sample = (ObjectNode) fixture.at("/critical-query-isolation-probe/samples/0");
     final ObjectNode topology = (ObjectNode) sample.at("/criticalPathHealth/matchingTopology");
     final ArrayNode pods = (ArrayNode) topology.path("pods");
@@ -245,11 +245,12 @@ class QueryEvidenceVerifierTest {
         .add(sample.deepCopy().put("sampleIndex", 1));
   }
 
-  private JsonNode read(String file) throws IOException {
+  private JsonNode read(final String file) throws IOException {
     return mapper.readTree(directory.resolve(file + ".json").toFile());
   }
 
-  private void replace(String file, String pointer, String value) throws IOException {
+  private void replace(final String file, final String pointer, final String value)
+      throws IOException {
     final JsonNode evidence = read(file);
     final int slash = pointer.lastIndexOf('/');
     final JsonNode parent = evidence.at(pointer.substring(0, slash));
@@ -262,7 +263,7 @@ class QueryEvidenceVerifierTest {
     mapper.writeValue(directory.resolve(file + ".json").toFile(), evidence);
   }
 
-  private boolean checkPassed(JsonNode verdict, String name) {
+  private boolean checkPassed(final JsonNode verdict, final String name) {
     for (JsonNode check : verdict.path("checks")) {
       if (check.path("name").asText().equals(name)) {
         return check.path("passed").booleanValue();
@@ -271,11 +272,11 @@ class QueryEvidenceVerifierTest {
     throw new AssertionError("Missing verdict check: " + name);
   }
 
-  private static Rejection active(String pointer, String value) {
+  private static Rejection active(final String pointer, final String value) {
     return new Rejection("active-processing-liveness", pointer, value, "activeProcessingLiveness");
   }
 
-  private static Rejection isolation(String pointer, String value) {
+  private static Rejection isolation(final String pointer, final String value) {
     return new Rejection(
         "critical-query-isolation-probe", pointer, value, "criticalPathIsolationUnderQuiescence");
   }

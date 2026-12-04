@@ -28,7 +28,7 @@ final class QuiescentIsolationEvidence {
           "reservation",
           "deployment/account-service");
 
-  boolean isHealthy(JsonNode probe, JsonNode expectedState) {
+  boolean isHealthy(final JsonNode probe, final JsonNode expectedState) {
     final List<JsonNode> samples = JsonChecks.elements(probe.path("samples"));
     return validTiming(probe)
         && JsonChecks.number(probe.path("sampleCount"), samples.size())
@@ -38,7 +38,7 @@ final class QuiescentIsolationEvidence {
         && nondecreasingOffsets(samples);
   }
 
-  private boolean validTiming(JsonNode probe) {
+  private boolean validTiming(final JsonNode probe) {
     final JsonNode start = probe.path("probeStartedEpochMs");
     final JsonNode end = probe.path("probeCompletedEpochMs");
     return JsonChecks.number(
@@ -54,7 +54,7 @@ final class QuiescentIsolationEvidence {
             value -> value.signum() > 0 && value.compareTo(BigDecimal.valueOf(30)) <= 0);
   }
 
-  private boolean validIndexes(List<JsonNode> samples) {
+  private boolean validIndexes(final List<JsonNode> samples) {
     final Set<BigDecimal> actual =
         samples.stream()
             .map(sample -> sample.path("sampleIndex"))
@@ -67,7 +67,7 @@ final class QuiescentIsolationEvidence {
             .collect(Collectors.toSet()));
   }
 
-  private boolean healthySample(JsonNode sample, JsonNode expectedState) {
+  private boolean healthySample(final JsonNode sample, final JsonNode expectedState) {
     final JsonNode positions = sample.path("matchingCommittedOffsets");
     final List<JsonNode> partitions = JsonChecks.elements(positions.path("partitions"));
     return JsonChecks.values(
@@ -86,7 +86,7 @@ final class QuiescentIsolationEvidence {
         && healthyPaths(sample.path("criticalPathHealth"));
   }
 
-  private boolean healthyPaths(JsonNode health) {
+  private boolean healthyPaths(final JsonNode health) {
     final List<JsonNode> paths = JsonChecks.elements(health.path("paths"));
     return paths.size() == PATH_RESOURCES.size()
         && paths.stream()
@@ -97,7 +97,7 @@ final class QuiescentIsolationEvidence {
         && new MatchingTopologyEvidence().isHealthy(health.path("matchingTopology"));
   }
 
-  private boolean healthyPath(JsonNode path) {
+  private boolean healthyPath(final JsonNode path) {
     final JsonNode desired = path.path("desiredReplicas");
     final List<JsonNode> pods = JsonChecks.elements(path.path("pods"));
     return JsonChecks.text(path.path("resource"), PATH_RESOURCES.get(path.path("path").asText()))
@@ -116,7 +116,7 @@ final class QuiescentIsolationEvidence {
                             pod.path("restartCount"), value -> value.signum() >= 0));
   }
 
-  private boolean stablePaths(List<JsonNode> samples) {
+  private boolean stablePaths(final List<JsonNode> samples) {
     final List<JsonNode> baseline =
         JsonChecks.elements(samples.getFirst().at("/criticalPathHealth/paths"));
     return samples.stream()
@@ -140,14 +140,14 @@ final class QuiescentIsolationEvidence {
                         }));
   }
 
-  private List<String> podUids(JsonNode path) {
+  private List<String> podUids(final JsonNode path) {
     return JsonChecks.elements(path.path("pods")).stream()
         .map(pod -> pod.path("uid").asText())
         .sorted()
         .toList();
   }
 
-  private boolean nondecreasingOffsets(List<JsonNode> samples) {
+  private boolean nondecreasingOffsets(final List<JsonNode> samples) {
     return IntStream.range(1, samples.size())
         .allMatch(
             index ->

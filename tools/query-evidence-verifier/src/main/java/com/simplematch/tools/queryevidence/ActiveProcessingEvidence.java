@@ -60,7 +60,7 @@ final class ActiveProcessingEvidence {
           entry("/fixDeliveryIntent/eventId", "/matchingEvent/eventId"),
           entry("/marketData/partition", "/matchingEvent/partition"));
 
-  boolean isHealthy(JsonNode active, JsonNode queryOutage) {
+  boolean isHealthy(final JsonNode active, final JsonNode queryOutage) {
     return JsonChecks.number(queryOutage.path("queryPodCount"), 0)
         && JsonChecks.values(active, EXPECTED)
         && IDENTITY_LINKS.entrySet().stream()
@@ -71,7 +71,7 @@ final class ActiveProcessingEvidence {
         && validMarketProgress(active);
   }
 
-  private boolean validTiming(JsonNode active) {
+  private boolean validTiming(final JsonNode active) {
     final JsonNode start = active.path("startedAtEpochMs");
     final JsonNode end = active.path("completedAtEpochMs");
     final JsonNode timeout = active.path("timeoutSeconds");
@@ -92,7 +92,7 @@ final class ActiveProcessingEvidence {
                     && value.compareTo(end.decimalValue()) <= 0);
   }
 
-  private boolean validEvent(JsonNode active) {
+  private boolean validEvent(final JsonNode active) {
     final JsonNode start = active.at("/matchingEvent/startOffset");
     return JsonChecks.nonemptyText(active.at("/fixSubmission/orderId"))
         && active.at("/fixSubmission/orderId").textValue().startsWith("O-")
@@ -106,7 +106,7 @@ final class ActiveProcessingEvidence {
         && active.at("/matchingEvent/eventId").textValue().matches("[0-9a-f]{64}");
   }
 
-  private boolean validMarketProgress(JsonNode active) {
+  private boolean validMarketProgress(final JsonNode active) {
     final JsonNode offset = active.at("/matchingEvent/offset");
     return JsonChecks.number(
             active.at("/marketData/lastProcessedOffset"),
