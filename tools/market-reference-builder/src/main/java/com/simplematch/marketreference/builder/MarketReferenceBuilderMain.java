@@ -5,6 +5,7 @@ import com.simplematch.marketreference.ArtifactChecksum;
 import com.simplematch.marketreference.MarketReferenceArtifact;
 import com.simplematch.marketreference.MarketReferenceArtifactCodec;
 import com.simplematch.marketreference.MarketReferenceArtifactValidator;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -103,7 +104,7 @@ public final class MarketReferenceBuilderMain {
       new MarketReferenceArtifactValidator()
           .validateFinal(artifact, artifact.metadata().tradingDay());
       return artifact;
-    } catch (java.io.IOException exception) {
+    } catch (IOException exception) {
       throw new MarketReferenceBuildException(
           "failed to read previous approved artifact", exception);
     }

@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /** Applies the fail-closed source-date contract before any artifact construction. */
 final class OfficialSourceFreshnessValidator {
@@ -30,7 +31,7 @@ final class OfficialSourceFreshnessValidator {
   }
 
   private void requireTwseLastTradingDays(
-      java.util.Set<LocalDate> lastTradingDays, LocalDate priorTradingDay) {
+      Set<LocalDate> lastTradingDays, LocalDate priorTradingDay) {
     for (LocalDate lastTradingDay : lastTradingDays) {
       if (lastTradingDay.isAfter(priorTradingDay)) {
         throw new MarketReferenceBuildException(

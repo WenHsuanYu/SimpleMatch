@@ -4,6 +4,7 @@ import com.simplematch.marketreference.ArtifactMetadata;
 import com.simplematch.marketreference.ArtifactReleaseState;
 import com.simplematch.marketreference.MarketReferenceArtifact;
 import com.simplematch.marketreference.MarketReferenceArtifactValidator;
+import com.simplematch.marketreference.MarketSnapshot;
 import com.simplematch.marketreference.RoutingAllocationResult;
 import com.simplematch.marketreference.RoutingPolicy;
 import com.simplematch.marketreference.StableRoutingAllocator;
@@ -49,7 +50,7 @@ public final class MarketReferenceArtifactFactory {
                 allocation.routingPolicy().algorithmVersion(),
                 data.sourceProvenance()),
             data.marketRules(),
-            new com.simplematch.marketreference.MarketSnapshot(data.instruments()),
+            new MarketSnapshot(data.instruments()),
             allocation.routingPolicy());
     validator.validate(artifact);
     return new ArtifactBuildResult(artifact, allocation);

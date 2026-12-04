@@ -25,7 +25,8 @@ class DailyMarketReferenceWorkflowTest {
   @DisplayName("the D-1 candidate is visibly preliminary and cannot produce a delivery plan")
   @Test
   void createsNonDeployableCandidateWithRoutesButNoPriceFacts() throws IOException {
-    final CandidateArtifact candidate = workflow.createCandidate(fixtureSources(), TRADING_DAY, null);
+    final CandidateArtifact candidate =
+        workflow.createCandidate(fixtureSources(), TRADING_DAY, null);
 
     assertThat(candidate.artifact().metadata().releaseState())
         .isEqualTo(ArtifactReleaseState.PRELIMINARY);
@@ -43,7 +44,8 @@ class DailyMarketReferenceWorkflowTest {
   @Test
   void writesApprovedFinalArtifactAndBoundedReviewEvidence(@TempDir Path temporaryDirectory)
       throws IOException {
-    final CandidateArtifact candidate = workflow.createCandidate(fixtureSources(), TRADING_DAY, null);
+    final CandidateArtifact candidate =
+        workflow.createCandidate(fixtureSources(), TRADING_DAY, null);
     final FinalArtifact finalArtifact =
         workflow.createFinal(
             fixtureSources(),

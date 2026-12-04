@@ -72,7 +72,10 @@ class OfficialMarketDataNormalizerTest {
     documents.put(
         OfficialSourceType.TPEX_DAILY_LIMITS,
         new RetrievedOfficialSource(
-            valid.sourceType(), valid.sourceUrl(), valid.retrievedAt(), stale.getBytes(StandardCharsets.UTF_8)));
+            valid.sourceType(),
+            valid.sourceUrl(),
+            valid.retrievedAt(),
+            stale.getBytes(StandardCharsets.UTF_8)));
 
     assertThatThrownBy(
             () ->
@@ -92,7 +95,9 @@ class OfficialMarketDataNormalizerTest {
     final RetrievedOfficialSource valid = documents.get(OfficialSourceType.TWSE_DAILY_LIMITS);
     final String variedLastTradingDays =
         new String(valid.content(), StandardCharsets.UTF_8)
-            .replaceFirst("\\\"LastTradingDay\\\": \\\"1150810\\\"", "\\\"LastTradingDay\\\": \\\"1150807\\\"");
+            .replaceFirst(
+                "\\\"LastTradingDay\\\": \\\"1150810\\\"",
+                "\\\"LastTradingDay\\\": \\\"1150807\\\"");
     documents.put(
         OfficialSourceType.TWSE_DAILY_LIMITS,
         new RetrievedOfficialSource(
@@ -117,7 +122,9 @@ class OfficialMarketDataNormalizerTest {
     final RetrievedOfficialSource valid = documents.get(OfficialSourceType.TWSE_DAILY_LIMITS);
     final String futureLastTradingDay =
         new String(valid.content(), StandardCharsets.UTF_8)
-            .replaceFirst("\\\"LastTradingDay\\\": \\\"1150810\\\"", "\\\"LastTradingDay\\\": \\\"1150811\\\"");
+            .replaceFirst(
+                "\\\"LastTradingDay\\\": \\\"1150810\\\"",
+                "\\\"LastTradingDay\\\": \\\"1150811\\\"");
     documents.put(
         OfficialSourceType.TWSE_DAILY_LIMITS,
         new RetrievedOfficialSource(

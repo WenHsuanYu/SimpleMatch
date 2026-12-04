@@ -3,11 +3,13 @@ package com.simplematch.marketreference.builder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.simplematch.marketreference.SourceProvenance;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -158,7 +160,7 @@ public final class ApprovedArtifactStore {
       String contentSha256,
       String approvedBy,
       long approvedAtUnixMs,
-      java.util.List<SourceProvenanceJson> sourceProvenance,
+      List<SourceProvenanceJson> sourceProvenance,
       ArtifactReviewSummary reviewSummary) {
     static ApprovalReportJson from(MarketReferenceApprovalReport report) {
       return new ApprovalReportJson(
@@ -179,7 +181,7 @@ public final class ApprovedArtifactStore {
       String sourceDate,
       long retrievedAtUnixMs,
       String contentSha256) {
-    static SourceProvenanceJson from(com.simplematch.marketreference.SourceProvenance source) {
+    static SourceProvenanceJson from(SourceProvenance source) {
       return new SourceProvenanceJson(
           source.sourceId(),
           source.sourceUrl(),

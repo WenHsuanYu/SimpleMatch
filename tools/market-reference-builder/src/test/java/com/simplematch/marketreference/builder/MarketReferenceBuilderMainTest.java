@@ -142,7 +142,8 @@ class MarketReferenceBuilderMainTest {
   @Test
   void rejectsAnUntrustedParentEvenWithMatchingSidecars(@TempDir Path temporaryDirectory)
       throws IOException {
-    final Path standard = Path.of("config/market-reference/approved/2026-08-17/market_reference.json");
+    final Path standard =
+        Path.of("config/market-reference/approved/2026-08-17/market_reference.json");
     final Path altered = Files.createDirectory(temporaryDirectory.resolve("altered-standard"));
     final String original = Files.readString(standard, StandardCharsets.UTF_8);
     final String changed = original.replaceFirst("\"partitionId\":0", "\"partitionId\":1");
@@ -175,7 +176,8 @@ class MarketReferenceBuilderMainTest {
         .hasMessageContaining("independently expected SHA-256");
   }
 
-  @DisplayName("Local derivation retains approved facts and emits an unapproved five-way review artifact")
+  @DisplayName(
+      "Local derivation retains approved facts and emits an unapproved five-way review artifact")
   @Test
   void derivesLocalArtifactFromApprovedStandardBytes(@TempDir Path temporaryDirectory)
       throws IOException {
@@ -183,7 +185,8 @@ class MarketReferenceBuilderMainTest {
         Path.of("config/market-reference/approved/2026-08-17");
     final Path source = sourceDirectory.resolve("market_reference.json");
     final byte[] sourceBytes = Files.readAllBytes(source);
-    final String parentSha = Files.readString(sourceDirectory.resolve("market_reference.sha256")).trim();
+    final String parentSha =
+        Files.readString(sourceDirectory.resolve("market_reference.sha256")).trim();
     assertThat(parentSha).isEqualTo(APPROVED_STANDARD_SHA);
     final Path output = temporaryDirectory.resolve("local-review");
 
@@ -201,12 +204,15 @@ class MarketReferenceBuilderMainTest {
     final byte[] localBytes = Files.readAllBytes(review.resolve("market_reference.json"));
     final String localSha = Files.readString(review.resolve("market_reference.sha256")).trim();
     final MarketReferenceArtifactCodec codec = new MarketReferenceArtifactCodec(new ObjectMapper());
-    final MarketReferenceArtifact parent = codec.readVerified(sourceBytes, parentSha, java.time.LocalDate.of(2026, 8, 17));
-    final MarketReferenceArtifact local = codec.readVerified(localBytes, localSha, java.time.LocalDate.of(2026, 8, 17));
+    final MarketReferenceArtifact parent =
+        codec.readVerified(sourceBytes, parentSha, java.time.LocalDate.of(2026, 8, 17));
+    final MarketReferenceArtifact local =
+        codec.readVerified(localBytes, localSha, java.time.LocalDate.of(2026, 8, 17));
     final Map<Integer, Long> loads =
         local.routingPolicy().assignments().stream()
-            .collect(Collectors.groupingBy(
-                assignment -> assignment.partitionId(), Collectors.counting()));
+            .collect(
+                Collectors.groupingBy(
+                    assignment -> assignment.partitionId(), Collectors.counting()));
 
     assertThat(sourceBytes).isEqualTo(Files.readAllBytes(source));
     assertThat(ArtifactChecksum.sha256(sourceBytes)).isEqualTo(parentSha);

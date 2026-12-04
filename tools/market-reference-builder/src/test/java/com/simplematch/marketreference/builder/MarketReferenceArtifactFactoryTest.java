@@ -39,16 +39,20 @@ class MarketReferenceArtifactFactoryTest {
     final ArtifactBuildResult candidate =
         factory.build(candidateData(), TRADING_DAY, ArtifactReleaseState.PRELIMINARY, null);
     final ArtifactBuildResult finalResult =
-        factory.build(finalData(), TRADING_DAY, ArtifactReleaseState.FINAL, candidate.artifact().routingPolicy());
+        factory.build(
+            finalData(),
+            TRADING_DAY,
+            ArtifactReleaseState.FINAL,
+            candidate.artifact().routingPolicy());
 
     assertThat(finalResult.artifact().marketSnapshot().instruments())
         .filteredOn(item -> item.eligibility() == InstrumentEligibility.ELIGIBLE)
         .extracting(ArtifactInstrument::referencePriceUnits)
         .doesNotContainNull();
     assertThat(finalResult.routingAllocation().routeChanges())
-        .allSatisfy(change -> assertThat(change.previousPartitionId()).isEqualTo(change.partitionId()));
+        .allSatisfy(
+            change -> assertThat(change.previousPartitionId()).isEqualTo(change.partitionId()));
   }
-
 
   @DisplayName("the daily builder rejects a symbol assigned to both TWSE and TPEx")
   @Test
@@ -59,8 +63,8 @@ class MarketReferenceArtifactFactoryTest {
             List.of(candidateEligible("XTAI", "2330"), candidateEligible("ROCO", "2330")),
             provenance());
 
-    assertThatThrownBy(
-            () -> factory.build(conflictingSources, TRADING_DAY, ArtifactReleaseState.PRELIMINARY, null))
+    assertThatThrownBy(() ->
+            factory.build(conflictingSources, TRADING_DAY, ArtifactReleaseState.PRELIMINARY, null))
         .isInstanceOf(MarketReferenceValidationException.class)
         .hasMessageContaining("duplicate instrument symbols");
   }
