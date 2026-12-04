@@ -12,24 +12,27 @@ import java.time.LocalDate;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
-/** Controls database failures and concurrent replies without replacing Query application modules. */
+/**
+ * Controls database failures and concurrent replies without replacing Query application modules.
+ */
 final class QueryReadTestDataSource extends DelegatingDataSource {
   private final ReadControl account = new ReadControl();
   private final ReadControl order = new ReadControl();
   private final ReadControl execution = new ReadControl();
   private final ReadControl market = new ReadControl();
-  private volatile boolean unavailable;
+  private final AtomicBoolean unavailable = new AtomicBoolean();
 
   QueryReadTestDataSource(DataSource delegate) {
     super(delegate);
   }
 
   void unavailable(boolean value) {
-    unavailable = value;
+    unavailable.set(value);
   }
 
   void afterAccountRead(Runnable action) {
@@ -49,26 +52,26 @@ final class QueryReadTestDataSource extends DelegatingDataSource {
   }
 
   void returnedMarketIdentity(LocalDate tradingDay, InstrumentRef instrument) {
-    market.identities = Map.of("trading_day", java.sql.Date.valueOf(tradingDay),
-        "venue_mic", instrument.venueMic(), "symbol", instrument.symbol());
+    market.identities.set(Map.of("trading_day", java.sql.Date.valueOf(tradingDay),
+        "venue_mic", instrument.venueMic(), "symbol", instrument.symbol()));
   }
 
   /** Replaces one JDBC execution reply while retaining the other valid rows in the collection. */
   void returnedExecutionIdentity(UUID executionId, UUID orderId, UUID accountId) {
-    execution.selectedExecution = executionId;
-    execution.identities = Map.of("order_id", orderId, "account_id", accountId);
+    execution.selectedExecution.set(executionId);
+    execution.identities.set(Map.of("order_id", orderId, "account_id", accountId));
   }
 
   void returnedAccount(UUID accountId) {
-    account.identities = Map.of("account_id", accountId);
+    account.identities.set(Map.of("account_id", accountId));
   }
 
   void returnedOrderIdentity(UUID orderId, UUID accountId) {
-    order.identities = Map.of("order_id", orderId, "account_id", accountId);
+    order.identities.set(Map.of("order_id", orderId, "account_id", accountId));
   }
 
   void resetControls() {
-    unavailable = false;
+    unavailable.set(false);
     account.reset();
     order.reset();
     execution.reset();
@@ -121,33 +124,45 @@ final class QueryReadTestDataSource extends DelegatingDataSource {
             if (action != null) {
               action.run();
             }
-            return control.identities.isEmpty() ? rows : substituteIdentities(rows, control);
+            return control.identities.get().isEmpty() ? rows : substituteIdentities(rows, control);
           }
           return value;
         });
   }
 
   private ResultSet substituteIdentities(ResultSet rows, ReadControl control) {
-    return (ResultSet) Proxy.newProxyInstance(ResultSet.class.getClassLoader(),
-        new Class<?>[] {ResultSet.class}, (proxy, method, arguments) -> {
-          if (("getObject".equals(method.getName()) || "getString".equals(method.getName())
-              || "getDate".equals(method.getName())) && arguments != null
-              && arguments[0] instanceof Integer column) {
-            if (control.selectedExecution != null
-                && !control.selectedExecution.equals(rows.getObject("execution_id", UUID.class))) {
+    return (ResultSet)
+        Proxy.newProxyInstance(
+            ResultSet.class.getClassLoader(),
+            new Class<?>[] {ResultSet.class},
+            (proxy, method, arguments) -> {
+              if (("getObject".equals(method.getName())
+                      || "getString".equals(method.getName())
+                      || "getDate".equals(method.getName()))
+                  && arguments != null
+                  && arguments[0] instanceof Integer column) {
+                if (control.selectedExecution.get() != null
+                    && !control
+                        .selectedExecution
+                        .get()
+                        .equals(rows.getObject("execution_id", UUID.class))) {
+                  return invoke(rows, method, arguments);
+                }
+                final Object replacement =
+                    control
+                        .identities
+                        .get()
+                        .get(rows.getMetaData().getColumnLabel(column).toLowerCase(Locale.ROOT));
+                if (replacement != null) {
+                  return replacement;
+                }
+              }
               return invoke(rows, method, arguments);
-            }
-            final Object replacement = control.identities.get(
-                rows.getMetaData().getColumnLabel(column).toLowerCase(Locale.ROOT));
-            if (replacement != null) {
-              return replacement;
-            }
-          }
-          return invoke(rows, method, arguments);
-        });
+            });
   }
 
-  private static Object invoke(Object delegate, Method method, Object[] arguments) throws Throwable {
+  private static Object invoke(Object delegate, Method method, Object[] arguments)
+      throws Throwable {
     try {
       return method.invoke(delegate, arguments);
     } catch (InvocationTargetException failure) {
@@ -156,20 +171,21 @@ final class QueryReadTestDataSource extends DelegatingDataSource {
   }
 
   private void requireAvailable() throws SQLException {
-    if (unavailable) {
+    if (unavailable.get()) {
       throw new SQLException("The test-owned database is unavailable (injected failure)");
     }
   }
 
   private static final class ReadControl {
     private final AtomicReference<Runnable> afterRead = new AtomicReference<>();
-    private volatile Map<String, Object> identities = Map.of();
-    private volatile UUID selectedExecution;
+    private final AtomicReference<Map<String, Object>> identities =
+        new AtomicReference<>(Map.of());
+    private final AtomicReference<UUID> selectedExecution = new AtomicReference<>();
 
     private void reset() {
       afterRead.set(null);
-      identities = Map.of();
-      selectedExecution = null;
+      identities.set(Map.of());
+      selectedExecution.set(null);
     }
   }
 }

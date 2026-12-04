@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.health;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7,14 +8,14 @@ import org.springframework.context.SmartLifecycle;
 
 /** Runs startup recovery before the QuickFIX acceptor starts accepting client traffic. */
 public final class QuickFixGatewayStartupLifecycle implements SmartLifecycle {
-  private static final Logger logger =
+  private static final Logger LOGGER =
       LoggerFactory.getLogger(QuickFixGatewayStartupLifecycle.class);
 
   private final String ownerId;
   private final QuickFixGatewayStartupRecovery startupRecovery;
   private final QuickFixGatewayStartupState startupState;
 
-  private volatile boolean running;
+  private final AtomicBoolean running = new AtomicBoolean();
 
   /** Creates the lifecycle that coordinates owner-scoped startup recovery. */
   public QuickFixGatewayStartupLifecycle(
@@ -28,7 +29,7 @@ public final class QuickFixGatewayStartupLifecycle implements SmartLifecycle {
 
   @Override
   public void start() {
-    if (running) {
+    if (running.get()) {
       return;
     }
 
@@ -36,8 +37,8 @@ public final class QuickFixGatewayStartupLifecycle implements SmartLifecycle {
     try {
       final int replayedRecords = startupRecovery.recover();
       startupState.markReady(replayedRecords);
-      running = true;
-      logger.info(
+      running.set(true);
+      LOGGER.info(
           "Gateway completed startup WAL recovery. owner_id={} replayed_wal_records={}",
           ownerId,
           replayedRecords);
@@ -50,7 +51,7 @@ public final class QuickFixGatewayStartupLifecycle implements SmartLifecycle {
 
   @Override
   public void stop() {
-    running = false;
+    running.set(false);
   }
 
   @Override
@@ -61,7 +62,7 @@ public final class QuickFixGatewayStartupLifecycle implements SmartLifecycle {
 
   @Override
   public boolean isRunning() {
-    return running;
+    return running.get();
   }
 
   @Override

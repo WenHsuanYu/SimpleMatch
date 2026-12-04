@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.Iterator;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,14 +20,14 @@ import quickfix.mina.ssl.SSLSupport;
 
 /** Owns the QuickFIX/J acceptor lifecycle for one gateway runtime. */
 public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
-  private static final Logger logger = LoggerFactory.getLogger(QuickFixAcceptorLifecycle.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(QuickFixAcceptorLifecycle.class);
 
   private final QuickFixApplicationAdapter application;
   private final QuickFixGatewayRuntime runtime;
   private final QuickFixAcceptorFactory acceptorFactory;
   private final Properties variables;
 
-  private volatile boolean running;
+  private final AtomicBoolean running = new AtomicBoolean();
   private SocketAcceptor acceptor;
 
   /** Creates an acceptor lifecycle using JDBC-backed QuickFIX state and runtime paths. */
@@ -59,7 +60,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
 
   @Override
   public void start() {
-    if (running) {
+    if (running.get()) {
       return;
     }
 
@@ -67,17 +68,22 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
       final SessionSettings settings = new SessionSettings(inputStream, variables);
       validateSessionIdentities(settings);
       validateSecureTransport(settings);
-      logger.info("Gateway starts the FIX acceptor. config={}", runtime.quickfixConfigPath());
+      if (LOGGER.isInfoEnabled()) {
+        LOGGER.info("Gateway starts the FIX acceptor. config={}", runtime.quickfixConfigPath());
+      }
 
       acceptor = acceptorFactory.create(application, settings);
       acceptor.start();
-      running = true;
-      logger.info(
-          "Gateway started the FIX acceptor. env={} owner_id={} quickfix_cfg={} wal={} store=jdbc",
-          runtime.env(),
-          runtime.ownerId(),
-          runtime.quickfixConfigPath(),
-          runtime.walPath());
+      running.set(true);
+      if (LOGGER.isInfoEnabled()) {
+        LOGGER.info(
+            "Gateway started the FIX acceptor. env={} owner_id={} quickfix_cfg={} wal={}"
+                + " store=jdbc",
+            runtime.env(),
+            runtime.ownerId(),
+            runtime.quickfixConfigPath(),
+            runtime.walPath());
+      }
     } catch (Exception e) {
       throw new IllegalStateException("Gateway could not start the QuickFIX/J acceptor", e);
     }
@@ -159,7 +165,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
 
   @Override
   public void stop() {
-    if (!running) {
+    if (!running.get()) {
       return;
     }
 
@@ -170,8 +176,10 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
         acceptor = null;
       }
     }
-    running = false;
-    logger.info("Gateway stopped the FIX acceptor. owner_id={}", runtime.ownerId());
+    running.set(false);
+    if (LOGGER.isInfoEnabled()) {
+      LOGGER.info("Gateway stopped the FIX acceptor. owner_id={}", runtime.ownerId());
+    }
   }
 
   @Override
@@ -182,7 +190,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
 
   @Override
   public boolean isRunning() {
-    return running;
+    return running.get();
   }
 
   @Override

@@ -10,6 +10,7 @@ import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
@@ -30,11 +31,11 @@ public class GrpcServerConfiguration {
       TradingSessionOperationsGrpcService tradingSessionOperationsService) {
     return new SmartLifecycle() {
       private Server server;
-      private volatile boolean running;
+      private final AtomicBoolean running = new AtomicBoolean();
 
       @Override
       public void start() {
-        if (running) {
+        if (running.get()) {
           return;
         }
         try {
@@ -45,7 +46,7 @@ public class GrpcServerConfiguration {
                   .addService((BindableService) tradingSessionOperationsService)
                   .build()
                   .start();
-          running = true;
+          running.set(true);
         } catch (IOException e) {
           throw new IllegalStateException("The Risk gRPC server could not start.", e);
         }
@@ -56,12 +57,12 @@ public class GrpcServerConfiguration {
         if (server != null) {
           server.shutdown();
         }
-        running = false;
+        running.set(false);
       }
 
       @Override
       public boolean isRunning() {
-        return running;
+        return running.get();
       }
     };
   }

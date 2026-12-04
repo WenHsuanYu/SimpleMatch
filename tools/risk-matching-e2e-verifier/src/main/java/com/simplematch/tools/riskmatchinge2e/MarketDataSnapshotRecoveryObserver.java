@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Observes one public market-data subscription across a server replacement. */
 final class MarketDataSnapshotRecoveryObserver {
@@ -73,8 +75,8 @@ final class MarketDataSnapshotRecoveryObserver {
   private static void completeAttempt(
       ObservationContext context, AttemptState state, int attempt) {
     context.connections.add(state.evidence(attempt));
-    if (state.failure != null) {
-      throw state.failure;
+    if (state.failure.get() != null) {
+      throw state.failure.get();
     }
     if (!state.ended()) {
       throw new IllegalStateException("market-data subscription did not end before timeout");
@@ -122,7 +124,7 @@ final class MarketDataSnapshotRecoveryObserver {
   }
 
   private static void signalDisconnectIfNeeded(AttemptState state, ObservationContext context) {
-    if (state.snapshotObserved && context.snapshotCount() == 1) {
+    if (state.snapshotObserved.get() && context.snapshotCount() == 1) {
       Support.writeSignal(context.signals.disconnectedReady());
     }
   }
@@ -267,10 +269,10 @@ final class MarketDataSnapshotRecoveryObserver {
 
     private int recordSnapshot(AttemptState state, MarketDataSnapshot snapshot) {
       synchronized (snapshotLock) {
-        if (state.snapshotObserved) {
+        if (state.snapshotObserved.get()) {
           return snapshots.size();
         }
-        state.snapshotObserved = true;
+        state.snapshotObserved.set(true);
         snapshots.add(MarketDataSnapshotObserver.Observation.from(snapshot));
         return snapshots.size();
       }
@@ -291,17 +293,17 @@ final class MarketDataSnapshotRecoveryObserver {
 
   private static final class AttemptState {
     private final CountDownLatch end = new CountDownLatch(1);
-    private volatile boolean snapshotObserved;
-    private volatile String termination = "TIMEOUT";
-    private volatile RuntimeException failure;
+    private final AtomicBoolean snapshotObserved = new AtomicBoolean();
+    private final AtomicReference<String> termination = new AtomicReference<>("TIMEOUT");
+    private final AtomicReference<RuntimeException> failure = new AtomicReference<>();
 
     private void terminate(String value) {
-      termination = value;
+      termination.set(value);
       end.countDown();
     }
 
     private void fail(RuntimeException value) {
-      failure = value;
+      failure.set(value);
       terminate("INVALID_SNAPSHOT");
     }
 
@@ -310,7 +312,7 @@ final class MarketDataSnapshotRecoveryObserver {
     }
 
     private ConnectionEvidence evidence(int attempt) {
-      return new ConnectionEvidence(attempt, snapshotObserved, termination);
+      return new ConnectionEvidence(attempt, snapshotObserved.get(), termination.get());
     }
   }
 

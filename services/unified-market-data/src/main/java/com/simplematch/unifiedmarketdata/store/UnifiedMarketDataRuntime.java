@@ -65,7 +65,7 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   private final CompletableFuture<Integer> readyPort = new CompletableFuture<>();
   private final Thread thread = Thread.ofVirtual()
       .name("unified-market-data-source").unstarted(this::run);
-  private volatile Throwable failure;
+  private final AtomicReference<Throwable> failure = new AtomicReference<>();
   private boolean cleanShutdown;
 
   private UnifiedMarketDataRuntime(Source source, Listener listener, HikariDataSource database) {
@@ -140,7 +140,7 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
       }
       cleanShutdown = true;
     } catch (Exception | Error failed) {
-      failure = failed;
+      failure.set(failed);
       if (!stopping.get()) {
         readyPort.completeExceptionally(failed);
         if (subscriptions != null) {
@@ -212,8 +212,9 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   /** Waits for the sole worker and propagates a fatal Kafka/PG or gRPC runtime error. */
   void awaitTermination() throws InterruptedException {
     thread.join();
-    if (failure != null) {
-      throw new IllegalStateException("Unified source stopped after a fatal failure", failure);
+    final Throwable failed = failure.get();
+    if (failed != null) {
+      throw new IllegalStateException("Unified source stopped after a fatal failure", failed);
     }
   }
 
@@ -224,7 +225,7 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   void quiesceForRebuild() {
     close();
     if (!cleanShutdown) {
-      throw new IllegalStateException("Cannot prove Unified runtime quiescence", failure);
+      throw new IllegalStateException("Cannot prove Unified runtime quiescence", failure.get());
     }
   }
 
