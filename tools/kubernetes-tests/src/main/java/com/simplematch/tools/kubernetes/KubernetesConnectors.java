@@ -2,9 +2,14 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.StreamSupport;
 
 /** Registers selected CDC connectors through the run-owned Connect Pod and observes convergence. */
 final class KubernetesConnectors {
@@ -20,7 +25,7 @@ final class KubernetesConnectors {
   }
 
   void setState(String name, String state, Duration duration) throws Exception {
-    if (!java.util.Set.of("PAUSED", "RUNNING").contains(state)) {
+    if (!Set.of("PAUSED", "RUNNING").contains(state)) {
       throw new IllegalArgumentException("expected PAUSED or RUNNING connector state");
     }
     final var budget = OperationBudget.start(duration);
@@ -32,11 +37,11 @@ final class KubernetesConnectors {
       final var status = json.readTree(
           connectRest(pod, "GET", "/connectors/" + name + "/status", "",
               budget.remaining()).checked());
-      java.nio.file.Files.writeString(target.run().evidence().resolve(name + "-state.json"),
+      Files.writeString(target.run().evidence().resolve(name + "-state.json"),
           DiagnosticText.redact(status).toPrettyString());
       if (state.equals(status.path("connector").path("state").asText())
           && !status.path("tasks").isEmpty()
-          && java.util.stream.StreamSupport.stream(status.path("tasks").spliterator(), false)
+          && StreamSupport.stream(status.path("tasks").spliterator(), false)
               .allMatch(task -> state.equals(task.path("state").asText()))) {
         budget.remaining();
         return;
@@ -56,13 +61,13 @@ final class KubernetesConnectors {
       throw new IllegalStateException("connector name differs from the selected contract");
     }
     final var pod = connectPod(name, Duration.ofSeconds(45));
-    final boolean existing = java.util.stream.StreamSupport.stream(json.readTree(
+    final boolean existing = StreamSupport.stream(json.readTree(
         connectRest(pod, "GET", "/connectors", "").checked()).spliterator(), false)
         .anyMatch(value -> name.equals(value.asText()));
     // An uncertain POST result is resolved by observing the actual configuration, not repeating it.
     final int registrationExit = existing ? 0
         : connectRest(pod, "POST", "/connectors", config).exitCode();
-    java.nio.file.Files.write(target.run().evidence().resolve(name + "-registration.json"),
+    Files.write(target.run().evidence().resolve(name + "-registration.json"),
         json.writeValueAsBytes(Map.of("transport", "owned Pod local REST", "pod", pod,
             "already_present", existing, "registration_exit", registrationExit)));
     final long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
@@ -71,12 +76,12 @@ final class KubernetesConnectors {
       requireConnectorConfig(pod, name, expected.path("config"));
       final var status = json.readTree(
           connectRest(pod, "GET", "/connectors/" + name + "/status", "").checked());
-      java.nio.file.Files.writeString(target.run().evidence().resolve(name + ".json"),
+      Files.writeString(target.run().evidence().resolve(name + ".json"),
           DiagnosticText.redact(status).toPrettyString());
       running = "RUNNING".equals(status.path("connector").path("state").asText())
           && !status.path("tasks").isEmpty()
           && (!"market-data-projection-outbox".equals(name) || status.path("tasks").size() == 1)
-          && java.util.stream.StreamSupport.stream(status.path("tasks").spliterator(), false)
+          && StreamSupport.stream(status.path("tasks").spliterator(), false)
               .allMatch(task -> "RUNNING".equals(task.path("state").asText()));
       if (!running) {
         Thread.sleep(Duration.ofSeconds(1));
@@ -111,13 +116,13 @@ final class KubernetesConnectors {
 
   private BoundedCommand.Result connectRest(String pod, String method, String path, String body,
       Duration budget) throws Exception {
-    final var args = new java.util.ArrayList<>(java.util.List.of("exec", "-i", pod, "--", "curl",
+    final var args = new ArrayList<>(List.of("exec", "-i", pod, "--", "curl",
         "--fail-with-body", "--silent", "--show-error", "--connect-timeout", "5",
         "--max-time", "45", "--request", method, "--header", "Content-Type: application/json"));
     if ("POST".equals(method)) {
-      args.addAll(java.util.List.of("--data-binary", "@-"));
+      args.addAll(List.of("--data-binary", "@-"));
     } else if ("GET".equals(method)) {
-      args.addAll(java.util.List.of(
+      args.addAll(List.of(
           "--retry", "2", "--retry-delay", "1", "--retry-max-time", "10"));
     }
     args.add("http://localhost:8083" + path);

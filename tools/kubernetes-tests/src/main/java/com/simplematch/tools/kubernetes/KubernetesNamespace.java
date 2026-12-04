@@ -2,6 +2,7 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,7 +56,7 @@ final class KubernetesNamespace {
     return Optional.of(metadata);
   }
 
-  void cleanup(java.nio.file.Path evidence) throws Exception {
+  void cleanup(Path evidence) throws Exception {
     if (!attempted) {
       return;
     }

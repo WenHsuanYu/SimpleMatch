@@ -3,10 +3,11 @@ package com.simplematch.tools.kubernetes;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** Interprets Kubernetes decimal/binary memory units as exact, rounded-up byte counts. */
 final class LocalMemoryQuantities {
-  private static final java.util.regex.Pattern QUANTITY = java.util.regex.Pattern.compile(
+  private static final Pattern QUANTITY = Pattern.compile(
       "([0-9]+(?:\\.[0-9]+)?)(Ki|Mi|Gi|Ti|Pi|Ei|[kMGTPE]|)");
   private static final Map<String, Integer> EXPONENT = Map.ofEntries(
       Map.entry("Ki", 1), Map.entry("k", 1), Map.entry("Mi", 2), Map.entry("M", 2),

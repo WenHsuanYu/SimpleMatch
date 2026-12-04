@@ -3,11 +3,15 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.StreamSupport;
 
 /** Persists actual creation state separately from later readiness and API observations. */
 record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
@@ -17,7 +21,7 @@ record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
     Cluster {
       nodeIds = List.copyOf(nodeIds);
       volumes = List.copyOf(volumes);
-      if (new java.util.HashSet<>(nodeIds).size() != nodeIds.size()) {
+      if (new HashSet<>(nodeIds).size() != nodeIds.size()) {
         throw new IllegalArgumentException("cluster node identities must be unique");
       }
       if (prepared && (uid.isBlank() || nodeIds.size() != 4)) {
@@ -28,7 +32,7 @@ record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
 
   static KubernetesOwnership read(Path receipt, Path coordination) throws Exception {
     if (Files.isSymbolicLink(receipt)
-        || !Files.isRegularFile(receipt, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        || !Files.isRegularFile(receipt, LinkOption.NOFOLLOW_LINKS)) {
       throw new IllegalArgumentException("original ownership receipt is unavailable");
     }
     return KubernetesOwnershipReader.read(receipt, coordination);
@@ -37,7 +41,7 @@ record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
   /** Rejects a creating run that never released its dedicated cluster for reuse. */
   static void requireReusable(KubernetesSettings settings, List<JsonNode> nodes, String uid)
       throws Exception {
-    final var sources = nodes.stream().flatMap(node -> java.util.stream.StreamSupport.stream(
+    final var sources = nodes.stream().flatMap(node -> StreamSupport.stream(
         node.path("Mounts").spliterator(), false))
         .filter(mount -> "/etc/simplematch-verification-owner".equals(
             mount.path("Destination").asText()))
@@ -65,7 +69,7 @@ record KubernetesOwnership(String runId, DockerIdentity docker, Cluster cluster,
   void requireReusableCluster(String uid, List<String> nodes) {
     if (mode != KindMode.DEDICATED || !cluster.created() || !cluster.prepared()
         || !uid.equals(cluster.uid())
-        || !java.util.Set.copyOf(nodes).equals(java.util.Set.copyOf(cluster.nodeIds()))) {
+        || !Set.copyOf(nodes).equals(Set.copyOf(cluster.nodeIds()))) {
       throw new IllegalStateException(
           "The tool cannot verify dedicated cluster creation. Use its ownership.json for cleanup");
     }

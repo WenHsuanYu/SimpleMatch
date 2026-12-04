@@ -4,11 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 /** Owns one private kind client and explicit cluster-creation intent before any node mutation. */
 final class KindEnvironment {
@@ -96,16 +99,16 @@ final class KindEnvironment {
         OwnedKindCluster.volumes(nodes));
   }
 
-  java.util.Optional<OwnedKindCluster> cleanupTarget() {
-    return settings.mode().mayDelete(created, prepared) ? java.util.Optional.of(
+  Optional<OwnedKindCluster> cleanupTarget() {
+    return settings.mode().mayDelete(created, prepared) ? Optional.of(
         new OwnedKindCluster(commands, settings.dockerContext(), state(), kubeconfig, run.runId()))
-        : java.util.Optional.empty();
+        : Optional.empty();
   }
 
-  Path temporaryImageArchive() throws java.io.IOException {
+  Path temporaryImageArchive() throws IOException {
     final Path directory = run.evidence();
     final String fileSystem = Files.getFileStore(directory).type();
-    if (java.util.Set.of("tmpfs", "ramfs").contains(fileSystem)) {
+    if (Set.of("tmpfs", "ramfs").contains(fileSystem)) {
       throw new IllegalStateException("image archives require disk-backed evidence storage");
     }
     return Files.createTempFile(directory, "image-", ".tar");

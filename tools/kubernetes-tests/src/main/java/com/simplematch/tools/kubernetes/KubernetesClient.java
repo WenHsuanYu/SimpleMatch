@@ -2,6 +2,7 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -38,13 +39,13 @@ final class KubernetesClient {
 
   JsonNode read(String... arguments) throws Exception {
     return find(arguments).orElseThrow(
-        () -> new java.io.IOException("required Kubernetes observation returned no object"));
+        () -> new IOException("required Kubernetes observation returned no object"));
   }
 
   JsonNode readWithin(Duration timeout, String... arguments) throws Exception {
     final String output = execute("", timeout, arguments).checked();
     if (output.isBlank()) {
-      throw new java.io.IOException("required Kubernetes observation returned no object");
+      throw new IOException("required Kubernetes observation returned no object");
     }
     return json.readTree(output);
   }

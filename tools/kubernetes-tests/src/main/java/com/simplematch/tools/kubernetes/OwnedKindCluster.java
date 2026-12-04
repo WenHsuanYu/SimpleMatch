@@ -6,9 +6,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.StreamSupport;
 
 /** Removes only run-created node identities with their original marker and daemon binding. */
 final class OwnedKindCluster {
@@ -43,7 +47,7 @@ final class OwnedKindCluster {
   }
 
   static List<String> volumes(List<JsonNode> nodes) {
-    final var names = new java.util.TreeSet<String>();
+    final var names = new TreeSet<String>();
     for (var node : nodes) {
       for (var mount : node.path("Mounts")) {
         if ("volume".equals(mount.path("Type").asText())) {
@@ -98,7 +102,7 @@ final class OwnedKindCluster {
           .requireIncompleteCreation(runId);
     }
     requireApiIdentityIfReachable();
-    final var expectedVolumes = new java.util.HashSet<>(cluster.volumes());
+    final var expectedVolumes = new HashSet<>(cluster.volumes());
     expectedVolumes.addAll(volumes(current));
     for (var node : current) {
       commands.run(context.command("rm", "--force", "--volumes", node.path("Id").asText()),
@@ -145,7 +149,7 @@ final class OwnedKindCluster {
       if (result.exitCode() == 0) {
         throw new IllegalStateException("recorded kind volume survived node cleanup: " + name);
       }
-      if (!result.error().toLowerCase(java.util.Locale.ROOT).contains("no such volume")) {
+      if (!result.error().toLowerCase(Locale.ROOT).contains("no such volume")) {
         result.checked();
       }
     }
@@ -154,7 +158,7 @@ final class OwnedKindCluster {
   /** Docker Desktop's observed prefix is accepted only for that explicitly selected context. */
   static boolean hasOwnerMount(JsonNode node, Path marker, DockerContext context) {
     final String expected = marker.toString();
-    return java.util.stream.StreamSupport.stream(node.path("Mounts").spliterator(), false)
+    return StreamSupport.stream(node.path("Mounts").spliterator(), false)
         .anyMatch(mount -> "bind".equals(mount.path("Type").asText())
             && "/etc/simplematch-verification-owner".equals(mount.path("Destination").asText())
             && !mount.path("RW").asBoolean()
