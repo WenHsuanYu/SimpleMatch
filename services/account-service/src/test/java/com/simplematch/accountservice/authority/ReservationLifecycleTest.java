@@ -3,10 +3,10 @@ package com.simplematch.accountservice.authority;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.accountservice.reservation.ExecutionFill;
 import com.simplematch.accountservice.reservation.ReleaseReservationOperation;
 import com.simplematch.accountservice.reservation.ReservationTerms;
-import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.contracts.common.v2.Side;
 import java.math.BigDecimal;
 import java.util.UUID;

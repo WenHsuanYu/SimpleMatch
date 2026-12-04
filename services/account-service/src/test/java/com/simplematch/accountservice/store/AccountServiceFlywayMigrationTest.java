@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.config.testsupport.PostgresTestDatabase;
+import java.math.BigDecimal;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,8 +32,8 @@ class AccountServiceFlywayMigrationTest {
   }
 
   @DisplayName("reservation constraints reject one invalid fact at a time")
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {
+  @ParameterizedTest
+  @ValueSource(strings = {
       "side = 'SIDE_UNSPECIFIED'",
       "quantity = 0",
       "venue_mic = 'XXXX'",
@@ -73,9 +75,12 @@ class AccountServiceFlywayMigrationTest {
     assertThat(insertValidReservation(jdbcTemplate)).isOne();
 
     assertThat(updateOutcome(jdbcTemplate, "RELEASED", "MATCHING_CANCELLED", "")).isOne();
-    assertThat(jdbcTemplate.update("""
-        UPDATE account_service.account_reservations SET updated_at_unix_ms = 2
-        """)).isOne();
+    assertThat(
+            jdbcTemplate.update(
+                """
+                UPDATE account_service.account_reservations SET updated_at_unix_ms = 2
+                """))
+        .isOne();
 
     assertThat(jdbcTemplate.queryForObject(
             "SELECT updated_at_unix_ms FROM account_service.account_reservations", Long.class))
@@ -86,17 +91,21 @@ class AccountServiceFlywayMigrationTest {
   @Test
   void aggregateRetainsWideRange() {
     final JdbcTemplate jdbcTemplate = migratedDatabase();
-    final java.math.BigDecimal total = new java.math.BigDecimal("1844674407370955.1614");
+    final BigDecimal total = new BigDecimal("1844674407370955.1614");
 
-    jdbcTemplate.update("""
+    jdbcTemplate.update(
+        """
         INSERT INTO account_service.account_limits (
           account_id, trading_day, currency, limit_total_notional, available_notional,
           updated_at_unix_ms) VALUES (?, DATE '2026-07-28', 'TWD', ?, ?, 1)
-        """, UUID.fromString(ACCOUNT_ID), total, total);
+        """,
+        UUID.fromString(ACCOUNT_ID),
+        total,
+        total);
 
     assertThat(jdbcTemplate.queryForObject(
             "SELECT available_notional FROM account_service.account_limits",
-            java.math.BigDecimal.class))
+            BigDecimal.class))
         .isEqualByComparingTo(total);
     assertThatThrownBy(() -> jdbcTemplate.update(
             "UPDATE account_service.account_limits SET reserved_notional = 1"))
@@ -107,10 +116,13 @@ class AccountServiceFlywayMigrationTest {
   @Test
   void inventoryRetainsWholeShareCapacity() {
     final JdbcTemplate jdbcTemplate = migratedDatabase();
-    jdbcTemplate.update("""
+    jdbcTemplate.update(
+        """
         INSERT INTO account_service.account_positions (
           account_id, symbol, long_qty, updated_at_unix_ms) VALUES (?, 'ABCDEFGHIJKL', ?, 1)
-        """, UUID.fromString(ACCOUNT_ID), Long.MAX_VALUE);
+        """,
+        UUID.fromString(ACCOUNT_ID),
+        Long.MAX_VALUE);
 
     assertThat(jdbcTemplate.queryForObject(
             "SELECT long_qty FROM account_service.account_positions", Long.class))
@@ -214,11 +226,17 @@ class AccountServiceFlywayMigrationTest {
   private int updateOutcome(JdbcTemplate jdbcTemplate, String status, String code, String text) {
     final long remaining = status.equals("ACCEPTED") || status.equals("REJECTED") ? 1 : 0;
     final long filled = status.equals("APPLIED") ? 1 : 0;
-    return jdbcTemplate.update("""
+    return jdbcTemplate.update(
+        """
         UPDATE account_service.account_reservations
         SET status = ?, reason_code = ?, reason_text = ?, remaining_quantity = ?,
             filled_quantity = ?, reserved_notional = 0
-        """, "RESERVATION_STATUS_" + status, code, text, remaining, filled);
+        """,
+        "RESERVATION_STATUS_" + status,
+        code,
+        text,
+        remaining,
+        filled);
   }
 
   private JdbcTemplate migratedDatabase() {
@@ -228,7 +246,8 @@ class AccountServiceFlywayMigrationTest {
   }
 
   private int insertValidReservation(JdbcTemplate jdbcTemplate) {
-    return jdbcTemplate.update("""
+    return jdbcTemplate.update(
+        """
         INSERT INTO account_service.account_reservations (
           reservation_id, request_id, order_id, account_id, symbol, venue_mic, trading_day,
           side, quantity, limit_price, reserved_notional, status,
@@ -237,7 +256,8 @@ class AccountServiceFlywayMigrationTest {
           '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000012', ?,
           '2330', 'XTAI', DATE '2026-07-28', 'SIDE_BUY', 1, 100, 100,
           'RESERVATION_STATUS_ACCEPTED', 1, 1, 1, 0, 0)
-        """, UUID.fromString(ACCOUNT_ID));
+        """,
+        UUID.fromString(ACCOUNT_ID));
   }
 
   private DriverManagerDataSource newDataSource() {
@@ -245,7 +265,7 @@ class AccountServiceFlywayMigrationTest {
     return dataSource;
   }
 
-  private void migrate(javax.sql.DataSource dataSource) {
+  private void migrate(DataSource dataSource) {
     Flyway.configure()
         .dataSource(dataSource)
         .schemas("account_service")

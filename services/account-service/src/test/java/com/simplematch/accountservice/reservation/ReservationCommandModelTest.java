@@ -25,7 +25,8 @@ class ReservationCommandModelTest {
                 new ReservationTerms.VenueMic("XTAI"),
                 Side.SIDE_BUY,
                 new ReservationTerms.ReservationQuantity(1000),
-                new ReservationTerms.LimitPrice(new BigDecimal("950.5"))), java.time.LocalDate.of(2026, 7, 28));
+                new ReservationTerms.LimitPrice(new BigDecimal("950.5"))),
+            java.time.LocalDate.of(2026, 7, 28));
 
     assertThat(operation.requestId()).isEqualTo("00000000-0000-0000-0000-000000000011");
     assertThat(operation.orderId()).isEqualTo("00000000-0000-0000-0000-000000000013");
@@ -53,7 +54,8 @@ class ReservationCommandModelTest {
                 new ReservationIdentity.OrderId("00000000-0000-0000-0000-000000000013")),
             new ReleaseReservationOperation.ReleaseReason("ORDER_CANCELED"));
 
-    assertThat(operation.reservation().reservationId().wireValue()).isEqualTo("00000000-0000-0000-0000-000000000012");
+    assertThat(operation.reservation().reservationId().wireValue())
+        .isEqualTo("00000000-0000-0000-0000-000000000012");
     assertThat(operation.reason().value()).isEqualTo("ORDER_CANCELED");
   }
 }

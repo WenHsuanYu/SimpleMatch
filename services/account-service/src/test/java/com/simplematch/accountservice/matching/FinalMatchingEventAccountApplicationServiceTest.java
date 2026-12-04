@@ -3,7 +3,6 @@ package com.simplematch.accountservice.matching;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.accountservice.authority.AccountId;
 import com.simplematch.accountservice.reservation.AccountMatchingExecutionHandler;
 import com.simplematch.accountservice.reservation.ExecutionFill;
@@ -12,6 +11,7 @@ import com.simplematch.accountservice.reservation.ReleaseReservationOperation;
 import com.simplematch.accountservice.reservation.ReservationIdentity;
 import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.store.JdbcFinalMatchingEventAccountInbox;
+import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.matching.runtime.v1.DeterministicEventConflictException;
 import java.math.BigDecimal;
 import java.time.Clock;

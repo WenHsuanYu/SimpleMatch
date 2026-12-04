@@ -4,6 +4,7 @@ import com.simplematch.config.delivery.CriticalConsumerProgressTracker;
 import com.simplematch.config.delivery.DeliveryPosition;
 import java.time.Clock;
 import java.util.Map;
+import java.util.Optional;
 
 /** Holds Account's compact final-event status without making an idle market appear unhealthy. */
 public final class AccountFinalMatchingEventStatus {
@@ -41,7 +42,7 @@ public final class AccountFinalMatchingEventStatus {
   }
 
   /** Returns the exact location that currently requires operator recovery. */
-  public java.util.Optional<DeliveryPosition> quarantinePosition() {
+  public Optional<DeliveryPosition> quarantinePosition() {
     return progress.quarantinePosition();
   }
 

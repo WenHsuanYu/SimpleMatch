@@ -119,16 +119,22 @@ class AccountFreshSchemaAuthorizationTest {
 
       final UUID aborted = UUID.randomUUID();
       tx.executeWithoutResult(status -> {
-        assertThat(writer.update("""
-            INSERT INTO account_service.outbox (
-              event_id, topic, message_key, kafka_partition_id, payload, payload_type,
-              headers_json, aggregate_type, aggregate_id, created_at_unix_ms, created_at
-            ) VALUES (?, 'account.lifecycle', 'aborted', 0, decode('01','hex'), 'event', '{}',
-              'reservation', 'aborted', 1, TIMESTAMP '1970-01-01 00:00:00.001')
-            """, aborted)).isOne();
-        assertThatThrownBy(() -> writer.update(
-            "DELETE FROM account_service.outbox WHERE event_id = ?", aborted))
-            .rootCause().isInstanceOfSatisfying(SQLException.class,
+        assertThat(
+                writer.update(
+                    """
+                    INSERT INTO account_service.outbox (
+                      event_id, topic, message_key, kafka_partition_id, payload, payload_type,
+                      headers_json, aggregate_type, aggregate_id, created_at_unix_ms, created_at
+                    ) VALUES (?, 'account.lifecycle', 'aborted', 0, decode('01','hex'), 'event', '{}',
+                      'reservation', 'aborted', 1, TIMESTAMP '1970-01-01 00:00:00.001')
+                    """,
+                    aborted))
+            .isOne();
+        assertThatThrownBy(() ->
+                writer.update("DELETE FROM account_service.outbox WHERE event_id = ?", aborted))
+            .rootCause()
+            .isInstanceOfSatisfying(
+                SQLException.class,
                 failure -> assertThat(failure.getSQLState()).isEqualTo("42501"));
         status.setRollbackOnly();
       });

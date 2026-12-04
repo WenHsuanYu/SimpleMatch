@@ -2,13 +2,13 @@ package com.simplematch.accountservice.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.accountservice.matching.AccountFinalMatchingEventStatus;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountHandler;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountOutcome;
 import com.simplematch.accountservice.store.JdbcFinalMatchingEventAccountInbox;
 import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
+import com.simplematch.config.testsupport.PostgresTestDatabase;
 import java.time.Clock;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -117,4 +117,5 @@ class AccountFinalMatchingEventProgressRestartTest {
 
   private DriverManagerDataSource newDataSource() {
     return PostgresTestDatabase.create("account-service");
-  }}
+  }
+}

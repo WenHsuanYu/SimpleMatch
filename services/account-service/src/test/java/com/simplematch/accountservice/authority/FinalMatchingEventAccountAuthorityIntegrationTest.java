@@ -2,6 +2,7 @@ package com.simplematch.accountservice.authority;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountApplicationService;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountCommand;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountHandler;
@@ -17,7 +18,6 @@ import com.simplematch.accountservice.reservation.ReservationRequestIdentity;
 import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.reservation.ReserveOperation;
 import com.simplematch.accountservice.store.JdbcFinalMatchingEventAccountInbox;
-import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.contracts.common.v2.Side;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -189,7 +189,8 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
     reservationService.provisionLimit(accountId, TRADING_DAY, new BigDecimal("10000"));
     reservationService.provisionPosition(accountId, "2330");
     jdbcTemplate.update(
-        "UPDATE account_service.account_positions SET long_qty = ? WHERE account_id = ? AND symbol = ?",
+        "UPDATE account_service.account_positions SET long_qty = ? WHERE "
+            + "account_id = ? AND symbol = ?",
         BigDecimal.valueOf(longQuantity),
         UUID.fromString(accountId),
         "2330");
@@ -207,7 +208,8 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
                 new ReservationTerms.VenueMic("XTAI"),
                 side,
                 new ReservationTerms.ReservationQuantity(Long.parseLong(quantity)),
-                new ReservationTerms.LimitPrice(new BigDecimal(price))), java.time.LocalDate.of(2026, 7, 28)));
+                new ReservationTerms.LimitPrice(new BigDecimal(price))),
+            java.time.LocalDate.of(2026, 7, 28)));
   }
 
   private void assertReservation(
@@ -220,13 +222,15 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
         .isEqualTo(status.name());
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT filled_quantity FROM account_service.account_reservations WHERE order_id = ?",
+                "SELECT filled_quantity FROM account_service.account_reservations WHERE order_id ="
+                    + " ?",
                 BigDecimal.class,
                 UUID.fromString(orderId)))
         .isEqualByComparingTo(filledQuantity);
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT remaining_quantity FROM account_service.account_reservations WHERE order_id = ?",
+                "SELECT remaining_quantity FROM "
+                    + "account_service.account_reservations WHERE order_id = ?",
                 BigDecimal.class,
                 UUID.fromString(orderId)))
         .isEqualByComparingTo(remainingQuantity);

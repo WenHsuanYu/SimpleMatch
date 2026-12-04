@@ -30,7 +30,8 @@ class JdbcAccountOutboxRepositoryTest {
 
     assertThat(
             jdbcTemplate.queryForMap(
-                "SELECT event_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json, "
+                "SELECT event_id, topic, message_key, kafka_partition_id, "
+                    + "payload, payload_type, headers_json, "
                     + "aggregate_type, aggregate_id, created_at_unix_ms "
                     + "FROM account_service.outbox"))
         .containsEntry("EVENT_ID", eventId)

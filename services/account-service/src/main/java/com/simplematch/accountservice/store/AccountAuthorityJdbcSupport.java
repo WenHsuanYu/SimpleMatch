@@ -21,6 +21,7 @@ import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.contracts.common.v2.Side;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
@@ -59,11 +60,11 @@ final class AccountAuthorityJdbcSupport {
   static final RowMapper<AccountReservation> RESERVATION_MAPPER =
       (rs, row) -> reservation(rs);
 
-  private static AccountId accountId(ResultSet rs) throws java.sql.SQLException {
+  private static AccountId accountId(ResultSet rs) throws SQLException {
     return new AccountId(rs.getObject("account_id", UUID.class));
   }
 
-  private static AccountReservation reservation(ResultSet rs) throws java.sql.SQLException {
+  private static AccountReservation reservation(ResultSet rs) throws SQLException {
     return new AccountReservation(
         new ReservationIdentity(
             new ReservationIdentity.RequestId(rs.getObject("request_id", UUID.class)),

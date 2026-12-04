@@ -3,24 +3,24 @@ package com.simplematch.accountservice.authority;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.accountservice.reservation.AccountReservationApplicationService;
 import com.simplematch.accountservice.reservation.ApplyFillOperation;
 import com.simplematch.accountservice.reservation.ExecutionFill;
 import com.simplematch.accountservice.reservation.ReleaseReservationOperation;
 import com.simplematch.accountservice.reservation.ReservationIdentity;
 import com.simplematch.accountservice.reservation.ReservationRecord;
-import com.simplematch.accountservice.reservation.ReservationRequestIdentity;
 import com.simplematch.accountservice.reservation.ReservationRequestConflictException;
+import com.simplematch.accountservice.reservation.ReservationRequestIdentity;
 import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.reservation.ReserveOperation;
 import com.simplematch.accountservice.store.JdbcAccountAuthorityLifecycleWriter;
 import com.simplematch.accountservice.store.JdbcAccountAuthorityReader;
 import com.simplematch.accountservice.store.JdbcAccountOutboxRepository;
+import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.account.v2.AccountLifecycleState;
-import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.contracts.common.v2.Side;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -169,7 +169,8 @@ class AccountReservationApplicationServiceTransactionTest {
         .isEqualByComparingTo("0");
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT filled_quantity FROM account_service.account_reservations", BigDecimal.class))
+                "SELECT filled_quantity FROM account_service.account_reservations",
+                BigDecimal.class))
         .isEqualByComparingTo("0");
   }
 
@@ -241,7 +242,8 @@ class AccountReservationApplicationServiceTransactionTest {
                 new ReservationTerms.VenueMic("XTAI"),
                 Side.SIDE_BUY,
                 new ReservationTerms.ReservationQuantity(11),
-                new ReservationTerms.LimitPrice(new BigDecimal("100"))), java.time.LocalDate.of(2026, 7, 28));
+                new ReservationTerms.LimitPrice(new BigDecimal("100"))),
+            java.time.LocalDate.of(2026, 7, 28));
 
     assertThatThrownBy(() -> service.reserve(conflicting))
         .isInstanceOf(ReservationRequestConflictException.class)
@@ -384,7 +386,8 @@ class AccountReservationApplicationServiceTransactionTest {
         .isEqualByComparingTo("0");
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT filled_quantity FROM account_service.account_reservations", BigDecimal.class))
+                "SELECT filled_quantity FROM account_service.account_reservations",
+                BigDecimal.class))
         .isEqualByComparingTo("4");
     assertThat(
             jdbcTemplate.queryForObject(
@@ -483,7 +486,11 @@ class AccountReservationApplicationServiceTransactionTest {
   }
 
   private ReserveOperation operation(Side side, String quantity, String price) {
-    return operation(side, quantity, price, CLOCK.instant().atZone(java.time.ZoneId.of("Asia/Taipei")).toLocalDate());
+    return operation(
+        side,
+        quantity,
+        price,
+        CLOCK.instant().atZone(java.time.ZoneId.of("Asia/Taipei")).toLocalDate());
   }
 
   private ReserveOperation operation(

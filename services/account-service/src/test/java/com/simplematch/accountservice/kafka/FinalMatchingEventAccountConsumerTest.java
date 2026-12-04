@@ -5,8 +5,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
-import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.accountservice.matching.AccountFinalMatchingEventStatus;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountApplicationService;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountConsumer;
@@ -25,7 +25,7 @@ import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.QuarantineEvidence;
 import com.simplematch.config.delivery.QuarantineStore;
-import com.simplematch.accountservice.authority.ReservationStatus;
+import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.contracts.matching.runtime.v1.TradeLegState;
@@ -235,7 +235,8 @@ class FinalMatchingEventAccountConsumerTest {
             new ReservationTerms.VenueMic("XTAI"),
             side,
             new ReservationTerms.ReservationQuantity(100),
-            new ReservationTerms.LimitPrice(new BigDecimal("100"))), java.time.LocalDate.of(2026, 8, 11));
+            new ReservationTerms.LimitPrice(new BigDecimal("100"))),
+        java.time.LocalDate.of(2026, 8, 11));
   }
 
   private CriticalDeliveryController controller(

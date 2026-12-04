@@ -5,6 +5,7 @@ import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.reservation.ReserveOperation;
 import com.simplematch.contracts.account.v2.ReservationAction;
 import com.simplematch.contracts.account.v2.ReservationCommand;
+import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.v2.V2ContractValidator;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -63,7 +64,7 @@ final class AccountReservationV2CommandAdapter {
 
   private static ReservationTerms toReservationTerms(ReservationCommand request) {
     validateTerms(request);
-    final com.simplematch.contracts.common.v2.Side side = request.getSide();
+    final Side side = request.getSide();
     final long quantity = request.getQuantity().getShares();
     final long priceUnits = request.getLimitPrice().getUnits();
     return new ReservationTerms(

@@ -26,23 +26,22 @@ class AccountDataSourceAutoConfigurationTest {
   void mapsPostgresUriCredentialsAndIgnoresSpringDatasourceNamespace() {
     contextRunner
         .withPropertyValues(
-            "simplematch.postgres.dsn=postgresql://alice:secret@db.example:5433/simplematch?sslmode=require",
+            "simplematch.postgres.dsn=postgresql://alice:secret@db.example:5433/"
+                + "simplematch?sslmode=require",
             "spring.datasource.url=jdbc:postgresql://configuration.invalid:5432/wrong-source")
-        .run(
-            context -> {
-              assertThat(context).hasNotFailed();
-              assertThat(context).hasSingleBean(DataSource.class);
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          assertThat(context).hasSingleBean(DataSource.class);
 
-              final HikariDataSource dataSource = context.getBean(HikariDataSource.class);
-              assertThat(dataSource.getJdbcUrl())
-                  .isEqualTo(
-                      "jdbc:postgresql://db.example:5433/simplematch?sslmode=require");
-              assertThat(dataSource.getUsername()).isEqualTo("alice");
-              assertThat(dataSource.getPassword()).isEqualTo("secret");
-              assertThat(dataSource.getSchema()).isEqualTo("account_service");
-              assertThat(dataSource.getMaximumPoolSize()).isEqualTo(4);
-              assertThat(dataSource.getPoolName()).isEqualTo("account-service-hikari");
-            });
+          final HikariDataSource dataSource = context.getBean(HikariDataSource.class);
+          assertThat(dataSource.getJdbcUrl())
+              .isEqualTo("jdbc:postgresql://db.example:5433/simplematch?sslmode=require");
+          assertThat(dataSource.getUsername()).isEqualTo("alice");
+          assertThat(dataSource.getPassword()).isEqualTo("secret");
+          assertThat(dataSource.getSchema()).isEqualTo("account_service");
+          assertThat(dataSource.getMaximumPoolSize()).isEqualTo(4);
+          assertThat(dataSource.getPoolName()).isEqualTo("account-service-hikari");
+        });
   }
 
   @Test

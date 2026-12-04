@@ -13,10 +13,12 @@ class ReservationConstructorContractTest {
   @Test
   @DisplayName("reserve operations require both typed components")
   void reserveOperationRequiresTypedComponents() {
-    assertThatThrownBy(() -> new ReserveOperation(null, terms(), java.time.LocalDate.of(2026, 7, 28)))
+    assertThatThrownBy(
+            () -> new ReserveOperation(null, terms(), java.time.LocalDate.of(2026, 7, 28)))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("identity");
-    assertThatThrownBy(() -> new ReserveOperation(requestIdentity(), null, java.time.LocalDate.of(2026, 7, 28)))
+    assertThatThrownBy(() ->
+            new ReserveOperation(requestIdentity(), null, java.time.LocalDate.of(2026, 7, 28)))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("terms");
   }
@@ -32,20 +34,18 @@ class ReservationConstructorContractTest {
                     new ReservationRequestIdentity.AccountId(ACCOUNT_ID)))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("requestId");
-    assertThatThrownBy(
-            () ->
-                new ReservationRequestIdentity(
-                    new ReservationRequestIdentity.RequestId("00000000-0000-0000-0000-000000000011"),
-                    null,
-                    new ReservationRequestIdentity.AccountId(ACCOUNT_ID)))
+    assertThatThrownBy(() ->
+            new ReservationRequestIdentity(
+                new ReservationRequestIdentity.RequestId("00000000-0000-0000-0000-000000000011"),
+                null,
+                new ReservationRequestIdentity.AccountId(ACCOUNT_ID)))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("orderId");
-    assertThatThrownBy(
-            () ->
-                new ReservationRequestIdentity(
-                    new ReservationRequestIdentity.RequestId("00000000-0000-0000-0000-000000000011"),
-                    new ReservationRequestIdentity.OrderId("00000000-0000-0000-0000-000000000013"),
-                    null))
+    assertThatThrownBy(() ->
+            new ReservationRequestIdentity(
+                new ReservationRequestIdentity.RequestId("00000000-0000-0000-0000-000000000011"),
+                new ReservationRequestIdentity.OrderId("00000000-0000-0000-0000-000000000013"),
+                null))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("accountId");
   }
@@ -53,22 +53,22 @@ class ReservationConstructorContractTest {
   @Test
   @DisplayName("reservation terms require all trading facts")
   void reservationTermsRequireTradingFacts() {
-    assertThatThrownBy(
-            () ->
-                new ReservationTerms(
-                    null,new ReservationTerms.VenueMic("XTAI"),
-                    Side.SIDE_BUY,
-                    new ReservationTerms.ReservationQuantity(10),
-                    ReservationTerms.LimitPrice.absent()))
+    assertThatThrownBy(() ->
+            new ReservationTerms(
+                null,
+                new ReservationTerms.VenueMic("XTAI"),
+                Side.SIDE_BUY,
+                new ReservationTerms.ReservationQuantity(10),
+                ReservationTerms.LimitPrice.absent()))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("symbol");
-    assertThatThrownBy(
-            () ->
-                new ReservationTerms(
-                    new ReservationTerms.InstrumentSymbol("2330"),new ReservationTerms.VenueMic("XTAI"),
-                    null,
-                    new ReservationTerms.ReservationQuantity(10),
-                    ReservationTerms.LimitPrice.absent()))
+    assertThatThrownBy(() ->
+            new ReservationTerms(
+                new ReservationTerms.InstrumentSymbol("2330"),
+                new ReservationTerms.VenueMic("XTAI"),
+                null,
+                new ReservationTerms.ReservationQuantity(10),
+                ReservationTerms.LimitPrice.absent()))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("side");
     assertThatThrownBy(
