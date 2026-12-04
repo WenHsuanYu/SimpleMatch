@@ -76,9 +76,14 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
     final String run = UUID.randomUUID().toString();
     try (var postgres = postgres(run); var kafka = kafka(run)) {
       postgres.start();
-      LOGGER.info("Streamer acceptance run {} PostgreSQL container {}", run, postgres.getContainerId());
+      if (LOGGER.isInfoEnabled()) {
+        LOGGER.info(
+            "Streamer acceptance run {} PostgreSQL container {}", run, postgres.getContainerId());
+      }
       kafka.start();
-      LOGGER.info("Streamer acceptance run {} Kafka container {}", run, kafka.getContainerId());
+      if (LOGGER.isInfoEnabled()) {
+        LOGGER.info("Streamer acceptance run {} Kafka container {}", run, kafka.getContainerId());
+      }
       final var source = new DriverManagerDataSource(
           postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
       Flyway.configure()
@@ -110,7 +115,8 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
         assertThat(send(producer, duplicate)).isEqualTo(4);
         assertThat(send(producer, higher)).isEqualTo(5);
         assertThat(send(producer, retry)).isEqualTo(6);
-        resumeAndRejectOlderVersions(kafka.getBootstrapServers(), source, visible, interrupted, higher);
+        resumeAndRejectOlderVersions(
+            kafka.getBootstrapServers(), source, visible, interrupted, higher);
         rejectStorageFailure(kafka.getBootstrapServers(), source, visible, higher);
         try (var consumer = consumer(kafka.getBootstrapServers())) {
           accept(consumer, listener(source, visible::add), 6);
@@ -143,17 +149,25 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
           assertThat(context).hasNotFailed();
           final var grpc = context.getBean(MarketDataGrpcService.class);
           final var loopback = InetAddress.getLoopbackAddress();
-          final var server = NettyServerBuilder.forAddress(new InetSocketAddress(loopback, 0))
-              .addService(grpc).build().start();
+          final var server =
+              NettyServerBuilder.forAddress(new InetSocketAddress(loopback, 0))
+                  .addService(grpc)
+                  .build()
+                  .start();
           try {
-            final var channel = NettyChannelBuilder.forAddress(loopback.getHostAddress(), server.getPort())
-                .usePlaintext().build();
+            final var channel =
+                NettyChannelBuilder.forAddress(loopback.getHostAddress(), server.getPort())
+                    .usePlaintext()
+                    .build();
             try (var call = Context.current().withCancellation();
                 var inspector = consumer(bootstrap)) {
-              final var received = call.call(() -> MarketDataServiceGrpc.newBlockingStub(channel)
-                  .withDeadlineAfter(5, TimeUnit.SECONDS)
-                  .subscribeMarketDataSnapshots(
-                      SubscribeMarketDataRequest.newBuilder().addSymbols(KEY).build()).next());
+              final var received =
+                  call.call(() ->
+                      MarketDataServiceGrpc.newBlockingStub(channel)
+                          .withDeadlineAfter(5, TimeUnit.SECONDS)
+                          .subscribeMarketDataSnapshots(
+                              SubscribeMarketDataRequest.newBuilder().addSymbols(KEY).build())
+                          .next());
               assertThat(received).isEqualTo(retained);
               assertCommitted(inspector, committedOffset);
             } finally {
@@ -251,7 +265,8 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
         .withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
         .withUserConfiguration(MarketdataStreamerConfiguration.class)
         .withBean(DataSource.class, () -> source)
-        .withInitializer(context -> yaml.forEach(context.getEnvironment().getPropertySources()::addLast))
+        .withInitializer(
+            context -> yaml.forEach(context.getEnvironment().getPropertySources()::addLast))
         .withPropertyValues(
             "spring.kafka.bootstrap-servers=" + bootstrap,
             "simplematch.marketdata-streamer.enabled=true")
@@ -276,8 +291,9 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
             assertThat(visible.failure.get()).isNull();
 
             // Remove only the test-owned constraint; the running listener must recover unaided.
-            gate.execute("ALTER TABLE marketdata_streamer.accepted_market_data_snapshot "
-                + "DROP CONSTRAINT fixture_reject_sequence");
+            gate.execute(
+                "ALTER TABLE marketdata_streamer.accepted_market_data_snapshot "
+                    + "DROP CONSTRAINT fixture_reject_sequence");
             assertThat(visible.updates.poll(TIMEOUT.toSeconds(), TimeUnit.SECONDS))
                 .isEqualTo(rejected);
             assertThat(visible.updates.poll(TIMEOUT.toSeconds(), TimeUnit.SECONDS))
@@ -294,7 +310,8 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
   /** Counts attempted writes even when PostgreSQL rolls back the rejected transaction. */
   private static void installRetryGate(JdbcTemplate jdbc) {
     jdbc.execute("CREATE SEQUENCE marketdata_streamer.fixture_retry_attempts");
-    jdbc.execute("""
+    jdbc.execute(
+        """
         CREATE FUNCTION marketdata_streamer.fixture_accept_sequence(sequence_value bigint)
         RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
         BEGIN
@@ -306,7 +323,8 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
         END;
         $$
         """);
-    jdbc.execute("""
+    jdbc.execute(
+        """
         ALTER TABLE marketdata_streamer.accepted_market_data_snapshot
         ADD CONSTRAINT fixture_reject_sequence
         CHECK (marketdata_streamer.fixture_accept_sequence(instrument_sequence)) NOT VALID
@@ -343,10 +361,13 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
       throws InterruptedException {
     final long deadline = System.nanoTime() + TIMEOUT.toNanos();
     while (System.nanoTime() < deadline) {
-      final var actual = inspector.committed(Set.of(PARTITION), Duration.ofSeconds(5))
-          .get(PARTITION);
+      final var actual =
+          inspector.committed(Set.of(PARTITION), Duration.ofSeconds(5)).get(PARTITION);
       if (new OffsetAndMetadata(expected).equals(actual)) {
-        LOGGER.info("Spring listener committed next offset {} after recovery", actual.offset());
+        LOGGER
+            .atInfo()
+            .addArgument(() -> actual.offset())
+            .log("Spring listener committed next offset {} after recovery");
         return;
       }
       Thread.sleep(100);
@@ -442,7 +463,8 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
     final var properties = new Properties();
     properties.setProperty("options", "-c default_transaction_read_only=on");
     readOnly.setConnectionProperties(properties);
-    assertThat(new JdbcTemplate(readOnly).queryForObject("SHOW transaction_read_only", String.class))
+    assertThat(
+            new JdbcTemplate(readOnly).queryForObject("SHOW transaction_read_only", String.class))
         .isEqualTo("on");
     try (var consumer = consumer(bootstrap)) {
       assertCommitted(consumer, 6);
@@ -470,16 +492,25 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
         "SELECT instrument_sequence FROM marketdata_streamer.accepted_market_data_snapshot "
             + "WHERE venue_mic = ? AND symbol = ?",
         Long.class, "XTAI", "2330")).isEqualTo(expected.getInstrumentSequence());
-    assertThat(jdbc.queryForObject(
-        "SELECT snapshot_payload FROM marketdata_streamer.accepted_market_data_snapshot "
-            + "WHERE venue_mic = ? AND symbol = ?",
-        byte[].class, "XTAI", "2330")).containsExactly(expected.toByteArray());
-    LOGGER.info("Retained exact payload at instrument sequence {}", expected.getInstrumentSequence());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT snapshot_payload FROM marketdata_streamer.accepted_market_data_snapshot "
+                    + "WHERE venue_mic = ? AND symbol = ?",
+                byte[].class,
+                "XTAI",
+                "2330"))
+        .containsExactly(expected.toByteArray());
+    if (LOGGER.isInfoEnabled()) {
+      LOGGER.info(
+          "Retained exact payload at instrument sequence {}", expected.getInstrumentSequence());
+    }
   }
 
   /** Adapts the public acknowledgment seam to a synchronous broker group-offset commit. */
   private static void accept(
-      KafkaConsumer<String, byte[]> consumer, MarketDataSnapshotKafkaConsumer listener, long offset) {
+      KafkaConsumer<String, byte[]> consumer,
+      MarketDataSnapshotKafkaConsumer listener,
+      long offset) {
     final ConsumerRecord<String, byte[]> record = nextRecord(consumer);
     assertThat(record.offset()).isEqualTo(offset);
     assertThat(record.key()).isEqualTo(KEY);
@@ -502,7 +533,11 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
   private static void assertCommitted(KafkaConsumer<String, byte[]> consumer, long nextOffset) {
     final var actual = consumer.committed(Set.of(PARTITION), TIMEOUT).get(PARTITION);
     assertThat(actual).isEqualTo(new OffsetAndMetadata(nextOffset));
-    LOGGER.info("Broker group {} committed next offset {}", GROUP, actual.offset());
+    LOGGER
+        .atInfo()
+        .addArgument(GROUP)
+        .addArgument(() -> actual.offset())
+        .log("Broker group {} committed next offset {}");
   }
 
   private static KafkaConsumer<String, byte[]> consumer(String bootstrap) {
@@ -530,7 +565,9 @@ class MarketDataSnapshotKafkaConsumerIntegrationTest {
   private static long send(KafkaProducer<String, byte[]> producer, MarketDataSnapshot snapshot)
       throws Exception {
     final var record = new ProducerRecord<>(TOPIC, 0, KEY, snapshot.toByteArray());
-    record.headers().add("id", Base64.getEncoder().encode(HexFormat.of().parseHex(snapshot.getEventId())));
+    record
+        .headers()
+        .add("id", Base64.getEncoder().encode(HexFormat.of().parseHex(snapshot.getEventId())));
     return producer.send(record).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS).offset();
   }
 

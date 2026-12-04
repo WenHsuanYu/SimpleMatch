@@ -79,7 +79,7 @@ class MarketDataSnapshotBroadcasterTest {
   }
 
   @Test
-  void terminatesAStalledSubscriberWhenItsBoundedQueueIsFull() throws Exception {
+  void terminatesStalledSubscriberWhenItsBoundedQueueIsFull() throws Exception {
     final MarketDataSnapshotBroadcaster broadcaster = new MarketDataSnapshotBroadcaster(1);
     final BlockingObserver observer = new BlockingObserver();
     try (MarketDataSnapshotSubscription ignored =
@@ -104,11 +104,16 @@ class MarketDataSnapshotBroadcasterTest {
     final var third = snapshot("XTAI", "2317", 1);
     final var live = snapshot("XTAI", "2330", 4);
     final var observer = new RecordingObserver();
-    try (var broadcaster = new MarketDataSnapshotBroadcaster(2, 4, () -> {
-          loading.countDown();
-          awaitGate(release);
-          return List.of(newest, other, third);
-        }); var subscription = broadcaster.subscribe(Set.of(), observer)) {
+    try (var broadcaster =
+            new MarketDataSnapshotBroadcaster(
+                2,
+                4,
+                () -> {
+                  loading.countDown();
+                  awaitGate(release);
+                  return List.of(newest, other, third);
+                });
+        var subscription = broadcaster.subscribe(Set.of(), observer)) {
       assertThat(loading.await(2, TimeUnit.SECONDS)).isTrue();
       broadcaster.publish(snapshot("XTAI", "2330", 2));
       broadcaster.publish(live);
