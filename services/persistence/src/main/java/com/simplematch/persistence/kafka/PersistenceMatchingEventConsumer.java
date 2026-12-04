@@ -89,14 +89,16 @@ public final class PersistenceMatchingEventConsumer {
     } catch (RuntimeException | InvalidProtocolBufferException failure) {
       final DeliveryDecision decision =
           deliveryController.onFailure(delivery, failure);
-      LOGGER.warn(
-          "Persistence Matching Event delivery failed. "
-              + "Kafka topic={} partition={} offset={} decision={}",
-          record.topic(),
-          record.partition(),
-          record.offset(),
-          decision,
-          failure);
+      if (LOGGER.isWarnEnabled()) {
+        LOGGER.warn(
+            "Persistence Matching Event delivery failed. "
+                + "Kafka topic={} partition={} offset={} decision={}",
+            record.topic(),
+            record.partition(),
+            record.offset(),
+            decision,
+            failure);
+      }
       if (decision == DeliveryDecision.QUARANTINED) {
         status.recordQuarantined(delivery.position());
         consumer.pause(List.of(topicPartition));

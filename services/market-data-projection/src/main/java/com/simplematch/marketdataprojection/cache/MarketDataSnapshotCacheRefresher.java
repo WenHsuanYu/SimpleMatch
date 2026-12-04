@@ -35,7 +35,10 @@ public final class MarketDataSnapshotCacheRefresher {
         cache.put(entry);
         store.markRedisSnapshotCached(entry);
       } catch (RuntimeException failure) {
-        LOGGER.warn("market-data Redis snapshot remains pending key={}", entry.redisKey(), failure);
+        if (LOGGER.isWarnEnabled()) {
+          LOGGER.warn(
+              "market-data Redis snapshot remains pending key={}", entry.redisKey(), failure);
+        }
       }
     }
   }

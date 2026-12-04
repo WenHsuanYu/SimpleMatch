@@ -80,10 +80,12 @@ public final class UnifiedMarketDataConsumer {
           } catch (RuntimeException failure) {
             // A failed public transport may omit an intermediate version. Fresh subscribers must
             // bootstrap the latest committed PG snapshot; critical source progress remains intact.
-            LOGGER.warn(
-                "Unified Market Data could not encode or publish the gRPC Snapshot "
-                    + "after PostgreSQL commit. Kafka record: {}-{}@{}.",
-                record.topic(), record.partition(), record.offset(), failure);
+            if (LOGGER.isWarnEnabled()) {
+              LOGGER.warn(
+                  "Unified Market Data could not encode or publish the gRPC Snapshot "
+                      + "after PostgreSQL commit. Kafka record: {}-{}@{}.",
+                  record.topic(), record.partition(), record.offset(), failure);
+            }
           }
         });
     // No failed, in-memory delayed retry, DLQ handoff or gRPC callback may acknowledge this source

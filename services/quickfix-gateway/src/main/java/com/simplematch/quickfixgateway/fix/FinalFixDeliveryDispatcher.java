@@ -53,12 +53,14 @@ public final class FinalFixDeliveryDispatcher {
               intent.recipient().orderId().toString(), intent.report().orderStatus());
         }
       } catch (RuntimeException failure) {
-        LOGGER.warn(
-            "FIX delivery remains pending delivery_id={} event_id={} order_id={}",
-            intent.identity().deliveryId(),
-            intent.identity().eventId(),
-            intent.recipient().orderId(),
-            failure);
+        if (LOGGER.isWarnEnabled()) {
+          LOGGER.warn(
+              "FIX delivery remains pending delivery_id={} event_id={} order_id={}",
+              intent.identity().deliveryId(),
+              intent.identity().eventId(),
+              intent.recipient().orderId(),
+              failure);
+        }
         return;
       }
     }

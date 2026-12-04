@@ -94,14 +94,16 @@ public final class FinalMatchingEventAccountConsumer {
     } catch (RuntimeException | InvalidProtocolBufferException failure) {
       final DeliveryDecision decision =
           deliveryController.onFailure(delivery, failure);
-      LOGGER.warn(
-          "Account final Matching Event consumption failed: "
-              + "topic={} partition={} offset={} decision={}",
-          record.topic(),
-          record.partition(),
-          record.offset(),
-          decision,
-          failure);
+      if (LOGGER.isWarnEnabled()) {
+        LOGGER.warn(
+            "Account final Matching Event consumption failed: "
+                + "topic={} partition={} offset={} decision={}",
+            record.topic(),
+            record.partition(),
+            record.offset(),
+            decision,
+            failure);
+      }
       if (decision == DeliveryDecision.QUARANTINED) {
         status.recordQuarantined(delivery.position());
         consumer.pause(List.of(topicPartition));

@@ -12,7 +12,7 @@ import quickfix.SessionID;
 
 /** Submits durable commands to Risk and renders only outcomes that the gateway can prove. */
 final class RiskSubmissionResponder {
-  private static final Logger logger = LoggerFactory.getLogger(RiskSubmissionResponder.class);
+  private static final Logger LOGGER = LoggerFactory.getLogger(RiskSubmissionResponder.class);
   private static final String UNKNOWN_OUTCOME_CLIENT_TEXT =
       "SYSTEM_ERROR: order outcome is pending confirmation; no client action is required";
 
@@ -131,23 +131,28 @@ final class RiskSubmissionResponder {
       RiskSubmissionResult submission,
       RuntimeException error) {
     if (error == null) {
-      logger.warn(
+      if (LOGGER.isWarnEnabled()) {
+        LOGGER.warn(
+            "risk-service {} outcome unknown command_id={} order_id={} reason_code={}"
+                + " reason_text={}",
+            operation,
+            walRecord.recordId(),
+            walRecord.orderId(),
+            submission.reasonCode(),
+            submission.reasonText());
+      }
+      return;
+    }
+    if (LOGGER.isWarnEnabled()) {
+      LOGGER.warn(
           "risk-service {} outcome unknown command_id={} order_id={} reason_code={} reason_text={}",
           operation,
           walRecord.recordId(),
           walRecord.orderId(),
           submission.reasonCode(),
-          submission.reasonText());
-      return;
+          submission.reasonText(),
+          error);
     }
-    logger.warn(
-        "risk-service {} outcome unknown command_id={} order_id={} reason_code={} reason_text={}",
-        operation,
-        walRecord.recordId(),
-        walRecord.orderId(),
-        submission.reasonCode(),
-        submission.reasonText(),
-        error);
   }
 
   private RiskSubmissionFailure failure(

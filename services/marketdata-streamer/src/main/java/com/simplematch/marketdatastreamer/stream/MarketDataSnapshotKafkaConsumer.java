@@ -51,16 +51,20 @@ public final class MarketDataSnapshotKafkaConsumer {
     if (outcome == MarketDataSnapshotAcceptanceService.Outcome.ACCEPTED) {
       broadcaster.publish(snapshot);
     } else if (outcome == MarketDataSnapshotAcceptanceService.Outcome.CONFLICT) {
-      LOGGER.warn(
-          "discarding conflicting market-data snapshot at {}:{}:{}",
-          record.topic(), record.partition(), record.offset());
+      if (LOGGER.isWarnEnabled()) {
+        LOGGER.warn(
+            "discarding conflicting market-data snapshot at {}:{}:{}",
+            record.topic(), record.partition(), record.offset());
+      }
     }
     acknowledgment.acknowledge();
   }
 
   private static void logInvalid(ConsumerRecord<String, byte[]> record) {
-    LOGGER.warn(
-        "discarding invalid market-data snapshot at {}:{}:{}",
-        record.topic(), record.partition(), record.offset());
+    if (LOGGER.isWarnEnabled()) {
+      LOGGER.warn(
+          "discarding invalid market-data snapshot at {}:{}:{}",
+          record.topic(), record.partition(), record.offset());
+    }
   }
 }

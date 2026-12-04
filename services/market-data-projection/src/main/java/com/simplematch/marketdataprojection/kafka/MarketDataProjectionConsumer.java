@@ -109,21 +109,25 @@ public final class MarketDataProjectionConsumer {
           "non-critical delivery must commit after durable handoff");
     }
     if (result.retryAt() == null) {
+      if (LOGGER.isWarnEnabled()) {
+        LOGGER.warn(
+            "dead-lettered market-data projection topic={} partition={} offset={}",
+            delivery.position().topic(),
+            delivery.position().partition(),
+            delivery.position().offset(),
+            failure);
+      }
+      return;
+    }
+    if (LOGGER.isWarnEnabled()) {
       LOGGER.warn(
-          "dead-lettered market-data projection topic={} partition={} offset={}",
+          "delaying market-data projection topic={} partition={} offset={} until {}",
           delivery.position().topic(),
           delivery.position().partition(),
           delivery.position().offset(),
+          result.retryAt(),
           failure);
-      return;
     }
-    LOGGER.warn(
-        "delaying market-data projection topic={} partition={} offset={} until {}",
-        delivery.position().topic(),
-        delivery.position().partition(),
-        delivery.position().offset(),
-        result.retryAt(),
-        failure);
     retryScheduler.schedule(delivery, result.retryAt(), retry);
   }
 

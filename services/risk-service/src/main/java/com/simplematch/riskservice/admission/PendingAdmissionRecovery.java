@@ -68,13 +68,15 @@ public final class PendingAdmissionRecovery {
         lifecycleTransactions.finalizeAdmission(command.identity().commandId().value(), outcome);
         recovered++;
       } catch (RuntimeException failure) {
-        LOGGER.warn(
-            "Pending admission recovery attempt failed: "
-                + "command_id={} order_id={} account_id={} state_remains_pending=unknown",
-            command.identity().commandId().value(),
-            command.identity().orderId().value(),
-            command.identity().accountId().value(),
-            failure);
+        if (LOGGER.isWarnEnabled()) {
+          LOGGER.warn(
+              "Pending admission recovery attempt failed: "
+                  + "command_id={} order_id={} account_id={} state_remains_pending=unknown",
+              command.identity().commandId().value(),
+              command.identity().orderId().value(),
+              command.identity().accountId().value(),
+              failure);
+        }
       }
     }
     return recovered;

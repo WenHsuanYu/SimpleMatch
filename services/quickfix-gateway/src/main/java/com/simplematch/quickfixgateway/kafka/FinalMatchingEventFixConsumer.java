@@ -93,13 +93,15 @@ public final class FinalMatchingEventFixConsumer {
       }
     } catch (RuntimeException | InvalidProtocolBufferException failure) {
       final DeliveryDecision decision = deliveryController.onFailure(delivery, failure);
-      LOGGER.warn(
-          "Gateway final-event delivery failed topic={} partition={} offset={} decision={}",
-          record.topic(),
-          record.partition(),
-          record.offset(),
-          decision,
-          failure);
+      if (LOGGER.isWarnEnabled()) {
+        LOGGER.warn(
+            "Gateway final-event delivery failed topic={} partition={} offset={} decision={}",
+            record.topic(),
+            record.partition(),
+            record.offset(),
+            decision,
+            failure);
+      }
       if (decision == DeliveryDecision.QUARANTINED) {
         status.recordQuarantined(delivery.position());
         consumer.pause(List.of(topicPartition));
