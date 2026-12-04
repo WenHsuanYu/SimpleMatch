@@ -83,8 +83,9 @@ class LocalMemoryEvidenceTest {
 
   @Test
   void hostMeminfoPreservesAvailableAndSwapSeparatelyFromPhysicalMemory() {
-    final var host = LocalMemoryLinuxMetrics.hostMemory(
-        """
+    final var host =
+        LocalMemoryLinuxMetrics.hostMemory(
+            """
             MemTotal:       16384 kB
             MemFree:         4096 kB
             MemAvailable:    8192 kB

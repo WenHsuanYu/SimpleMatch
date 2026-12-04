@@ -2,6 +2,7 @@ package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,8 +49,8 @@ class KindTopologyTest {
     return Map.of("apiVersion", "v1", "kind", "NodeList", "items", nodes);
   }
 
-  private List<com.fasterxml.jackson.databind.JsonNode> docker(KubernetesApiFixture api) {
-    final var result = new ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+  private List<JsonNode> docker(KubernetesApiFixture api) {
+    final var result = new ArrayList<JsonNode>();
     for (int i = 0; i < 4; i++) {
       result.add(api.json.valueToTree(Map.of("Id", Integer.toString(i).repeat(64),
           "Name", "/observed-" + i, "Config", Map.of("Hostname", "observed-" + i,

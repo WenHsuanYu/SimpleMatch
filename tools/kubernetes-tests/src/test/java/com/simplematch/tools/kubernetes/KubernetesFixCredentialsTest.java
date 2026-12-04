@@ -50,16 +50,22 @@ class KubernetesFixCredentialsTest {
       properties.load(new StringReader(credentials.gatewaySecret("postgres://fixture")
           .path("stringData").path("quickfix-gateway.properties").asText()));
       final String prefix = "simplematch.quickfix-gateway.fix-security";
-      assertEquals(account.toString(), properties.getProperty(prefix + ".counterparties[0].account-ids[0]"));
+      assertEquals(
+          account.toString(), properties.getProperty(prefix + ".counterparties[0].account-ids[0]"));
       assertEquals(counterparty.toString(),
           properties.getProperty(prefix + ".counterparties[0].account-ids[1]"));
       final char[] password = properties.getProperty(prefix + ".key-store-password").toCharArray();
       final var stores = credentials.tlsSecret().path("data");
-      final SSLContext server = context(Base64.getDecoder().decode(stores.path("server.p12").asText()),
-          Base64.getDecoder().decode(stores.path("clients.p12").asText()), password);
+      final SSLContext server =
+          context(
+              Base64.getDecoder().decode(stores.path("server.p12").asText()),
+              Base64.getDecoder().decode(stores.path("clients.p12").asText()),
+              password);
       final var client = credentials.clientEnvironment();
-      final byte[] trust = Files.readAllBytes(Path.of(client.get("SIMPLEMATCH_LIVE_FIX_TRUST_STORE")));
-      final char[] clientPassword = client.get("SIMPLEMATCH_LIVE_FIX_KEY_STORE_PASSWORD").toCharArray();
+      final byte[] trust =
+          Files.readAllBytes(Path.of(client.get("SIMPLEMATCH_LIVE_FIX_TRUST_STORE")));
+      final char[] clientPassword =
+          client.get("SIMPLEMATCH_LIVE_FIX_KEY_STORE_PASSWORD").toCharArray();
       assertEquals(properties.getProperty(prefix + ".counterparties[0].username"),
           client.get("SIMPLEMATCH_LIVE_FIX_USERNAME"));
       assertEquals(properties.getProperty(prefix + ".counterparties[0].password"),
@@ -85,7 +91,8 @@ class KubernetesFixCredentialsTest {
     assertEquals("keep", Files.readString(sibling));
   }
 
-  private static SSLContext context(byte[] identity, byte[] trust, char[] password) throws Exception {
+  private static SSLContext context(byte[] identity, byte[] trust, char[] password)
+      throws Exception {
     return context(identity, trust, password, password);
   }
 
@@ -111,13 +118,15 @@ class KubernetesFixCredentialsTest {
     return store;
   }
 
-  private static boolean exchange(SSLContext serverContext, SSLContext clientContext) throws Exception {
+  private static boolean exchange(SSLContext serverContext, SSLContext clientContext)
+      throws Exception {
     return exchange(serverContext, clientContext, "localhost");
   }
 
   private static boolean exchange(SSLContext serverContext, SSLContext clientContext,
       String peerHost) throws Exception {
-    try (var server = (SSLServerSocket) serverContext.getServerSocketFactory().createServerSocket(0);
+    try (var server =
+            (SSLServerSocket) serverContext.getServerSocketFactory().createServerSocket(0);
         var executor = Executors.newVirtualThreadPerTaskExecutor()) {
       server.setNeedClientAuth(true);
       server.setSoTimeout(5_000);

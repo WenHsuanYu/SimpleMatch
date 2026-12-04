@@ -31,9 +31,19 @@ final class KubernetesApiFixture implements AutoCloseable {
             "preferredVersion", version("batch", "v1")),
         Map.of("name", "storage.k8s.io", "versions", List.of(version("storage.k8s.io", "v1")),
             "preferredVersion", version("storage.k8s.io", "v1")))));
-    put("/api/v1", Map.of("kind", "APIResourceList", "groupVersion", "v1", "resources",
-        List.of(resource("namespaces", "Namespace", false), resource("pods", "Pod", true),
-            resource("nodes", "Node", false), resource("persistentvolumes", "PersistentVolume", false))));
+    put(
+        "/api/v1",
+        Map.of(
+            "kind",
+            "APIResourceList",
+            "groupVersion",
+            "v1",
+            "resources",
+            List.of(
+                resource("namespaces", "Namespace", false),
+                resource("pods", "Pod", true),
+                resource("nodes", "Node", false),
+                resource("persistentvolumes", "PersistentVolume", false))));
     put("/apis/batch/v1", Map.of("kind", "APIResourceList", "groupVersion", "batch/v1",
         "resources", List.of(resource("jobs", "Job", true))));
     put("/apis/storage.k8s.io/v1", Map.of("kind", "APIResourceList",
@@ -41,7 +51,9 @@ final class KubernetesApiFixture implements AutoCloseable {
         List.of(resource("storageclasses", "StorageClass", false))));
     put("/api/v1/persistentvolumes", Map.of("apiVersion", "v1", "kind", "PersistentVolumeList",
         "items", List.of()));
-    put("/api/v1/namespaces", Map.of("apiVersion", "v1", "kind", "NamespaceList", "items", List.of()));
+    put(
+        "/api/v1/namespaces",
+        Map.of("apiVersion", "v1", "kind", "NamespaceList", "items", List.of()));
     documents.put("/readyz", "readyz check passed".getBytes(StandardCharsets.UTF_8));
     server.createContext("/", exchange -> {
       requests.add(exchange.getRequestURI().toString());
@@ -76,11 +88,32 @@ final class KubernetesApiFixture implements AutoCloseable {
 
   KubernetesClient client() throws Exception {
     final Path config = directory.resolve("kubeconfig.json");
-    Files.writeString(config, json.writeValueAsString(Map.of("apiVersion", "v1", "kind", "Config",
-        "current-context", "scenario", "clusters", List.of(Map.of("name", "scenario", "cluster",
-            Map.of("server", "http://127.0.0.1:" + server.getAddress().getPort()))),
-        "contexts", List.of(Map.of("name", "scenario", "context", Map.of("cluster", "scenario",
-            "user", "scenario"))), "users", List.of(Map.of("name", "scenario", "user", Map.of())))));
+    Files.writeString(
+        config,
+        json.writeValueAsString(
+            Map.of(
+                "apiVersion",
+                "v1",
+                "kind",
+                "Config",
+                "current-context",
+                "scenario",
+                "clusters",
+                List.of(
+                    Map.of(
+                        "name",
+                        "scenario",
+                        "cluster",
+                        Map.of("server", "http://127.0.0.1:" + server.getAddress().getPort()))),
+                "contexts",
+                List.of(
+                    Map.of(
+                        "name",
+                        "scenario",
+                        "context",
+                        Map.of("cluster", "scenario", "user", "scenario"))),
+                "users",
+                List.of(Map.of("name", "scenario", "user", Map.of())))));
     return new KubernetesClient(directory, config, "scenario", "scenario");
   }
 
@@ -94,8 +127,18 @@ final class KubernetesApiFixture implements AutoCloseable {
   }
 
   private static Map<String, Object> resource(String name, String kind, boolean namespaced) {
-    return Map.of("name", name, "singularName", kind.toLowerCase(java.util.Locale.ROOT), "kind", kind, "namespaced", namespaced,
-        "verbs", List.of("get", "list", "delete"),
-        "shortNames", name.equals("persistentvolumes") ? List.of("pv") : List.of());
+    return Map.of(
+        "name",
+        name,
+        "singularName",
+        kind.toLowerCase(java.util.Locale.ROOT),
+        "kind",
+        kind,
+        "namespaced",
+        namespaced,
+        "verbs",
+        List.of("get", "list", "delete"),
+        "shortNames",
+        name.equals("persistentvolumes") ? List.of("pv") : List.of());
   }
 }

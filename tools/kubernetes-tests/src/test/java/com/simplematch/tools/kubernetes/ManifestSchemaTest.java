@@ -1,7 +1,7 @@
 package com.simplematch.tools.kubernetes;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -80,7 +80,8 @@ class ManifestSchemaTest {
         "output ring must cover the selected owner's worst-case burst and its marker");
     assertTrue(pendingPublications >= maximumOutputEvents,
         "pending publications must cover the selected owner's worst-case burst");
-    assertEquals(1, Integer.bitCount(outputCapacity), "output ring capacity must be a power of two");
+    assertEquals(
+        1, Integer.bitCount(outputCapacity), "output ring capacity must be a power of two");
     assertTrue(distinctCommands >= maximumOutputEvents,
         "distinct command capacity must cover the Local fill-once command envelope");
     assertEquals("LOCAL_5_400", environment(matching, "MATCHING_TOPOLOGY_PROFILE"));
@@ -298,7 +299,8 @@ class ManifestSchemaTest {
   @TestFactory
   Stream<DynamicTest> validatesVerificationWorkloads() throws Exception {
     try (var files = Files.list(root.resolve("deploy/k8s/verification"))) {
-      final var manifests = files.filter(path -> path.toString().endsWith(".yaml")).sorted().toList();
+      final var manifests =
+          files.filter(path -> path.toString().endsWith(".yaml")).sorted().toList();
       assertFalse(manifests.isEmpty());
       return manifests.stream().map(path -> DynamicTest.dynamicTest(path.getFileName().toString(),
           () -> schemas.validate(Files.readString(path))));

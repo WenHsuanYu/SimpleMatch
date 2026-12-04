@@ -20,14 +20,17 @@ class CompleteLocalVerificationContractTest {
   void completeLocalScopeRejectsDedicatedKindSelection() throws Exception {
     final var result = run("mode", "verifyAllScope", "-PkubernetesMode=dedicated");
     assertEquals(1, result.exitCode(), result.output());
-    assertTrue(result.output().contains("Complete verification requires a disposable Kubernetes mode"),
+    assertTrue(
+        result.output().contains("Complete verification requires a disposable Kubernetes mode"),
         result.output());
   }
 
   @Test
   void completeLocalBuildRequiresJavaGatesBeforeKubernetesImageAcquisition() throws Exception {
     final Path graphCheck = temporary.resolve("check-verify-all-graph.init.gradle");
-    Files.writeString(graphCheck, """
+    Files.writeString(
+        graphCheck,
+        """
         gradle.projectsEvaluated {
           def owner = gradle.rootProject.findProject(':tools:kubernetes-tests')
           if (owner != null) {
@@ -60,7 +63,10 @@ class CompleteLocalVerificationContractTest {
     final var result = runWithGitState("tracked", 1, "",
         "Complete verification requires a committed, unchanged tracked source tree.");
     assertEquals(1, result.exitCode(), result.output());
-    assertTrue(result.output().contains("Complete verification requires a committed, unchanged tracked source tree."),
+    assertTrue(
+        result
+            .output()
+            .contains("Complete verification requires a committed, unchanged tracked source tree."),
         result.output());
   }
 
@@ -69,7 +75,10 @@ class CompleteLocalVerificationContractTest {
     final var result = runWithGitState("untracked", 0, "untracked-build-input.txt",
         "Complete verification requires committed or ignored build inputs.");
     assertEquals(1, result.exitCode(), result.output());
-    assertTrue(result.output().contains("Complete verification requires committed or ignored build inputs."),
+    assertTrue(
+        result
+            .output()
+            .contains("Complete verification requires committed or ignored build inputs."),
         result.output());
   }
 
@@ -78,7 +87,9 @@ class CompleteLocalVerificationContractTest {
     final Path bin = Files.createDirectory(temporary.resolve(label + "-bin"));
     final Path git = bin.resolve("git");
     final Path trace = temporary.resolve(label + "-git-trace.txt");
-    Files.writeString(git, """
+    Files.writeString(
+        git,
+        """
         #!/bin/sh
         if [ "$1" = "diff" ] && [ "$2" = "--quiet" ] && [ "$3" = "HEAD" ]; then
           printf 'diff\\n' >> "$PREFLIGHT_GIT_TRACE"
@@ -103,7 +114,8 @@ class CompleteLocalVerificationContractTest {
     final var result = run(label, environment, "verifyAllScope");
     if (result.output().contains(expectedFailure)) {
       final String expectedTrace = trackedDiffExit == 0 ? "diff\nuntracked\n" : "diff\n";
-      assertTrue(Files.exists(trace), "The real Gradle source guard did not invoke the Git fixture");
+      assertTrue(
+          Files.exists(trace), "The real Gradle source guard did not invoke the Git fixture");
       assertEquals(expectedTrace, Files.readString(trace),
           "The real Gradle source guard did not follow the controlled Git state");
     }

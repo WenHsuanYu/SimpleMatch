@@ -34,7 +34,8 @@ class KubernetesDiagnosticsTest {
           temporary.resolve("diagnostics-control-plane.json").toFile());
       assertTrue(snapshot.at("/items/0/status/containerStatuses/0/lastState/terminated")
           .path("reason").asText().equals("Error"));
-      final String logs = Files.readString(temporary.resolve("diagnostics-control-kube-scheduler.log"));
+      final String logs =
+          Files.readString(temporary.resolve("diagnostics-control-kube-scheduler.log"));
       assertTrue(logs.contains("leader election lost"));
       assertFalse(logs.contains("fixture-secret"));
       assertTrue(api.requests.stream().anyMatch(uri ->

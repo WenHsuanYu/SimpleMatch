@@ -15,7 +15,7 @@ class OwnedNamespaceTest {
   @TempDir Path temporary;
 
   @Test
-  void deletionUsesUidAndVersionAndRefusesAReplacedNamespace() throws Exception {
+  void deletionUsesUidAndVersionAndRefusesReplacedNamespace() throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
       api.put("/api/v1/namespaces/scenario", namespace("scenario", "original", "run"));
       final var client = api.client();
@@ -33,11 +33,13 @@ class OwnedNamespaceTest {
   }
 
   @Test
-  void absentResourcesHaveOneOptionalRepresentationAndCannotSatisfyRequiredReads() throws Exception {
+  void absentResourcesHaveOneOptionalRepresentationAndCannotSatisfyRequiredReads()
+      throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
       final var client = api.client();
       for (String kind : List.of("namespace", "storageclass")) {
-        assertTrue(client.find("get", kind, "missing", "--ignore-not-found", "-o", "json").isEmpty());
+        assertTrue(
+            client.find("get", kind, "missing", "--ignore-not-found", "-o", "json").isEmpty());
         assertThrows(IOException.class,
             () -> client.read("get", kind, "missing", "--ignore-not-found", "-o", "json"));
       }

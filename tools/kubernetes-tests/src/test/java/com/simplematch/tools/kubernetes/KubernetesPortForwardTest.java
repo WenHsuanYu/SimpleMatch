@@ -45,7 +45,7 @@ class KubernetesPortForwardTest {
   }
 
   @Test
-  void aShortFaultBudgetBoundsAForwarderThatNeverBecomesReady() {
+  void shortFaultBudgetBoundsForwarderThatNeverBecomesReady() {
     assertTimeout(Duration.ofSeconds(3), () -> assertThrows(TimeoutException.class,
         () -> KubernetesPortForward.start(command("silent", temporary.resolve("silent-pid")),
             temporary.resolve("silent.log"), 5001, Duration.ofMillis(200))));

@@ -38,7 +38,7 @@ class KubernetesOwnershipTest {
   }
 
   @Test
-  void creationAuthorityIsNotInferredFromAMissingApiObservation() throws Exception {
+  void creationAuthorityIsNotInferredFromMissingApiObservation() throws Exception {
     final var existing = new LinkedHashMap<>(receipt());
     existing.put("cluster_created", false);
     existing.put("cluster_prepared", false);

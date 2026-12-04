@@ -18,8 +18,17 @@ class KubernetesTeardownTest {
   void apiFailureStillAttemptsTheIndependentOwnedNodeCleanup() throws Exception {
     final var api = new IOException("API unavailable");
     final var nodes = new IOException("node cleanup failed");
-    final var failure = assertThrows(IOException.class, () -> KubernetesTeardown.clean(
-        () -> { throw api; }, () -> { throw nodes; }));
+    final var failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                KubernetesTeardown.clean(
+                    () -> {
+                      throw api;
+                    },
+                    () -> {
+                      throw nodes;
+                    }));
     assertSame(api, failure);
     assertSame(nodes, failure.getSuppressed()[0]);
   }

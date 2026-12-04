@@ -1,15 +1,15 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.nio.file.Files;
-import java.util.concurrent.TimeUnit;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,7 +17,7 @@ class VerificationWorkspaceTest {
   @TempDir Path temporary;
 
   @Test
-  void rejectsAReusedEvidenceDestinationAndPreservesItsContents() throws Exception {
+  void rejectsReusedEvidenceDestinationAndPreservesItsContents() throws Exception {
     final Path evidence = Files.createDirectory(temporary.resolve("existing"));
     final Path sentinel = Files.writeString(evidence.resolve("foreign.txt"), "preserve");
 

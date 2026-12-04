@@ -1,22 +1,22 @@
 package com.simplematch.tools.kubernetes;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,9 +30,16 @@ class VerificationRunTest {
     resources.setupFailure = primary;
     final Path evidence = temporary.resolve("evidence");
 
-    final Exception failure = assertThrows(IOException.class, () -> VerificationRun.verify(
-        new VerificationRequest(evidence, temporary.resolve("leases"), false), resources,
-        run -> { throw new AssertionError("setup did not complete"); }));
+    final Exception failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                VerificationRun.verify(
+                    new VerificationRequest(evidence, temporary.resolve("leases"), false),
+                    resources,
+                    run -> {
+                      throw new AssertionError("setup did not complete");
+                    }));
 
     assertSame(primary, failure);
     assertEquals("foreign owner", Files.readString(resources.external.resolve("foreign")));
@@ -58,13 +65,21 @@ class VerificationRunTest {
   @Test
   void keepsTheBusinessFailureAndItsCleanupFailure() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
-    final IOException primary = new IOException("business assertion failed password=primary-secret");
+    final IOException primary =
+        new IOException("business assertion failed password=primary-secret");
     final IOException cleanup = new IOException("owned cleanup failed password=cleanup-secret");
     resources.cleanupFailure = cleanup;
     final Path evidence = temporary.resolve("failed");
-    final var failure = assertThrows(IOException.class, () -> VerificationRun.verify(
-        new VerificationRequest(evidence, temporary.resolve("leases"), false), resources,
-        run -> { throw primary; }));
+    final var failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                VerificationRun.verify(
+                    new VerificationRequest(evidence, temporary.resolve("leases"), false),
+                    resources,
+                    run -> {
+                      throw primary;
+                    }));
 
     assertSame(primary, failure);
     assertArrayEquals(new Throwable[] {cleanup}, failure.getSuppressed());
@@ -125,9 +140,17 @@ class VerificationRunTest {
   void timeoutPreservesItsIdentityAndStillCleansOwnedResources() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     final TimeoutException timeout = new TimeoutException("scenario deadline");
-    final var failure = assertThrows(TimeoutException.class, () -> VerificationRun.verify(
-        new VerificationRequest(temporary.resolve("timeout"), temporary.resolve("leases"), false),
-        resources, run -> { throw timeout; }));
+    final var failure =
+        assertThrows(
+            TimeoutException.class,
+            () ->
+                VerificationRun.verify(
+                    new VerificationRequest(
+                        temporary.resolve("timeout"), temporary.resolve("leases"), false),
+                    resources,
+                    run -> {
+                      throw timeout;
+                    }));
     assertSame(timeout, failure);
     assertFalse(Files.exists(resources.owned));
   }

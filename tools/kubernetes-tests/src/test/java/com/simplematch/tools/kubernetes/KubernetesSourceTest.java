@@ -34,16 +34,25 @@ class KubernetesSourceTest {
   void executedProjectMetadataAndWrapperChangeTheRuntimeImageIdentity() throws Exception {
     final var commands = new BoundedCommand(repository, Map.of());
     commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();
-    for (String name : List.of("tools/kubernetes-tests/build.gradle.kts", "gradle.lockfile",
-        "gradlew", "settings-gradle.lockfile", "CMakePresets.json", "cmake/NativeOptions.cmake",
-        "services/query-service/build.gradle.kts", "tools/other/gradle.lockfile",
-        "tools/postgresql-bootstrap/src/main/java/com/simplematch/tools/postgresql/BootstrapSql.java",
-        "tools/postgresql-migration/src/main/java/com/simplematch/tools/postgresql/MigrationExecutor.java",
-        "services/quickfix-gateway/src/main/java/Gateway.java",
-        "services/persistence/src/main/java/Persistence.java",
-        "services/market-data-projection/src/main/java/Projection.java",
-        "services/marketdata-streamer/src/main/java/Streamer.java",
-        "services/query-service/src/main/java/Query.java")) {
+    for (String name :
+        List.of(
+            "tools/kubernetes-tests/build.gradle.kts",
+            "gradle.lockfile",
+            "gradlew",
+            "settings-gradle.lockfile",
+            "CMakePresets.json",
+            "cmake/NativeOptions.cmake",
+            "services/query-service/build.gradle.kts",
+            "tools/other/gradle.lockfile",
+            "tools/postgresql-bootstrap/src/main/java/"
+                + "com/simplematch/tools/postgresql/BootstrapSql.java",
+            "tools/postgresql-migration/src/main/java/"
+                + "com/simplematch/tools/postgresql/MigrationExecutor.java",
+            "services/quickfix-gateway/src/main/java/Gateway.java",
+            "services/persistence/src/main/java/Persistence.java",
+            "services/market-data-projection/src/main/java/Projection.java",
+            "services/marketdata-streamer/src/main/java/Streamer.java",
+            "services/query-service/src/main/java/Query.java")) {
       final Path file = repository.resolve(name);
       Files.createDirectories(file.getParent());
       final String before = KubernetesSource.fingerprint(repository, commands);
@@ -77,10 +86,13 @@ class KubernetesSourceTest {
   void recordsHostScenarioChangesWithoutInvalidatingUnchangedRuntimeBuildInputs() throws Exception {
     final var commands = new BoundedCommand(repository, Map.of());
     commands.run(List.of("git", "init", "--quiet"), "", Duration.ofSeconds(5)).checked();
-    for (String name : List.of("tools/kubernetes-tests/src/test/java/Scenario.java",
-        "scripts/end-to-end/critical-consumers/sql/resting-buy-admission.sql",
-        "tools/recovery-evidence-verifier/src/main/java/com/simplematch/tools/recovery/Verifier.java",
-        "services/quickfix-gateway/src/testFixtures/java/PreparedFixSubmission.java")) {
+    for (String name :
+        List.of(
+            "tools/kubernetes-tests/src/test/java/Scenario.java",
+            "scripts/end-to-end/critical-consumers/sql/resting-buy-admission.sql",
+            "tools/recovery-evidence-verifier/src/main/java/"
+                + "com/simplematch/tools/recovery/Verifier.java",
+            "services/quickfix-gateway/src/testFixtures/java/PreparedFixSubmission.java")) {
       final Path scenario = repository.resolve(name);
       Files.createDirectories(scenario.getParent());
       Files.writeString(scenario, "initial scenario");
@@ -88,7 +100,8 @@ class KubernetesSourceTest {
       final String verification = KubernetesSource.verificationFingerprint(repository, commands);
       Files.writeString(scenario, "changed actual assertion");
       assertEquals(runtime, KubernetesSource.fingerprint(repository, commands), name);
-      assertNotEquals(verification, KubernetesSource.verificationFingerprint(repository, commands), name);
+      assertNotEquals(
+          verification, KubernetesSource.verificationFingerprint(repository, commands), name);
     }
   }
 }

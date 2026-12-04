@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -24,7 +25,7 @@ class KubernetesImageIndexTest {
   private static final String OTHER_CONFIG = digest('5');
 
   @Test
-  void acceptsAPlatformLessWrapperAndOneLinuxAmd64ImageManifest() throws Exception {
+  void acceptsPlatformLessWrapperAndOneLinuxAmd64ImageManifest() throws Exception {
     final var content = Map.of(
         ROOT, index(List.of(indexDescriptor(NESTED))),
         NESTED, index(List.of(descriptor(IMAGE, "linux", "amd64"))),
@@ -112,12 +113,12 @@ class KubernetesImageIndexTest {
         OTHER_CONFIG, JSON.valueToTree(Map.of()));
     assertEquals(CONFIG, KubernetesImageIndex.resolveConfig(ROOT, valid::get));
 
-    final var nonempty = new java.util.HashMap<>(valid);
+    final var nonempty = new HashMap<>(valid);
     nonempty.put(OTHER_CONFIG, config("unknown", "unknown"));
     assertThrows(IllegalStateException.class,
         () -> KubernetesImageIndex.resolveConfig(ROOT, nonempty::get));
 
-    final var unrelated = new java.util.HashMap<>(valid);
+    final var unrelated = new HashMap<>(valid);
     unrelated.put(ROOT, index(List.of(descriptor(IMAGE, "linux", "amd64"),
         containerdAttachment(OTHER_IMAGE, NESTED))));
     assertThrows(IllegalStateException.class,
@@ -125,7 +126,7 @@ class KubernetesImageIndexTest {
   }
 
   @Test
-  void rejectsContainerdAttachmentsWithoutAValidSubjectOrNonRunnableConfig() {
+  void rejectsContainerdAttachmentsWithoutValidSubjectOrNonRunnableConfig() {
     final var unrelated = Map.of(
         ROOT, index(List.of(descriptor(IMAGE, "linux", "amd64"),
             containerdAttachment(OTHER_IMAGE, NESTED))),
@@ -239,7 +240,7 @@ class KubernetesImageIndexTest {
   }
 
   @Test
-  void rejectsADeclaredAmd64NestedBranchThatContainsOnlyArm64() {
+  void rejectsDeclaredAmd64NestedBranchThatContainsOnlyArm64() {
     final var content = Map.of(
         ROOT, index(List.of(indexDescriptor(NESTED, "linux", "amd64"),
             descriptor(IMAGE, "linux", "amd64"))),
@@ -271,17 +272,18 @@ class KubernetesImageIndexTest {
         "schemaVersion", 2, "mediaType", INDEX_TYPE, "manifests", manifests));
   }
 
-  private static Map<String, Object> descriptor(String digest) {
-    return Map.of("digest", digest, "mediaType", MANIFEST_TYPE);
-  }
-
   private static Map<String, Object> indexDescriptor(String digest) {
     return Map.of("digest", digest, "mediaType", INDEX_TYPE);
   }
 
-  private static Map<String, Object> indexDescriptor(String digest, String os, String architecture) {
+  private static Map<String, Object> indexDescriptor(
+      String digest, String os, String architecture) {
     return Map.of("digest", digest, "mediaType", INDEX_TYPE,
         "platform", Map.of("os", os, "architecture", architecture));
+  }
+
+  private static Map<String, Object> descriptor(String digest) {
+    return Map.of("digest", digest, "mediaType", MANIFEST_TYPE);
   }
 
   private static Map<String, Object> descriptor(String digest, String os, String architecture) {

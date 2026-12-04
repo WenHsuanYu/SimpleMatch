@@ -4,14 +4,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
-import java.nio.file.Path;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 
 class KubernetesInputTest {
-  private final Path manifest = Path.of(System.getProperty("verificationRepoRoot"),
-      "tools/market-reference-builder/config/market-reference/approved/2026-08-17/delivery/manifest.yaml");
+  private final Path manifest =
+      Path.of(
+          System.getProperty("verificationRepoRoot"),
+          "tools/market-reference-builder/config/market-reference/approved/2026-08-17/"
+              + "delivery/manifest.yaml");
 
   @Test
   void validatesTheExistingApprovedDeliveryWithoutRelabelingItsHistoricalDay() throws Exception {
@@ -28,10 +31,11 @@ class KubernetesInputTest {
   }
 
   @Test
-  void refusesARequestedDayThatDiffersFromTheApprovedDelivery() {
+  void refusesRequestedDayThatDiffersFromApprovedDelivery() {
     assertThrows(IllegalArgumentException.class,
         () -> KubernetesInput.load(manifest, LocalDate.parse("2026-08-18")));
   }
+
   @Test
   void deploymentUsesTheValidatedSnapshotAfterTheInputFileChanges(
       @org.junit.jupiter.api.io.TempDir Path temporary) throws Exception {

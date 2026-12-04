@@ -1,21 +1,21 @@
 package com.simplematch.tools.kubernetes;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -61,7 +61,7 @@ class BoundedCommandTest {
   }
 
   @Test
-  void capsOutputAndRejectsAResultWhoseEvidenceWasTruncated() throws Exception {
+  void capsOutputAndRejectsResultWhoseEvidenceWasTruncated() throws Exception {
     final var command = new BoundedCommand(temporary, Map.of());
     final var result = command.run(fixture("flood", ""), "", Duration.ofSeconds(5));
     assertEquals(0, result.exitCode());
@@ -98,7 +98,8 @@ class BoundedCommandTest {
       assertTrue(failure.get() instanceof InterruptedException);
       assertTrue(interrupted.get());
       for (String pid : Files.readAllLines(identities)) {
-        assertFalse(ProcessHandle.of(Long.parseLong(pid)).map(ProcessHandle::isAlive).orElse(false));
+        assertFalse(
+            ProcessHandle.of(Long.parseLong(pid)).map(ProcessHandle::isAlive).orElse(false));
       }
     } finally {
       worker.interrupt();
