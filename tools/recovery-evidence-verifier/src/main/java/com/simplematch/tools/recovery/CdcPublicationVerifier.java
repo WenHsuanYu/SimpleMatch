@@ -7,6 +7,7 @@ import static com.simplematch.tools.recovery.ReportFields.text;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -148,7 +149,7 @@ public final class CdcPublicationVerifier {
         headers.isArray() && headers.size() == 7,
         "unexpected header count in complete known Debezium 3.6 shape");
     final Map<String, String> values = new HashMap<>();
-    final java.util.ArrayList<String> wire = new java.util.ArrayList<>();
+    final ArrayList<String> wire = new ArrayList<>();
     for (JsonNode header : headers) {
       final String name = text(header, "name");
       final byte[] encoded = bytes(header, "value_hex");

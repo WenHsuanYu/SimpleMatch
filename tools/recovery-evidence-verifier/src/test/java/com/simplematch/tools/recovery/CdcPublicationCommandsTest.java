@@ -5,9 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -43,16 +48,16 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var probe =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("probe.json").toFile());
-    final String headers = "{\"note\":\"\ufffd\"}";
+    final String headers = "{\"note\":\"" + (char) 0xFFFD + "\"}";
     probe.put("headers_json", headers);
     mapper.writeValue(directory.resolve("probe.json").toFile(), probe);
     final var record = mapper.readTree(directory.resolve("record.json").toFile());
     final String encoded =
-        java.util.HexFormat.of()
-            .formatHex(headers.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-    ((com.fasterxml.jackson.databind.node.ObjectNode) record.path("headers").get(1))
+        HexFormat.of()
+            .formatHex(headers.getBytes(StandardCharsets.UTF_8));
+    ((ObjectNode) record.path("headers").get(1))
         .put("value_hex", malformed ? encoded.replace("efbfbd", "ff") : encoded);
     mapper.writeValue(directory.resolve("record.json").toFile(), record);
     assertEquals(
@@ -86,7 +91,7 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var record =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("record.json").toFile());
     record.set(
         field,
@@ -120,15 +125,15 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var record =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("record.json").toFile());
-    ((com.fasterxml.jackson.databind.node.ObjectNode) record.path("headers").get(index))
+    ((ObjectNode) record.path("headers").get(index))
         .put(
             "value_hex",
-            java.util.HexFormat.of()
+            HexFormat.of()
                 .formatHex(
                     (value == null ? "" : value)
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                        .getBytes(StandardCharsets.UTF_8)));
     mapper.writeValue(directory.resolve("record.json").toFile(), record);
     final var result =
         command("record", "probe.json", "baseline.tsv", "record.json", "publication.json");
@@ -141,16 +146,16 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var record =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("record.json").toFile());
-    ((com.fasterxml.jackson.databind.node.ObjectNode) record.path("headers").get(6))
+    ((ObjectNode) record.path("headers").get(6))
         .put("name", "id");
     mapper.writeValue(directory.resolve("record.json").toFile(), record);
     assertEquals(
         1,
         command("record", "probe.json", "baseline.tsv", "record.json", "publication.json")
             .status());
-    ((com.fasterxml.jackson.databind.node.ObjectNode) record.path("headers").get(6))
+    ((ObjectNode) record.path("headers").get(6))
         .put("name", "private-unexpected");
     mapper.writeValue(directory.resolve("record.json").toFile(), record);
     assertEquals(
@@ -162,7 +167,7 @@ class CdcPublicationCommandsTest {
   @ParameterizedTest
   @ValueSource(
       strings = {"", "0\t5\n0\t5\n", "0\t-1\n1\t2\n", "0\t5\textra\n", "0\t9223372036854775808\n"})
-  void malformedBaselineCannotProduceAPass(String baseline) throws Exception {
+  void malformedBaselineCannotProducePassingResult(String baseline) throws Exception {
     fixture();
     Files.writeString(directory.resolve("baseline.tsv"), baseline);
     assertEquals(
@@ -188,7 +193,7 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var probe =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("probe.json").toFile());
     probe.remove(field);
     mapper.writeValue(directory.resolve("probe.json").toFile(), probe);
@@ -230,8 +235,8 @@ class CdcPublicationCommandsTest {
           header.path("name").textValue()
               + ":"
               + new String(
-                  java.util.HexFormat.of().parseHex(header.path("value_hex").textValue()),
-                  java.nio.charset.StandardCharsets.UTF_8));
+                  HexFormat.of().parseHex(header.path("value_hex").textValue()),
+                  StandardCharsets.UTF_8));
     }
     wire.put("headers", String.join(separator, headers));
     mapper.writeValue(directory.resolve("wire.json").toFile(), wire);
@@ -272,7 +277,7 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var observed =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("probe.json").toFile());
     assertEquals(0, command("same-probe", "probe.json", "probe.json").status());
     switch (field) {
@@ -283,10 +288,10 @@ class CdcPublicationCommandsTest {
         observed.put(field, "6368616e676564");
         observed.put(
             "payload_sha256",
-            java.util.HexFormat.of()
+            HexFormat.of()
                 .formatHex(
-                    java.security.MessageDigest.getInstance("SHA-256")
-                        .digest("changed".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+                    MessageDigest.getInstance("SHA-256")
+                        .digest("changed".getBytes(StandardCharsets.UTF_8))));
       }
       default -> observed.put(field, "changed-private-value");
     }
@@ -301,7 +306,7 @@ class CdcPublicationCommandsTest {
     fixture();
     final var mapper = new ObjectMapper();
     final var current =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("probe.json").toFile());
     current.remove(List.of("business_identity", "reservation_id", "account_id", "payload_sha256"));
     current.put("aggregate_id", "reservation-42");
@@ -326,12 +331,12 @@ class CdcPublicationCommandsTest {
     assertEquals(
         "00000000-0000-0000-0000-000000000042",
         mapper.readTree(directory.resolve("selected.json").toFile()).path("event_id").textValue());
-    ((com.fasterxml.jackson.databind.node.ArrayNode) request.path("rows"))
+    ((ArrayNode) request.path("rows"))
         .add(current.deepCopy().put("event_id", "00000000-0000-0000-0000-000000000043"));
     mapper.writeValue(directory.resolve("request.json").toFile(), request);
     assertEquals(1, command("outbox-probe", "request.json", "selected.json").status());
     assertFalse(Files.exists(directory.resolve("selected.json")));
-    ((com.fasterxml.jackson.databind.node.ArrayNode) request.path("rows")).remove(2);
+    ((ArrayNode) request.path("rows")).remove(2);
     baseline.put("aggregate_id", "different-reservation");
     mapper.writeValue(directory.resolve("request.json").toFile(), request);
     assertEquals(1, command("outbox-probe", "request.json", "selected.json").status());
@@ -357,7 +362,7 @@ class CdcPublicationCommandsTest {
     assertEquals(0, command("evidence", "publication.json").status());
     final var mapper = new ObjectMapper();
     final var report =
-        (com.fasterxml.jackson.databind.node.ObjectNode)
+        (ObjectNode)
             mapper.readTree(directory.resolve("publication.json").toFile());
     if (field.equals("schema_version")) {
       report.put(field, 1);

@@ -47,8 +47,10 @@ class MarketDataEvidenceVerifierTest {
     observed.put("matchingReady", 5);
     mapper.writeValue(restoration.toFile(), observed);
 
-    assertEquals("local/market-data/rebuild",
-        new MarketDataEvidenceVerifier().write(directory, directory.resolve("local-verdict.json"), 5));
+    assertEquals(
+        "local/market-data/rebuild",
+        new MarketDataEvidenceVerifier()
+            .write(directory, directory.resolve("local-verdict.json"), 5));
     final JsonNode verdict = mapper.readTree(directory.resolve("local-verdict.json").toFile());
     assertEquals("PASS", verdict.path("status").asText());
     assertTrue(checkPassed(verdict, "matchingIsolation"));
@@ -125,7 +127,8 @@ class MarketDataEvidenceVerifierTest {
         new Rejection("restoration", "projectionReady", "false", "projectionRestored"),
         new Rejection("restoration", "streamerReady", "false", "streamerRestored"),
         new Rejection("restoration", "matchingReady", "14", "matchingIsolation"),
-        new Rejection("restoration", "criticalConsumersReady", "false", "criticalConsumersRestored"));
+        new Rejection(
+            "restoration", "criticalConsumersReady", "false", "criticalConsumersRestored"));
   }
 
   @Test
@@ -221,26 +224,33 @@ class MarketDataEvidenceVerifierTest {
   }
 
   private void fixture() throws Exception {
-    final JsonNode snapshot = mapper.readTree("""
-        {"sourceMatchingEventId":"event-1","venueMic":"XTAI","symbol":"1101",
-         "instrumentSequence":1,"sourcePartitionId":0,"sourceKafkaOffset":9,
-         "completeSnapshot":true,"lastTrade":null,
-         "bids":[{"priceUnits":100000,"quantityShares":100}],"asks":[]}
-        """);
-    final JsonNode critical = mapper.readTree("""
-        {"persistenceProgress":[{"partition_id":0,"last_processed_offset":9}],
-         "accountProgress":[],"quickfixProgress":[]}
-        """);
+    final JsonNode snapshot =
+        mapper.readTree(
+            """
+            {"sourceMatchingEventId":"event-1","venueMic":"XTAI","symbol":"1101",
+             "instrumentSequence":1,"sourcePartitionId":0,"sourceKafkaOffset":9,
+             "completeSnapshot":true,"lastTrade":null,
+             "bids":[{"priceUnits":100000,"quantityShares":100}],"asks":[]}
+            """);
+    final JsonNode critical =
+        mapper.readTree(
+            """
+            {"persistenceProgress":[{"partition_id":0,"last_processed_offset":9}],
+             "accountProgress":[],"quickfixProgress":[]}
+            """);
     for (String name : List.of("baseline-snapshot", "rebuilt-snapshot")) {
       mapper.writeValue(directory.resolve(name + ".json").toFile(), snapshot);
     }
     for (String name : List.of("critical-before", "critical-after")) {
       mapper.writeValue(directory.resolve(name + ".json").toFile(), critical);
     }
-    mapper.writeValue(directory.resolve("restoration.json").toFile(), mapper.readTree("""
-        {"redisRepaired":true,"projectionReady":true,"streamerReady":true,
-         "matchingReady":15,"criticalConsumersReady":true}
-        """));
+    mapper.writeValue(
+        directory.resolve("restoration.json").toFile(),
+        mapper.readTree(
+            """
+            {"redisRepaired":true,"projectionReady":true,"streamerReady":true,
+             "matchingReady":15,"criticalConsumersReady":true}
+            """));
   }
 
   private CommandResult evaluate() throws Exception {
