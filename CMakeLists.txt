@@ -205,7 +205,17 @@ if(BUILD_TESTING)
   simplematch_enable_sanitizers(simplematch_matching_core_allocation_tests)
 
   include(GoogleTest)
-  gtest_discover_tests(simplematch_matching_ingress_tests)
+  if(SIMPLEMATCH_ENABLE_MESSAGING)
+    # These two broker tests share the fixture topic and must not race on its offsets.
+    # Discover them separately so unrelated native tests remain parallelizable.
+    gtest_discover_tests(simplematch_matching_ingress_tests
+        TEST_FILTER "-RdkafkaCppApiBrokerTest.*")
+    gtest_discover_tests(simplematch_matching_ingress_tests
+        TEST_FILTER "RdkafkaCppApiBrokerTest.*"
+        PROPERTIES RESOURCE_LOCK "simplematch_kafka_cpp_api")
+  else()
+    gtest_discover_tests(simplematch_matching_ingress_tests)
+  endif()
   gtest_discover_tests(simplematch_matching_core_allocation_tests)
   add_test(
       NAME simplematch_matching_capacity_benchmark

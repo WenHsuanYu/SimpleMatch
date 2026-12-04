@@ -95,8 +95,19 @@ is an optional, explicit local developer check (`./gradlew sourceLint`), not a
 prerequisite or dependency of `staticAnalysis` or `verifyAll`. Run
 `./gradlew --no-daemon verifyAllScope` to check those
 prerequisites, the reachable Docker `default` context with a local Unix socket,
-and committed source before the full invocation. Query
-JUnit and static analysis must pass before Kubernetes image acquisition begins;
+and committed source before the full invocation.
+
+The messaging-enabled Native CTest suite also requires an independently owned,
+disposable Kafka Broker and a precreated single-partition topic. Export the two
+fixture variables `SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS` and
+`SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC` for the `verifyAll` process; see
+[Native broker verification](native-verification.md#isolated-kafka-broker-tests).
+Keep that Broker alive until verification ends, then check its exact run-owned
+identity before cleanup. Neither CTest nor Gradle starts this fixture; absent
+variables produce skipped tests that the required `nativeTest` gate rejects.
+Never point this fixture at a shared or canonical Broker.
+
+Query JUnit and static analysis must pass before Kubernetes image acquisition begins;
 all other complete-local test owners and cleanup assertions remain required.
 `manifestCheck` selects strict Local renders and verification workload schemas;
 it rejects non-Local profiles. This scope amendment does not disable any

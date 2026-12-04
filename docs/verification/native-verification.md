@@ -74,6 +74,9 @@ Keep the test topic private to this run. Check container identity and ownership 
 Without the Broker and topic variables, normal CTest skips both tests.
 With `SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE=1`, the transactional test fails if either variable is missing.
 The Gradle `nativeTest` task rejects skipped tests. Do not count a skipped Broker test as a passed integration test.
+CTest serializes only these two Broker tests with a shared `RESOURCE_LOCK`, because
+they operate on the same disposable topic and would otherwise race on end offsets
+when Native test parallelism exceeds one. Other CTest cases remain parallelizable.
 The old `SIMPLEMATCH_KAFKA_CPP_API_STABLE_GROUP` setting is no longer required.
 
 The 2026-11-27 isolated Kafka 4.3.1 run passed both Broker tests.
