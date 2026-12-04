@@ -6,7 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /** Boots the independently rebuildable read-side query service. */
 @SpringBootApplication
 public class QueryServiceApplication {
-  private QueryServiceApplication() {}
+  /** Keeps the configuration class subclassable without exposing a public constructor. */
+  QueryServiceApplication() {}
 
   /** Starts the query service process. */
   public static void main(String[] args) {

@@ -6,7 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /** Starts the account-service Spring application. */
 @SpringBootApplication
 public class AccountServiceApplication {
-  private AccountServiceApplication() {}
+  /** Keeps the configuration class subclassable without exposing a public constructor. */
+  AccountServiceApplication() {}
 
   /** Starts the account-service process. */
   public static void main(String[] args) {

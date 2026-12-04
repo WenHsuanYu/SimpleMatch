@@ -6,7 +6,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 /** Boots the rebuildable projection service. */
 @SpringBootApplication
 public class PersistenceApplication {
-  private PersistenceApplication() {}
+  /** Keeps the configuration class subclassable without exposing a public constructor. */
+  PersistenceApplication() {}
 
   /** Starts the persistence service. */
   public static void main(String[] args) {
