@@ -54,7 +54,10 @@ class PmdPolicyTest {
         assertTrue(references.all { it != null && javaCategory.matches(it) })
         assertEquals(expectedCategories, references.toSet())
         val authorizedExclusions = mapOf(
-            "category/java/codestyle.xml" to setOf("CommentDefaultAccessModifier", "UseExplicitTypes"),
+            "category/java/codestyle.xml" to setOf(
+                "CommentDefaultAccessModifier", "UseExplicitTypes",
+                "LocalVariableCouldBeFinal", "MethodArgumentCouldBeFinal"
+            ),
             "category/java/design.xml" to setOf("LawOfDemeter", "InvalidJavaBean", "LoosePackageCoupling")
         )
         for (index in 0 until rules.length) {

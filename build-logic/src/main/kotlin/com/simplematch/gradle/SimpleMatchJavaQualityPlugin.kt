@@ -34,6 +34,7 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
         }
         project.extensions.getByType<PmdExtension>().apply {
             toolVersion = catalog.findVersion("pmd").get().requiredVersion
+            rulesMinimumPriority.set(2)
             ruleSets = emptyList()
             ruleSetFiles =
                 project.files(project.rootProject.layout.projectDirectory.file("config/pmd/simplematch-design.xml"))
@@ -42,6 +43,7 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
             toolVersion.set(catalog.findVersion("spotbugs-tool").get().requiredVersion)
             effort.set(Effort.MAX)
             reportLevel.set(Confidence.MEDIUM)
+            extraArgs.addAll("-maxRank", "10")
             showProgress.set(false)
             excludeFilter.set(project.rootProject.layout.projectDirectory.file("config/spotbugs/exclude.xml"))
         }

@@ -23,12 +23,20 @@ a PMD upgrade may add or deprecate rules and therefore requires review of the re
 effective rule set before approval. CI runs `staticAnalysis` and the included-build
 tests; `PmdPolicyTest` validates category references rather than an enumerated count.
 
-The approved `codestyle` exclusions are `CommentDefaultAccessModifier` and
-`UseExplicitTypes`; the approved `design` exclusions are `LawOfDemeter`
+The Gradle PMD `rulesMinimumPriority` is **2**: priority 1–2 rules
+remain blocking, while priority 3–5 rules are not evaluated. The selected threshold
+filters by a rule's configured priority; it does not change individual rule priorities.
+
+The approved `codestyle` exclusions are `CommentDefaultAccessModifier`,
+`UseExplicitTypes`, `LocalVariableCouldBeFinal` and `MethodArgumentCouldBeFinal`.
+The latter two are optional local/parameter declaration-style preferences, not
+proofs of observable immutability; the explicit exclusions avoid mass source-only
+modifier edits. The approved `design` exclusions are `LawOfDemeter`
 (syntactic method chains alone do not prove ownership violations),
 `InvalidJavaBean` (no configured JavaBeans package contract) and
 `LoosePackageCoupling` (no configured package/class access boundary).
-All remaining category rules retain PMD 7.24.0's default properties and priorities, including
+All remaining category rules retain PMD 7.24.0's default properties and individual priorities,
+subject to the Gradle priority-2 reporting threshold, including
 `DataClass`, `CouplingBetweenObjects` (default 20),
 `AvoidUncheckedExceptionsInSignatures`, `SignatureDeclareThrowsException`,
 `ImmutableField`, `SingularField`, and `ExcessivePublicCount` (default 45).

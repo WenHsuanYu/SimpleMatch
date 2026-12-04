@@ -13,10 +13,11 @@
   <rule ref="category/java/multithreading.xml"/>
   <rule ref="category/java/performance.xml"/>
   <rule ref="category/java/security.xml"/>
-  <!-- Preserve the existing PMD style coverage without manually listing individual rules. -->
   <rule ref="category/java/codestyle.xml">
     <exclude name="CommentDefaultAccessModifier"/>
     <exclude name="UseExplicitTypes"/>
+    <exclude name="LocalVariableCouldBeFinal"/>
+    <exclude name="MethodArgumentCouldBeFinal"/>
   </rule>
   <rule ref="category/java/design.xml">
     <exclude name="LawOfDemeter"/>

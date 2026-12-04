@@ -125,6 +125,14 @@ class JavaQualityScopeTest {
             tasks.register("assertQualitySources") {
                 dependsOn("testClasses", "testFixturesClasses", "integrationTestClasses")
                 doLast {
+                    check(project.extensions.getByType(org.gradle.api.plugins.quality.PmdExtension::class.java)
+                        .rulesMinimumPriority.get() == 2) { "PMD minimum priority must be 2" }
+                    val spotbugsOptions = project.extensions
+                        .getByType(com.github.spotbugs.snom.SpotBugsExtension::class.java)
+                        .extraArgs.get()
+                    check(spotbugsOptions.windowed(2).contains(listOf("-maxRank", "10"))) {
+                        "SpotBugs must use the supported -maxRank option with rank 10"
+                    }
                     for (setName in listOf("main", "test", "testFixtures", "integrationTest")) {
                         val suffix = setName.replaceFirstChar(Char::uppercaseChar)
                         val handwritten = file("src/${'$'}setName/java/fixture/Owned.java")
