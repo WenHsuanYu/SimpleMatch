@@ -15,7 +15,9 @@ import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeoutException;
 
-/** Holds one accepted order, proves actual fail-closed ingress, and recovers delivery after DB loss. */
+/**
+ * Holds one accepted order, proves actual fail-closed ingress, and recovers delivery after DB loss.
+ */
 final class KubernetesCriticalDelivery implements AutoCloseable {
   private record PublishedBoundary(long eventStart, long commandEnd) {}
 
@@ -39,9 +41,15 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
     this.variables = Map.copyOf(variables);
     postgres = new KubernetesPostgres(context.target());
     connectors = new KubernetesConnectors(context.target());
-    final var database = context.target().client().read("get", "statefulset", "postgres", "-o", "json");
-    if (!context.target().run().runId().equals(database.path("metadata").path("labels")
-        .path(OwnedNamespace.OWNER_LABEL).asText()) || database.path("spec").path("replicas").asInt() != 1) {
+    final var database =
+        context.target().client().read("get", "statefulset", "postgres", "-o", "json");
+    if (!context
+            .target()
+            .run()
+            .runId()
+            .equals(
+                database.path("metadata").path("labels").path(OwnedNamespace.OWNER_LABEL).asText())
+        || database.path("spec").path("replicas").asInt() != 1) {
       throw new IllegalStateException("database fault requires this run's single PostgreSQL owner");
     }
     postgresUid = database.path("metadata").path("uid").asText();
@@ -64,63 +72,83 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
     final PublishedBoundary boundary;
     try (var management = target.client().forward("pod/" + target.gatewayPod(), 8080,
         fix.resolve("paused-management-forward.log"))) {
-      boundary = KubernetesCriticalDeliveryPauses.run(
-          () -> KubernetesMatchingPause.stop(context, partition),
-          matching -> {
-            pausedMatching = matching;
-            try {
-              requirePausedIngress(fix, management.port());
-              Files.writeString(fix.resolve("reject-release"), "reject\n");
-              awaitFile(fix.resolve("rejected.json"), client);
-              assertEquals("8", json.readTree(fix.resolve("rejected.json").toFile())
-                  .path("execType").asText());
-            } finally {
-              pausedMatching = null;
-            }
-          },
-          () -> {
-            // CDC stays paused while Matching resumes: the held command cannot be consumed.
-            final var rejected = new HashMap<>(variables);
-            rejected.put("cl_ord_id", "REJ-" + variables.get("cl_ord_id"));
-            final String rejectionSql = "SELECT count(*) FROM risk_service.admission_journal "
-                + "WHERE account_id = :'account_id'::uuid AND cl_ord_id = :'cl_ord_id';";
-            assertEquals("0", postgres.execute(rejectionSql, rejected, remaining()).strip());
-            assertEquals(start, end(events.positions(remaining()), "matchingCommands", partition),
-                "CDC must not publish the held command between Matching pauses");
-          },
-          matching -> {
-            pausedMatching = matching;
-            try {
-              assertEquals(start, end(events.positions(remaining()), "matchingCommands", partition),
-                  "CDC must remain held when the second Matching pause begins");
-              connectors.setState("risk-service-outbox", "RUNNING", remaining());
-              riskPaused = false;
-              long published;
-              do {
-                remaining();
-                published = end(events.positions(remaining()), "matchingCommands", partition);
-                if (published > start) {
-                  break;
+      boundary =
+          KubernetesCriticalDeliveryPauses.run(
+              () -> KubernetesMatchingPause.stop(context, partition),
+              matching -> {
+                pausedMatching = matching;
+                try {
+                  requirePausedIngress(fix, management.port());
+                  Files.writeString(fix.resolve("reject-release"), "reject\n");
+                  awaitFile(fix.resolve("rejected.json"), client);
+                  assertEquals(
+                      "8",
+                      json.readTree(fix.resolve("rejected.json").toFile())
+                          .path("execType")
+                          .asText());
+                } finally {
+                  pausedMatching = null;
                 }
-                Thread.sleep(250);
-              } while (true);
-              final long beforeEvents = end(events.positions(remaining()), "matchingEvents", partition);
-              postgresStopped = true;
-              scalePostgres(0, remaining());
-              target.client().execute("", remaining(), "delete", "pod", "postgres-0",
-                  "--ignore-not-found", "--grace-period=1", "--wait=false").checked();
-              do {
-                remaining();
-                if (postgresPods() == 0) {
-                  break;
+              },
+              () -> {
+                // CDC stays paused while Matching resumes: the held command cannot be consumed.
+                final var rejected = new HashMap<>(variables);
+                rejected.put("cl_ord_id", "REJ-" + variables.get("cl_ord_id"));
+                final String rejectionSql =
+                    "SELECT count(*) FROM risk_service.admission_journal "
+                        + "WHERE account_id = :'account_id'::uuid AND cl_ord_id = :'cl_ord_id';";
+                assertEquals("0", postgres.execute(rejectionSql, rejected, remaining()).strip());
+                assertEquals(
+                    start,
+                    end(events.positions(remaining()), "matchingCommands", partition),
+                    "CDC must not publish the held command between Matching pauses");
+              },
+              matching -> {
+                pausedMatching = matching;
+                try {
+                  assertEquals(
+                      start,
+                      end(events.positions(remaining()), "matchingCommands", partition),
+                      "CDC must remain held when the second Matching pause begins");
+                  connectors.setState("risk-service-outbox", "RUNNING", remaining());
+                  riskPaused = false;
+                  long published;
+                  do {
+                    remaining();
+                    published = end(events.positions(remaining()), "matchingCommands", partition);
+                    if (published > start) {
+                      break;
+                    }
+                    Thread.sleep(250);
+                  } while (true);
+                  final long beforeEvents =
+                      end(events.positions(remaining()), "matchingEvents", partition);
+                  postgresStopped = true;
+                  scalePostgres(0, remaining());
+                  target
+                      .client()
+                      .execute(
+                          "",
+                          remaining(),
+                          "delete",
+                          "pod",
+                          "postgres-0",
+                          "--ignore-not-found",
+                          "--grace-period=1",
+                          "--wait=false")
+                      .checked();
+                  do {
+                    remaining();
+                    if (postgresPods() == 0) {
+                      break;
+                    }
+                    Thread.sleep(250);
+                  } while (true);
+                  return new PublishedBoundary(beforeEvents, published);
+                } finally {
+                  pausedMatching = null;
                 }
-                Thread.sleep(250);
-              } while (true);
-              return new PublishedBoundary(beforeEvents, published);
-            } finally {
-              pausedMatching = null;
-            }
-          });
+              });
     }
     final JsonNode observed = events.observeAccepted(admission, boundary.eventStart(), "outage");
     assertEquals(0, postgresPods(), "Matching must publish while PostgreSQL has no Pod");
@@ -130,9 +158,14 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
     final var durableVariables = new HashMap<>(variables);
     durableVariables.put("order_id", admission.required("orderId").asText());
     durableVariables.put("event_id", observed.required("eventId").asText());
-    final var durable = postgres.await(sql("resting-buy-durable-state.sql"), durableVariables,
-        value -> List.of("persistence", "account", "quickfix").stream()
-            .allMatch(owner -> value.path("events").path(owner + "Count").asInt() == 1), remaining());
+    final var durable =
+        postgres.await(
+            sql("resting-buy-durable-state.sql"),
+            durableVariables,
+            value ->
+                List.of("persistence", "account", "quickfix").stream()
+                    .allMatch(owner -> value.path("events").path(owner + "Count").asInt() == 1),
+            remaining());
     final String deliverySql;
     try (var resource = java.util.Objects.requireNonNull(
         getClass().getResourceAsStream("/resting-buy/gateway-delivery.sql"))) {
@@ -142,10 +175,12 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
         value -> "SENT".equals(value.path("status").asText()), remaining());
     assertEquals(observed.path("eventId"), delivery.path("eventId"));
     Files.writeString(fix.resolve("complete.next"), delivery.required("execId").asText());
-    Files.move(fix.resolve("complete.next"), fix.resolve("complete"), StandardCopyOption.ATOMIC_MOVE);
+    Files.move(
+        fix.resolve("complete.next"), fix.resolve("complete"), StandardCopyOption.ATOMIC_MOVE);
     awaitFile(fix.resolve("completed.json"), client);
     context.admission().open(context.target(), "outage-recovered");
-    final var finalAdmission = json.readTree(postgres.execute(sql("resting-buy-admission.sql"), variables));
+    final var finalAdmission =
+        json.readTree(postgres.execute(sql("resting-buy-admission.sql"), variables));
     assertEquals(admission.path("commandId"), finalAdmission.path("commandId"));
     final var facts = new KubernetesOrderFacts(finalAdmission, delivery, durable,
         json.readTree(fix.resolve("completed.json").toFile()));
@@ -190,7 +225,10 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
   private void restorePostgres() throws Exception {
     if (postgresStopped) {
       scalePostgres(1);
-      context.target().client().waitFor("jsonpath={.status.readyReplicas}=1", "statefulset/postgres");
+      context
+          .target()
+          .client()
+          .waitFor("jsonpath={.status.readyReplicas}=1", "statefulset/postgres");
       postgresStopped = false;
     }
   }

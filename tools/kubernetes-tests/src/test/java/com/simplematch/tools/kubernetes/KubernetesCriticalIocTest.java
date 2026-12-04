@@ -4,12 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
@@ -88,7 +90,7 @@ class KubernetesCriticalIocTest {
 
   @Test
   void incompletePublicationAndRecoveryGatesCannotBlockPastSharedDeadline() {
-    for (String phase : java.util.List.of("publication", "recovery")) {
+    for (String phase : List.of("publication", "recovery")) {
       final var stalled = new CompletableFuture<Void>();
       final var finished = new FutureTask<Void>(() -> null);
       final var window = KubernetesCriticalIoc.CompletionWindow.start(
@@ -149,7 +151,7 @@ class KubernetesCriticalIocTest {
           source.admission(), source.command(), source.before(), source.account(),
           expectation, source.event()));
 
-      for (String field : java.util.List.of("orderType", "timeInForce", "side",
+      for (String field : List.of("orderType", "timeInForce", "side",
           "venueMic", "symbol", "tradingDay", "artifactContentSha256",
           "routingAlgorithmVersion", "tradingSessionId")) {
         final var changed = source.command().deepCopy();
@@ -158,7 +160,7 @@ class KubernetesCriticalIocTest {
             source.admission(), changed, source.before(), source.account(), expectation,
             source.event()), field);
       }
-      for (String field : java.util.List.of("quantityShares", "priceUnits")) {
+      for (String field : List.of("quantityShares", "priceUnits")) {
         final var changed = source.command().deepCopy();
         changed.put(field, 1);
         assertThrows(AssertionError.class, () -> KubernetesCriticalIoc.requireCommandObservation(
@@ -177,7 +179,7 @@ class KubernetesCriticalIocTest {
         throws Exception {
       final var source = iocSource();
       final var expectation = iocExpectation();
-      for (String field : java.util.List.of("venueMic", "symbol", "side",
+      for (String field : List.of("venueMic", "symbol", "side",
           "tradingDay", "artifactContentSha256", "routingAlgorithmVersion")) {
         final var changed = source.admission().deepCopy();
         changed.put(field, "incorrect");
@@ -185,14 +187,14 @@ class KubernetesCriticalIocTest {
             changed, source.command(), source.before(), source.account(), expectation,
             source.event()), field);
       }
-      for (String field : java.util.List.of("quantityShares", "priceUnits")) {
+      for (String field : List.of("quantityShares", "priceUnits")) {
         final var changed = source.admission().deepCopy();
         changed.put(field, 1);
         assertThrows(AssertionError.class, () -> KubernetesCriticalIoc.requireCommandObservation(
             changed, source.command(), source.before(), source.account(), expectation,
             source.event()), field);
       }
-      for (String field : java.util.List.of("tradingDay", "artifactContentSha256",
+      for (String field : List.of("tradingDay", "artifactContentSha256",
           "routingAlgorithmVersion", "tradingSessionId")) {
         final var changed = source.event().deepCopy();
         ((ObjectNode) changed.path("context")).put(field, "incorrect");
@@ -252,7 +254,7 @@ class KubernetesCriticalIocTest {
     }
 
     private record IocSource(ObjectNode admission, ObjectNode command,
-        com.fasterxml.jackson.databind.JsonNode before, ObjectNode event, UUID account) {}
+        JsonNode before, ObjectNode event, UUID account) {}
   }
 
   @Test

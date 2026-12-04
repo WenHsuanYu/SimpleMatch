@@ -5,14 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.tools.riskmatchinge2e.KafkaObservationSession.CloseBarrierExpectation;
 import com.simplematch.tools.riskmatchinge2e.KafkaObservationSession.TopicEndPositions;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 
 /** Closes the existing session last and proves terminal Matching and consumer business effects. */
@@ -20,7 +23,7 @@ final class KubernetesTradingClose {
   private final KubernetesBusinessEnvironment.PublicOrder context;
   private final KubernetesMatchingEvents events;
   private final ObjectMapper json = new ObjectMapper();
-  private final com.fasterxml.jackson.databind.node.ObjectNode report = json.createObjectNode();
+  private final ObjectNode report = json.createObjectNode();
   private final long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
 
   KubernetesTradingClose(KubernetesBusinessEnvironment.PublicOrder context,
@@ -44,9 +47,16 @@ final class KubernetesTradingClose {
     final var after = awaitBarriers(before);
     final String session = target.client().read("get", "configmap", "matching-session-config",
         "-o", "json").required("data").required("trading_session_id").asText();
-    save("barriers", events.closeBarriers(new CloseBarrierExpectation(session,
-        context.settings().day().toString(), context.input().artifact().identity().contentSha256(),
-        context.input().artifact().artifact().metadata().routingAlgorithmVersion(), before, after)));
+    save(
+        "barriers",
+        events.closeBarriers(
+            new CloseBarrierExpectation(
+                session,
+                context.settings().day().toString(),
+                context.input().artifact().identity().contentSha256(),
+                context.input().artifact().artifact().metadata().routingAlgorithmVersion(),
+                before,
+                after)));
     awaitClosedOwners(after);
     verifyExpiration(admission, expectedUtilizedNotional);
   }
@@ -99,7 +109,8 @@ final class KubernetesTradingClose {
           assertTrue(age >= 0 && age <= 5_000, "closed owner observation must be fresh");
           assertEquals(1, runtime.required("schema_version").asInt());
           assertEquals("RUNNING", runtime.required("runtime_state").asText());
-          assertTrue(seenPartitions.add(partition), "a close partition must have one observed owner");
+          assertTrue(
+              seenPartitions.add(partition), "a close partition must have one observed owner");
           runtimes.add(runtime);
           break;
         }
@@ -120,9 +131,9 @@ final class KubernetesTradingClose {
     variables.put("order_id", admission.required("orderId").asText());
     variables.put("exec_type", "C");
     final String deliverySql;
-    try (var resource = java.util.Objects.requireNonNull(getClass()
+    try (var resource = Objects.requireNonNull(getClass()
         .getResourceAsStream("/resting-buy/gateway-delivery.sql"))) {
-      deliverySql = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+      deliverySql = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
     }
     final var delivery = postgres.await(deliverySql, variables,
         value -> value.path("count").asInt() == 1, remaining());
@@ -137,13 +148,15 @@ final class KubernetesTradingClose {
     save("durable", durable);
     assertEquals("RESERVATION_STATUS_RELEASED", durable.path("account").path("status").asText());
     for (String field : List.of("remainingQuantity", "reservedNotional", "limitReservedNotional")) {
-      assertEquals(0, new BigDecimal(durable.required("account").required(field).asText()).signum());
+      assertEquals(
+          0, new BigDecimal(durable.required("account").required(field).asText()).signum());
     }
     assertEquals(0, expectedUtilizedNotional.compareTo(new BigDecimal(
         durable.required("account").required("limitUtilizedNotional").asText())),
         "terminal close must not undo previously filled R18 BUY utilization");
     assertEquals(0, durable.required("events").required("quarantineCount").asInt());
-    assertEquals(delivery.required("eventId"), durable.required("persistence").required("lastEventId"));
+    assertEquals(
+        delivery.required("eventId"), durable.required("persistence").required("lastEventId"));
   }
 
   private void save(String name, JsonNode value) throws Exception {

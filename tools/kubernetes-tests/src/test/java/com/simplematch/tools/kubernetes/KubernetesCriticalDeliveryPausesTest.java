@@ -15,25 +15,29 @@ class KubernetesCriticalDeliveryPausesTest {
     final var stopCount = new AtomicInteger();
     final var resumedCount = new AtomicInteger();
 
-    final String result = KubernetesCriticalDeliveryPauses.run(
-        () -> {
-          stopCount.incrementAndGet();
-          return new SimulatedStop(clock, resumedCount);
-        },
-        paused -> {
-          assertEquals(0, resumedCount.get());
-          paused.consume(7); // Gateway pause and rejected FIX receipt
-        },
-        () -> {
-          assertEquals(1, resumedCount.get(), "Matching must resume before durable SQL observation");
-          clock.addAndGet(4); // Durable rejection check with the connector still paused
-        },
-        paused -> {
-          paused.consume(7); // Connect offset, PostgreSQL scale/delete and no-Pod oracle
-          assertEquals(1, resumedCount.get(),
-              "Matching must be resumed before the second independent fault window");
-          return "postgres-absent";
-        });
+    final String result =
+        KubernetesCriticalDeliveryPauses.run(
+            () -> {
+              stopCount.incrementAndGet();
+              return new SimulatedStop(clock, resumedCount);
+            },
+            paused -> {
+              assertEquals(0, resumedCount.get());
+              paused.consume(7); // Gateway pause and rejected FIX receipt
+            },
+            () -> {
+              assertEquals(
+                  1, resumedCount.get(), "Matching must resume before durable SQL observation");
+              clock.addAndGet(4); // Durable rejection check with the connector still paused
+            },
+            paused -> {
+              paused.consume(7); // Connect offset, PostgreSQL scale/delete and no-Pod oracle
+              assertEquals(
+                  1,
+                  resumedCount.get(),
+                  "Matching must be resumed before the second independent fault window");
+              return "postgres-absent";
+            });
 
     assertEquals("postgres-absent", result);
     assertEquals(2, stopCount.get());
@@ -46,14 +50,23 @@ class KubernetesCriticalDeliveryPausesTest {
     final var stopped = new AtomicInteger();
     final var resumed = new AtomicInteger();
 
-    assertThrows(IllegalStateException.class, () -> KubernetesCriticalDeliveryPauses.run(
-        () -> {
-          stopped.incrementAndGet();
-          return new SimulatedStop(clock, resumed);
-        },
-        ignored -> { throw new IllegalStateException("FIX rejection failed"); },
-        () -> { throw new AssertionError("durable SQL must not run after rejection failure"); },
-        ignored -> { throw new AssertionError("outage must not start after rejection failure"); }));
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            KubernetesCriticalDeliveryPauses.run(
+                () -> {
+                  stopped.incrementAndGet();
+                  return new SimulatedStop(clock, resumed);
+                },
+                ignored -> {
+                  throw new IllegalStateException("FIX rejection failed");
+                },
+                () -> {
+                  throw new AssertionError("durable SQL must not run after rejection failure");
+                },
+                ignored -> {
+                  throw new AssertionError("outage must not start after rejection failure");
+                }));
 
     assertEquals(1, stopped.get());
     assertEquals(1, resumed.get());

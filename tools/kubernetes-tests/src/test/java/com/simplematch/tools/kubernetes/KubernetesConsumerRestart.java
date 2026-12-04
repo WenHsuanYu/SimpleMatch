@@ -17,15 +17,18 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.StreamSupport;
 
 /** Replaces one real Persistence Pod and checks its rehydrated durable Kafka cursor. */
 final class KubernetesConsumerRestart {
   private static final String WORKLOAD = "persistence";
   private static final String IMAGE = "simplematch/persistence:local";
   private static final Duration BUDGET = Duration.ofMinutes(3);
-  private static final String CURSOR_STATE = """
+  private static final String CURSOR_STATE =
+      """
       SELECT json_build_object(
         'progress', COALESCE((SELECT json_agg(row_to_json(p) ORDER BY p.partition_id)
           FROM (SELECT partition_id, last_processed_offset
@@ -174,7 +177,7 @@ final class KubernetesConsumerRestart {
         && pod.at("/status/containerStatuses").size() == 1
         && "persistence".equals(pod.at("/status/containerStatuses/0/name").asText())
         && pod.at("/status/containerStatuses/0/ready").asBoolean()
-        && java.util.stream.StreamSupport.stream(
+        && StreamSupport.stream(
             pod.at("/status/conditions").spliterator(), false).anyMatch(condition ->
                 "Ready".equals(condition.path("type").asText())
                     && "True".equals(condition.path("status").asText()));
@@ -187,7 +190,7 @@ final class KubernetesConsumerRestart {
   }
 
   private static JsonNode controller(JsonNode references, String kind) {
-    final var controlling = java.util.stream.StreamSupport.stream(references.spliterator(), false)
+    final var controlling = StreamSupport.stream(references.spliterator(), false)
         .filter(value -> value.path("controller").asBoolean()).toList();
     assertEquals(1, controlling.size(), "resource must have exactly one controller");
     assertEquals(kind, controlling.getFirst().path("kind").asText());
@@ -228,7 +231,7 @@ final class KubernetesConsumerRestart {
       JsonNode positions, MatchingTopologyProfile profile) {
     assertTrue(positions.isArray() && !positions.isEmpty(),
         "Persistence has no prior durable matching.events traffic");
-    final var seen = new java.util.HashSet<Integer>();
+    final var seen = new HashSet<Integer>();
     for (var row : positions) {
       final int partition = row.path("partition_id").asInt(-1);
       assertTrue(row.path("partition_id").isIntegralNumber()

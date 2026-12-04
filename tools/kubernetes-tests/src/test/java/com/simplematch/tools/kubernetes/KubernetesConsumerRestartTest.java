@@ -5,9 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -34,13 +35,15 @@ class KubernetesConsumerRestartTest {
   @Test
   void replicaSetMustBeOwnedByTheCurrentDeployment() throws Exception {
     final var owner = KubernetesConsumerRestart.requireOwner(pod(), "run-1", "image:locked");
-    final var replicaSet = json.readTree("""
-        {"metadata":{"uid":"rs-1","labels":{"simplematch.io/verification-run":"run-1"},
-           "ownerReferences":[{"kind":"Deployment","name":"persistence",
-             "uid":"deployment-1","controller":true}]},
-         "spec":{"selector":{"matchLabels":{"app.kubernetes.io/name":"persistence"}},
-           "template":{"spec":{"containers":[{"image":"image:locked"}]}}}}
-        """);
+    final var replicaSet =
+        json.readTree(
+            """
+            {"metadata":{"uid":"rs-1","labels":{"simplematch.io/verification-run":"run-1"},
+               "ownerReferences":[{"kind":"Deployment","name":"persistence",
+                 "uid":"deployment-1","controller":true}]},
+             "spec":{"selector":{"matchLabels":{"app.kubernetes.io/name":"persistence"}},
+               "template":{"spec":{"containers":[{"image":"image:locked"}]}}}}
+            """);
     KubernetesConsumerRestart.requireReplicaSetOwner(replicaSet, owner, "run-1",
         "deployment-1", "image:locked");
     final var wrong = replicaSet.deepCopy();
@@ -76,12 +79,16 @@ class KubernetesConsumerRestartTest {
 
   @Test
   void restoredCursorMustMatchDurableNextOffset() throws Exception {
-    final var progress = json.readTree("""
-        [{"partition_id":7,"last_processed_offset":11}]
-        """);
-    final var valid = json.readTree("""
-        {"quarantined":false,"committedOffsets":{"7":12}}
-        """);
+    final var progress =
+        json.readTree(
+            """
+            [{"partition_id":7,"last_processed_offset":11}]
+            """);
+    final var valid =
+        json.readTree(
+            """
+            {"quarantined":false,"committedOffsets":{"7":12}}
+            """);
     KubernetesConsumerRestart.requireRestoredOffsets(
         progress, valid, MatchingTopologyProfile.STANDARD_15_150);
     for (String report : new String[] {
@@ -117,8 +124,9 @@ class KubernetesConsumerRestartTest {
             status, local));
   }
 
-  private com.fasterxml.jackson.databind.JsonNode pod() throws Exception {
-    return json.readTree("""
+  private JsonNode pod() throws Exception {
+    return json.readTree(
+        """
         {"metadata":{"name":"persistence-a","uid":"uid-1",
            "labels":{"simplematch.io/verification-run":"run-1"},
            "ownerReferences":[{"kind":"ReplicaSet","uid":"rs-1",

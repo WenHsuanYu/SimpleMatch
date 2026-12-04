@@ -6,11 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** Rejects false catch-up from a broker position lacking the exact durable Account event. */
@@ -34,9 +37,9 @@ class KubernetesPausedAccountCatchupTest {
   @Test
   void accountKafkaBoundaryUsesIndependentLocalAndStandardPartitionSets() {
     for (var profile : MatchingTopologyProfile.values()) {
-      final String rows = java.util.stream.IntStream.range(0, profile.partitionCount())
+      final String rows = IntStream.range(0, profile.partitionCount())
           .mapToObj(partition -> "account.lifecycle:" + partition + ":" + (partition + 1))
-          .collect(java.util.stream.Collectors.joining("\n"));
+          .collect(Collectors.joining("\n"));
       assertEquals(profile.partitionCount(),
           KubernetesPausedAccountCatchup.parseEndOffsets(rows, profile).size());
       assertThrows(AssertionError.class,
@@ -56,9 +59,11 @@ class KubernetesPausedAccountCatchupTest {
     final var receipt = new KubernetesPausedAccountCatchup.Receipt(
         UUID.randomUUID().toString(), UUID.randomUUID().toString(), 0, 5,
         "a".repeat(64), 3000);
-    final var checkpoints = json.readTree("""
-        [{"partition":0,"offset":5,"state":"READY"}]
-        """);
+    final var checkpoints =
+        json.readTree(
+            """
+            [{"partition":0,"offset":5,"state":"READY"}]
+            """);
     final var observed = json.valueToTree(Map.of(
         "inbox", List.of(Map.of("eventId", receipt.eventId(), "topic", "account.lifecycle",
             "partition", 0, "offset", 5, "payloadSha256", receipt.payloadSha256())),
@@ -69,18 +74,20 @@ class KubernetesPausedAccountCatchupTest {
         checkpoints, observed, Map.of(0, 6L), List.of(receipt)));
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
         checkpoints, observed, Map.of(0, 7L), List.of(receipt)));
-    final var ahead = json.readTree("""
-        [{"partition":0,"offset":6,"state":"READY"}]
-        """);
+    final var ahead =
+        json.readTree(
+            """
+            [{"partition":0,"offset":6,"state":"READY"}]
+            """);
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
         ahead, observed, Map.of(0, 6L), List.of(receipt)));
     final var wrongEvent = observed.deepCopy();
-    ((com.fasterxml.jackson.databind.node.ObjectNode) wrongEvent.at("/inbox/0"))
+    ((ObjectNode) wrongEvent.at("/inbox/0"))
         .put("payloadSha256", "b".repeat(64));
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
         checkpoints, wrongEvent, Map.of(0, 6L), List.of(receipt)));
     final var wrongAccount = observed.deepCopy();
-    ((com.fasterxml.jackson.databind.node.ObjectNode) wrongAccount.at("/accounts/0"))
+    ((ObjectNode) wrongAccount.at("/accounts/0"))
         .put("eventId", UUID.randomUUID().toString());
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
         checkpoints, wrongAccount, Map.of(0, 6L), List.of(receipt)));
@@ -106,7 +113,7 @@ class KubernetesPausedAccountCatchupTest {
     assertEquals(account, message.getAccountId());
     assertEquals(event, message.getMetadata().getEventId());
     assertEquals(3000, message.getReservedNotional().getUnits());
-    ((com.fasterxml.jackson.databind.node.ObjectNode) fixture.at("/seeds/1"))
+    ((ObjectNode) fixture.at("/seeds/1"))
         .put("accountId", account);
     assertThrows(IllegalArgumentException.class,
         () -> KubernetesPausedAccountPublisher.seeds(fixture));

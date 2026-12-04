@@ -7,8 +7,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.StringReader;
-import java.net.InetSocketAddress;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Properties;
@@ -27,31 +27,43 @@ class KubernetesGatewayAdmissionTest {
     final var posts = new AtomicInteger();
     final var server = HttpServer.create(new InetSocketAddress(
         InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0), 0);
-    server.createContext("/operations", exchange -> {
-      if (!token.equals(exchange.getRequestHeaders().getFirst("X-SimpleMatch-Operator-Token"))) {
-        reply(exchange, 401, "{}");
-        return;
-      }
-      if ("/operations/status".equals(exchange.getRequestURI().getPath())) {
-        reply(exchange, 200, """
-            {"gateState":"PRE_OPEN","tradingSystemStatus":{"openEligible":true}}
-            """);
-      } else if ("POST".equals(exchange.getRequestMethod())
-          && "/operations/open".equals(exchange.getRequestURI().getPath())) {
-        posts.incrementAndGet();
-        reply(exchange, 200, """
-            {"accepted":true,"gateState":"OPEN","tradingSystemStatus":{"openEligible":true}}
-            """);
-      } else if ("POST".equals(exchange.getRequestMethod())
-          && "/operations/close-day".equals(exchange.getRequestURI().getPath())) {
-        posts.incrementAndGet();
-        reply(exchange, 200, """
-            {"accepted":true,"gateState":"CLOSED","reason":"MARKET_CLOSED"}
-            """);
-      } else {
-        reply(exchange, 405, "{}");
-      }
-    });
+    server.createContext(
+        "/operations",
+        exchange -> {
+          if (!token.equals(
+              exchange.getRequestHeaders().getFirst("X-SimpleMatch-Operator-Token"))) {
+            reply(exchange, 401, "{}");
+            return;
+          }
+          if ("/operations/status".equals(exchange.getRequestURI().getPath())) {
+            reply(
+                exchange,
+                200,
+                """
+                {"gateState":"PRE_OPEN","tradingSystemStatus":{"openEligible":true}}
+                """);
+          } else if ("POST".equals(exchange.getRequestMethod())
+              && "/operations/open".equals(exchange.getRequestURI().getPath())) {
+            posts.incrementAndGet();
+            reply(
+                exchange,
+                200,
+                """
+                {"accepted":true,"gateState":"OPEN","tradingSystemStatus":{"openEligible":true}}
+                """);
+          } else if ("POST".equals(exchange.getRequestMethod())
+              && "/operations/close-day".equals(exchange.getRequestURI().getPath())) {
+            posts.incrementAndGet();
+            reply(
+                exchange,
+                200,
+                """
+                {"accepted":true,"gateState":"CLOSED","reason":"MARKET_CLOSED"}
+                """);
+          } else {
+            reply(exchange, 405, "{}");
+          }
+        });
     server.start();
     try {
       final var result = admission.open(server.getAddress().getPort(), Duration.ofSeconds(5));

@@ -34,14 +34,16 @@ final class KubernetesPausedAccountCatchup {
   private static final String RECEIPT_PREFIX = "QUERY_PAUSED_ACCOUNT_RECEIPTS=";
   private static final Pattern END_OFFSET = Pattern.compile(
       "^account\\.lifecycle:([0-9]+):([0-9]+)$");
-  private static final String CHECKPOINTS = """
+  private static final String CHECKPOINTS =
+      """
       SELECT COALESCE(json_agg(json_build_object(
         'partition', partition_id, 'offset', last_processed_offset,
         'state', recovery_state) ORDER BY partition_id), '[]'::json)::text
       FROM query_service.projection_checkpoint
       WHERE source_topic = 'account.lifecycle';
       """;
-  private static final String PROJECTIONS = """
+  private static final String PROJECTIONS =
+      """
       SELECT json_build_object(
         'inbox', (SELECT COALESCE(json_agg(json_build_object(
           'eventId', event_id::text, 'topic', source_topic, 'partition', partition_id,
@@ -122,7 +124,8 @@ final class KubernetesPausedAccountCatchup {
     assertEquals(target.run().runId(),
         actual.path("metadata").path("labels").path(OwnedNamespace.OWNER_LABEL).asText());
     assertFalse(actual.path("metadata").path("uid").asText().isBlank());
-    assertTrue(KubernetesJobs.condition(actual, "Complete"), "Account publisher Job did not finish");
+    assertTrue(
+        KubernetesJobs.condition(actual, "Complete"), "Account publisher Job did not finish");
     assertEquals(inputUid, target.client().read("get", "configmap", jobName, "-o", "json")
         .path("metadata").path("uid").asText(), "Account input changed during publication");
     context.workloadImages().verifySelected(target.client(), target.run(),

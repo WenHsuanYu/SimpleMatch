@@ -51,7 +51,8 @@ public final class KubernetesPausedAccountPublisher {
         String.class, Integer.class, Object.class, Object.class);
     final var send = producerClass.getMethod("send", recordClass);
     final var receipts = new ArrayList<Map<String, Object>>();
-    try (var producer = (AutoCloseable) producerClass.getConstructor(Map.class).newInstance(options)) {
+    try (var producer =
+        (AutoCloseable) producerClass.getConstructor(Map.class).newInstance(options)) {
       for (var seed : seeds) {
         final byte[] payload = payload(seed);
         final Object record = recordConstructor.newInstance(

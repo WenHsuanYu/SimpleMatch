@@ -7,12 +7,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.PreparedFixSubmission;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -218,7 +221,7 @@ final class KubernetesCriticalIoc {
     private final long deadlineNanos;
 
     private CompletionWindow(LongSupplier monotonicClock, Duration duration) {
-      this.monotonicClock = java.util.Objects.requireNonNull(monotonicClock);
+      this.monotonicClock = Objects.requireNonNull(monotonicClock);
       if (duration.isZero() || duration.isNegative()
           || duration.compareTo(FIX_COMPLETION_WINDOW) > 0) {
         throw new IllegalArgumentException("FIX completion window must fit within 285 seconds");
@@ -457,11 +460,11 @@ final class KubernetesCriticalIoc {
       // leaves; it is not a live resting quantity after reservation release.
       assertEquals(order.rule().boardLotShares(), finalOrder.path("leaves").asLong(-1));
       assertEquals(0, finalOrder.path("remaining").asLong(-1));
-      assertEquals(0, new java.math.BigDecimal(finalOrder.path("reserved").asText()).signum());
+      assertEquals(0, new BigDecimal(finalOrder.path("reserved").asText()).signum());
       final String payloadHash = observed.path("payloadSha256").asText();
       assertTrue(payloadHash.matches("[0-9a-f]{64}"),
           "The Matching Event payload SHA-256 must contain 64 lowercase hexadecimal characters");
-      for (String owner : java.util.List.of("persistence", "account", "fix")) {
+      for (String owner : List.of("persistence", "account", "fix")) {
         assertEquals(payloadHash, finalOrder.path(owner + "PayloadSha256").asText());
       }
       final var delivery = completionWindow.runBounded("FIX SENT PG state", IOC_BUDGET,
