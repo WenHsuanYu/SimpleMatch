@@ -29,7 +29,8 @@ class V2ContractValidatorTest {
   }
 
   @DisplayName(
-      "invalid identifiers, timestamps, currency, quantities, and prices fail at the v2 command seam")
+      "invalid identifiers, timestamps, currency, quantities, and prices fail at the v2 "
+          + "command seam")
   @Test
   void rejectsInvalidBusinessValues() {
     assertThrows(

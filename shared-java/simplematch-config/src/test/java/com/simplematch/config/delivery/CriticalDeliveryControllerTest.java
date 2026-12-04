@@ -91,7 +91,8 @@ class CriticalDeliveryControllerTest {
   }
 
   private DeliveryRecord record(String eventId, String topic, int partition, long offset) {
-    return new DeliveryRecord(eventId, new DeliveryPosition(topic, partition, offset), new byte[] {1});
+    return new DeliveryRecord(
+        eventId, new DeliveryPosition(topic, partition, offset), new byte[] {1});
   }
 
   private static final class RecordingQuarantineStore implements QuarantineStore {

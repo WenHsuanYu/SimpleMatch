@@ -40,22 +40,26 @@ class PostgresJdbcUrlTest {
   void preservesPostgresTlsQueryParameters() {
     final PostgresJdbcUrl settings =
         PostgresJdbcUrl.parse(
-            "postgresql://alice:secret@db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/etc/tls/ca.crt");
+            "postgresql://alice:secret@db.example:5433/"
+                + "simplematch?sslmode=verify-full&sslrootcert=/etc/tls/ca.crt");
 
     assertThat(settings.jdbcUrl())
         .isEqualTo(
-            "jdbc:postgresql://db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/etc/tls/ca.crt");
+            "jdbc:postgresql://db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/"
+                + "etc/tls/ca.crt");
   }
 
   @Test
   void acceptsOnlyVerifiedTlsForSecurePostgresSettings() {
     final PostgresJdbcUrl settings =
         PostgresJdbcUrl.parseSecure(
-            "postgresql://db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/etc/tls/ca.crt");
+            "postgresql://db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/"
+                + "etc/tls/ca.crt");
 
     assertThat(settings.jdbcUrl())
         .isEqualTo(
-            "jdbc:postgresql://db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/etc/tls/ca.crt");
+            "jdbc:postgresql://db.example:5433/simplematch?sslmode=verify-full&sslrootcert=/"
+                + "etc/tls/ca.crt");
   }
 
   @Test
@@ -65,10 +69,10 @@ class PostgresJdbcUrlTest {
             () -> PostgresJdbcUrl.parseSecure("jdbc:postgresql://db.example/simplematch"))
         .withMessageContaining("sslmode=verify-full");
     assertThatIllegalStateException()
-        .isThrownBy(
-            () ->
-                PostgresJdbcUrl.parseSecure(
-                    "jdbc:postgresql://db.example/simplematch?sslmode=require&sslrootcert=/etc/tls/ca.crt"))
+        .isThrownBy(() ->
+            PostgresJdbcUrl.parseSecure(
+                "jdbc:postgresql://db.example/simplematch?sslmode=require&sslrootcert=/"
+                    + "etc/tls/ca.crt"))
         .withMessageContaining("sslmode=verify-full");
     assertThatIllegalStateException()
         .isThrownBy(
@@ -93,10 +97,11 @@ class PostgresJdbcUrlTest {
   @Test
   void rejectsDuplicateSecureTlsParameters() {
     assertThatIllegalStateException()
-        .isThrownBy(
-            () ->
-                PostgresJdbcUrl.parseSecure(
-                    "jdbc:postgresql://db.example/simplematch?sslmode=verify-full&sslmode=require&sslrootcert=/etc/tls/ca.crt"))
+        .isThrownBy(() ->
+            PostgresJdbcUrl.parseSecure(
+                "jdbc:postgresql://db.example/"
+                    + "simplematch?sslmode=verify-full&sslmode="
+                    + "require&sslrootcert=/etc/tls/ca.crt"))
         .withMessageContaining("must not repeat");
   }
 

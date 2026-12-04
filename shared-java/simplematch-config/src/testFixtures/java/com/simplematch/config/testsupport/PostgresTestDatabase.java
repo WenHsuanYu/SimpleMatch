@@ -29,7 +29,8 @@ public final class PostgresTestDatabase {
         var statement = connection.createStatement()) {
       statement.execute("CREATE DATABASE \"" + database + "\"");
     } catch (SQLException failure) {
-      throw new IllegalStateException("Cannot create an isolated PostgreSQL test database", failure);
+      throw new IllegalStateException(
+          "Cannot create an isolated PostgreSQL test database", failure);
     }
     final var source = new DriverManagerDataSource(
         container.getJdbcUrl().replace("/" + container.getDatabaseName(), "/" + database),

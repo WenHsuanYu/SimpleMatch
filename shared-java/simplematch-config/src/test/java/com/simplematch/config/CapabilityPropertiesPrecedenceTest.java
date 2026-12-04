@@ -13,7 +13,8 @@ import org.springframework.core.env.StandardEnvironment;
 
 class CapabilityPropertiesPrecedenceTest {
   private static final String SECURE_POSTGRES_DSN =
-      "jdbc:postgresql://staging/simplematch?sslmode=verify-full&sslrootcert=/etc/simplematch/postgres-tls/ca.crt";
+      "jdbc:postgresql://staging/simplematch?sslmode=verify-full&sslrootcert=/etc/simplematch/"
+          + "postgres-tls/ca.crt";
 
   @Test
   void profileYamlOverridesBaseYaml() {

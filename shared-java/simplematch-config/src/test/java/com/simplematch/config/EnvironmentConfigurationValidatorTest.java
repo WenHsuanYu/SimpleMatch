@@ -9,7 +9,8 @@ import org.springframework.mock.env.MockEnvironment;
 
 class EnvironmentConfigurationValidatorTest {
   private static final String SECURE_POSTGRES_DSN =
-      "jdbc:postgresql://postgres/simplematch?sslmode=verify-full&sslrootcert=/etc/simplematch/postgres-tls/ca.crt";
+      "jdbc:postgresql://postgres/simplematch?sslmode=verify-full&sslrootcert=/etc/simplematch/"
+          + "postgres-tls/ca.crt";
   private final EnvironmentConfigurationValidator validator =
       new EnvironmentConfigurationValidator();
 

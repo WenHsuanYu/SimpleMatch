@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Test;
 class StableRoutingAllocatorTest {
   private final StableRoutingAllocator allocator = new StableRoutingAllocator();
 
-  @DisplayName("baseline sorting uses venue, symbol, least load, and the lowest partition tie break")
+  @DisplayName(
+      "baseline sorting uses venue, symbol, least load, and the lowest partition tie break")
   @Test
   void createsDeterministicBaselineAssignments() {
     final RoutingAllocationResult result =
@@ -26,7 +27,8 @@ class StableRoutingAllocatorTest {
     assertThat(result.partitionLoads()).containsEntry(0, 1).containsEntry(14, 0);
   }
 
-  @DisplayName("an incremental build retains existing routes and assigns only new eligible instruments")
+  @DisplayName(
+      "an incremental build retains existing routes and assigns only new eligible instruments")
   @Test
   void retainsPriorAssignmentWhenNewInstrumentIsAdded() {
     final RoutingPolicy previous =

@@ -13,7 +13,7 @@ class OutboxRetentionPolicyTest {
       new OutboxRetentionPolicy(Duration.ofMinutes(5));
 
   @Test
-  void doesNotAuthorizeCleanupBeforeCdcPublishesAWatermark() {
+  void doesNotAuthorizeCleanupBeforeCdcPublishesWatermark() {
     assertThat(
             policy.deletableBefore(
                 new OutboxRetentionPolicy.RetentionWatermark(null, null)))
