@@ -1,6 +1,7 @@
 package com.simplematch.riskservice.admission;
 
 /** Reads the current durable CDC delivery-lag state. */
+@FunctionalInterface
 public interface CdcLagReader {
 
   /**
