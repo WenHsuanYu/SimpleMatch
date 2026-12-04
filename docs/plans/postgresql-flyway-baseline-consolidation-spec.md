@@ -1,26 +1,18 @@
 # PostgreSQL and Flyway Baseline Consolidation — Approved Design and Implementation Plan
 
-Status: **APPROVED DESIGN / PARTIAL IMPLEMENTATION** — owner approved
-database-role separation, Q1–Q3 and retirement of the second topology on
-2026-11-30. The owner amended the scope on 2026-12-02:
-**Local-only development, configuration, deployment and acceptance**.
-Shared application source converges on one architecture. Staging/Production
-templates are deferred and must not require obsolete application compatibility.
-The current `manifestCheck` validates Local and its verification workloads,
-with strict schema and workload checks retained. Fresh run-owned databases
-are the target, not upgrades of historical data or Flyway checksums.
-T01 PostgreSQL bootstrap source is committed in `4d7a1ecf`; T02 isolated
-Flyway and runtime grants tooling is committed in `d5b9cab6`, with follow-up
-ACL hardening in `030137a2`. The T02 V1 migrations are **test fixtures only**;
-business-service V1 migrations, critical CDC publications, deployment wiring,
-global topology retirement and complete Local certification are outstanding.
+Status: **APPROVED TARGET / PARTIAL LOCAL ACCEPTANCE**. Current scope is
+Local-only development, configuration, deployment and acceptance; external
+Staging/Production promotion is deferred. Fresh run-owned databases are the
+target, not upgrades of historical data or Flyway checksums. PostgreSQL
+bootstrap, isolated Flyway/runtime grants tooling, service-owned fresh V1
+migrations and critical CDC publication provisioning are present in source.
+The required full authorization, connector readiness, current five-owner/
+Unified deployment convergence and complete Local `verifyAll` certification
+remain independently gated; the existence of these files does not close them.
 Decision records:
 [ADR-0018 — single five-owner architecture](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
 and
 [ADR-0019 — PostgreSQL role and schema ownership](../adr/0019-postgresql-bootstrap-role-and-schema-ownership.md).
-Original design inventory baseline: shared `master` at
-`33939a619ebaa937fcdc5cbd398607f394d58622` (2026-11-30), before T01/T02;
-the working tree was **not** a clean baseline.
 
 ## Problem Statement
 

@@ -18,7 +18,7 @@ replace real integration behavior with a manifest-only assertion.
 
 | Workflow | Required proof |
 | --- | --- |
-| `ci-java.yml` | `manifestCheck`, `staticAnalysis`, build-logic unit tests (including PMD policy), Java tests, Gateway certification, Query Redis security |
+| `ci-java.yml` | `manifestCheck`, `staticAnalysis`, Java tests, Gateway certification, Query Redis security |
 | `ci-native.yml` | SHA-verified vcpkg, `ci-fast` build and CTest; **not** full Native Kafka messaging |
 | `ci-native-clang-tidy.yml` | Pinned LLVM 21 advisory analysis; warnings are not a blocking style gate |
 | `ci-flyway.yml` | Flyway, disposable PostgreSQL, JDBC and bootstrap/migration integration via `verifyPostgres` |
@@ -67,7 +67,6 @@ JSON verdict parser.
 After CI changes run:
 
 ```text
-./gradlew --no-daemon :build-logic:test
 python3 -m unittest discover -s tools/ci -p 'test_*.py'
 ```
 
@@ -75,7 +74,8 @@ python3 -m unittest discover -s tools/ci -p 'test_*.py'
 
 The GitHub workflow files and actual hosted job outcomes are the authorities
 for effective triggers, permissions, selected tests and completion. Local
-Gradle/build-logic and `tools/ci` Python tests exercise their own logic;
+Gradle plugin application and real project tasks verify build conventions;
+`tools/ci` Python tests exercise CI tooling logic;
 they do not parse arbitrary GitHub Actions YAML or prove remote dispatch.
 Keep assertions and cleanup in the owning domain/integration tests, without
 a second workflow-verdict parser.

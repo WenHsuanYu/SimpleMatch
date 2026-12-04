@@ -18,10 +18,6 @@ abstract class SimpleMatchFlywayExtension @Inject constructor(objects: ObjectFac
     /** Stable lowercase kebab-case identity used to derive Flyway defaults. */
     val serviceId: Property<String> = objects.property(String::class.java)
 
-    /** @deprecated Use [serviceId] with a lowercase kebab-case identifier. */
-    @Deprecated("Use serviceId")
-    val serviceName: Property<String> = objects.property(String::class.java)
-
     /** Overrides the migration location derived from [serviceId]. */
     val migrationLocations: ListProperty<String> = objects.listProperty(String::class.java)
 
@@ -99,10 +95,8 @@ class SimpleMatchFlywayServicePlugin : Plugin<Project> {
     }
 
     private fun resolveServiceId(extension: SimpleMatchFlywayExtension): String {
-        val configuredServiceId =
-            extension.serviceId.orNull
-                ?: extension.serviceId.orNull?.let(FlywayServiceIdentity::legacyServiceNameToId)
-                ?: throw IllegalStateException("simpleMatchFlyway.serviceId must be configured.")
+        val configuredServiceId = extension.serviceId.orNull
+            ?: throw IllegalStateException("simpleMatchFlyway.serviceId must be configured.")
         return FlywayServiceIdentity.validate(configuredServiceId)
     }
 
@@ -333,7 +327,4 @@ internal object FlywayServiceIdentity {
 
     fun defaultMigrationLocation(projectDir: File, serviceId: String): String =
         "filesystem:${projectDir}/src/main/resources/db/migration/${validate(serviceId)}"
-
-    fun legacyServiceNameToId(serviceName: String): String =
-        serviceName.replace(Regex("([a-z0-9])([A-Z])"), "$1-$2").lowercase(Locale.ROOT)
 }

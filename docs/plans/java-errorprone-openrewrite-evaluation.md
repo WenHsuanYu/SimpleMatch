@@ -1,7 +1,7 @@
 # Java Error Prone patch safety and OpenRewrite adoption assessment
 
-Status: opt-in Apache and MSAL profiles configured; Apache discovery and one isolated PMD dry run verified; MSAL 2.77.0 runtime unverified.
-Initial evaluation: 2026-12-03; opt-in configuration: 2026-12-04 (Asia/Taipei).
+Status: optional patch workflow; Apache recipe discovery is available, while the
+MSAL 2.77.0 runtime remains unverified. This is not an automated remediation gate.
 
 ## Existing Error Prone policy and evidence
 
@@ -17,20 +17,13 @@ regex, and the dedicated generated compilation task exclude third-party and gene
 sources from Error Prone analysis while retaining classes as compilation dependencies.
 Protobuf and gRPC generated Java must not be patch targets.
 
-On 2026-12-03, the uncommitted local checkout was compiled with
-`./gradlew compileJava compileTestJava --continue --rerun-tasks --max-workers=2 --console=plain`:
-68 tasks executed and **BUILD SUCCESSFUL**. There were no Error Prone diagnostic
-messages or failing rules. The separate `sun.misc.Unsafe` deprecation warning came
-from Lombok's annotation processor and is not an Error Prone source finding.
-This does not certify PMD, Checkstyle, SpotBugs, integration tests or `verifyAll`.
+Compile the actual project Java sources and run blocking `staticAnalysis`
+when checking the current Error Prone policy. Compiler warnings from Lombok
+or other processors do not independently establish an Error Prone diagnostic.
 
-The `ErrorPronePolicyTest` disposable Gradle TestKit fixture intentionally creates
-a `MissingOverride` error. A new patch-only case configures
-`-XepPatchChecks:MissingOverride` and `-XepPatchLocation:<fixture-root>`.
-The focused test passed, demonstrating an `error-prone.patch` containing the suggested
-`@Override` addition while the original fixture source stayed byte-for-byte unchanged.
-The fixture cleans up its own temporary files. No production or test source was
-automatically rewritten in the live worktree.
+The build-logic TestKit suite is not an ongoing verification entry point.
+Actual compilation and blocking `staticAnalysis` tasks enforce Error Prone;
+the optional patch interface must be evaluated independently before use.
 
 ## Safe auto-patch protocol
 
@@ -126,37 +119,19 @@ concurrency, security, nullability or resource-lifetime changes.
 
 ## Decision
 
-The maintainer requested adoption on 2026-12-04, selected the
-opt-in Gradle Kotlin DSL approach, and later clarified that Apache-2.0 and
-MSAL internal-use recipes are permitted without purchasing commercial licensing.
-The pilot is configured in `tools/postgresql-bootstrap/build.gradle.kts`,
-`gradle/openrewrite-preview.gradle.kts` and `config/openrewrite/recipes.yml`,
-with the obsolete init script retired; see
-[execution and safety](../development/openrewrite-preview.md). The first
-authenticated `rewriteDiscover` succeeded after applying the missing plugin and
-allowing the core `io.moderne:jsonrpc` dependency through the repository filter.
-An Apache-2.0 text Recipe was dry-run in a sanitized project copy: it proposed
-only `BootstrapExecutor.java` integer literal `180004` -> `180_004`;
-the live source was changed after patch review, module tests passed, and
-`pmdMain` decreased from 354 to 353 without disabling any rules. This verifies
-only that targeted case, not general source parser coverage or full `verifyAll`.
-The MSAL static-analysis module is now pinned to **2.77.0**, verified against
-upstream tags as latest on 2026-12-04. A direct `rewriteDiscover` attempt for
-2.77.0 failed with **HTTP 403 Forbidden** downloading the precompiled JAR;
-the exact 2.77.0 source build was also attempted but its `compileJava`
-failed downloading multiple `8.125.0-SNAPSHOT` language modules with HTTP
-403. A separate verified `git clone` of the official tag at commit
-`dc7c40d487f827ef2877b9e2fbcccbaae3cc2b3f` was then used for full
-`./gradlew build` and `./gradlew publishToMavenLocal`; both failed at
-`compileJava` with the same 403 dependency errors. Publication was redirected
-to an isolated Maven repository, where no JAR was produced. The upstream
-version inference reported `2.78.0-SNAPSHOT` despite the v2.77.0 source tag.
-No MSAL library was built, and MSAL `rewriteDryRun` remains
-**unverified**.
-Error Prone currently compiles without source diagnostics; first spend effort on
-the large, verified style/design backlog, treating every automatic patch as
-untrusted until reviewed and tested. Neither tool replaces the existing blocking
-quality gates or the local `verifyAll` contract.
+The opt-in workflow is configured in
+`tools/postgresql-bootstrap/build.gradle.kts`,
+`gradle/openrewrite-preview.gradle.kts` and `config/openrewrite/recipes.yml`;
+see [execution and safety](../development/openrewrite-preview.md).
+Apache-2.0 and MSAL internal-use recipes may be used under their respective
+licenses without an assumption of commercial licensing, but an accessible
+binary, complete dependency resolution and a successful target-project dry run
+remain prerequisites. MSAL 2.77.0 has no verified runnable JAR in this
+repository and MSAL `rewriteDryRun` must not be reported as passed.
+Treat every generated patch as untrusted until reviewed and tested.
+Neither tool replaces blocking Java quality gates or Local `verifyAll`.
+Historical pilot commands, dependency download failures and their specific
+source revision are in the [archived evaluation](archive/java-errorprone-openrewrite-evaluation-record.md).
 
 Official references:
 - [Error Prone patch interface](https://errorprone.info/docs/patching)

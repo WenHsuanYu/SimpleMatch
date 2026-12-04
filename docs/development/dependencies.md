@@ -210,10 +210,7 @@ All presets inherit the common Ninja and vcpkg toolchain configuration from the 
 `./gradlew --no-daemon verifyAll` is the complete Local verification entry.
 It selects Java suites, local FIX certification, Native CTest, static analysis,
 manifest, dependency/Flyway and run-owned Kubernetes checks. The required
-native preset is `full-native-dev`. The historical P5a scope failure described
-the implementation before S5 P6, not the current task's permanent behavior.
-The [2026-11-08 S5 P6 result](../plans/archive/shell-test-reduction-s5.md) records a
-successful complete-local run against its pinned source, not a current PASS.
+native preset is `full-native-dev`.
 Current-source certification requires the preflight, committed clean build
 inputs, disposable run ownership, actual `verifyAllScope` and full `verifyAll`,
 with source-aligned evidence and successful cleanup. Do not replace this gate

@@ -96,7 +96,7 @@ fun registerLiveTest(name: String, testClass: String) = tasks.register<Test>(nam
 
 val postgresTest = registerLiveTest("postgresTest", "PostgresIntegrationTest")
 postgresTest.configure {
-    dependsOn(":prepareFlywayRuntimeAll", gradle.includedBuild("build-logic").task(":test"))
+    dependsOn(":prepareFlywayRuntimeAll")
 }
 registerLiveTest("postgresLiveTest", "PostgresLiveTest")
 registerLiveTest("queryPlanTest", "PostgresQueryPlansTest")

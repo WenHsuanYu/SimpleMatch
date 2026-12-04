@@ -78,7 +78,7 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 | Java 靜態分析與開發者核准制的 PMD 規則集 | [PMD quality policy](reference/pmd-quality-policy.md) |
 | Native C++ Google 風格與 clang-tidy 報告 | [Native static analysis](reference/native-static-analysis.md) |
 
-兩項政策的原始決策與歷史驗證範圍，分別見 [PMD 擴充規格](plans/pmd-static-analysis-policy-expansion-spec.md)
+兩項政策的原始決策與歷史驗證範圍，分別見 [PMD 擴充規格（封存）](plans/archive/pmd-static-analysis-policy-expansion-spec.md)
 與 [Native clang-tidy 試行規格](plans/archive/native-clang-tidy-google-spec.md)。現行執行方式仍以上表的參考文件與實際來源碼為準。
 
 ### 操作指南

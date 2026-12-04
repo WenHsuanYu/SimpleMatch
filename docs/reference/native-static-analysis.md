@@ -7,7 +7,8 @@ unit with its real compiler flags and vcpkg include directories.
 
 ## Google style and clang-tidy checks
 
-The root `.clang-format` uses `BasedOnStyle: Google` for C++ formatting.
+The root `.clang-format` uses `BasedOnStyle: Google` for C++ formatting, with
+`ColumnLimit: 0` explicitly disabling column-width restrictions.
 Formatting is a separate operation from clang-tidy. This policy does not
 reformat existing Native sources or add a repository-wide formatting gate.
 
@@ -21,11 +22,10 @@ The root `.clang-tidy` enables the following categories:
 - `misc-*`
 - `google-*`
 
-The original local clang-tidy 21.1.8 pilot selected 333 checks. After the
-developer-approved Google leading-return-style exception for
-`modernize-use-trailing-return-type`, the same LLVM release selects **332**.
-All seven positive check families remain enabled. The set depends on the
-LLVM release; overlapping diagnostics are not independent defects.
+The pinned LLVM 21 clang-tidy configuration enables all seven positive
+check families and excludes `modernize-use-trailing-return-type` to retain
+Google-style leading return types. The effective check set is determined by
+the configured LLVM release; overlapping diagnostics are not independent defects.
 
 The selected checks are **report-only during initial adoption**.
 `WarningsAsErrors` remains empty. The C++ Google formatting preset and
@@ -116,37 +116,15 @@ invariants; keep independently worked test expectations independent
 from those implementation constants. A zero-replacement `-fix` run is
 diagnostic evidence, not a completed automated repair.
 
-## Local pilot results
+## Local reports and proposed fixes
 
-On 2026-11-16, clang-tidy 21.1.8 completed both report targets
-successfully. The ordinary preset analyzed 23 handwritten C++
-translation units (26 database entries, three generated protobuf
-implementations excluded) and produced 1,274 unique
-`(file, line, check tag)` locations. The full Kafka/messaging preset
-analyzed 28 handwritten units (31 database entries, the same three
-generated files excluded) and produced 1,544 unique locations.
-Both reports had zero Clang parsing errors, but numerous warnings.
-
-The report-preset CTest runs passed 77/77 and 85/85 tests,
-respectively. All four preexisting Native presets also completed
-local configure/build/CTest: `dev-debug` 77/77, `ci-fast` 77/77,
-`ci-sanitize` (ASan/UBSan) 77/77, and `full-native-dev` 85/85.
-These results come from an uncommitted worktree, not Hosted CI or `verifyAll`.
-
-Local ignored records are saved under
-`out/verification/native-clang-tidy/`, including `baseline.json`
-with the compilation database hashes, `baseline.md` with the
-diagnostic distribution, and `selected-checks.txt` with the original
-333 check names (before the approved single-check exclusion). Review
-the findings before changing suppression rules or converting the report
-into a CI gate. The counts reflect diagnostic locations, not defects.
-
-Before any `-fix`, review `out/verification/native-clang-tidy/fixit-review.md`
-and `fixits-inventory.json` from the local 2026-11-16 pilot. A read-only
-28-TU fix-it export found 919 diagnostic identities with replacements, but
-531 were trailing-return rewrites contrary to Google's usual preference
-for leading return types. Other suggestions include shared-header edits
-and 34 same-position alternatives. No automatic fixes were applied.
+Clang-tidy reports and compilation-database identities belong to the
+run-owned `out/verification/native-clang-tidy/` evidence directory.
+Treat every diagnostic as a candidate requiring source review, not a
+proven defect. Review replacement hunks, headers shared by compilation
+units, return-type style and semantic effects before any `-fix`.
+Neither a report nor a proposed automatic edit replaces the mandatory
+Native CTest suite or complete Local certification.
 
 ## Enforcement status and next gate
 

@@ -144,25 +144,10 @@ Matching Event consumer for Account, Persistence, and QuickFIX. The application
 resource defaults remain disabled, so repository deployment configuration must
 opt into the critical consumer deliberately.
 
-S4 retired the standalone configuration snapshots in favor of shared manifest schema checks and basic probe policy.
-S5 removes the unused `test-critical-consumer-kubernetes-config.sh` alias.
-The former `scripts/end-to-end/critical-consumers/tests/deployment-contract.sh`
-was retired with the R11 mixed-outage Shell runner in Issue #202. The old
-source-order checks have no current caller. `KubernetesCriticalDelivery`
-and the shared verifier provenance checks own the retained behavior.
-Those checks do not independently prove that the rendered ConfigMap enables each critical consumer.
-Review current configuration and use actual deployed behavior for that requirement.
-See the [S5 disposition](../plans/archive/shell-test-reduction-s5.md) for retained owners and intentional verification losses.
-
-The TDD tracer first failed in Local Resource Lifecycle CI #141 because
-`quickfix-gateway-config` did not contain
-`simplematch.quickfix-gateway.final-matching-events.enabled`. After enabling that
-setting, Local Resource Lifecycle CI #142 passed both the repository contracts
-and the live kind registry/resource smoke.
-
-These historical results prove that the checked configuration activated the consumer at that source.
-They are not evidence that current configuration passed the retired check or that a deployed QuickFIX session completed disconnect, resend,
-or PostgreSQL/Kafka failure-and-restart certification.
+`KubernetesCriticalDelivery` and the shared verifier provenance checks own the
+selected deployed behavior. They do not independently prove every rendered
+ConfigMap enables its critical consumer; review the current manifests and use
+actual deployed behavior for that requirement.
 
 ## Domain and architecture records
 
@@ -174,53 +159,13 @@ No ADR is required. The changes do not establish a new hard-to-reverse
 architectural decision. They implement already accepted identity, partition
 ordering, durable recovery, and deployment behavior.
 
-## Continuous integration evidence
+## Current verification and outstanding integration duties
 
-Before final history curation, the complete implementation and Kubernetes
-configuration tree passed the following GitHub Actions runs on 2026-08-24:
+The Java owner suites test durable consumer progress, replay identity, quarantine and transaction ordering. The selected Kubernetes checks provide narrower deployed observations; they do not by themselves establish all rendered consumer settings or a complete current-source Local certification.
 
-- Java CI #250: repository-wide static analysis, the complete Java test suite,
-  and QuickFIX certification passed.
-- Flyway CI #215: Flyway contracts and PostgreSQL smoke checks passed.
-- CDC CI #360: diff hygiene, connector contracts, Matching topic checks, Kafka
-  durability checks, and the live CDC contract check passed.
-- Local Resource Lifecycle CI #142: shell configuration/lifecycle contracts and
-  the live kind registry/resource smoke passed.
+QuickFIX delivery remains at least once. Source-aligned deployed FIX session disconnect, resend and restart, PostgreSQL/Kafka failure recovery, and current five-partition acceptance must be assessed against the owning requirements. Gateway operational admission combines consumer readiness and Kafka endpoint observations without taking over Risk or Matching trading-identity authority. Issue closure or prior Hosted CI results cannot substitute for fresh complete Local verification evidence.
 
-The Java suite includes the Persistence transaction/replay tracer, Account
-Authority final-event tracer, QuickFIX lifecycle tracer, live FIX admission
-identity tracer, WAL identity restart tracer, durable consumer-progress restart
-tests, unresolved-quarantine restart tests, oldest-unprocessed-age checks, and
-pre-transaction blocking tests described above.
-
-History curation must preserve the verified implementation tree. The curated PR
-head must execute its applicable CI workflows again before review; final-head run
-identifiers belong in the pull request description so recording them does not
-create another documentation-only commit after CI completes.
-
-## Remaining completion gate (historical 2026-08-24 status)
-
-At the time of this historical record, Issues #130, #131, and #132 remained open until the repository-owned local
-production-like environment executes the required PostgreSQL/Kafka failure and
-restart scenarios. That gate must use the retained production-shaped dependency
-and deployment path rather than treating H2, mocked remote dependencies, or
-GitHub Actions as deployment certification.
-
-QuickFIX socket delivery remains at least once by design. Repository tests prove
-stable delivery and execution identities plus durable pending-intent recovery,
-but the remaining local certification must still exercise disconnect, resend,
-and restart behavior through the production-shaped FIX session path before #132
-is considered complete.
-
-Gateway operational admission composition remains separate GO-1 work. The three
-consumer-status Modules now expose readiness, next Kafka positions,
-oldest-unprocessed age, and quarantine state; the live admission Adapter combines
-those facts with Kafka end offsets and observation time for the
-Gateway operational Interface. Full trading identity comparison belongs to Risk
-and Matching; Kafka/consumer observations do not carry or copy that identity.
-Event validation and conflict handling remain required. That aggregation does
-not belong inside the Account or Persistence Modules.
-
-The three issues were subsequently closed on 2026-08-27. Their historical `PARTIAL`
-assessment and outstanding acceptance criteria describe the earlier evidence boundary;
-issue closure alone is not proof of current-source Local `verifyAll` certification.
+Previous CI runs and completion decisions are in the
+[archived evidence record](archive/critical-matching-event-consumer-ci-record.md).
+The retired Shell configuration-check disposition and its intentionally lost
+coverage are tracked separately in the [S5 archived decision](../plans/archive/shell-test-reduction-s5.md).

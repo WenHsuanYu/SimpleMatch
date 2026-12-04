@@ -18,7 +18,7 @@ authentication and operations-only Freshness; QS1-02 grants access to Account
 Summary; QS1-03 enforces durable Order ownership; QS1-04 requires an authorized
 parent and a complete consistent Execution collection; QS1-05 makes approved
 Market Reference GET available to every enabled Query Principal without an
-Account Grant. The completed slice records are retained as historical
+Account Grant. Detailed implementation records are available in the archive:
 [QS1-01](archive/opaque-authentication.md),
 [QS1-02](archive/account-read-authorization.md),
 [QS1-03](archive/order-read-authorization.md),
@@ -26,17 +26,12 @@ Account Grant. The completed slice records are retained as historical
 [QS1-05](archive/market-read-authorization.md) evidence; their combined
 current contract and executable checks are maintained below.
 The selected [Kubernetes Query policy replacement test](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
-owns current Local credential replacement and recovery evidence; its
-[pre-Jupiter Lab history](archive/lab-policy-lifecycle.md) is retained for
-traceability. [QS1-07 / #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194)
-closed on 2026-10-26 for its recorded synthetic Local Lab integration scope.
-That historical acceptance is not a current-source `verifyAll` PASS; later
-external transport/cache phases and optional client onboarding are separately gated,
+owns current Local credential replacement and recovery checks. External
+transport/cache phases and optional client onboarding are separately gated,
 not prerequisites to Local-only certification.
-The [certification integration slice](certification-integration.md) connects private route-specific
-fixture credentials to existing collectors and the placement observer. Its historical tool/PostgreSQL
-contract evidence alone does not reproduce #194's entire deployed cross-route/cross-lifecycle acceptance
-on the present source.
+The [certification integration contract](certification-integration.md) connects
+private route-specific fixture credentials to collectors and placement observers;
+focused tool/PostgreSQL checks do not replace full deployed acceptance.
 
 ## Current HTTP security boundary
 
@@ -55,13 +50,12 @@ compatibility mode exists. This Local Lab policy does not approve external publi
 Every HTTP-serving process requires a complete validated startup policy under
 simplematch.query-service.security; it never generates credentials or reloads policy dynamically.
 The selected Local Jupiter test provisions disposable private policy credentials;
-historical standalone fixture CLIs are retired. Supply approved verifier
+Supply approved verifier
 properties through Spring Environment, never through public source or logs.
 See [runtime configuration](../../../docs/reference/runtime-configuration.md)
 and the source-owned Query security and Kubernetes policy tests below.
-Current Local HTTP/PostgreSQL account-read acceptance and focused deployed Lab lifecycle evidence
-are separate from the source-pinned historical #194 completion, the current complete Local `verifyAll`
-and any later external transport certification.
+Current HTTP/PostgreSQL account-read and focused deployed lifecycle verification
+do not replace complete Local `verifyAll` or external transport certification.
 
 ## Read APIs
 

@@ -80,15 +80,26 @@ Use patterns deliberately. Do not force a pattern just because it exists.
 
 ## 3. Write Tests Before Production Code
 
-Follow this sequence for every non-trivial behavior change.
+Follow this sequence for every non-trivial behavior change, except Gradle
+build-logic/convention changes, which follow the separate verification policy below.
 
 1. Define the failing behavior first.
 2. Write or update the smallest test that fails because of the problem.
 3. Implement the minimum code required to make the test pass.
 4. Refactor only after the test passes.
 
-For documentation, formatting, and other changes without behavior impact, use the applicable
+Gradle build-logic and convention configuration do not require a parallel TestKit/TDD
+suite. Verify such changes by compiling and applying the actual plugins and by
+running the existing affected production, Flyway, and static-analysis entry points.
+Do not remove these integration gates or claim that retiring build-logic fixtures
+proves failure-path behavior. For documentation, formatting, and other changes without behavior impact, use the applicable
 [focused checks](#5-validate-in-the-right-order). These changes do not require a new regression test.
+
+The Flyway DSN-to-JDBC converter must preserve supported connection options
+and redact credentials in errors. Ordinary PostgreSQL migration integration
+tests verify the resulting schema, but do not independently prove malformed-DSN
+handling or error-message redaction. A build-logic TestKit retirement does not
+constitute evidence that this narrower failure-path contract has been verified.
 
 ### Testing guidance for this repository
 

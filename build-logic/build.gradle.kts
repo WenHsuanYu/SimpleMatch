@@ -36,13 +36,6 @@ dependencies {
     implementation(libs.spring.boot.gradle.plugin)
     implementation(libs.spotbugs.gradle.plugin)
     compileOnly("javax.inject:javax.inject:1")
-    testImplementation(gradleTestKit())
-    testImplementation(kotlin("test"))
-}
-
-tasks.withType<Test>().configureEach {
-    useJUnitPlatform()
-    systemProperty("simplematch.repositoryRoot", rootProject.projectDir.parentFile.absolutePath)
 }
 
 gradlePlugin {

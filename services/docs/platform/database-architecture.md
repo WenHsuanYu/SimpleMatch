@@ -21,10 +21,10 @@ data merely because both schemas are hosted by the same PostgreSQL deployment.
 | `quickfix-gateway` | `quickfix_gateway` | Durable FIX sessions, MessageStore, final-event delivery state, and operator audit |
 
 The Matching reserved entry does not require active business tables.
-QuickFIX already owns PostgreSQL state: the existing Gateway Flyway V1 creates the
-durable FIX/session and final-event delivery tables, and V2 adds operator audit.
-Those source migrations do not establish that ADR-0019's fresh Flyway V1
-restructure or least-privilege bootstrap has been completed.
+QuickFIX already owns PostgreSQL state: its fresh Gateway Flyway V1 creates
+durable FIX/session, final-event delivery and operator audit tables.
+The migration alone does not establish that ADR-0019's least-privilege
+bootstrap or end-to-end Local certification has been completed.
 Other services receive a schema only when they have a clear persistent ownership need. A shared
 `public` schema is not an integration boundary.
 
@@ -53,7 +53,8 @@ It provisions cluster roles and empty owner schemas before each service's fresh 
 The service migrator has no cluster-role creation authority. After migration, an independent
 authorization phase applies scoped grants and creates named critical CDC publications.
 Authenticated negative permission tests must pass before Connect or workloads start.
-T01/T02 tooling is partial progress, not evidence of complete service V1 conversion.
+SQL V1 migrations are present for the service owners, but bootstrap,
+authorization and cross-service runtime convergence require separate evidence.
 
 When Risk or Account publishes a critical integration event, its outbox is in the same owner schema
 and transaction as the business state. A separately authenticated Debezium connector uses a

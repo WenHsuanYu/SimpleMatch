@@ -4,13 +4,11 @@ The canonical target database topology and ownership rules are in
 [the target platform specification](../../services/docs/platform/database-architecture.md). Cross-
 service identity, recovery, and retry semantics are in
 [Consistency, Recovery, Identity, and Error Boundaries](../../services/docs/platform/consistency-recovery-identity-and-errors.md).
-This guide preserves rollout, migration, connector, and verification evidence for the existing
-repository; it is not a second target-architecture source.
-ADR-0019 supersedes the historical service-migration ordering with cluster-role Database
-Bootstrap, fresh owner-scoped Flyway V1, scoped grants and named publications, and
-authenticated negative tests before Connect and workloads. The V2–V17 references below
-describe retained implementation evidence. They do not prove completion of the new
-fresh-install target, and do not authorize database cleanup or migration repair.
+This guide maps the current repository migrations and verification owners; it
+is not a second target-architecture source. ADR-0019 requires cluster-role
+Database Bootstrap, fresh owner-scoped Flyway V1, scoped grants and named
+publications, and authenticated negative tests before Connect and workloads.
+The presence of SQL files does not certify the complete Local topology.
 
 ## Implementation touchpoints
 
@@ -23,23 +21,22 @@ fresh-install target, and do not authorize database cleanup or migration repair.
 | [account-service build](../../services/account-service/build.gradle.kts)                                                        | Declares the `account_service` owner schema.                               |
 | [persistence build](../../services/persistence/build.gradle.kts)                                                                | Declares the `persistence` owner schema.                                   |
 | [query-service build](../../services/query-service/build.gradle.kts)                                                            | Declares the `query_service` rebuildable read-model schema.                |
+| [quickfix-gateway build](../../services/quickfix-gateway/build.gradle.kts) | Owns durable FIX and operator audit state in `quickfix_gateway`. |
+| [unified-market-data build](../../services/unified-market-data/build.gradle.kts) | Owns replayable source-backed order book state in `unified_market_data`. |
 
 ### Migration SQL
 
 | File                                                                                                                                                                 | Implementation evidence                                                                                              |
 |----------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
-| [account-service V2](../../services/account-service/src/main/resources/db/migration/account-service/V2__add_account_authority_lifecycle_tables.sql)                     | Extends Account authority tables with lifecycle columns, inbox, and binary outbox.                                   |
-| [account-service V6](../../services/account-service/src/main/resources/db/migration/account-service/V6__canonical_account_identity.sql)                                 | Moves Account-owned `account_id` columns to native UUID for the canonical identity contract.                         |
-| [account-service V9](../../services/account-service/src/main/resources/db/migration/account-service/V9__persist_reservation_trading_day.sql)                               | Persists the admission business trading day on reservations for historical release/fill authority.                  |
-| [risk-service V2](../../services/risk-service/src/main/resources/db/migration/risk-service/V2__add_durable_admission_journal.sql)                                       | Adds the durable Risk admission journal beside decision/outbox state.                                                |
-| [risk-service V12](../../services/risk-service/src/main/resources/db/migration/risk-service/V12__add_local_resilience_marker.sql)                                       | Adds a diagnostic-only durable marker separate from observer-owned CDC health data.                                  |
+| [account-service V1](../../services/account-service/src/main/resources/db/migration/account-service/V1__create_account_service_tables.sql) | Creates Account-owned authority, reservations, inbox and outbox for a fresh owner schema. |
+| [risk-service V1](../../services/risk-service/src/main/resources/db/migration/risk-service/V1__create_risk_service_tables.sql) | Creates Risk-owned durable admission and outbox state for a fresh owner schema. |
 | [persistence V1](../../services/persistence/src/main/resources/db/migration/persistence/V1__create_matching_event_projections.sql)                                        | Creates the six active Matching Event relations directly from an empty schema.                                       |
 | [query-service V1](../../services/query-service/src/main/resources/db/migration/query-service/V1__create_query_read_models.sql)                                         | Creates inbox/checkpoints and query-owned order, execution, account, and active-reference models.                    |
+| [quickfix-gateway V1](../../services/quickfix-gateway/src/main/resources/db/migration/quickfix-gateway/V1__create_current_quickfix_gateway_schema.sql) | Creates durable FIX sessions, MessageStore, final-event delivery and operator audit state. |
+| [unified-market-data V1](../../services/unified-market-data/src/main/resources/db/migration/unified-market-data/V1__create_unified_market_data.sql) | Creates Unified source inbox, partition progress, generation and book projection tables. |
 
-The historical Phase 4 field catalog records the schema state delivered at that phase; later
-versioned migrations such as Account V6 intentionally supersede those historical column shapes.
-Do not rewrite a historical execution record to make it look like the later migration had already
-existed.
+Use current V1 SQL for fresh-install column and constraint authority; historical
+versioned migration records are not executable files in the current owner paths.
 
 Migrations must either use schema-qualified object names or set an explicit search path. They must
 not rely on implicit `public`.
@@ -64,12 +61,12 @@ amounts. Account requires an explicit venue and trading day; neither LEGACY venu
 fallbacks are part of the active contract. Account-wide monetary aggregates retain a wider exact
 range than an individual v2 reservation's signed-long units.
 
-Later migrations supersede the historical table catalog above. Persistence's obsolete `orders`,
-`executions` and `inbox` are retired in favor of `trades`, `order_fills`,
+Persistence uses `trades`, `order_fills`,
 `matching_order_projections` and the Matching Event inbox. Flyway smoke/index checks target these
 active tables. Query retains mixed-source text event IDs while its canonical account/order/execution
-IDs are native UUIDs. Market-data projection accepts the same 12-character symbol capacity as the
-shared instrument contract.
+IDs are native UUIDs. The legacy Market Data Projection implementation accepts
+the shared instrument contract's 12-character symbol capacity but is not the
+current Local Unified Market Data owner and requires separate retirement.
 
 `./gradlew verifyPostgres` also executes `check-service-schema-contracts.sql` against PostgreSQL.
 These probes first insert valid rows, reject individual invalid values with specific SQLSTATEs,
@@ -87,8 +84,7 @@ Query task and the focused `postgresJdbcTest` alias require Docker. The former P
 collector contract was retired in Issue #202 and is not executed by this focused task;
 other `verifyPostgres` owners may have separate `psql` prerequisites.
 
-The [canonical reason revision](../verification/archive/schema-contract-followup-record.md#canonical-reason-storage-revision)
-supersedes the Unicode whitespace CHECKs with Account V12 and Risk V15. Rejection codes have a
+Rejection codes have a
 simple ASCII token grammar, absent Account reasons are exact empty strings, and SQL requires
 nonempty rejected detail. Application constructors retain nonblank detail validation. RELEASED
 semantics and existing NOT NULL columns remain unchanged.
@@ -100,9 +96,10 @@ Gateway stores a complete serialized FIX SessionID as TEXT and checks configured
 the existing session-table capacities. Account removes the unused release timestamp while preserving
 its created/updated timestamp constraint.
 
-Risk and Account still retain historical versioned migrations pending their own
-fresh V1 work. Persistence, Query and QuickFIX use consolidated V1 migrations
-only on fresh run-owned schemas; existing databases are not repaired or reset.
+Risk, Account, Persistence, Query, QuickFIX and Unified each provide a fresh
+owner V1 migration. These files apply to fresh run-owned schemas only; existing
+databases are not automatically repaired or reset. Full bootstrap, grants,
+publication readiness, and deployment certification remain separately gated.
 
 ## Identity and persistence rule
 

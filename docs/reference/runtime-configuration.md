@@ -173,13 +173,6 @@ overrides, and the token must be generated and removed by the run rather than st
 The operator replay reset owns an eight-second PostgreSQL transaction timeout; a timeout rolls
 back the durable reset and the HTTP operation fails closed.
 
-**Historical Query-isolation Shell probe (retired):**
-`SIMPLEMATCH_QUERY_ISOLATION_PROBE_SECONDS` and
-`SIMPLEMATCH_QUERY_ISOLATION_COMMAND_TIMEOUT_SECONDS` previously bounded
-repeated Kubernetes observations. They are **not consumed by the selected
-Java/Jupiter Local scenario** and are not current runtime configuration knobs.
-The former nominal one-second sample count was not a hard wall-clock deadline.
-
 The current `KubernetesQueryActiveProcessing` instead captures the owned
 Query Pod/CRI-task identities, scales the singleton Query Deployment to zero,
 uses a fixed bounded stop fence (`Duration.ofSeconds(20)`), and releases one
