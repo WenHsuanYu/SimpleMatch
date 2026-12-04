@@ -12,9 +12,11 @@ final class KubernetesInitialOpenBarrierProof {
 
   private KubernetesInitialOpenBarrierProof() {}
 
-  /** Pins the approved artifact and routing rather than accepting self-consistent Kafka evidence. */
-  record ApprovedSource(String tradingDay, String artifactContentSha256,
-      String routingAlgorithmVersion) {
+  /**
+   * Pins the approved artifact and routing rather than accepting self-consistent Kafka evidence.
+   */
+  record ApprovedSource(
+      String tradingDay, String artifactContentSha256, String routingAlgorithmVersion) {
     ApprovedSource {
       Objects.requireNonNull(tradingDay);
       Objects.requireNonNull(artifactContentSha256);

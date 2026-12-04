@@ -14,14 +14,16 @@ final class KubernetesMarketDataStreamerTest {
 
   @Test
   void requiresReadyPodAndLockedImage() throws Exception {
-    final var valid = json.readTree("""
-        {"metadata":{"uid":"new-owner"},"spec":{"nodeName":"worker-1",
-          "containers":[{"name":"marketdata-streamer",
-            "image":"simplematch/marketdata-streamer:verified"}]},
-         "status":{"phase":"Running",
-           "conditions":[{"type":"Ready","status":"True"}],
-           "containerStatuses":[{"name":"marketdata-streamer","ready":true}]}}
-        """);
+    final var valid =
+        json.readTree(
+            """
+            {"metadata":{"uid":"new-owner"},"spec":{"nodeName":"worker-1",
+              "containers":[{"name":"marketdata-streamer",
+                "image":"simplematch/marketdata-streamer:verified"}]},
+             "status":{"phase":"Running",
+               "conditions":[{"type":"Ready","status":"True"}],
+               "containerStatuses":[{"name":"marketdata-streamer","ready":true}]}}
+            """);
     assertTrue(KubernetesMarketDataStreamer.ready(valid, IMAGE));
 
     final var wrongImage = valid.deepCopy();

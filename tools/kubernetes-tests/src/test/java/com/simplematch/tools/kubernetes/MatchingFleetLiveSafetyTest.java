@@ -104,7 +104,9 @@ class MatchingFleetLiveSafetyTest {
 
   private Path createFakeKubectl() throws Exception {
     final Path stub = temporary.resolve("kubectl-fixture");
-    Files.writeString(stub, """
+    Files.writeString(
+        stub,
+        """
         #!/bin/bash
         set -euo pipefail
         case "$*" in

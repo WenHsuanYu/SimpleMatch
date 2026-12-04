@@ -38,7 +38,8 @@ class RestingBuyKubernetesTest {
   void publicBuySurvivesOwnerRestartsAndDuplicateDelivery() throws Exception {
     final UUID account = UUID.randomUUID();
     final UUID seller = UUID.randomUUID();
-    try (var credentials = KubernetesFixCredentials.create(privateFiles.resolve("fix"), account, seller)) {
+    try (var credentials =
+        KubernetesFixCredentials.create(privateFiles.resolve("fix"), account, seller)) {
       final var environment = new KubernetesBusinessEnvironment(credentials, account, seller);
       VerificationRun.verify(environment.request(), environment, run -> {
         try (credentials) {
@@ -85,26 +86,45 @@ class RestingBuyKubernetesTest {
           final var receipt = json.readTree(fix.resolve("receipt.json").toFile());
           assertEquals("A", receipt.path("execType").asText());
           assertFixOrderIdentity(order, receipt);
-          final var admission = postgres.await(legacy(context, "resting-buy-admission.sql"),
-              variables, value -> "ACCEPTED".equals(value.path("state").asText()), Duration.ofSeconds(90));
-          final var delivery = postgres.await(resource("/resting-buy/gateway-delivery.sql"),
-              variables, value -> "SENT".equals(value.path("status").asText()), Duration.ofSeconds(90));
+          final var admission =
+              postgres.await(
+                  legacy(context, "resting-buy-admission.sql"),
+                  variables,
+                  value -> "ACCEPTED".equals(value.path("state").asText()),
+                  Duration.ofSeconds(90));
+          final var delivery =
+              postgres.await(
+                  resource("/resting-buy/gateway-delivery.sql"),
+                  variables,
+                  value -> "SENT".equals(value.path("status").asText()),
+                  Duration.ofSeconds(90));
           final var durableVariables = new HashMap<>(variables);
           durableVariables.put("order_id", admission.path("orderId").asText());
           durableVariables.put("event_id", delivery.path("eventId").asText());
-          final var durable = postgres.await(legacy(context, "resting-buy-durable-state.sql"),
-              durableVariables, value -> value.path("events").path("accountCount").asInt() > 0
-                  && value.path("events").path("persistenceCount").asInt() > 0, Duration.ofSeconds(90));
+          final var durable =
+              postgres.await(
+                  legacy(context, "resting-buy-durable-state.sql"),
+                  durableVariables,
+                  value ->
+                      value.path("events").path("accountCount").asInt() > 0
+                          && value.path("events").path("persistenceCount").asInt() > 0,
+                  Duration.ofSeconds(90));
           Files.writeString(fix.resolve("complete.next"), delivery.path("execId").asText());
-          Files.move(fix.resolve("complete.next"), fix.resolve("complete"), StandardCopyOption.ATOMIC_MOVE);
+          Files.move(
+              fix.resolve("complete.next"),
+              fix.resolve("complete"),
+              StandardCopyOption.ATOMIC_MOVE);
           awaitFile(fix.resolve("completed.json"), finished);
           final var completed = json.readTree(fix.resolve("completed.json").toFile());
           final var baseline = new KubernetesOrderFacts(admission, delivery, durable, completed);
           sourceOrderId = UUID.fromString(admission.path("orderId").asText());
-          Files.writeString(target.run().evidence().resolve("order-facts.json"), json.writeValueAsString(baseline));
+          Files.writeString(
+              target.run().evidence().resolve("order-facts.json"),
+              json.writeValueAsString(baseline));
           assertFacts(context, order, baseline, 1);
           long matchingInputOffset;
-          try (var recovered = new KubernetesGatewayRecovery(context, fix, finished).replace(forward)) {
+          try (var recovered =
+              new KubernetesGatewayRecovery(context, fix, finished).replace(forward)) {
             final var afterAdmission = json.readTree(postgres.execute(
                 legacy(context, "resting-buy-admission.sql"), variables));
             final var afterDurable = json.readTree(postgres.execute(
@@ -115,17 +135,24 @@ class RestingBuyKubernetesTest {
                 afterAdmission, afterDelivery, afterDurable, completed);
             Files.writeString(target.run().evidence().resolve("gateway-recovery-facts.json"),
                 json.writeValueAsString(recoveredFacts));
-          assertEquals(baseline.admission(), afterAdmission,
-              "The Gateway restart must preserve the original admission");
-          assertEquals(baseline.delivery(), afterDelivery,
-              "The Gateway restart must preserve the original delivery intent");
-          assertEquals(baseline.durable(), afterDurable,
-              "The Gateway restart must not change durable state or revisions");
+            assertEquals(
+                baseline.admission(),
+                afterAdmission,
+                "The Gateway restart must preserve the original admission");
+            assertEquals(
+                baseline.delivery(),
+                afterDelivery,
+                "The Gateway restart must preserve the original delivery intent");
+            assertEquals(
+                baseline.durable(),
+                afterDurable,
+                "The Gateway restart must not change durable state or revisions");
             matchingInputOffset = new KubernetesMatchingRecovery(context, fix, finished)
                 .verify(events, admission, delivery, durableVariables);
             finished.get(60, TimeUnit.SECONDS);
           }
-          new KubernetesMatchingCrash(context).verify(order.route().partitionId(), matchingInputOffset);
+          new KubernetesMatchingCrash(context)
+              .verify(order.route().partitionId(), matchingInputOffset);
           new KubernetesConsumerRestart(context).verify();
         } finally {
           finished.cancel(true);
@@ -136,7 +163,8 @@ class RestingBuyKubernetesTest {
           order.instrument().instrument().venueMic(), order.instrument().instrument().symbol());
       new KubernetesUnifiedMarketData(context).verify(
           order.instrument().instrument().venueMic(), order.instrument().instrument().symbol());
-      final var execution = new KubernetesQueryExecution(context, credentials, events, order, seller);
+      final var execution =
+          new KubernetesQueryExecution(context, credentials, events, order, seller);
       execution.verify();
       final var active = new KubernetesQueryActiveProcessing(
           context, credentials, events, order, seller);
@@ -194,8 +222,10 @@ class RestingBuyKubernetesTest {
     assertEquals("RESERVATION_STATUS_ACCEPTED", reservation.path("status").asText());
     final var notional = BigDecimal.valueOf(order.instrument().referencePriceUnits(), 4)
         .multiply(BigDecimal.valueOf(order.rule().boardLotShares()));
-    assertEquals(0, notional.compareTo(new BigDecimal(reservation.path("reservedNotional").asText())));
-    assertEquals(0, notional.compareTo(new BigDecimal(reservation.path("limitReservedNotional").asText())));
+    assertEquals(
+        0, notional.compareTo(new BigDecimal(reservation.path("reservedNotional").asText())));
+    assertEquals(
+        0, notional.compareTo(new BigDecimal(reservation.path("limitReservedNotional").asText())));
     for (String owner : java.util.List.of("persistence", "account", "quickfix")) {
       assertEquals(1, events.path(owner + "Count").asInt());
     }
@@ -226,13 +256,16 @@ class RestingBuyKubernetesTest {
         var forward = target.client().forward("pod/" + target.gatewayPod(), 5001,
             fix.resolve("forward.log"));
         var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-      final var environment = new HashMap<>(clientEnvironment(fix, credentials, order, forward.port()));
+      final var environment =
+          new HashMap<>(clientEnvironment(fix, credentials, order, forward.port()));
       environment.put("SIMPLEMATCH_RETAINED_FIX_STATE_DIR",
           target.run().evidence().resolve("fix/client-state").toString());
       environment.put("SIMPLEMATCH_RETAINED_FIX_RECOVERY", "false");
       environment.put("SIMPLEMATCH_RETAINED_FIX_CANCEL", "false");
-      environment.put("SIMPLEMATCH_RETAINED_FIX_REJECT_RELEASE", fix.resolve("reject-release").toString());
-      environment.put("SIMPLEMATCH_RETAINED_FIX_REJECT_EVIDENCE", fix.resolve("rejected.json").toString());
+      environment.put(
+          "SIMPLEMATCH_RETAINED_FIX_REJECT_RELEASE", fix.resolve("reject-release").toString());
+      environment.put(
+          "SIMPLEMATCH_RETAINED_FIX_REJECT_EVIDENCE", fix.resolve("rejected.json").toString());
       final var client = new PreparedFixSubmission() {
         @Override
         protected String environmentValue(String name) {
@@ -249,7 +282,8 @@ class RestingBuyKubernetesTest {
         context.admission().open(target, "outage-ready");
         Files.writeString(fix.resolve("release"), "release\n");
         awaitFile(fix.resolve("receipt.json"), finished);
-        assertEquals("A", json.readTree(fix.resolve("receipt.json").toFile()).path("execType").asText());
+        assertEquals(
+            "A", json.readTree(fix.resolve("receipt.json").toFile()).path("execType").asText());
         final var facts = faults.recover(finished, fix);
         // The original canceled order and R18 filled BUY are both durable before this order.
         assertFacts(context, order, facts, 3);
@@ -268,10 +302,16 @@ class RestingBuyKubernetesTest {
         .filter(value -> value.eligibility() == InstrumentEligibility.ELIGIBLE)
         .filter(value -> value.referencePriceUnits() != null)
         .min(Comparator.comparing(ArtifactInstrument::instrument)).orElseThrow();
-    final var rule = artifact.marketRules().rules().stream()
-        .filter(value -> value.ruleId().equals(instrument.marketRuleId())).findFirst().orElseThrow();
-    final var route = artifact.routingPolicy().assignments().stream()
-        .filter(value -> value.instrument().equals(instrument.instrument())).findFirst().orElseThrow();
+    final var rule =
+        artifact.marketRules().rules().stream()
+            .filter(value -> value.ruleId().equals(instrument.marketRuleId()))
+            .findFirst()
+            .orElseThrow();
+    final var route =
+        artifact.routingPolicy().assignments().stream()
+            .filter(value -> value.instrument().equals(instrument.instrument()))
+            .findFirst()
+            .orElseThrow();
     return new Order(account, "P3-" + context.target().run().runId(), instrument, rule, route);
   }
 
@@ -292,10 +332,13 @@ class RestingBuyKubernetesTest {
     values.put("SIMPLEMATCH_RETAINED_FIX_RELEASE_FILE", fix.resolve("release").toString());
     values.put("SIMPLEMATCH_RETAINED_FIX_EVIDENCE", fix.resolve("receipt.json").toString());
     values.put("SIMPLEMATCH_RETAINED_FIX_COMPLETION_FILE", fix.resolve("complete").toString());
-    values.put("SIMPLEMATCH_RETAINED_FIX_COMPLETION_EVIDENCE", fix.resolve("completed.json").toString());
+    values.put(
+        "SIMPLEMATCH_RETAINED_FIX_COMPLETION_EVIDENCE", fix.resolve("completed.json").toString());
     values.put("SIMPLEMATCH_RETAINED_FIX_RECOVERY", "true");
-    values.put("SIMPLEMATCH_RETAINED_FIX_RECOVERY_RELEASE", fix.resolve("recovery-release").toString());
-    values.put("SIMPLEMATCH_RETAINED_FIX_RECOVERY_EVIDENCE", fix.resolve("recovery.json").toString());
+    values.put(
+        "SIMPLEMATCH_RETAINED_FIX_RECOVERY_RELEASE", fix.resolve("recovery-release").toString());
+    values.put(
+        "SIMPLEMATCH_RETAINED_FIX_RECOVERY_EVIDENCE", fix.resolve("recovery.json").toString());
     values.put("SIMPLEMATCH_RETAINED_FIX_CANCEL", "true");
     values.put("SIMPLEMATCH_RETAINED_FIX_CANCEL_RELEASE", fix.resolve("cancel-release").toString());
     values.put("SIMPLEMATCH_RETAINED_FIX_CANCEL_EVIDENCE", fix.resolve("cancel.json").toString());

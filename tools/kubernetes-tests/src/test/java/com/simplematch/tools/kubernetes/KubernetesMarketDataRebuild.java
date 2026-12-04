@@ -4,20 +4,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.tools.recovery.MarketDataEvidenceVerifier;
 import com.simplematch.tools.riskmatchinge2e.MarketDataSnapshotObservationMain;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.StreamSupport;
 
 /** Retains real projection replay, a Redis outage, durable pending repair and public snapshots. */
 final class KubernetesMarketDataRebuild {
   private static final Duration OBSERVATION_BUDGET = Duration.ofMinutes(3);
-  private static final String CONSUMER_STATE = """
+  private static final String CONSUMER_STATE =
+      """
       SELECT json_build_object(
         'persistenceProgress', COALESCE((SELECT json_agg(row_to_json(p) ORDER BY p.partition_id)
           FROM (SELECT partition_id, last_processed_offset
@@ -62,7 +67,8 @@ final class KubernetesMarketDataRebuild {
           WHERE status IN ('RESTING', 'PARTIALLY_FILLED'))
       )::text;
       """;
-  private static final String PROJECTION_STATE = """
+  private static final String PROJECTION_STATE =
+      """
       SELECT json_build_object(
         'instrumentCount', (SELECT COUNT(*) FROM market_data_projection.instrument_market_data),
         'pendingRedisCount', (SELECT COUNT(*) FROM market_data_projection.instrument_market_data
@@ -70,7 +76,8 @@ final class KubernetesMarketDataRebuild {
         'deadLetterCount', (SELECT COUNT(*) FROM market_data_projection.matching_event_dead_letters)
       )::text;
       """;
-  private static final String PENDING_REPAIR = """
+  private static final String PENDING_REPAIR =
+      """
       SELECT json_build_object('pendingRedisCount',
         (SELECT COUNT(*) FROM market_data_projection.instrument_market_data
           WHERE redis_snapshot_pending = TRUE))::text;
@@ -129,24 +136,37 @@ final class KubernetesMarketDataRebuild {
   private void verifyRestoration() throws Exception {
     final var consumers = market.query(CONSUMER_STATE);
     market.save("critical-after.json", consumers);
-    final boolean consumerHealthy = java.util.List.of("persistenceQuarantines",
+    final boolean consumerHealthy = List.of("persistenceQuarantines",
         "accountQuarantines", "quickfixQuarantines").stream()
         .allMatch(field -> consumers.path(field).asInt(-1) == 0);
     market.ready("marketdata-streamer", 1);
-    final var matching = market.client().read("get", "pods", "-l", "app.kubernetes.io/name=matching,"
-        + OwnedNamespace.OWNER_LABEL + "=" + market.target().run().runId(), "-o", "json")
-        .required("items");
+    final var matching =
+        market
+            .client()
+            .read(
+                "get",
+                "pods",
+                "-l",
+                "app.kubernetes.io/name=matching,"
+                    + OwnedNamespace.OWNER_LABEL
+                    + "="
+                    + market.target().run().runId(),
+                "-o",
+                "json")
+            .required("items");
     int matchingReady = 0;
     for (var pod : matching) {
-      if (java.util.stream.StreamSupport.stream(pod.path("status").path("conditions")
-          .spliterator(), false).anyMatch(condition -> "Ready".equals(condition.path("type").asText())
-              && "True".equals(condition.path("status").asText()))) {
+      if (StreamSupport.stream(
+              pod.path("status").path("conditions").spliterator(), false)
+          .anyMatch(condition ->
+              "Ready".equals(condition.path("type").asText())
+                  && "True".equals(condition.path("status").asText()))) {
         matchingReady++;
       }
     }
     assertEquals(market.expectedPartitions(), matching.size(),
         "The number of run-owned Matching Pods must equal the partition count");
-    market.save("restoration.json", java.util.Map.of(
+    market.save("restoration.json", Map.of(
         "redisRepaired", true, "projectionReady", true, "streamerReady", true,
         "matchingReady", matchingReady, "criticalConsumersReady", consumerHealthy));
     new MarketDataEvidenceVerifier().write(market.evidence(),
@@ -174,7 +194,8 @@ final class KubernetesMarketDataRebuild {
         }
         market.restartProjectionFromEarliest(phase);
         observed.get(OBSERVATION_BUDGET.toSeconds(), TimeUnit.SECONDS);
-        final var snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readTree(output.toFile());
+        final var snapshot =
+            new ObjectMapper().readTree(output.toFile());
         assertTrue(snapshot.path("completeSnapshot").asBoolean(),
             "The gRPC observer must report completeSnapshot=true");
       } finally {

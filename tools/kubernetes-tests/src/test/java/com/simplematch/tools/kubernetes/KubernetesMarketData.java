@@ -100,12 +100,18 @@ final class KubernetesMarketData implements AutoCloseable {
   }
 
   Instrument instrument() throws Exception {
-    final var selected = postgres.await("""
-        SELECT json_build_object('venueMic', TRIM(venue_mic), 'symbol', symbol)
-        FROM market_data_projection.instrument_market_data
-        ORDER BY updated_at_unix_ms DESC, venue_mic, symbol LIMIT 1;
-        """, java.util.Map.of(), value -> value.path("venueMic").asText().matches("[A-Z0-9]{4}")
-            && !value.path("symbol").asText().isBlank(), Duration.ofMinutes(2));
+    final var selected =
+        postgres.await(
+            """
+            SELECT json_build_object('venueMic', TRIM(venue_mic), 'symbol', symbol)
+            FROM market_data_projection.instrument_market_data
+            ORDER BY updated_at_unix_ms DESC, venue_mic, symbol LIMIT 1;
+            """,
+            java.util.Map.of(),
+            value ->
+                value.path("venueMic").asText().matches("[A-Z0-9]{4}")
+                    && !value.path("symbol").asText().isBlank(),
+            Duration.ofMinutes(2));
     return new Instrument(selected.required("venueMic").asText(),
         selected.required("symbol").asText());
   }

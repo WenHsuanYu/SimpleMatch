@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -69,13 +70,13 @@ class KubernetesMatchingEventsTest {
             observedPod("first-uid", "different-run", "Running", "True"), identity));
     final var wrongNamespace = observedPod("first-uid", "run-1", "Running", "True")
         .deepCopy();
-    ((com.fasterxml.jackson.databind.node.ObjectNode) wrongNamespace.path("metadata"))
+    ((ObjectNode) wrongNamespace.path("metadata"))
         .put("namespace", "other-ns");
     assertThrows(IllegalStateException.class,
         () -> KubernetesObserverPodLifecycle.deletionOptions(wrongNamespace, identity));
     final var missingVersion = observedPod("first-uid", "run-1", "Running", "True")
         .deepCopy();
-    ((com.fasterxml.jackson.databind.node.ObjectNode) missingVersion.path("metadata"))
+    ((ObjectNode) missingVersion.path("metadata"))
         .remove("resourceVersion");
     assertThrows(IllegalStateException.class,
         () -> KubernetesObserverPodLifecycle.deletionOptions(missingVersion, identity));
@@ -99,7 +100,7 @@ class KubernetesMatchingEventsTest {
             created, "critical-consumer-kafka-observer-source", "run-ns", "run-1"));
     final var missingUid = observedPod("created-uid", "run-1", "Pending", "False")
         .deepCopy();
-    ((com.fasterxml.jackson.databind.node.ObjectNode) missingUid.path("metadata"))
+    ((ObjectNode) missingUid.path("metadata"))
         .remove("uid");
     assertThrows(IllegalArgumentException.class,
         () -> KubernetesObserverPodLifecycle.createdIdentity(

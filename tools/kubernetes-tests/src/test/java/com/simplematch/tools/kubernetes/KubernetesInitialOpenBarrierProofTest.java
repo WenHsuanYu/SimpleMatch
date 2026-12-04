@@ -54,7 +54,7 @@ class KubernetesInitialOpenBarrierProofTest {
   }
 
   @Test
-  void rejectsChangedRawKeyCommandOrProvenanceEvenWithAConsistentOtherPartition() {
+  void rejectsChangedRawKeyCommandOrProvenanceEvenWithConsistentOtherPartition() {
     for (String field : java.util.List.of("recordKey", "commandId", "tradingDay",
         "tradingSessionId", "artifactContentSha256", "routingAlgorithmVersion",
         "matchingImageDigest", "payloadSha256")) {

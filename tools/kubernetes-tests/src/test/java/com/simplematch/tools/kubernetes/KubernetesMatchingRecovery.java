@@ -91,7 +91,8 @@ final class KubernetesMatchingRecovery {
             value.path(owner + "LastProcessedOffset").asLong(-1) >= offset), remaining());
     final var after = json.readTree(postgres.execute(durableSql, variables));
     save("matching-redelivery-state.json", after);
-    assertEquals(cancelled, after, "duplicate delivery must not change business state or revisions");
+    assertEquals(
+        cancelled, after, "duplicate delivery must not change business state or revisions");
     return cancelledEvent.required("context").required("sourceInputOffset").asLong();
   }
 
@@ -125,7 +126,8 @@ final class KubernetesMatchingRecovery {
         "claimUid", claimAfter.path("metadata").path("uid"),
         "volume", claimAfter.path("spec").path("volumeName"))));
     assertEquals(claimBefore.path("metadata").path("uid"), claimAfter.path("metadata").path("uid"));
-    assertEquals(claimBefore.path("spec").path("volumeName"), claimAfter.path("spec").path("volumeName"));
+    assertEquals(
+        claimBefore.path("spec").path("volumeName"), claimAfter.path("spec").path("volumeName"));
     assertEquals(before.path("spec").path("nodeName"), after.path("spec").path("nodeName"));
     awaitReplayed(partition, after, inputOffset);
   }

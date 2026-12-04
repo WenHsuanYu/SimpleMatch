@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Scanner;
 
 /** Samples a run-owned PostgreSQL incarnation; never substitutes estimated resource requests. */
 final class KubernetesMarketDataPressureStorage {
@@ -122,7 +123,7 @@ final class KubernetesMarketDataPressureStorage {
   }
 
   private static long numericField(String line, int field) {
-    try (var scanner = new java.util.Scanner(line)) {
+    try (var scanner = new Scanner(line)) {
       for (int i = 0; i < field; i++) {
         scanner.next();
       }

@@ -13,18 +13,22 @@ final class KubernetesMatchingCrashTest {
 
   @Test
   void requiresSamePodNewContainerAndSigkillExit() throws Exception {
-    final var before = json.readTree("""
-        {"metadata":{"uid":"original"},"spec":{"nodeName":"worker-1"},
-         "status":{"containerStatuses":[{"name":"matching","restartCount":0,
-           "containerID":"containerd://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}}
-        """);
-    final var after = json.readTree("""
-        {"metadata":{"uid":"original"},"spec":{"nodeName":"worker-1"},
-         "status":{"conditions":[{"type":"Ready","status":"True"}],
-           "containerStatuses":[{"name":"matching","restartCount":1,
-             "containerID":"containerd://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-             "lastState":{"terminated":{"exitCode":137}}}]}}
-        """);
+    final var before =
+        json.readTree(
+            """
+            {"metadata":{"uid":"original"},"spec":{"nodeName":"worker-1"},
+             "status":{"containerStatuses":[{"name":"matching","restartCount":0,
+               "containerID":"containerd://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}}
+            """);
+    final var after =
+        json.readTree(
+            """
+            {"metadata":{"uid":"original"},"spec":{"nodeName":"worker-1"},
+             "status":{"conditions":[{"type":"Ready","status":"True"}],
+               "containerStatuses":[{"name":"matching","restartCount":1,
+                 "containerID":"containerd://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                 "lastState":{"terminated":{"exitCode":137}}}]}}
+            """);
 
     assertTrue(KubernetesMatchingCrash.crashRestarted(before, after));
 

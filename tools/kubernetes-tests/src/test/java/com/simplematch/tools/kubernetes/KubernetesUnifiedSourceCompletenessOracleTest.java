@@ -10,7 +10,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.Nested;
@@ -315,7 +317,7 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       digest.update(HEX.parseHex(id));
       digest.update(HEX.parseHex(hash));
       return digest.digest();
-    } catch (java.security.NoSuchAlgorithmException unavailable) {
+    } catch (NoSuchAlgorithmException unavailable) {
       throw new IllegalStateException(unavailable);
     }
   }
@@ -415,7 +417,7 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     public List<KubernetesUnifiedSourceCompletenessOracle.PgRow> page(
         int partition, long start, int limit) {
       return pg.get(partition).stream().filter(row -> row.offset() >= start)
-          .sorted(java.util.Comparator.comparingLong(
+          .sorted(Comparator.comparingLong(
               KubernetesUnifiedSourceCompletenessOracle.PgRow::offset))
           .limit(limit).toList();
     }

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +41,7 @@ class KubernetesMarketDataPressureRuntimeTest {
             KubernetesMarketDataPressureRuntime.parse(
                 JSON.readTree("{\"stats\":[]}"), NAMESPACE, List.of(OWNER)));
     final var missing = raw.deepCopy();
-    ((com.fasterxml.jackson.databind.node.ObjectNode) missing.at("/stats/0/memory"))
+    ((ObjectNode) missing.at("/stats/0/memory"))
         .remove("rssBytes");
     assertThrows(
         IllegalStateException.class,

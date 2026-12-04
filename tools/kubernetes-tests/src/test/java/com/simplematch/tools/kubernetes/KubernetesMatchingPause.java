@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
+import java.util.stream.StreamSupport;
 
 /** Signals only a verified run-owned Matching task and checks its current process identity. */
 final class KubernetesMatchingPause implements AutoCloseable {
@@ -46,7 +48,7 @@ final class KubernetesMatchingPause implements AutoCloseable {
     if (!owner.cluster().nodeIds().contains(nodeId)) {
       throw new IllegalStateException("Matching fault node differs from original ownership");
     }
-    final String runtime = java.util.stream.StreamSupport.stream(
+    final String runtime = StreamSupport.stream(
         observed.path("status").path("containerStatuses").spliterator(), false)
         .filter(value -> "matching".equals(value.path("name").asText()))
         .map(value -> value.path("containerID").asText()).findFirst().orElseThrow();
@@ -60,8 +62,8 @@ final class KubernetesMatchingPause implements AutoCloseable {
     }
   }
 
-  static KubernetesMatchingPause stop(KubernetesBusinessEnvironment.PublicOrder context, int partition)
-      throws Exception {
+  static KubernetesMatchingPause stop(
+      KubernetesBusinessEnvironment.PublicOrder context, int partition) throws Exception {
     final var pause = new KubernetesMatchingPause(context, partition);
     try {
       pause.stopped = true;
@@ -171,7 +173,7 @@ final class KubernetesMatchingPause implements AutoCloseable {
   }
 
   /** Caps fault work while stopped; resumed work retains the caller's scenario budget. */
-  Duration limit(Duration available) throws java.util.concurrent.TimeoutException {
+  Duration limit(Duration available) throws TimeoutException {
     return stopped ? pausedBudget.remaining(available) : available;
   }
 

@@ -21,15 +21,21 @@ class KubernetesMatchingObserverTransportTest {
   @Test
   void commandObservationMustNotOverwriteTheOriginalMatchingEventEvidence() throws Exception {
     final String phase = "critical-consumer-recovery";
-    final var event = json.readTree("""
-        {"eventId":"event-1","sourceCommandId":"command-1"}
-        """);
-    final var command = json.readTree("""
-        {"commandId":"command-1","physicalDeliveryCount":1}
-        """);
-    final var failed = json.readTree("""
-        {"status":"FAIL","commandId":"command-1","reason":"source missing"}
-        """);
+    final var event =
+        json.readTree(
+            """
+            {"eventId":"event-1","sourceCommandId":"command-1"}
+            """);
+    final var command =
+        json.readTree(
+            """
+            {"commandId":"command-1","physicalDeliveryCount":1}
+            """);
+    final var failed =
+        json.readTree(
+            """
+            {"status":"FAIL","commandId":"command-1","reason":"source missing"}
+            """);
 
     KubernetesMatchingObserverTransport.writeHostEvidence(
         evidence, phase, "matching-event-observation.json", json.writeValueAsString(event));
