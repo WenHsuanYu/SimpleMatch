@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.simplematch.contracts.matching.runtime.v1.ArtifactIdentity;
 import com.simplematch.contracts.matching.runtime.v1.CloseBarrier;
 import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
@@ -202,7 +203,7 @@ class InitialOpenBarrierVerifierTest {
     final MatchingCommand command;
     try {
       command = MatchingCommand.parseFrom(old.value().toByteArray());
-    } catch (com.google.protobuf.InvalidProtocolBufferException impossible) {
+    } catch (InvalidProtocolBufferException impossible) {
       throw new IllegalStateException(impossible);
     }
     final var changed = transform.apply(command);

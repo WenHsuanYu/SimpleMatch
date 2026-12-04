@@ -19,8 +19,8 @@ import com.simplematch.marketreference.ArtifactInstrument;
 import com.simplematch.marketreference.InstrumentEligibility;
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.MarketRule;
-import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionPath;
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionObservation;
+import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionPath;
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.SubmissionObservation;
 import com.simplematch.tools.riskmatchinge2e.RiskMatchingScenario.CommandIdentity;
 import com.simplematch.tools.riskmatchinge2e.RiskMatchingScenario.MarketExpectation;
@@ -253,7 +253,8 @@ class RiskAdmissionProbeTest {
             11_000L);
     final MarketRule rule = new MarketRule("TWD-EQUITY", 1_000, "TWSE-TICK");
     final MarketExpectation market =
-        new MarketExpectation("a".repeat(64), "stable-least-loaded-v1", PARTITION, instrument, rule);
+        new MarketExpectation(
+            "a".repeat(64), "stable-least-loaded-v1", PARTITION, instrument, rule);
     final CommandIdentity command = new CommandIdentity(COMMAND_ID, ORDER_ID);
     final NewOrderCommand request =
         NewOrderCommand.newBuilder()

@@ -106,12 +106,13 @@ class RiskMatchingScenarioTest {
   }
 
   private static RiskMatchingScenario.Scenario scenario(Side side) {
-    final RunIdentity run = new RunIdentity(RUN_ID,TRADING_DAY, ACCOUNT_ID);
+    final RunIdentity run = new RunIdentity(RUN_ID, TRADING_DAY, ACCOUNT_ID);
 
     final InstrumentRef ref = new InstrumentRef("XTAI", "2330");
 
-    final ArtifactInstrument instrument = new ArtifactInstrument(ref, InstrumentEligibility.ELIGIBLE,
-        null, "TWD-EQUITY", 10_000L, 9_000L, 11_000L);
+    final ArtifactInstrument instrument =
+        new ArtifactInstrument(
+            ref, InstrumentEligibility.ELIGIBLE, null, "TWD-EQUITY", 10_000L, 9_000L, 11_000L);
 
     final MarketRule rule = new MarketRule("TWD-EQUITY", 1_000, "TWSE-TICK");
 

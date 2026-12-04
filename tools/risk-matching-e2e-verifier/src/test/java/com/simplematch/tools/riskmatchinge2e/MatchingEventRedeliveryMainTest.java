@@ -35,7 +35,9 @@ class MatchingEventRedeliveryMainTest {
     final Consumer<byte[], byte[]> consumer = mock();
     final Producer<byte[], byte[]> producer = mock();
     final var original = record(1);
-    when(consumer.poll(any(Duration.class))).thenReturn(records(original)).thenReturn(records(record(2)));
+    when(consumer.poll(any(Duration.class)))
+        .thenReturn(records(original))
+        .thenReturn(records(record(2)));
     when(producer.send(any())).thenReturn(CompletableFuture.completedFuture(metadata(2)));
 
     final var evidence = MatchingEventRedeliveryMain.redeliver(arguments(), consumer, producer);
@@ -63,7 +65,9 @@ class MatchingEventRedeliveryMainTest {
   void producerAcknowledgementWithoutTheMatchingReadCannotPass() {
     final Consumer<byte[], byte[]> consumer = mock();
     final Producer<byte[], byte[]> producer = mock();
-    when(consumer.poll(any(Duration.class))).thenReturn(records(record(1))).thenReturn(records(record(3)));
+    when(consumer.poll(any(Duration.class)))
+        .thenReturn(records(record(1)))
+        .thenReturn(records(record(3)));
     when(producer.send(any())).thenReturn(CompletableFuture.completedFuture(metadata(2)));
     assertThatThrownBy(() -> MatchingEventRedeliveryMain.redeliver(arguments(), consumer, producer))
         .isInstanceOf(IllegalStateException.class);
@@ -73,9 +77,16 @@ class MatchingEventRedeliveryMainTest {
   void sameEventIdentityWithConflictingBytesOrKeyFails() {
     final Consumer<byte[], byte[]> consumer = mock();
     final Producer<byte[], byte[]> producer = mock();
-    final var conflicting = new ConsumerRecord<byte[], byte[]>("matching.events", 4, 2,
-        "different-key".getBytes(StandardCharsets.UTF_8), record(1).value());
-    when(consumer.poll(any(Duration.class))).thenReturn(records(record(1))).thenReturn(records(conflicting));
+    final var conflicting =
+        new ConsumerRecord<byte[], byte[]>(
+            "matching.events",
+            4,
+            2,
+            "different-key".getBytes(StandardCharsets.UTF_8),
+            record(1).value());
+    when(consumer.poll(any(Duration.class)))
+        .thenReturn(records(record(1)))
+        .thenReturn(records(conflicting));
     when(producer.send(any())).thenReturn(CompletableFuture.completedFuture(metadata(2)));
     assertThatThrownBy(() -> MatchingEventRedeliveryMain.redeliver(arguments(), consumer, producer))
         .isInstanceOf(IllegalStateException.class);

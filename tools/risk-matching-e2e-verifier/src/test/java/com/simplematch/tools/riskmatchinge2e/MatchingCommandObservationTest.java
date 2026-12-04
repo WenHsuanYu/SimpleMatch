@@ -30,21 +30,28 @@ class MatchingCommandObservationTest {
 
   @Test
   void rejectsPayloadIdentityConflictAndNonOrderCommands() {
-    assertThatThrownBy(() -> MatchingEventObservationMain.commandEvidence(result(command().build(), "other-key")))
+    assertThatThrownBy(() ->
+            MatchingEventObservationMain.commandEvidence(result(command().build(), "other-key")))
         .isInstanceOf(IllegalStateException.class);
-    assertThatThrownBy(() -> MatchingEventObservationMain.commandEvidence(result(command().clearNewOrder().build(), COMMAND_ID)))
+    assertThatThrownBy(() ->
+            MatchingEventObservationMain.commandEvidence(
+                result(command().clearNewOrder().build(), COMMAND_ID)))
         .isInstanceOf(IllegalStateException.class);
   }
 
   private static MatchingCommand.Builder command() {
     return MatchingCommand.newBuilder()
         .setHeader(CommandHeader.newBuilder().setCommandId(COMMAND_ID).setPartitionId(4))
-        .setNewOrder(NewOrder.newBuilder()
-            .setOrderId("0198a000-0000-7000-8000-000000000004")
-            .setAccountId("0198a000-0000-7000-8000-000000000005")
-            .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("1101"))
-            .setSide(Side.SIDE_BUY).setQuantityShares(1000).setLimitPriceUnits(569000)
-            .setOrderType(OrderType.ORDER_TYPE_LIMIT).setTimeInForce(TimeInForce.TIME_IN_FORCE_ROD));
+        .setNewOrder(
+            NewOrder.newBuilder()
+                .setOrderId("0198a000-0000-7000-8000-000000000004")
+                .setAccountId("0198a000-0000-7000-8000-000000000005")
+                .setInstrument(VenueInstrument.newBuilder().setVenueMic("XTAI").setSymbol("1101"))
+                .setSide(Side.SIDE_BUY)
+                .setQuantityShares(1000)
+                .setLimitPriceUnits(569000)
+                .setOrderType(OrderType.ORDER_TYPE_LIMIT)
+                .setTimeInForce(TimeInForce.TIME_IN_FORCE_ROD));
   }
 
   private static KafkaMatchingCommandProbe.ProbeResult result(MatchingCommand command, String key) {

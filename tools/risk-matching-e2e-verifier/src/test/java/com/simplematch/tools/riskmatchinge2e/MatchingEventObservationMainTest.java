@@ -8,8 +8,8 @@ import com.google.protobuf.ByteString;
 import com.simplematch.contracts.common.v2.Side;
 import com.simplematch.contracts.common.v2.VenueInstrument;
 import com.simplematch.contracts.matching.runtime.v1.ArtifactIdentity;
-import com.simplematch.contracts.matching.runtime.v1.CancellationReason;
 import com.simplematch.contracts.matching.runtime.v1.CancelOrder;
+import com.simplematch.contracts.matching.runtime.v1.CancellationReason;
 import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
@@ -158,12 +158,17 @@ class MatchingEventObservationMainTest {
     final Path boundary = writeCommandBoundary(json, temporaryDirectory, 15);
     final Path evidence = temporaryDirectory.resolve("invalid-standard-broker");
 
-    assertThatThrownBy(() -> MatchingEventObservationMain.main(mainOptions(
-        broker.getBrokersAsString(), boundary, evidence, "STANDARD_15_150")))
+    assertThatThrownBy(() ->
+            MatchingEventObservationMain.main(
+                mainOptions(broker.getBrokersAsString(), boundary, evidence, "STANDARD_15_150")))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("matching.commands has 5 partitions. The selected profile requires 15");
-    assertThat(json.readTree(evidence.resolve("matching-event-observer-verdict.json").toFile())
-        .required("status").asText()).isEqualTo("FAIL");
+        .hasMessageContaining(
+            "matching.commands has 5 partitions. The selected profile requires 15");
+    assertThat(
+            json.readTree(evidence.resolve("matching-event-observer-verdict.json").toFile())
+                .required("status")
+                .asText())
+        .isEqualTo("FAIL");
     assertThat(Files.exists(evidence.resolve("matching-command-observation.json"))).isFalse();
   }
 
@@ -220,12 +225,14 @@ class MatchingEventObservationMainTest {
         five, MatchingTopologyProfile.LOCAL_5_400);
     MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
         fifteen, MatchingTopologyProfile.STANDARD_15_150);
-    assertThatThrownBy(() -> MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
-        fifteen, MatchingTopologyProfile.LOCAL_5_400))
+    assertThatThrownBy(() ->
+            MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
+                fifteen, MatchingTopologyProfile.LOCAL_5_400))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("selected topology profile");
-    assertThatThrownBy(() -> MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
-        five, MatchingTopologyProfile.STANDARD_15_150))
+    assertThatThrownBy(() ->
+            MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
+                five, MatchingTopologyProfile.STANDARD_15_150))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("selected topology profile");
   }
