@@ -37,7 +37,7 @@ if (completeInvocation) {
 }
 val scope = tasks.register("verifyAllScope") {
     group = "verification"
-    description = "Rejects incomplete source, profile, and legacy-retirement prerequisites."
+    description = "Checks required profiles, toolchains, and legacy-retirement prerequisites."
     doLast {
         check(providers.gradleProperty("nativePreset").orElse("full-native-dev").get()
             == "full-native-dev") { "Complete verification requires full-native-dev." }
@@ -63,22 +63,6 @@ val scope = tasks.register("verifyAllScope") {
             check(filter.commandLineIncludePatterns.isEmpty()) {
                 "Complete verification does not permit --tests on ${testTask.path}."
             }
-        }
-        val dirtyTrackedSource = ProcessBuilder("git", "diff", "--quiet", "HEAD", "--")
-            .directory(rootDir).start().waitFor()
-        check(dirtyTrackedSource == 0) {
-            "Complete verification requires a committed, unchanged tracked source tree."
-        }
-        // Ignore only the operator's known private, non-build inputs. Do not read them.
-        val untrackedPaths = providers.exec {
-            commandLine("git", "ls-files", "--others", "--exclude-standard", "-z")
-        }.standardOutput.asText.get().split('\u0000').filter { it.isNotEmpty() }
-        check(untrackedPaths.all { path ->
-            path == ".env" || path == ".secret" || path == "secrets" ||
-                path.startsWith("secrets/") || path.startsWith(".scratch/")
-        }) {
-            "Complete verification requires committed or ignored build inputs. " +
-                "Unexpected non-ignored untracked files exist."
         }
         val vcpkgRoot = System.getenv("VCPKG_ROOT")?.takeIf { it.isNotBlank() }
             ?: error("Complete verification requires VCPKG_ROOT pointing to a bootstrapped vcpkg checkout.")

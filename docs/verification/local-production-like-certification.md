@@ -7,8 +7,10 @@ complete-Local PASS. This workflow does not certify Staging or Production.
 
 ## Prerequisites and scope
 
-Run from a committed, unchanged source tree. `verifyAllScope` rejects a dirty
-tracked tree, unexpected untracked files, Gradle test exclusions or `--tests`
+Run against the current worktree, including tracked edits and untracked
+inputs. No commit or stash is needed to start verification. Keep the tested
+source stable throughout the run; existing source and image identity checks
+remain mandatory. `verifyAllScope` rejects Gradle test exclusions or `--tests`
 filters, non-`full-native-dev` Native selection, a non-`resting-buy` scenario,
 Kubernetes retention/reuse, and unsupported Docker context or Shell inventory.
 It requires an absolute, bootstrapped `VCPKG_ROOT`, `kind` on `PATH`, and a
@@ -72,9 +74,11 @@ and enforces exact identity and teardown checks. It does not adopt a previous
 cluster, retain nodes as a PASS, touch the canonical cluster or use a
 manually-managed development cluster as its certification target.
 
-Only report **complete Local PASS** after the final committed source's
+Only report **complete Local PASS for the tested source** after
 `verifyAll` succeeds, all mandatory assertions execute, and cleanup is
-confirmed. If the source, image identity, runtime or evidence changes, restart
+confirmed. A WIP run is evidence for that worktree, not proof of the
+committed HEAD or a final commit-specific certification. If the source,
+image identity, runtime or evidence changes, restart
 verification rather than combining partial runs. Preserve failed-run details
 and any ownership uncertainty; never infer successful cleanup from missing
 diagnostics.

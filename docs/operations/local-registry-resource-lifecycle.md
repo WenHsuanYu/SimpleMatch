@@ -213,7 +213,9 @@ For Matching, registry mode uses the registry OCI manifest digest as runtime/ses
 
 Issue #202 S5 P5b removed the standalone Shell certification and its phase graph.
 `./gradlew --no-daemon verifyAll` is the complete-local verification entry.
-Its `verifyAllScope` gate checks committed source, selected profiles and Shell limits.
+Its `verifyAllScope` gate checks selected profiles, toolchain prerequisites and
+Shell limits. Uncommitted source is allowed; source and image identity
+checks remain mandatory.
 The selected Kubernetes owner prepares its required images and disposable resources.
 See the [retirement contract](../verification/archive/local-certification-phase-dag.md).
 The old aggregate's Compose phases and transport matrix are no longer a completion gate.

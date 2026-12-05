@@ -586,8 +586,9 @@ Host export **不會傳入 Kubernetes Pods**。Local broker 與 critical Connect
 Local 記憶體驗收仍要求來源及資源所有權、cgroup current/peak/OOM、
 RSS 與 resource limits；核心測量缺失時一律拒絕 PASS。
 
-執行前先完成[部署測試預檢](../development/development-workflow.md#deployment-tests)，
-並提交所有追蹤來源碼。`verifyAllScope` 會拒絕未追蹤的非私人建置輸入、
+執行前先完成[部署測試預檢](../development/development-workflow.md#deployment-tests)。
+可直接驗證包含 WIP 的工作樹，不必先 commit 或 stash；驗證期間來源須保持穩定，
+且 WIP 結果不等同於已提交版本的驗收。`verifyAllScope` 仍拒絕
 未清理 Kubernetes 資源的保留模式，並檢查 `full-native-dev`、
 `resting-buy` Kubernetes scenario，以及 S5 Shell 數量門檻。
 `verifyAll` 連接 Java、靜態分析、Native、Flyway／依賴、QuickFIX

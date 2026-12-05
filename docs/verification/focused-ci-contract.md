@@ -6,8 +6,9 @@ GitHub Actions verifies focused changed-code contracts on push and pull
 requests; it does not run `verifyAll` or claim complete Local certification.
 The authoritative scope decision is
 [CI scope](../plans/verification-ci-scope-decision.md). Complete Local
-acceptance remains `./gradlew --no-daemon verifyAll` under the clean-source,
-full-native, disposable-Kubernetes, evidence and cleanup prerequisites of
+verification remains `./gradlew --no-daemon verifyAll` on the current worktree
+(WIP is allowed), under the full-native, disposable-Kubernetes, source
+identity, evidence and cleanup prerequisites of
 the [runbook](local-production-like-certification.md).
 
 All selected tests and their native failure propagation remain required.

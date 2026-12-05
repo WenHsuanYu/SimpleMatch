@@ -89,7 +89,7 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 
 ### 目前的驗證與驗收入口
 
-[Complete Local 驗證 runbook](verification/local-production-like-certification.md) 定義 `./gradlew verifyAll` 的唯一完整驗收入口。部署前須通過對應[預檢](development/development-workflow.md#deployment-tests)；`verifyAllScope` 檢查已提交的來源與必要執行前提。目前 `resting-buy` 部署仍受 [#285 PostgreSQL 身分與 bootstrap 契約](verification/local-production-like-certification.md#current-blocking-dependency) 阻擋，不可宣稱完整 Local PASS。[ADR-0020](adr/0020-native-verification-gates-not-custom-verdicts.md) 定義原生 Gate、證據與資源清理權威；歷史實驗與驗收紀錄統一由[封存索引](archive/README.md)查找。
+[Complete Local 驗證 runbook](verification/local-production-like-certification.md) 定義 `./gradlew verifyAll` 的唯一完整驗收入口。部署前須通過對應[預檢](development/development-workflow.md#deployment-tests)；`verifyAllScope` 檢查必要執行前提，允許含 WIP 的工作樹先行驗證，結果僅適用於實際測試來源。目前 `resting-buy` 部署仍受 [#285 PostgreSQL 身分與 bootstrap 契約](verification/local-production-like-certification.md#current-blocking-dependency) 阻擋，不可宣稱完整 Local PASS。[ADR-0020](adr/0020-native-verification-gates-not-custom-verdicts.md) 定義原生 Gate、證據與資源清理權威；歷史實驗與驗收紀錄統一由[封存索引](archive/README.md)查找。
 
 | 要驗證或查核的範圍 | 文件及角色 |
 | --- | --- |

@@ -30,8 +30,10 @@ bounded failure diagnostics**. Native tool-generated JUnit XML is permitted.
 
 - `verifyAll` selects required, nonempty and unskipped Java owners,
   `staticAnalysis`, `manifestCheck`, `nativeTest`, `verifyDependencies`
-  and `verifyKubernetes`; complete Local PASS requires current committed
-  source and successful run-owned cleanup. See the
+  and `verifyKubernetes`. A worktree may contain WIP; complete Local PASS
+  requires all assertions and successful run-owned cleanup for the actual
+  tested source, not merely the HEAD commit. Commit-specific acceptance
+  remains source-aligned. See the
   [Local runbook](../verification/local-production-like-certification.md).
 - `nativeTest` invokes the configured CMake/CTest suite, rejects empty,
   failed, skipped or disabled results, and writes native JUnit evidence.
