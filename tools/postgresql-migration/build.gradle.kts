@@ -1,6 +1,11 @@
 plugins {
+    application
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
+}
+
+application {
+    mainClass.set("com.simplematch.tools.postgresql.PostgresOwnerMigrationMain")
 }
 
 dependencies {

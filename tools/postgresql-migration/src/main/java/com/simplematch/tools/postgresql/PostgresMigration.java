@@ -16,19 +16,21 @@ public final class PostgresMigration {
 
   /** The six retained schema owners; legacy projection and streamer are excluded. */
   public enum Owner {
-    RISK(Principal.RISK_MIGRATOR, Principal.RISK_RUNTIME),
-    ACCOUNT(Principal.ACCOUNT_MIGRATOR, Principal.ACCOUNT_RUNTIME),
-    PERSISTENCE(Principal.PERSISTENCE_MIGRATOR, Principal.PERSISTENCE_RUNTIME),
-    QUERY(Principal.QUERY_MIGRATOR, Principal.QUERY_RUNTIME),
-    QUICKFIX(Principal.QUICKFIX_MIGRATOR, Principal.QUICKFIX_RUNTIME),
-    UNIFIED(Principal.UNIFIED_MIGRATOR, Principal.UNIFIED_RUNTIME);
+    RISK(Principal.RISK_MIGRATOR, Principal.RISK_RUNTIME, "risk-service"),
+    ACCOUNT(Principal.ACCOUNT_MIGRATOR, Principal.ACCOUNT_RUNTIME, "account-service"),
+    PERSISTENCE(Principal.PERSISTENCE_MIGRATOR, Principal.PERSISTENCE_RUNTIME, "persistence"),
+    QUERY(Principal.QUERY_MIGRATOR, Principal.QUERY_RUNTIME, "query-service"),
+    QUICKFIX(Principal.QUICKFIX_MIGRATOR, Principal.QUICKFIX_RUNTIME, "quickfix-gateway"),
+    UNIFIED(Principal.UNIFIED_MIGRATOR, Principal.UNIFIED_RUNTIME, "unified-market-data");
 
     private final Principal migrator;
     private final Principal runtime;
+    private final String serviceId;
 
-    Owner(final Principal migrator, final Principal runtime) {
+    Owner(final Principal migrator, final Principal runtime, final String serviceId) {
       this.migrator = migrator;
       this.runtime = runtime;
+      this.serviceId = serviceId;
     }
 
     /** The schema name owned by this migrator. */
@@ -44,6 +46,11 @@ public final class PostgresMigration {
     /** The fixed, non-owner application login. */
     public String runtimeRole() {
       return runtime.role();
+    }
+
+    /** The one service owning the schema, migration and application credentials. */
+    public String serviceId() {
+      return serviceId;
     }
   }
 
@@ -147,6 +154,33 @@ public final class PostgresMigration {
       throw new IllegalArgumentException("Missing versioned migration location");
     }
     return MigrationExecutor.install(administrator, ownership, migratorDataSource, runtime,
+        owner, migrationLocation, policy);
+  }
+
+  /**
+   * Migrates one owner after an independently attested, completed #274 bootstrap Job.
+   *
+   * <p>The disposable Local controller must first verify the PostgreSQL Pod's original UID,
+   * database and cluster identity, then observe completion of that run's bootstrap Job.
+   * This entry point accepts only that recorded {@link RunOwnership}, a dedicated owner
+   * migrator and an authenticated non-owner Runtime. Every JDBC connection verifies its
+   * cluster system identifier and actual login. Neither session receives administrator
+   * credentials or authority to create roles or access another service's schema.
+   *
+   * <p>Callers without that prior independent attestation must use {@link #install}.
+   */
+  public static int installAfterBootstrap(final RunOwnership ownership,
+      final DataSource migratorDataSource, final Connection runtime, final Owner owner,
+      final String migrationLocation, final Policy policy) throws SQLException {
+    Objects.requireNonNull(ownership);
+    Objects.requireNonNull(migratorDataSource);
+    Objects.requireNonNull(runtime);
+    Objects.requireNonNull(owner);
+    Objects.requireNonNull(policy);
+    if (migrationLocation == null || migrationLocation.isBlank()) {
+      throw new IllegalArgumentException("Missing versioned migration location");
+    }
+    return MigrationExecutor.installAfterBootstrap(ownership, migratorDataSource, runtime,
         owner, migrationLocation, policy);
   }
 }

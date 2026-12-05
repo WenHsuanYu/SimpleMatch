@@ -19,6 +19,15 @@ final class MigrationExecutor {
       throw new IllegalArgumentException("Installation requires fresh auto-commit sessions");
     }
     MigrationRunAttestation.verify(administrator, ownership);
+    return installAfterBootstrap(ownership, migratorSource, runtime, owner, location, policy);
+  }
+
+  static int installAfterBootstrap(RunOwnership ownership, DataSource migratorSource,
+      Connection runtime, Owner owner, String location, Policy policy) throws SQLException {
+    if (!runtime.getAutoCommit()) {
+      throw new IllegalArgumentException(
+          "Installation requires a fresh auto-commit Runtime session");
+    }
     final var verifiedSource = new VerifiedMigratorDataSource(
         migratorSource, owner, ownership);
     try (var migrator = verifiedSource.getConnection()) {

@@ -113,6 +113,30 @@ class PostgresMigrationIntegrationTest {
   }
 
   @Test
+  void previouslyBootstrappedOwnerMigratesWithoutAdministratorCredentials() throws Exception {
+    try (var fixture = new Fixture(); var runtime = fixture.login(Principal.RISK_RUNTIME)) {
+      final var wrongRun = new RunOwnership(fixture.otherRunId,
+          "simplematch_run_" + fixture.otherRunId.toString().replace("-", ""),
+          fixture.systemIdentifier);
+      assertThrows(IllegalStateException.class, () -> PostgresMigration.installAfterBootstrap(
+          wrongRun, fixture.migrator(Principal.RISK_MIGRATOR), runtime,
+          PostgresMigration.Owner.RISK, "classpath:pg275/risk", fixture.riskPolicy()));
+
+      assertEquals(1, PostgresMigration.installAfterBootstrap(fixture.ownership(),
+          fixture.migrator(Principal.RISK_MIGRATOR), runtime,
+          PostgresMigration.Owner.RISK, "classpath:pg275/risk", fixture.riskPolicy()));
+      assertEquals(0, PostgresMigration.installAfterBootstrap(fixture.ownership(),
+          fixture.migrator(Principal.RISK_MIGRATOR), runtime,
+          PostgresMigration.Owner.RISK, "classpath:pg275/risk", fixture.riskPolicy()));
+      try (var sql = runtime.createStatement()) {
+        assertEquals("42501", assertThrows(SQLException.class,
+            () -> sql.executeUpdate("CREATE TABLE risk_service.unowned_probe(id bigint)"))
+            .getSQLState());
+      }
+    }
+  }
+
+  @Test
   void preprovisionedOutboxCdcSelectPreservesMigratorRerunOnlyForExactPublication()
       throws Exception {
     try (var fixture = new Fixture(); var admin = fixture.admin();
