@@ -64,4 +64,4 @@ exec "$work_dir/gradlew" --no-daemon --offline \
   "${gradle_execution_options[@]}" \
   --gradle-user-home "$gradle_user_home" \
   --project-cache-dir "$project_cache_dir" \
-  --stacktrace "$task"
+  "$task"

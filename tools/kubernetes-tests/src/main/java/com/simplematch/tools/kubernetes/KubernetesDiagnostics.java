@@ -139,7 +139,7 @@ final class KubernetesDiagnostics {
       throws Exception {
     final var arguments = new ArrayList<>(List.of("logs",
         pod.path("metadata").path("name").asText(), "--container", container,
-        "--previous=" + previous, "--prefix=true", "--tail=100", "--limit-bytes=131072"));
+        "--previous=" + previous, "--prefix=true", "--tail=250", "--limit-bytes=131072"));
     final String namespace = pod.path("metadata").path("namespace").asText();
     if (!namespace.isBlank()) {
       arguments.add("--namespace=" + namespace);
