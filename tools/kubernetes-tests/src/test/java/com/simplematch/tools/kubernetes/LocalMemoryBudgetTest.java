@@ -26,7 +26,7 @@ class LocalMemoryBudgetTest {
   }
 
   @Test
-  void topologySelectorCannotClaimStandardAgainstLocalManifest()
+  void topologySelectorRejectsUnknownProfiles()
       throws Exception {
     final var platform =
         object(
@@ -36,9 +36,8 @@ class LocalMemoryBudgetTest {
             """);
     KubernetesPrerequisites.requireSelectedTopology(List.of(platform),
         MatchingTopologyProfile.LOCAL_5_400);
-    assertThrows(IllegalStateException.class,
-        () -> KubernetesPrerequisites.requireSelectedTopology(List.of(platform),
-            MatchingTopologyProfile.STANDARD_15_150));
+    assertThrows(IllegalArgumentException.class,
+        () -> MatchingTopologyProfile.valueOf("STANDARD_15_150"));
   }
 
   @Test

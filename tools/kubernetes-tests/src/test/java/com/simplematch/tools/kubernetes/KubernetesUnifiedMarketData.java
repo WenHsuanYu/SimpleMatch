@@ -84,19 +84,20 @@ final class KubernetesUnifiedMarketData {
     final var committed =
         MarketDataSnapshot.parseFrom(HexFormat.of().parseHex(latest.path("snapshot").asText()));
 
-    try (var forward =
-        target
-            .client()
-            .forward("service/unified-market-data", 50053, evidence.resolve("grpc-forward.log"))) {
-      for (int connection = 1; connection <= 2; connection++) {
-        final var observed =
-            MarketDataSnapshotObserver.observe(
-                InetAddress.getLoopbackAddress().getHostAddress(),
-                forward.port(),
-                venueMic,
-                symbol,
-                OBSERVATION_BUDGET);
-        assertMatches(committed, observed);
+    try (var client = KubernetesUnifiedTlsCredentials.client(target)) {
+      try (var forward = target.client().forward("service/unified-market-data", 50053,
+          evidence.resolve("grpc-forward.log"))) {
+        for (int connection = 1; connection <= 2; connection++) {
+          final var observed =
+              MarketDataSnapshotObserver.observeTls(
+                  InetAddress.getLoopbackAddress().getHostAddress(),
+                  forward.port(),
+                  venueMic,
+                  symbol,
+                  OBSERVATION_BUDGET, client.trustCertificate(),
+                  client.certificate(), client.privateKey());
+          assertMatches(committed, observed);
+        }
       }
     }
     context

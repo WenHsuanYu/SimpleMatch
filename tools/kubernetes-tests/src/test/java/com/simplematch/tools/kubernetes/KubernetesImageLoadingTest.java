@@ -73,7 +73,7 @@ class KubernetesImageLoadingTest {
       final var settings = new KubernetesSettings(root, evidence, temporary,
           LocalDate.of(2026, 8, 17), evidence, "test", KindMode.DISPOSABLE,
           docker, "risk-command",
-          com.simplematch.marketreference.MatchingTopologyProfile.STANDARD_15_150);
+          com.simplematch.marketreference.MatchingTopologyProfile.LOCAL_5_400);
       final var kind = new KindEnvironment(settings,
           new VerificationContext("test-run-12345", evidence), new DockerIdentity(docker, "test"));
       final Path archive = kind.temporaryImageArchive();

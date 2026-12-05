@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
@@ -15,56 +14,22 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 /** Protects the deployed public-order scenario from omitting its durable business owners. */
 class RestingBuyProfileTest {
   @Test
-  @Tag("manifest")
-  void rejectsRetiredResourcesBeforeOwnerFiltering(@TempDir Path fixtureRoot) throws Exception {
-    final Path sourceRoot = Path.of(System.getProperty("verificationRepoRoot"));
-    try (var sourceFiles = Files.walk(sourceRoot.resolve("deploy/k8s"))) {
-      for (Path source : sourceFiles.toList()) {
-        final Path destination = fixtureRoot.resolve(sourceRoot.relativize(source));
-        if (Files.isDirectory(source)) {
-          Files.createDirectories(destination);
-        } else {
-          Files.copy(source, destination);
-        }
-      }
-    }
-    final Path fixSpec = Path.of("config/quickfix/fix-spec/FIX44.xml");
-    Files.createDirectories(fixtureRoot.resolve(fixSpec).getParent());
-    Files.copy(sourceRoot.resolve(fixSpec), fixtureRoot.resolve(fixSpec));
-
-    final Path customization = fixtureRoot.resolve("deploy/k8s/overlays/local/kustomization.yaml");
-    final String original = Files.readString(customization);
-    final String retirement = "  - path: retired-market-data-resources-patch.yaml\n";
-    assertTrue(original.contains(retirement), "Local overlay must declare retirement patches");
-    Files.writeString(customization, original.replace(retirement, ""));
-
-    final var failure = Assertions.assertThrows(IllegalStateException.class,
-        () -> KubernetesProfile.restingBuy(fixtureRoot,
-            new BoundedCommand(fixtureRoot, Map.of())));
-    assertTrue(failure.getMessage().contains("Retired Local market-data resource"),
-        failure.getMessage());
-    final var riskOnly = Assertions.assertDoesNotThrow(
-        () -> KubernetesProfile.render(fixtureRoot,
-            new BoundedCommand(fixtureRoot, Map.of())));
-    assertTrue(riskOnly.javaServices().contains("risk-service"),
-        "Risk-only profile must retain Risk when Local retirement patch is absent");
-  }
-
-  @Test
-  void rejectsLegacyPrivilegedCredentialBootstrapBeforeDeployingUnified() throws Exception {
+  void requiresBootstrapAndPublicationReadinessBeforeDeployingUnified() throws Exception {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));
     final var commands = new BoundedCommand(root, Map.of());
     final var trading = KubernetesProfile.restingBuy(root, commands);
-    final var rejection = Assertions.assertThrows(IllegalStateException.class,
-        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(trading));
-    assertTrue(rejection.getMessage().contains("runtime/migrator"));
+    RiskCommandDeployment.requireSourceIdentityAndCredentials(trading);
+    final var noReadiness = new KubernetesProfile(trading.documents().stream()
+        .filter(document -> !"postgres-publication-readiness".equals(
+            document.at("/metadata/name").asText())).toList());
+    assertTrue(Assertions.assertThrows(IllegalStateException.class,
+        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(noReadiness))
+        .getMessage().contains("initialization Job"));
   }
 
   @Test
@@ -129,6 +94,42 @@ class RestingBuyProfileTest {
   }
 
   @Test
+  void localPostgresAndConnectUseTheSameFreshRunDatabase() throws Exception {
+    final String runId = "e22d8fac-b8ca-481e-aeef-52f76c1cc370";
+    assertEquals("simplematch_run_e22d8facb8ca481eaeef52f76c1cc370",
+        LocalPostgresIdentity.database(runId));
+    Assertions.assertThrows(IllegalArgumentException.class,
+        () -> LocalPostgresIdentity.database("not-a-verification-uuid"));
+
+    final Path root = Path.of(System.getProperty("verificationRepoRoot"));
+    final var profile = KubernetesProfile.restingBuy(root,
+        new BoundedCommand(root, Map.of()));
+    final var postgres = profile.documents().stream().filter(document ->
+        "StatefulSet".equals(document.path("kind").asText())
+            && "postgres".equals(document.at("/metadata/name").asText()))
+        .findFirst().orElseThrow();
+    final var container = postgres.at("/spec/template/spec/containers/0");
+    assertEquals("cluster_name=$(POSTGRES_DB)", container.at("/args/3").asText());
+    final var env = StreamSupport.stream(container.path("env").spliterator(), false)
+        .collect(Collectors.toMap(item -> item.path("name").asText(), item -> item));
+    assertEquals("postgres-run-config",
+        env.get("POSTGRES_DB").at("/valueFrom/configMapKeyRef/name").asText());
+    assertEquals("database",
+        env.get("POSTGRES_DB").at("/valueFrom/configMapKeyRef/key").asText());
+    assertEquals("$(POSTGRES_DB)", env.get("PGDATABASE").path("value").asText());
+
+    final var connect = profile.documents().stream().filter(document ->
+        "Deployment".equals(document.path("kind").asText())
+            && "kafka-connect".equals(document.at("/metadata/name").asText()))
+        .findFirst().orElseThrow();
+    final var connectEnv = StreamSupport.stream(
+        connect.at("/spec/template/spec/containers/0/env").spliterator(), false)
+        .collect(Collectors.toMap(item -> item.path("name").asText(), item -> item));
+    assertEquals("postgres-run-config", connectEnv.get("SIMPLEMATCH_POSTGRES_DBNAME")
+        .at("/valueFrom/configMapKeyRef/name").asText());
+  }
+
+  @Test
   void initializesUnifiedMarketDataSchemaOnlyForTheTradingProfile() throws Exception {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));
     final var commands = new BoundedCommand(root, Map.of());
@@ -146,10 +147,12 @@ class RestingBuyProfileTest {
         values.get("SIMPLEMATCH_FLYWAY_SERVICE_ID").path("value").asText());
     assertEquals("unified_market_data",
         values.get("SIMPLEMATCH_FLYWAY_SCHEMA").path("value").asText());
-    assertEquals("postgres_dsn", values.get("SIMPLEMATCH_POSTGRES_DSN")
-        .path("valueFrom").path("secretKeyRef").path("key").asText());
-    assertEquals("unified-market-data-migrator-secrets", values.get("SIMPLEMATCH_POSTGRES_DSN")
-        .path("valueFrom").path("secretKeyRef").path("name").asText());
+    assertFalse(values.containsKey("SIMPLEMATCH_POSTGRES_DSN"));
+    final var sources = StreamSupport.stream(
+        pod.at("/containers/0/envFrom").spliterator(), false)
+        .map(source -> source.path("secretRef").path("name").asText())
+        .filter(name -> !name.isBlank()).collect(Collectors.toSet());
+    assertEquals(Set.of("unified-market-data-owner-migration-secrets"), sources);
     final var risk = KubernetesProfile.render(root, commands);
     assertTrue(risk.migrationJobs().stream().noneMatch("unified-market-data-flyway"::equals));
     assertTrue(risk.documents().stream().noneMatch(document ->

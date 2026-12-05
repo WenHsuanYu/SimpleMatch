@@ -82,26 +82,26 @@ class KubernetesConsumerRestartTest {
     final var progress =
         json.readTree(
             """
-            [{"partition_id":7,"last_processed_offset":11}]
+            [{"partition_id":3,"last_processed_offset":11}]
             """);
     final var valid =
         json.readTree(
             """
-            {"quarantined":false,"committedOffsets":{"7":12}}
+            {"quarantined":false,"committedOffsets":{"3":12}}
             """);
     KubernetesConsumerRestart.requireRestoredOffsets(
-        progress, valid, MatchingTopologyProfile.STANDARD_15_150);
+        progress, valid, MatchingTopologyProfile.LOCAL_5_400);
     for (String report : new String[] {
         "{\"quarantined\":false,\"committedOffsets\":{}}",
-        "{\"quarantined\":false,\"committedOffsets\":{\"7\":11}}",
-        "{\"quarantined\":true,\"committedOffsets\":{\"7\":12}}"}) {
+        "{\"quarantined\":false,\"committedOffsets\":{\"3\":11}}",
+        "{\"quarantined\":true,\"committedOffsets\":{\"3\":12}}"}) {
       final var invalid = json.readTree(report);
       assertThrows(AssertionError.class, () ->
           KubernetesConsumerRestart.requireRestoredOffsets(
-              progress, invalid, MatchingTopologyProfile.STANDARD_15_150));
+              progress, invalid, MatchingTopologyProfile.LOCAL_5_400));
     }
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireRestoredOffsets(
-        json.readTree("[]"), valid, MatchingTopologyProfile.STANDARD_15_150));
+        json.readTree("[]"), valid, MatchingTopologyProfile.LOCAL_5_400));
   }
 
   @Test

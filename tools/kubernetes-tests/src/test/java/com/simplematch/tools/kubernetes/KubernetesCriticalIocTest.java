@@ -258,14 +258,14 @@ class KubernetesCriticalIocTest {
   }
 
   @Test
-  void rejectsStandardOwnerOutsideSelectedLocalProfile() throws Exception {
+  void rejectsPartitionOutsideSelectedLocalProfile() throws Exception {
     final var admission = json.readTree("{\"routingPartition\":14}");
     assertThrows(AssertionError.class,
         () -> KubernetesCriticalIoc.requirePartition(
             admission, MatchingTopologyProfile.LOCAL_5_400));
     assertDoesNotThrow(
         () -> KubernetesCriticalIoc.requirePartition(
-            admission, MatchingTopologyProfile.STANDARD_15_150));
+            json.readTree("{\"routingPartition\":4}"), MatchingTopologyProfile.LOCAL_5_400));
   }
 
   @Test

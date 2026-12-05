@@ -17,14 +17,14 @@ import org.junit.jupiter.api.Test;
 
 class KubernetesMarketDataPressureRecoveryTest {
   private static final MatchingTopologyProfile STANDARD =
-      MatchingTopologyProfile.STANDARD_15_150;
+      MatchingTopologyProfile.LOCAL_5_400;
 
   @Test
   void retainedIntentMustBeObservedInNewGenerationRatherThanOnlyInUnion() {
     var first = intent("01", "0a09", 1);
     var second = intent("02", "0a0a", 2);
     int partition = KubernetesMarketDataPublicationOracle.partition(first.key(), STANDARD);
-    assertEquals(12, partition);
+    assertEquals(2, partition);
     var oracle = Map.of(first.id(), first, second.id(), second);
     var records = List.of(record(first, partition, 0), record(second, partition, 1));
     var boundary = Map.of(partition, 1L);

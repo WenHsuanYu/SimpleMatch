@@ -22,17 +22,12 @@ class KubernetesMatchingEventsTest {
   private final Path root = Path.of(System.getProperty("verificationRepoRoot"));
 
   @Test
-  void observerPodSelectsLocalOrStandardWithoutChangingThePinnedManifest() throws Exception {
+  void observerPodSelectsOnlyLocalWithoutChangingThePinnedManifest() throws Exception {
     final var local = KubernetesMatchingEvents.observerPod(root,
         MatchingTopologyProfile.LOCAL_5_400);
-    final var standard = KubernetesMatchingEvents.observerPod(root,
-        MatchingTopologyProfile.STANDARD_15_150);
     final var localCommand = local.at("/spec/containers/0/command");
-    final var standardCommand = standard.at("/spec/containers/0/command");
     assertEquals("--topology-profile", localCommand.get(localCommand.size() - 2).asText());
     assertEquals("LOCAL_5_400", localCommand.get(localCommand.size() - 1).asText());
-    assertEquals("--topology-profile", standardCommand.get(standardCommand.size() - 2).asText());
-    assertEquals("STANDARD_15_150", standardCommand.get(standardCommand.size() - 1).asText());
   }
 
   @Test

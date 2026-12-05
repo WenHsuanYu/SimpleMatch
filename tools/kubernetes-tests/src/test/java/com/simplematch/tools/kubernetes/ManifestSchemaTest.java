@@ -136,10 +136,6 @@ class ManifestSchemaTest {
     assertTrue(broker.contains("offsets.topic.replication.factor=3"));
     assertTrue(broker.contains("transaction.state.log.replication.factor=3"));
     final String script = config.path("data").path("topic-provision.sh").asText();
-    final String localSwitch = "case \"${SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA:-false}\" in";
-    assertTrue(script.contains(localSwitch));
-    assertTrue(script.contains("true) ;;"));
-    assertTrue(script.contains("false)"));
     assertEquals(List.of(
         "ensure_topic matching.commands 5 delete",
         "ensure_topic matching.events 5 delete",
@@ -147,13 +143,10 @@ class ManifestSchemaTest {
         "ensure_topic simplematch-connect-configs 1 compact",
         "ensure_topic simplematch-connect-offsets 1 compact",
         "ensure_topic simplematch-connect-status 1 compact"),
-        script.substring(0, script.indexOf(localSwitch)).lines().map(String::strip)
+        script.lines().map(String::strip)
             .filter(line -> line.startsWith("ensure_topic ")).toList());
-    final JsonNode provisioning = resource(rendered, "Job", "kafka-topic-provisioning");
-    final JsonNode env = provisioning.at("/spec/template/spec/containers/0/env");
-    assertTrue(StreamSupport.stream(env.spliterator(), false).anyMatch(setting ->
-        setting.path("name").asText().equals("SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA")
-            && setting.path("value").asText().equals("true")));
+    assertFalse(script.contains("marketdata.events"));
+    assertFalse(script.contains("simplematch-market-data-connect"));
     assertTrue(script.contains("--replication-factor 3"));
     assertTrue(script.contains("--config retention.ms=2592000000"));
     assertTrue(script.contains("--config min.insync.replicas=2"));

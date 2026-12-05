@@ -33,12 +33,9 @@ class KubernetesSettingsProfileTest {
           .toAbsolutePath(), actual.delivery());
 
       System.setProperty("kubernetesTopologyProfile", "STANDARD_15_150");
-      final var standard = KubernetesSettings.selected();
-      assertEquals(KindMode.DISPOSABLE, standard.mode());
-      assertEquals(Path.of(System.getProperty("verificationRepoRoot"))
-          .resolve("tools/market-reference-builder/config/market-reference/approved/"
-              + "2026-08-17/delivery/manifest.yaml").toAbsolutePath(), standard.delivery());
+      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected);
 
+      System.setProperty("kubernetesTopologyProfile", "LOCAL_5_400");
       System.setProperty("kubernetesMode", "dedicated");
       assertThrows(IllegalArgumentException.class, KubernetesSettings::selected,
           "Automated verification must not adopt the canonical shared cluster");

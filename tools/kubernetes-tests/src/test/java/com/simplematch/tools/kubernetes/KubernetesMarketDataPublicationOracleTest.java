@@ -12,24 +12,22 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 final class KubernetesMarketDataPublicationOracleTest {
-  private static final MatchingTopologyProfile STANDARD =
-      MatchingTopologyProfile.STANDARD_15_150;
+  private static final MatchingTopologyProfile LOCAL =
+      MatchingTopologyProfile.LOCAL_5_400;
 
   @Test
-  void localAndStandardUseIndependentKeyedBusinessTopicPartitionCounts() throws Exception {
+  void localUsesKeyedBusinessTopicPartitionAndRejectsWrongPartition() throws Exception {
     final String key = "XTAI:2330";
-    final var local = MatchingTopologyProfile.LOCAL_5_400;
-    final var standard = MatchingTopologyProfile.STANDARD_15_150;
-    assertEquals(2, KubernetesMarketDataPublicationOracle.partition(key, local));
-    assertEquals(12, KubernetesMarketDataPublicationOracle.partition(key, standard));
+    final int selected = KubernetesMarketDataPublicationOracle.partition(key, LOCAL);
+    assertEquals(2, selected);
     final String id = "01".repeat(32);
     final String payload = "0a00ff";
     final var intent = new Intent(id, "source", key, payload, 1, 1, "hash", 0);
-    final byte[] localFrame = frame(2, 7, id, key, payload);
+    final byte[] localFrame = frame(selected, 7, id, key, payload);
     assertEquals(2, KubernetesMarketDataPublicationOracle.parseFrames(
-        localFrame, Map.of(id, intent), 2, 7, 1, local).getFirst().partition());
+        localFrame, Map.of(id, intent), selected, 7, 1, LOCAL).getFirst().partition());
     assertThrows(AssertionError.class, () -> KubernetesMarketDataPublicationOracle.parseFrames(
-        localFrame, Map.of(id, intent), 2, 7, 1, standard));
+        frame(selected + 1, 7, id, key, payload), Map.of(id, intent), selected + 1, 7, 1, LOCAL));
   }
 
   @Test
@@ -37,13 +35,13 @@ final class KubernetesMarketDataPublicationOracleTest {
     final String id = "090a00ff" + "11".repeat(28);
     final String key = "XTAI:TEST";
     final String payload = "0a0900ff0a";
-    final int partition = KubernetesMarketDataPublicationOracle.partition(key, STANDARD);
+    final int partition = KubernetesMarketDataPublicationOracle.partition(key, LOCAL);
     final var intent = new Intent(id, "source", key, payload, 1, 1, "hash", 0);
     final byte[] frame = frame(partition, 7, id, key, payload);
 
     final var publications =
         KubernetesMarketDataPublicationOracle.parseFrames(
-            frame, Map.of(id, intent), partition, 7, 1, STANDARD);
+            frame, Map.of(id, intent), partition, 7, 1, LOCAL);
 
     assertEquals(1, publications.size());
     assertEquals(id, publications.getFirst().id());
@@ -56,7 +54,7 @@ final class KubernetesMarketDataPublicationOracleTest {
     final String unexpectedId = "02".repeat(32);
     final String key = "XTAI:TEST";
     final String payload = "0a00ff";
-    final int partition = KubernetesMarketDataPublicationOracle.partition(key, STANDARD);
+    final int partition = KubernetesMarketDataPublicationOracle.partition(key, LOCAL);
     final var intent = new Intent(expectedId, "source", key, payload, 1, 1, "hash", 0);
 
     assertThrows(
@@ -64,7 +62,7 @@ final class KubernetesMarketDataPublicationOracleTest {
         () ->
             KubernetesMarketDataPublicationOracle.parseFrames(
                 frame(partition, 7, unexpectedId, key, payload),
-                Map.of(expectedId, intent), partition, 7, 1, STANDARD));
+                Map.of(expectedId, intent), partition, 7, 1, LOCAL));
   }
 
   private static byte[] frame(int partition, long offset, String id, String key, String payload)

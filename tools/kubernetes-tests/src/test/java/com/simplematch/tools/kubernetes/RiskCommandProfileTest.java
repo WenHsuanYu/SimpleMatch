@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -11,19 +13,29 @@ import org.junit.jupiter.api.Test;
 
 class RiskCommandProfileTest {
   @Test
-  void rejectsLegacyRoleBootstrapBeforeBuildingImages() throws Exception {
+  void requiresDedicatedOwnerCredentialsAndBootstrapJobsBeforeBuildingImages() throws Exception {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));
     final var commands = new BoundedCommand(root, java.util.Map.of());
     final var profile = KubernetesProfile.render(root, commands);
-    final var failure = assertThrows(IllegalStateException.class,
-        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(profile));
-    assertTrue(failure.getMessage().contains("risk-service-runtime-credentials"));
-    final var noLegacyJob = new KubernetesProfile(profile.documents().stream()
-        .filter(document -> !"risk-service-runtime-credentials".equals(
+    RiskCommandDeployment.requireSourceIdentityAndCredentials(profile);
+    final var noBootstrap = new KubernetesProfile(profile.documents().stream()
+        .filter(document -> !"postgres-bootstrap".equals(
             document.at("/metadata/name").asText())).toList());
-    final var missingBootstrap = assertThrows(IllegalStateException.class,
-        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(noLegacyJob));
-    assertTrue(missingBootstrap.getMessage().contains("PostgreSQL bootstrap"));
+    assertTrue(assertThrows(IllegalStateException.class,
+        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(noBootstrap))
+        .getMessage().contains("initialization Job"));
+
+    final var changed = profile.documents().stream()
+        .map(document -> (JsonNode) document.deepCopy()).toList();
+    for (var document : changed) {
+      if ("risk-service-flyway".equals(document.at("/metadata/name").asText())) {
+        ((ObjectNode)
+            document.at("/spec/template/spec/containers/0")).remove("envFrom");
+      }
+    }
+    assertTrue(assertThrows(IllegalStateException.class,
+        () -> RiskCommandDeployment.requireSourceIdentityAndCredentials(
+            new KubernetesProfile(changed))).getMessage().contains("dedicated logins"));
   }
 
   @Test
@@ -42,7 +54,8 @@ class RiskCommandProfileTest {
     assertEquals(Set.of("Deployment/account-service", "Deployment/risk-service",
         "Deployment/kafka-connect", "StatefulSet/kafka",
         "StatefulSet/postgres", "Job/account-service-flyway", "Job/risk-service-flyway",
-        "Job/kafka-topic-provisioning", "Job/risk-service-runtime-credentials"), workloads);
+        "Job/kafka-topic-provisioning", "Job/postgres-bootstrap",
+        "Job/postgres-publications", "Job/postgres-publication-readiness"), workloads);
     final var kafka = profile.documents().stream().filter(document ->
         "StatefulSet".equals(document.path("kind").asText())
             && "kafka".equals(document.path("metadata").path("name").asText()))
