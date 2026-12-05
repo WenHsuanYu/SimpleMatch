@@ -1,0 +1,205 @@
+# The Local controller creates the run identity and injects separately scoped credentials.
+# All Jobs run once in the attested disposable namespace, without API credentials.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-bootstrap
+  labels:
+    app.kubernetes.io/name: postgres-bootstrap
+    app.kubernetes.io/component: local-database-bootstrap
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: simplematch/flyway-runner:local
+          command: ["/app/run-flyway"]
+          env:
+            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
+              value: postgres-bootstrap
+            - name: SIMPLEMATCH_BOOTSTRAP_RUN_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: run_id
+            - name: SIMPLEMATCH_BOOTSTRAP_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: database
+            - name: SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: system_identifier
+            - name: SIMPLEMATCH_BOOTSTRAP_JDBC_URL
+              value: jdbc:postgresql://postgres:5432/$(SIMPLEMATCH_BOOTSTRAP_DATABASE)
+            - name: SIMPLEMATCH_BOOTSTRAP_ADMIN_USER
+              value: simplematch
+          envFrom:
+            - secretRef:
+                name: postgres-bootstrap-secrets
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
+      volumes:
+        - name: runtime-tmp
+          emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-publications
+  labels:
+    app.kubernetes.io/name: postgres-publications
+    app.kubernetes.io/component: local-database-publications
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: publications
+          image: simplematch/flyway-runner:local
+          command: ["/app/run-flyway"]
+          env:
+            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
+              value: postgres-publications
+            - name: SIMPLEMATCH_BOOTSTRAP_RUN_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: run_id
+            - name: SIMPLEMATCH_BOOTSTRAP_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: database
+            - name: SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: system_identifier
+            - name: SIMPLEMATCH_BOOTSTRAP_JDBC_URL
+              value: jdbc:postgresql://postgres:5432/$(SIMPLEMATCH_BOOTSTRAP_DATABASE)
+            - name: SIMPLEMATCH_BOOTSTRAP_ADMIN_USER
+              value: simplematch
+          envFrom:
+            - secretRef:
+                name: postgres-publications-secrets
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
+      volumes:
+        - name: runtime-tmp
+          emptyDir: {}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-publication-readiness
+  labels:
+    app.kubernetes.io/name: postgres-publication-readiness
+    app.kubernetes.io/component: local-database-readiness
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: readiness
+          image: simplematch/flyway-runner:local
+          command: ["/app/run-flyway"]
+          env:
+            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
+              value: postgres-publication-readiness
+            - name: SIMPLEMATCH_BOOTSTRAP_RUN_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: run_id
+            - name: SIMPLEMATCH_BOOTSTRAP_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: database
+            - name: SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-identity
+                  key: system_identifier
+            - name: SIMPLEMATCH_BOOTSTRAP_JDBC_URL
+              value: jdbc:postgresql://postgres:5432/$(SIMPLEMATCH_BOOTSTRAP_DATABASE)
+            - name: SIMPLEMATCH_BOOTSTRAP_ADMIN_USER
+              value: simplematch
+          envFrom:
+            - secretRef:
+                name: postgres-publication-readiness-secrets
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
+      volumes:
+        - name: runtime-tmp
+          emptyDir: {}

@@ -57,7 +57,7 @@ spec:
                 fieldRef:
                   fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
             - name: MATCHING_TOPOLOGY_PROFILE
-              value: STANDARD_15_150
+              value: LOCAL_5_400
             - name: MATCHING_TRADING_SESSION_ID
               valueFrom:
                 configMapKeyRef:

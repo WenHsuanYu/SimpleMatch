@@ -1,0 +1,24 @@
+# Local single-owner services do not require Java-service PodDisruptionBudgets.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: account-service
+$patch: delete
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: risk-service
+$patch: delete
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: persistence
+$patch: delete
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: query-service
+$patch: delete

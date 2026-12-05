@@ -149,8 +149,8 @@ spec:
             - name: SIMPLEMATCH_POSTGRES_DBNAME
               valueFrom:
                 configMapKeyRef:
-                  name: simplematch-kafka-connect-config
-                  key: postgres_dbname
+                  name: postgres-run-config
+                  key: database
             - name: SIMPLEMATCH_POSTGRES_SSLMODE
               valueFrom:
                 configMapKeyRef:

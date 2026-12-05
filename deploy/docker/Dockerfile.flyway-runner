@@ -8,6 +8,7 @@ COPY . /workspace/
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked,id=simplematch-flyway-runtime-gradle \
     chmod 0555 /workspace/gradlew \
     && /workspace/gradlew --no-daemon prepareFlywayRuntimeAll \
+       :tools:postgresql-migration:installDist :tools:postgresql-bootstrap:installDist \
     && mkdir -p /opt/simplematch/gradle-cache/wrapper/dists /opt/simplematch/gradle-cache/caches \
     && cp -a /root/.gradle/wrapper/dists/. /opt/simplematch/gradle-cache/wrapper/dists/ \
     && cp -a /root/.gradle/caches/. /opt/simplematch/gradle-cache/caches/ \
@@ -36,6 +37,8 @@ ENV HOME=/tmp
 ENV GRADLE_USER_HOME=/tmp/gradle
 ENV SIMPLEMATCH_GRADLE_CACHE_SEED_DIR=/opt/simplematch/gradle-cache
 ENV SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR=/tmp/gradle-project
+ENV SIMPLEMATCH_GRADLE_JVM_ARGS="-Xmx1g -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC"
+ENV SIMPLEMATCH_GRADLE_MAX_WORKERS=1
 
 USER 10001:10001
 ENTRYPOINT ["/app/run-flyway"]

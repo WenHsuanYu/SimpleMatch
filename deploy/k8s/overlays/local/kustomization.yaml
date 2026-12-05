@@ -8,18 +8,13 @@ resources:
   - ../../debezium-kafka-connect-local.yaml
   - kubernetes-api-network-policy.yaml
   - kafka-connect-network-policy.yaml
-  - risk-runtime-credentials-job.yaml
+  - postgres-owned-initialization.yaml
   - unified-market-data.yaml
   - unified-market-data-flyway.yaml
 configMapGenerator:
   - name: quickfix-gateway-fix-spec
     files:
       - FIX44.xml=../../../../config/quickfix/fix-spec/FIX44.xml
-    options:
-      disableNameSuffixHash: true
-  - name: risk-runtime-role-sql
-    files:
-      - provision.sql=provision-risk-service-runtime-role.sql
     options:
       disableNameSuffixHash: true
 patches:
@@ -49,6 +44,8 @@ patches:
   - path: matching-lease-rbac-patch.yaml
   - path: matching-retired-leases-patch.yaml
   - path: platform-config-patch.yaml
+  - path: postgres-run-database-patch.yaml
+  - path: owner-flyway-credentials-patch.yaml
   - path: local-runtime-patch.yaml
   - path: local-flyway-dependency-gates-patch.yaml
     target:
@@ -56,7 +53,7 @@ patches:
       version: v1
       kind: Job
       name: .*-flyway
-  - path: retired-market-data-resources-patch.yaml
+  - path: local-java-service-pdbs-patch.yaml
 images:
   - name: simplematch/account-service
     newTag: local

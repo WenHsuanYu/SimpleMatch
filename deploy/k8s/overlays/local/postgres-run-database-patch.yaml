@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  template:
+    spec:
+      containers:
+        - name: postgres
+          args: ["-c", "wal_level=logical", "-c", "cluster_name=$(POSTGRES_DB)"]
+          env:
+            - name: POSTGRES_DB
+              value: null
+              valueFrom:
+                configMapKeyRef:
+                  name: postgres-run-config
+                  key: database
+            - name: PGDATABASE
+              value: $(POSTGRES_DB)
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "simplematch"]
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "simplematch"]
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "simplematch"]

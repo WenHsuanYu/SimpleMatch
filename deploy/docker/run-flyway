@@ -42,14 +42,15 @@ cp -a "$gradle_cache_seed_dir/wrapper/dists/." "$gradle_user_home/wrapper/dists/
 cp -a "$gradle_cache_seed_dir/caches/." "$gradle_user_home/caches/"
 
 case "$service_id" in
-  account-service) task="accountServiceFlywayMigrate" ;;
-  market-data-projection) task="marketDataProjectionFlywayMigrate" ;;
-  marketdata-streamer) task="marketdataStreamerFlywayMigrate" ;;
-  persistence) task="persistenceFlywayMigrate" ;;
-  query-service) task="queryServiceFlywayMigrate" ;;
-  quickfix-gateway) task="quickFixGatewayFlywayMigrate" ;;
-  risk-service) task="riskServiceFlywayMigrate" ;;
-  unified-market-data) task="unifiedMarketDataFlywayMigrate" ;;
+  account-service) export SIMPLEMATCH_MIGRATION_OWNER=ACCOUNT; task=":tools:postgresql-migration:run" ;;
+  persistence) export SIMPLEMATCH_MIGRATION_OWNER=PERSISTENCE; task=":tools:postgresql-migration:run" ;;
+  query-service) export SIMPLEMATCH_MIGRATION_OWNER=QUERY; task=":tools:postgresql-migration:run" ;;
+  quickfix-gateway) export SIMPLEMATCH_MIGRATION_OWNER=QUICKFIX; task=":tools:postgresql-migration:run" ;;
+  risk-service) export SIMPLEMATCH_MIGRATION_OWNER=RISK; task=":tools:postgresql-migration:run" ;;
+  unified-market-data) export SIMPLEMATCH_MIGRATION_OWNER=UNIFIED; task=":tools:postgresql-migration:run" ;;
+  postgres-bootstrap) task=":tools:postgresql-bootstrap:run" ;;
+  postgres-publications) task=":tools:postgresql-bootstrap:postgresPublicationProvision" ;;
+  postgres-publication-readiness) task=":tools:postgresql-bootstrap:postgresPublicationReadiness" ;;
   *)
     printf 'Unknown Flyway service: %s\n' "$service_id" >&2
     exit 2
