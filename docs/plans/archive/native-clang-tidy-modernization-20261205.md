@@ -1,8 +1,10 @@
-# Native clang-tidy modernization — 2026-12-05
+# Native clang-tidy modernization — 2026-12-05 (historical)
 
 Related: [Issue #210](https://github.com/WenHsuanYu/SimpleMatch/issues/210),
-[ADR-0021](../adr/0021-native-clang-tidy-baseline.md),
+[ADR-0021](../../adr/0021-native-clang-tidy-baseline.md),
 [prior remediation plan](native-clang-tidy-issue-210-remediation-20261127.md).
+
+Status: Completed. Issues #209, #210 and #214 are closed/completed. The published source and policy commits are 618c9582 and de4c1f05. The risk dispositions and verification below are source-bound historical evidence, not a new deployment or clean-source PASS. Current governance is [ADR-0021](../../adr/0021-native-clang-tidy-baseline.md) and the [Native static-analysis reference](../../reference/native-static-analysis.md).
 
 ## Scope and acceptance
 
@@ -1132,7 +1134,7 @@ Existing source-backed regression evidence is scoped to this baseline.
 - Verified against the native port policy in `vcpkg-configuration.json`:
   Protobuf 6.33.4#2, OpenSSL 3.5.10 LTS, curl 8.23.0, librdkafka 2.14.2,
   and the remaining pinned dependency closure in
-  [Native dependencies](../development/dependencies.md#native-port-version-policy).
+  [Native dependencies](../../development/dependencies.md#native-port-version-policy).
 - Native CTest: 236/236 passed, zero failures or skips.
 - Strict ASan/UBSan CTest: 236/236 passed, zero failures or skips;
   all 33 first-party compile entries are instrumented.

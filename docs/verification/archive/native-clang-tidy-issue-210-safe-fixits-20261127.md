@@ -256,7 +256,7 @@ applied-fix logs, source manifests, and test results. A durable
 source lines and explicit per-site unverified status, is in
 [`native-clang-tidy-issue-210-remaining-20261127-checks.csv`](native-clang-tidy-issue-210-remaining-20261127-checks.csv).
 The risk-ranked large-scale follow-up program is in
-[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/archive/native-clang-tidy-issue-210-remediation-20261127.md).
 Issue #210 remains OPEN: category-level triage is not a final
 true-positive/false-positive adjudication of all 922 sites, and the
 report-only policy remains unchanged.

@@ -3,8 +3,9 @@
 This development reference combines the current [review checklist](#review-checklist) with the
 implementation history after ADR 0002. The recorded completed slices refactored their handwritten
 production Java boundaries with more than seven parameters to shorter semantic interfaces. PMD's
-`ExcessiveParameterList` rule, with its existing default threshold of ten, is the repository's sole
-automated parameter-count gate. New work must preserve semantic construction vocabulary rather than
+`ExcessiveParameterList` retains its default threshold of ten but is priority 3, outside the
+[current blocking policy](../adr/0001-pmd-quality-policy.md).
+Parameter safety remains a design-review responsibility. New work must preserve semantic construction vocabulary rather than
 hide a wide boundary behind a broad exception. An external shape may remain wide only at its
 flatten/rehydrate adapter; generated sources are excluded.
 
@@ -191,10 +192,10 @@ A new handwritten production Java method or constructor must follow this policy:
 |---|---|
 | Six or fewer | Design-review target; review domain meaning and coupling even below the limit. |
 | Seven to nine | Record why a parameter object or a simpler module interface would create an artificial abstraction. |
-| Ten or more | PMD `ExcessiveParameterList` violation at the default inclusive threshold; a design-review exception cannot override it. |
+| Ten or more | Not accepted for handwritten production interfaces by design-review policy; not an active PMD failure. |
 
-Keep `config/pmd/simplematch-design.xml` unchanged. Do not suppress the parameter rule or add a
-second parameter-count gate. Review must answer these questions:
+Keep `config/pmd/simplematch-design.xml` unchanged. Do not elevate the parameter rule or add
+a parameter-count gate without separate maintainer approval. Review must answer these questions:
 
 1. Which external shape, if any, must its adapter preserve?
 2. Do multiple values form a stable use-case command or value object in the owning bounded context?

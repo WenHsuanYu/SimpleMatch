@@ -173,7 +173,7 @@ Retrospective observations:
    false positives from a message-only diff.
 
 The remaining work follows the risk-ranked plan in
-[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/archive/native-clang-tidy-issue-210-remediation-20261127.md).
 The owning Issue stays OPEN pending complete per-check/per-site disposition
 and human approval; lowering a warning count is not equivalent to accepting
 all remaining advisory findings.

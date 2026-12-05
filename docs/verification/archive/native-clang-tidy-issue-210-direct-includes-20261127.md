@@ -120,7 +120,7 @@ location and check tag and only normalize differences that are proven to
 refer to the same unchanged source site.
 
 The follow-up risk-ranked remediation program is maintained in
-[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/archive/native-clang-tidy-issue-210-remediation-20261127.md).
 Issue #210 must remain **OPEN** because neither its remaining per-site
 true-positive/false-positive adjudication nor all warning remediation
 is complete. In particular, the residual 855 are advisory sites, **not**

@@ -1,6 +1,6 @@
 # Spec: Evidence-Gated PMD Design Policy Expansion (historical)
 
-Status: Skill-reviewed and locally committed (`051c15e2`); Hosted CI pending.
+Status: Completed; Issue #208 is closed/completed. The original implementation is published in `d8163c7f`. The later approved category and priority-2 policy supersedes the original blocking-rule scope; [Java CI run 47527413622](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/47527413622) passed on `bf7679e4`. Current authorities are [ADR 0001](../../adr/0001-pmd-quality-policy.md) and the [PMD reference](../../reference/pmd-quality-policy.md). The original local evidence below remains historical.
 Historical specification: its prohibition of category-wide PMD rules was superseded by
 the maintainer's 2026-12-03 category-import decision recorded in
 [ADR 0001 historical rollout](../../adr/archive/0001-pmd-quality-policy-rollout-record.md#maintainer-authorized-category-policy-and-fqn-source-lint-retirement-2026-12-03).

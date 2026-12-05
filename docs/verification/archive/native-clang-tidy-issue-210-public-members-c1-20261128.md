@@ -14,7 +14,7 @@ of the work.
 Sources of truth: [`AGENTS.md`](../../../AGENTS.md),
 [`docs/development/development-workflow.md`](../../development/development-workflow.md),
 [`docs/reference/native-static-analysis.md`](../../reference/native-static-analysis.md),
-and the [Issue #210 remediation plan](../../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+and the [Issue #210 remediation plan](../../plans/archive/native-clang-tidy-issue-210-remediation-20261127.md).
 Preserve C++ aggregate initialization and public member source API,
 externally visible symbols, deterministic matching bytes/order,
 dual SPSC rings, Kafka ACK-before-commit and recovery, Lease fencing,

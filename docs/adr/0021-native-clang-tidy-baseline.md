@@ -3,7 +3,7 @@
 Status: Accepted for local configuration; hosted analyzer remains advisory.
 
 Related: [Issue #210](https://github.com/WenHsuanYu/SimpleMatch/issues/210).
-The source-aligned [residual diagnostic disposition](../plans/native-clang-tidy-modernization-20261205.md#residual-risk-disposition-210)
+The source-aligned [residual diagnostic disposition](../plans/archive/native-clang-tidy-modernization-20261205.md#residual-risk-disposition-210)
 records retained advisories, bounded follow-ups and independent review.
 Adopting this policy does not equate retained advisories with repaired
 defects or certify unrelated Native changes.

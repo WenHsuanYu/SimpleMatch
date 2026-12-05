@@ -143,6 +143,6 @@ helper or fixture was added in this batch. Further per-site decisions
 require evidence: 824 advisory sites are not 824 confirmed defects.
 
 The next risk-ranked waves are recorded in
-[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/archive/native-clang-tidy-issue-210-remediation-20261127.md).
 Issue #210 remains OPEN pending its full reviewable per-site
 adjudication, not merely a reduction in warning count.

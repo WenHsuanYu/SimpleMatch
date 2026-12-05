@@ -38,14 +38,15 @@ external shape. These models included persistence snapshots, protocol envelopes,
 records, and deprecated compatibility overloads. That exception kept positional Java interfaces
 and made the threshold optional.
 
-PMD's existing `ExcessiveParameterList` rule remains the only automated parameter-count gate.
-Its default minimum is ten. A member with ten or more parameters violates the rule. Design review
-targets six or fewer parameters for handwritten production Java interfaces.
+PMD's `ExcessiveParameterList` has a default minimum of ten, but its priority 3
+is outside the [current blocking policy](0001-pmd-quality-policy.md).
+Parameter count is therefore assessed by design review, which targets six or
+fewer parameters for handwritten production Java interfaces.
 
 Members with seven to nine parameters require a recorded review. The review must explain why a
 parameter object or simpler module interface would create an artificial abstraction. No review
-authorizes ten parameters, PMD suppression, or a weaker rule. Generated sources remain outside the
-rule. Tests use the same construction vocabulary as production code.
+authorizes ten parameters or an unapproved analyzer policy change. Generated sources remain
+outside the review boundary. Tests use the same construction vocabulary as production code.
 
 Parameter-safety refactoring changes handwritten Java interfaces. These external contracts remain
 unchanged:

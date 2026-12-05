@@ -20,15 +20,20 @@ The canonical XML explicitly excludes `CommentDefaultAccessModifier`,
 Do not assume an enumerated rule count: category contents are version-dependent.
 The Gradle minimum priority is 2, with priority 1–2 findings blocking.
 
-PMD's `ExcessiveParameterList`, with its default threshold, remains the
-sole automated parameter-count rule. Do not create a second PMD ruleset or
-parallel Checkstyle parameter-count gate. Checkstyle, SpotBugs, and Error
-Prone remain separate blocking checks for handwritten Java. Checkstyle
+PMD's `ExcessiveParameterList`, `MutableStaticState`, and
+`AssignmentToNonFinalStatic` have default priority 3 in PMD 7.24.0 and
+are not evaluated at the approved priority-2 threshold. Parameter safety
+and mutable-state ownership remain design-review concerns. Do not add a
+parallel parameter-count gate or elevate individual rules without separate
+maintainer approval. Checkstyle, SpotBugs, and Error Prone remain separate
+blocking checks for handwritten Java. Checkstyle
 `UnnecessaryFullyQualifiedType` and PMD `UnnecessaryFullyQualifiedName`
 are in force; the optional custom Java-FQN source-lint is not a gate.
 
 ## Governance and verification
 
+Static analysis supports overall code health, defect prevention, and
+maintainability; warning elimination alone is not a design objective.
 Any PMD rule, priority, threshold, exclusion, or suppression change requires
 explicit human maintainer authorization, source-backed rationale, affected
 source inventory, and a rollback condition. Prefer a behavior-preserving

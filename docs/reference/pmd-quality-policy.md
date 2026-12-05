@@ -47,9 +47,11 @@ Any future exclusion or threshold adjustment requires a source-backed rationale,
 owner and explicit maintainer approval; PMD category imports are not permission to
 silently reduce enforcement.
 
-PMD's existing `ExcessiveParameterList` rule is the sole
-automated parameter-count gate and retains PMD's default threshold of ten.
-Before adding another gate, obtain separate explicit approval for a change to the
+PMD's `ExcessiveParameterList` retains its default threshold of ten but has
+priority 3 in PMD 7.24.0 and is not evaluated at the current priority-2 threshold.
+Parameter safety remains a [design-review responsibility](../development/domain-parameter-safety-refactor.md),
+not an active automated parameter-count gate.
+Before elevating the rule or adding a gate, obtain separate explicit approval for a change to the
 [canonical policy](../adr/0001-pmd-quality-policy.md).
 This applies to Checkstyle `ParameterNumber`, a `parameterSafetyMain` Gradle task, and other parameter-count gates.
 
@@ -63,10 +65,13 @@ handwritten declarations and bytecode source-file metadata identify the classes 
 generated class files remain available only for type resolution. `staticAnalysis` depends
 on source-set compilation and all three analyzers for each source set, including fixtures.
 
-The `MutableStaticState` rule prohibits non-private, non-final static fields in production
-Java. It is a narrow source-level encapsulation check, not a general concurrency proof.
+The `MutableStaticState` rule detects non-private, non-final static fields
+when evaluated. It is a narrow source-level encapsulation check, not a general concurrency proof.
 Private mutable static fields and a final reference to a mutable object remain outside its
-predicate. The PMD analysis task is authoritative for actual violations.
+predicate. Both it and `AssignmentToNonFinalStatic` have default priority 3
+in PMD 7.24.0 and are not evaluated under the current threshold. Review
+mutable-state ownership by contract; the archived #208 rollout records
+the earlier blocking-rule validation, not current enforcement.
 For a separately developer-approved rollback, remove only the affected rule, record the
 reason in the ADR, and rerun the Java quality gates. Do not
 restore a fixed numeric expectation, weaken another rule, or conceal the finding with a

@@ -12,7 +12,7 @@ working-tree changes belong to this batch.
 The fixed-point requirements are
 [`docs/reference/native-static-analysis.md`](../../reference/native-static-analysis.md),
 [`AGENTS.md`](../../../AGENTS.md) and
-[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/native-clang-tidy-issue-210-remediation-20261127.md).
+[`native-clang-tidy-issue-210-remediation-20261127.md`](../../plans/archive/native-clang-tidy-issue-210-remediation-20261127.md).
 Retain ABI, Matching, Kafka ACK-before-commit, Lease fencing, deterministic
 replay, SPSC rings, independent test expectations and existing wire bytes.
 No blanket `NOLINT`, analyzer configuration changes, generated Protobuf

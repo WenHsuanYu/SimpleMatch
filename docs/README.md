@@ -79,7 +79,7 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 | Native C++ Google 風格與 clang-tidy 報告 | [Native static analysis](reference/native-static-analysis.md) |
 
 兩項政策的原始決策與歷史驗證範圍，分別見 [PMD 擴充規格（封存）](plans/archive/pmd-static-analysis-policy-expansion-spec.md)
-與 [Native clang-tidy 試行規格](plans/archive/native-clang-tidy-google-spec.md)。現行執行方式仍以上表的參考文件與實際來源碼為準。
+與 [Native clang-tidy 試行規格](plans/archive/native-clang-tidy-google-spec.md)、[#210 完成驗證與風險處置](plans/archive/native-clang-tidy-modernization-20261205.md)。現行執行方式仍以上表的參考文件與實際來源碼為準。
 
 ### 操作指南
 
