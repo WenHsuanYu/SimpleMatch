@@ -562,6 +562,56 @@ independent Standards and Spec review; do not commit/push, open PR or modify
 canonical resources without distinct authorization. Stage/commit boundaries
 must respect the shared `master` WIP.
 
+## Local-only proportional acceptance amendment (2026-12-05)
+
+This amendment to [#273](https://github.com/WenHsuanYu/SimpleMatch/issues/273)
+supersedes **only** earlier requirements for duplicate end-to-end proof,
+incidental query-plan shapes, redundant audit machinery and production-scale
+maintenance demonstrations. It does not waive any current code or CI gate,
+business invariant, authorization boundary, source-identity requirement or
+run-owned cleanup obligation. Existing unchecked tickets remain OPEN until
+their actual requirements pass with source-aligned evidence.
+
+The authoritative minimum evidence owner is the narrowest seam that can
+establish the real behavior:
+
+| Owner | Required proof and permitted reuse |
+| --- | --- |
+| [#275](https://github.com/WenHsuanYu/SimpleMatch/issues/275) (CLOSED) | Shared real PostgreSQL/Flyway role, history, grants and authenticated SQL positive/negative harness; current service schema changes still require service-specific verification. |
+| [#276](https://github.com/WenHsuanYu/SimpleMatch/issues/276) | One restricted PostgreSQL/Debezium/Kafka capture suite proving **both** Risk and Account, named publication/slot continuity and missing-privilege/publication rejection. #277/#278 may cite exact-source results, not omit their own business assertions. |
+| [#277](https://github.com/WenHsuanYu/SimpleMatch/issues/277), [#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271), [#278](https://github.com/WenHsuanYu/SimpleMatch/issues/278) | Fresh Risk/Account schemas, pre-observation append-only denial, first-observation conflicts and transaction-before-ACK, reservation and consumer correctness. #271 is an independent authorization verdict, not a second implementation or full Connect deployment. |
+| [#279](https://github.com/WenHsuanYu/SimpleMatch/issues/279), [#281](https://github.com/WenHsuanYu/SimpleMatch/issues/281) | Keep focused real JDBC/Kafka consumer progress, atomicity, replay, durable FIX and ownership tests; no duplicated full Local runs. |
+| [#280](https://github.com/WenHsuanYu/SimpleMatch/issues/280) | Correct final indexes, constraints, representative queries, replay and rebuild. Review performance-sensitive EXPLAIN when justified, but **do not assert a fixed plan node, estimate or cost** on a fresh fixture. |
+| [#282](https://github.com/WenHsuanYu/SimpleMatch/issues/282) | Real five-partition source completeness, EventID/offset conflict and gap rejection, PG commit-before-ACK, latest bootstrap, bounded gRPC and offline operator-confirmed atomic generation rebuild. One bounded representative retained-history workload plus focused negative rollback/retention and slow-client scenarios suffice. No new always-on rebuild controller, additional ledger or hash chain, 30-day replay, strict maintenance SLA or exhaustive fault matrix. The already implemented offline safety/fencing logic is **not** authorized for removal. |
+| [#283](https://github.com/WenHsuanYu/SimpleMatch/issues/283), [#284](https://github.com/WenHsuanYu/SimpleMatch/issues/284) | One five-owner source/routing contract and complete retirement of obsolete runtime callers; narrow native/Java/artifact tests, with actual Local rendering owned by #285. |
+| [#285](https://github.com/WenHsuanYu/SimpleMatch/issues/285) | One successful disposable Local fresh startup and at least one deployed critical missing-dependency failure; the other credential, publication, role and migration failures may be established at existing authenticated PostgreSQL/CDC seams rather than via one whole cluster per negative case. Retain Local security requirements. |
+| [#267](https://github.com/WenHsuanYu/SimpleMatch/issues/267), [#268](https://github.com/WenHsuanYu/SimpleMatch/issues/268) | These independent Local gates retain their **actual selected** five-owner/400-book stress, no-OOM/MemoryPressure observations, public FIX, optional UMD and critical-service failure journeys. No reduced synthetic proxy replaces them. |
+| [#269](https://github.com/WenHsuanYu/SimpleMatch/issues/269), [#286](https://github.com/WenHsuanYu/SimpleMatch/issues/286) | One full unfiltered `verifyAll` execution with the clean-source guard, all required suites and exact owned cleanup may satisfy both gate owners **only when the source, inputs, dependencies and assertions truly match**. Link earlier Gate 4/5 measurements; do not rerun an identical certification merely for bookkeeping. |
+
+Written attribution of two independent Standards and Spec reviews, a retro,
+existing run IDs/manifests/logs/hashes, clear PASS/FAIL/BLOCKED/UNVERIFIED
+verdicts and decisive actual health/cleanup observations are required.
+Cryptographic reviewer signatures, a parallel attestation service, additional
+independent provenance databases and repeated per-container measurement
+campaigns are **not** new Local acceptance requirements. If ownership or
+evidence identity cannot be established, report UNVERIFIED/BLOCKED rather
+than reuse incompatible evidence. Existing `verifyPostgres`, `verifyCdc`,
+`staticAnalysis`, full `verifyAll`, and CI/clean-source rules are unchanged.
+
+This applies to proof selection, not deployment design: Kafka RF/minISR,
+Matching Lease/journal/replay, restricted PostgreSQL principals, append-only
+Outboxes, required Local TLS/mTLS/NetworkPolicy/Pod controls, actual UMD
+source completeness/recovery and exact cleanup remain binding. The original
+ticket wording is preserved in GitHub history and superseded **only** where
+the linked 2026-12-05 acceptance amendments expressly say so.
+
+Industry rationale: [Kubernetes production versus development requirements](https://kubernetes.io/docs/setup/production-environment/),
+[Google SRE on simplicity](https://sre.google/sre-book/simplicity/),
+[Google test pyramid](https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html),
+[PostgreSQL EXPLAIN variability](https://www.postgresql.org/docs/18/using-explain.html),
+[Kafka external-system offset coordination](https://kafka.apache.org/44/design/design/)
+and [gRPC flow control](https://grpc.io/docs/guides/flow-control/).
+
 ## Further Notes
 
 This is an approved architecture direction, **not permission to run a

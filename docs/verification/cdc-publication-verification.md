@@ -65,6 +65,14 @@ Unified Market Data source integrity, public FIX continuity or deployed
 recovery. Do not remove these tests until replacement coverage is
 explicitly reviewed under the test lifecycle policy.
 
+The RF3 intact-WAL scenario independently waits for the dedicated probe
+partition's two surviving in-sync replicas, rather than assuming readiness
+from the output partition. It verifies their run-owned broker identities
+and port bindings before constructing the fresh producer. The stopped
+broker remains stopped; the probe still requires exactly one acknowledged
+record, and full publication/checkpoint recovery after broker restoration
+remains mandatory. An unknown probe ACK remains a test failure.
+
 The current Unified Market Data source and Local contract belong to
 [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md),
 [`services/unified-market-data`](../../services/unified-market-data) and

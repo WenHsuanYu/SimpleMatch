@@ -184,6 +184,74 @@ clean-source guard or final unfiltered `verifyAll`. Retired CDC-only
 or hot-takeover tests are **RETIRED** for this Local design, not PASS;
 replace retained requirements with independently observable oracles.
 
+### 2026-12-05 Local-only Gate 4–6 proportional acceptance amendment
+
+This amendment governs the proof *density* of [#267](https://github.com/WenHsuanYu/SimpleMatch/issues/267),
+[#268](https://github.com/WenHsuanYu/SimpleMatch/issues/268),
+[#269](https://github.com/WenHsuanYu/SimpleMatch/issues/269), and the related
+[#271](https://github.com/WenHsuanYu/SimpleMatch/issues/271) Risk authorization
+verdict. It supersedes contrary requirements above only for repeated E2E
+execution and evidence granularity. All core functional, security, ownership
+and current CI requirements remain binding. [#270](https://github.com/WenHsuanYu/SimpleMatch/issues/270)
+is a CLOSED historical focused implementation; no retrospective PASS is granted.
+
+- **Gate 4 — one real selected stress campaign.** Actually complete the
+  approved five-owner/400-book Local load and relevant journal, health and
+  recovery checks; no synthetic smaller substitute. Preserve the selected
+  three-broker RF3/minISR2 and two-worker critical Connect configuration,
+  five owner/Lease/PVC mappings and all run-owned cleanup guards. Observe
+  workload and node identity/readiness/restarts, meaningful container
+  Requests/Limits, relevant cgroup current/peak/OOM and process RSS, and
+  Node MemoryPressure. Incidental helpers and JVM internals need focused
+  diagnostics when consequential; no all-JVM jcmd/NMT requirement, blanket
+  per-second telemetry census, parallel monitoring service or second
+  stress campaign in Gate 5/6. A decisive missing reading is UNVERIFIED;
+  actual OOM/resource instability is NO-GO.
+- **Gate 5 — real optional-versus-critical failure proof, no Cartesian E2E
+  matrix.** Retain baseline, UMD impairment, protection and restored/reconnected
+  phases with authentic OPEN/eligible Gateway evidence in every phase.
+  At minimum, a real public FIX IOC/trade during **UMD impairment** and
+  another **after UMD recovery** must each reach authoritative Matching,
+  durable Risk/Account/Persistence effects and QuickFIX delivery with
+  verified identities and no unintended quarantine. The baseline may reuse
+  genuine same-source transaction evidence; the protection phase need
+  not replay the entire trade and every DB query merely for repetition.
+  In a separate scenario, fault one representative sole critical Pod and
+  demonstrate Gateway fail-closed, durable restart/replay and
+  operator-controlled reopening. Other critical-owner cases retain
+  their existing focused tests, and R18/R19 assertions can cite
+  equivalent source-bound owners. #282 owns UMD low-level offset,
+  transaction/ACK, gRPC and offline-rebuild negative cases; #285 owns
+  deployed operator stop/rebuild/start exclusion. Do not replay every
+  component failure in Kubernetes or treat synthetic FIX probes as trades.
+- **Gate 6 — one complete final run, not duplicate certificates.** Actual
+  prior Gate 4 and Gate 5 PASS verdicts are prerequisites. One unchanged,
+  unfiltered, committed-source `verifyAll` execution with every configured
+  test owner and exact owned cleanup can supply both #269 and #286 when
+  the run, source, inputs and assertions match. Reuse compatible earlier
+  stress, fault and health evidence rather than repeating the same Local
+  cluster workload for bookkeeping. No extra signed-review service,
+  independent attestation database or arbitrary production-scale
+  benchmark is required; independent attributed Standards/Spec reviews,
+  retro and existing run identity/provenance evidence still apply.
+- **Risk append-only verdict.** #271 independently accepts a real
+  restricted Runtime's pre-observation Outbox INSERT and rejection of
+  UPDATE/DELETE/TRUNCATE, including effective role separation. Its
+  transaction/CDC/replay proof may reuse exact-source #277/#276 tests
+  when those scenarios are actually covered; there is no second
+  implementation, CDC cluster or full `verifyAll` requirement for
+  independent ticket bookkeeping.
+
+This is a proportional Local acceptance policy, **not** an authorization
+to change existing `verifyAll`, `verifyCdc`, Native/Java/static-analysis
+gates, disable safety checks, certify a mismatched source, deploy or
+touch canonical/shared infrastructure. The retired `STANDARD_15_150`
+architecture is not a current acceptance target under ADR-0018.
+These choices follow [Kubernetes development/production distinctions](https://kubernetes.io/docs/setup/production-environment/),
+[Kubernetes resource enforcement](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/),
+[Google's test pyramid](https://testing.googleblog.com/2015/04/just-say-no-to-more-end-to-end-tests.html),
+and [Google SRE on simplicity](https://sre.google/sre-book/simplicity/).
+
 ## 3. Workflow and dependencies
 
 1. This ADR and specification become **effective contracts before any new
