@@ -35,7 +35,7 @@ final class CdcRunEvidence {
             "tools/dependency-tests/build/reports/dependency-tests/cdc/" + environment.runId),
         new ObjectMapper().createObjectNode(), environment.network.getId());
     final SourceIdentity source = environment.sourceIdentity();
-    source.requireUnchanged(captureSource(environment.workers.size() == 2));
+    source.requireUnchanged(captureSource());
     final var mapper = new ObjectMapper();
     report.setAll(
         mapper
@@ -92,10 +92,6 @@ final class CdcRunEvidence {
     report.set("capture_boundary", capture.deepCopy());
   }
 
-  void projectionAssignments(JsonNode assignments) {
-    report.set("projection_assignments", assignments.deepCopy());
-  }
-
   /** Persists intermediate observations even if a later recovery assertion fails. */
   void recoveryPhase(String phase, JsonNode observation) throws Exception {
     final ObjectNode candidate = report.deepCopy();
@@ -113,7 +109,7 @@ final class CdcRunEvidence {
 
   void complete(CdcEnvironment environment) throws Exception {
     verifyCleanup(environment);
-    final SourceIdentity finalSource = captureSource(environment.workers.size() == 2);
+    final SourceIdentity finalSource = captureSource();
     environment.sourceIdentity().requireUnchanged(finalSource);
   }
 
@@ -166,9 +162,9 @@ final class CdcRunEvidence {
   }
 
   /** Source observation starts before provisioning, not before Gradle compilation. */
-  static SourceIdentity captureSource(boolean marketData) throws Exception {
+  static SourceIdentity captureSource() throws Exception {
     final Path root = FlywayOwners.root();
-    return new SourceIdentity(git(root, "rev-parse", "HEAD"), fingerprint(marketData));
+    return new SourceIdentity(git(root, "rev-parse", "HEAD"), fingerprint());
   }
 
   record SourceIdentity(String revision, String fingerprint) {
@@ -180,7 +176,7 @@ final class CdcRunEvidence {
     }
   }
 
-  private static String fingerprint(boolean marketData) throws Exception {
+  private static String fingerprint() throws Exception {
     final Path root = FlywayOwners.root();
     final var paths = new TreeSet<Path>();
     for (String name :
@@ -231,19 +227,6 @@ final class CdcRunEvidence {
       for (String location :
           FlywayOwners.configurations().get(owner.service).get("flyway.locations").split(",", 0)) {
         try (var files = Files.walk(Path.of(location.replaceFirst("^filesystem:", "")))) {
-          files.filter(Files::isRegularFile).forEach(paths::add);
-        }
-      }
-    }
-    if (marketData) {
-      for (String name : List.of(
-          "services/market-data-projection/src/main",
-          "services/market-data-projection/build.gradle.kts",
-          "services/market-data-projection/gradle.lockfile",
-          "shared-java/simplematch-contracts/src/main",
-          "proto",
-          "deploy/compose/market-data-projection-outbox-connector.json")) {
-        try (var files = Files.walk(root.resolve(name))) {
           files.filter(Files::isRegularFile).forEach(paths::add);
         }
       }

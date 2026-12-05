@@ -2,6 +2,7 @@ package com.simplematch.tools.dependencies;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,6 +43,24 @@ class CdcElectedLeaderProbePhaseTest {
   private final ObjectMapper mapper = new ObjectMapper();
 
   @TempDir Path directory;
+
+  @Test
+  void probeBootstrapRequiresExactlyTwoSurvivingInSyncReplicas() {
+    final var stopped = new Node(2, "localhost", 19092);
+    final var first = new Node(1, "localhost", 19091);
+    final var third = new Node(3, "localhost", 19093);
+    final var replicas = List.of(stopped, first, third);
+    assertTrue(CdcElectedLeaderProbePhase.ready(
+        new TopicPartitionInfo(0, third, replicas, List.of(first, third)), 2));
+    assertFalse(CdcElectedLeaderProbePhase.ready(
+        new TopicPartitionInfo(0, third, replicas, List.of(stopped, third)), 2));
+    assertFalse(CdcElectedLeaderProbePhase.ready(
+        new TopicPartitionInfo(0, third, replicas, List.of(first)), 2));
+    assertFalse(CdcElectedLeaderProbePhase.ready(
+        new TopicPartitionInfo(0, stopped, replicas, List.of(first, third)), 2));
+    assertFalse(CdcElectedLeaderProbePhase.ready(
+        new TopicPartitionInfo(1, third, replicas, List.of(first, third)), 2));
+  }
 
   @Test
   void probeAttemptIsDurableBeforeAckAndFailureRetainsOriginalException() throws Exception {

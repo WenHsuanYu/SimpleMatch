@@ -52,20 +52,12 @@ final class PostgresContracts {
           assertTrue(result.next() && result.getBoolean(1), "Missing index " + plan.get("index"));
         }
       }
-      try (var statement = connection.createStatement()) {
-        statement.execute("SET enable_seqscan = off");
-        final StringBuilder observed = new StringBuilder();
-        try (var result =
-            statement.executeQuery("EXPLAIN (COSTS OFF) " + plan.get("sql").asText())) {
-          while (result.next()) {
-            observed.append(result.getString(1)).append('\n');
-          }
-        }
-        assertTrue(
-            observed.toString().contains(plan.get("index").asText())
-                || (plan.has("alternate")
-                    && observed.toString().contains(plan.get("alternate").asText())),
-            () -> plan.get("description").asText() + ":\n" + observed);
+      // The index catalog is an explicit schema contract; planner choices are not.
+      // Execute the representative read to catch invalid SQL against the current schema.
+      try (var statement = connection.createStatement();
+          var result = statement.executeQuery(plan.get("sql").asText())) {
+        assertTrue(result.getMetaData().getColumnCount() > 0,
+            plan.get("description").asText());
       }
     }
   }

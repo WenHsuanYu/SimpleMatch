@@ -1,9 +1,5 @@
 package com.simplematch.tools.dependencies;
 
-import static com.simplematch.tools.dependencies.MarketDataCdcPublication.CONNECTOR;
-import static com.simplematch.tools.dependencies.MarketDataCdcPublication.RECOVERY_CONNECTOR;
-import static com.simplematch.tools.dependencies.MarketDataCdcPublication.RECOVERY_PREFIX;
-import static com.simplematch.tools.dependencies.MarketDataCdcPublication.RECOVERY_SLOT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,14 +45,6 @@ final class CdcConnect {
     awaitState(connector, "RUNNING");
   }
 
-  void registerMarketData(PostgreSQLContainer postgres) throws Exception {
-    register("market-data-projection", postgres, postgres.getUsername(), postgres.getPassword());
-  }
-
-  private JsonNode configuration(String service, PostgreSQLContainer postgres) throws Exception {
-    return configuration(service, postgres, postgres.getUsername(), postgres.getPassword());
-  }
-
   private JsonNode configuration(String service, PostgreSQLContainer postgres, String username,
       String password) throws Exception {
     final JsonNode document = mapper.readTree(FlywayOwners.root()
@@ -69,46 +57,6 @@ final class CdcConnect {
         .put("database.password", password)
         .put("database.dbname", postgres.getDatabaseName());
     return document;
-  }
-
-  /**
-   * Creates a distinct capture generation without overwriting the stopped connector or its offsets.
-   */
-  void registerMarketDataRecovery(PostgreSQLContainer postgres) throws Exception {
-    requireStopped(CONNECTOR);
-    final ObjectNode document = (ObjectNode) configuration("market-data-projection", postgres);
-    document.put("name", RECOVERY_CONNECTOR);
-    final ObjectNode configuration = (ObjectNode) document.get("config");
-    configuration.put("name", RECOVERY_CONNECTOR)
-        .put("topic.prefix", RECOVERY_PREFIX)
-        .put("slot.name", RECOVERY_SLOT)
-        .put("snapshot.mode", "initial")
-        .put("publication.autocreate.mode", "disabled");
-    request("POST", "/connectors", document.toString());
-    awaitState(RECOVERY_CONNECTOR, "RUNNING");
-  }
-
-  /** Stops the original generation and waits for task removal rather than a PAUSED task. */
-  void stopMarketData() throws Exception {
-    request("PUT", "/connectors/" + CONNECTOR + "/stop", "");
-    final Instant deadline = Instant.now().plusSeconds(90);
-    while (Instant.now().isBefore(deadline)) {
-      final var status = status(CONNECTOR);
-      if ("STOPPED".equals(status.path("connector").path("state").asText())
-          && status.path("tasks").isArray() && status.path("tasks").isEmpty()) {
-        return;
-      }
-      Thread.sleep(250);
-    }
-    throw new IllegalStateException(
-        "The original Market Data connector did not reach STOPPED with no tasks before the"
-            + " deadline.");
-  }
-
-  void requireStopped(String connector) throws Exception {
-    final var status = status(connector);
-    assertEquals("STOPPED", status.path("connector").path("state").asText());
-    assertTrue(status.path("tasks").isArray() && status.path("tasks").isEmpty());
   }
 
   void pause(CdcOwner owner) throws Exception {

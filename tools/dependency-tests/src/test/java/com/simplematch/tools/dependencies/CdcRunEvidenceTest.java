@@ -72,14 +72,11 @@ class CdcRunEvidenceTest {
   void callerMutationCannotRewriteCapturedEvidence() throws Exception {
     final var initial = mapper.createObjectNode().put("run_id", "original");
     final var capture = mapper.createObjectNode().put("slot", "original");
-    final var assignments = mapper.createArrayNode().add("original");
     final var observation = mapper.createObjectNode().put("sequence", 1);
     final var evidence = new CdcRunEvidence(directory, initial, "fixture-network");
     evidence.capture(capture);
-    evidence.projectionAssignments(assignments);
     initial.put("run_id", "changed");
     capture.put("slot", "changed");
-    assignments.add("changed");
     evidence.recoveryPhase("baseline", observation);
 
     observation.put("sequence", 2);
@@ -88,7 +85,6 @@ class CdcRunEvidenceTest {
     final var persisted = mapper.readTree(directory.resolve("progress.json").toFile());
     assertEquals("original", persisted.path("run_id").asText());
     assertEquals("original", persisted.path("capture_boundary").path("slot").asText());
-    assertEquals(1, persisted.path("projection_assignments").size());
     assertEquals(1, persisted.path("recovery_phases").path("baseline").path("sequence").asInt());
   }
 

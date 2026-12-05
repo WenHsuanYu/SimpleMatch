@@ -18,7 +18,6 @@ dependencies {
     testImplementation(project(":tools:recovery-evidence-verifier"))
     testImplementation(project(":tools:postgresql-bootstrap"))
     testImplementation(project(":tools:postgresql-migration"))
-    testImplementation(project(":services:market-data-projection")) { isTransitive = false }
     testImplementation(project(":services:risk-service")) { isTransitive = false }
     testImplementation(project(":services:account-service")) { isTransitive = false }
     testImplementation(project(":shared-java:simplematch-config")) { isTransitive = false }
@@ -59,7 +58,7 @@ tasks.withType<Test>().configureEach {
             .map { fileTree(it.removePrefix("filesystem:")) }
     })
     inputs.file("src/test/resources/postgres-contracts.json")
-    inputs.files(listOf("risk-service", "account-service", "market-data-projection").map {
+    inputs.files(listOf("risk-service", "account-service").map {
         rootProject.file("deploy/compose/$it-outbox-connector.json")
     })
     inputs.files(listOf("scripts/lib/flyway-services.sh", "deploy/docker/run-flyway",
@@ -71,7 +70,7 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.test {
-    val owners = listOf(":services:risk-service", ":services:account-service", ":services:market-data-projection")
+    val owners = listOf(":services:risk-service", ":services:account-service")
     dependsOn(owners.map { "$it:classes" })
     val classes = owners.associateWith {
         project(it).extensions.getByType<JavaPluginExtension>().sourceSets.getByName("main").output.classesDirs

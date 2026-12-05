@@ -34,10 +34,9 @@ final class CdcEnvironmentKafkaOptionsTest {
   @MethodSource("inheritedOptions")
   void configuresEachContainerWithOneSummaryOption(String inherited, String expected)
       throws Exception {
-    try (var environment = new CdcEnvironment(3, CdcEnvironment.CaptureProfile.SHARED_PRESSURE,
-        inherited)) {
+    try (var environment = new CdcEnvironment(3, inherited)) {
       assertEquals(3, environment.brokers.size());
-      assertEquals(3, environment.allWorkers().size());
+      assertEquals(1, environment.allWorkers().size());
       for (var broker : environment.brokers) {
         assertEquals(expected, broker.getEnvMap().get("KAFKA_OPTS"), "Kafka broker launch");
       }
@@ -49,7 +48,7 @@ final class CdcEnvironmentKafkaOptionsTest {
 
   @Test
   void explicitCriticalProfileRequiresRunOwnedProvisioningBeforeStartup() throws Exception {
-    try (var environment = new CdcEnvironment(1, CdcEnvironment.CaptureProfile.CRITICAL, null)) {
+    try (var environment = new CdcEnvironment(1, null)) {
       assertEquals("simplematch_run_" + environment.runId.replace("-", ""),
           environment.postgres.getDatabaseName());
       assertThrows(IllegalArgumentException.class, () -> environment.start(null));
@@ -61,9 +60,8 @@ final class CdcEnvironmentKafkaOptionsTest {
 
   @Test
   void everyDebeziumWorkerUsesActualConnectInternalTopicReplication() throws Exception {
-    for (var profile : CdcEnvironment.CaptureProfile.values()) {
-      final int replication = profile == CdcEnvironment.CaptureProfile.CRITICAL ? 1 : 3;
-      try (var environment = new CdcEnvironment(replication, profile, null)) {
+    for (int replication : new int[] {1, 3}) {
+      try (var environment = new CdcEnvironment(replication, null)) {
         final String expected = Integer.toString(replication);
         for (var worker : environment.allWorkers()) {
           for (String setting : java.util.List.of(
@@ -71,7 +69,7 @@ final class CdcEnvironmentKafkaOptionsTest {
               "CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR",
               "CONNECT_STATUS_STORAGE_REPLICATION_FACTOR")) {
             assertEquals(expected, worker.getEnvMap().get(setting),
-                () -> profile + " worker must configure Debezium's effective " + setting);
+                () -> "RF" + replication + " worker must configure Debezium's " + setting);
           }
         }
       }
@@ -79,11 +77,9 @@ final class CdcEnvironmentKafkaOptionsTest {
   }
 
   @Test
-  void marketDataRecoveryWorkersAdvertiseTheirRoutableNetworkAliases() throws Exception {
-    try (var environment = CdcEnvironment.marketDataRecovery()) {
-      assertEquals("connect", environment.workers.get(0).getEnvMap().get("ADVERTISED_HOST_NAME"));
-      assertEquals(
-          "connect-peer", environment.workers.get(1).getEnvMap().get("ADVERTISED_HOST_NAME"));
+  void criticalWorkerAdvertisesItsRoutableNetworkAlias() throws Exception {
+    try (var environment = new CdcEnvironment(1)) {
+      assertEquals("connect", environment.worker.getEnvMap().get("ADVERTISED_HOST_NAME"));
     }
   }
 

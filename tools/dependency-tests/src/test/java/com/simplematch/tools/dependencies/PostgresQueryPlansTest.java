@@ -2,10 +2,10 @@ package com.simplematch.tools.dependencies;
 
 import org.junit.jupiter.api.Test;
 
-/** Runs the retained read-only plan operator through the same assertions as disposable tests. */
+/** Checks the selected service's indexes and representative reads on a live database. */
 class PostgresQueryPlansTest {
   @Test
-  void selectedServiceUsesItsRequiredIndexes() throws Exception {
+  void selectedServiceHasRequiredIndexesAndExecutableReads() throws Exception {
     final String owner = PostgresConnections.required("SIMPLEMATCH_PLAN_SERVICE");
     if (!PostgresContracts.required().has(owner)) {
       throw new IllegalArgumentException("Unknown Flyway service: " + owner);

@@ -121,7 +121,7 @@ final class KafkaPublication implements AutoCloseable {
 
   void assertTopology(CdcOwner owner, int replication) throws Exception {
     final var actual = description(owner.topic());
-    assertEquals(owner == CdcOwner.RISK ? 15 : 3, actual.partitions().size());
+    assertEquals(5, actual.partitions().size());
     for (var partition : actual.partitions()) {
       assertEquals(replication, partition.replicas().size());
       assertEquals(

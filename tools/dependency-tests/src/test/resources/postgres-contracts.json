@@ -13,43 +13,6 @@
       }
     ]
   },
-  "market-data-projection": {
-    "tables": [
-      "matching_event_inbox",
-      "instrument_market_data",
-      "market_data_events_outbox"
-    ],
-    "plans": [
-      {
-        "description": "market-data top-five bid lookup",
-        "index": "order_book_entries_top_five_idx",
-        "sql": "SELECT price_units FROM market_data_projection.order_book_entries WHERE venue_mic = 'XTAI' AND symbol = '2330' AND side = 'B' ORDER BY price_units DESC LIMIT 5"
-      },
-      {
-        "description": "market-data retained intent lookup by source identity",
-        "index": "market_data_events_outbox_source_event_unique",
-        "sql": "SELECT event_id FROM market_data_projection.market_data_events_outbox WHERE source_matching_event_id = decode(repeat('ab', 32), 'hex')"
-      }
-    ]
-  },
-  "marketdata-streamer": {
-    "tables": [
-      "accepted_market_data_snapshot",
-      "snapshot_identity_fingerprint"
-    ],
-    "plans": [
-      {
-        "description": "streamer accepted instrument lookup",
-        "index": "accepted_market_data_snapshot_pkey",
-        "sql": "SELECT snapshot_payload FROM marketdata_streamer.accepted_market_data_snapshot WHERE venue_mic = 'XTAI' AND symbol = '2330'"
-      },
-      {
-        "description": "streamer historical identity fingerprint lookup",
-        "index": "snapshot_identity_fingerprint_pkey",
-        "sql": "SELECT business_sha256 FROM marketdata_streamer.snapshot_identity_fingerprint WHERE event_id = decode(repeat('ab', 32), 'hex')"
-      }
-    ]
-  },
   "persistence": {
     "tables": [
       "trades",

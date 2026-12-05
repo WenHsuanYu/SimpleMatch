@@ -11,11 +11,13 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.Metric;
 import org.apache.kafka.common.MetricName;
+import org.apache.kafka.common.Node;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.errors.TimeoutException;
 
@@ -33,6 +35,17 @@ final class CdcElectedLeaderProbePhase {
       "record-queue-time-avg", "record-send-rate", "record-retry-rate");
   private static final byte[] KEY = "XTAI:2330".getBytes(StandardCharsets.UTF_8);
   private final ObjectMapper mapper = new ObjectMapper();
+
+  static boolean ready(TopicPartitionInfo partition, int stoppedBroker) {
+    final var replicas = partition.replicas().stream().map(Node::id)
+        .collect(Collectors.toSet());
+    final var isr = partition.isr().stream().map(Node::id).collect(Collectors.toSet());
+    return partition.partition() == 0 && partition.leader() != null
+        && partition.replicas().size() == 3 && replicas.size() == 3
+        && replicas.contains(stoppedBroker) && partition.isr().size() == 2
+        && isr.size() == 2 && !isr.contains(stoppedBroker)
+        && replicas.containsAll(isr) && isr.contains(partition.leader().id());
+  }
 
   long observe(Producer<byte[], byte[]> producer, CdcRunEvidence evidence,
       ObjectNode observation, Callable<TopicPartitionInfo> probeMetadata) throws Exception {

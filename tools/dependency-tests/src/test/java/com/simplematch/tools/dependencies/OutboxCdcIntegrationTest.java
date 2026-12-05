@@ -33,30 +33,6 @@ class OutboxCdcIntegrationTest {
     new CriticalCdcPublication().verifyFailClosedBeforeStartingConnect();
   }
 
-  @Test
-  @Timeout(value = 6, unit = TimeUnit.MINUTES)
-  void normalMarketDataPublicationPreservesEveryCommittedIntent() throws Exception {
-    new MarketDataCdcPublication().verify();
-  }
-
-  @Test
-  @Timeout(value = 12, unit = TimeUnit.MINUTES)
-  void marketDataRecoversValidWalAcrossWorkerAndBrokerFailures() throws Exception {
-    new MarketDataCdcRecovery().verify();
-  }
-
-  @Test
-  @Timeout(value = 10, unit = TimeUnit.MINUTES)
-  void marketDataRecoversRetainedIntentsAfterActualSlotLoss() throws Exception {
-    new MarketDataCdcRecovery().verifyLostSlot();
-  }
-
-  @Test
-  @Timeout(value = 10, unit = TimeUnit.MINUTES)
-  void marketDataPressurePreservesIndependentCriticalCapture() throws Exception {
-    new MarketDataCdcRecovery().verifyResourcePressure();
-  }
-
   @ParameterizedTest(name = "real Risk observer rejects {0} conflict")
   @EnumSource(RiskCdcObserverTransport.ConflictKind.class)
   @Timeout(value = 12, unit = TimeUnit.MINUTES)
