@@ -71,7 +71,7 @@ final class KubernetesDocuments {
     // CNB's direct strategy avoids requiring Bash in the tiny Spring run images.
     return Set.of(
         "account-service", "risk-service", "persistence", "quickfix-gateway",
-        "market-data-projection", "marketdata-streamer", "query-service").stream()
+        "query-service").stream()
         .anyMatch(service -> image.startsWith("simplematch/" + service + ":"))
         ? List.of("/cnb/lifecycle/launcher", "--", "java", "-version")
         : List.of("/bin/sh", "-c", "true");

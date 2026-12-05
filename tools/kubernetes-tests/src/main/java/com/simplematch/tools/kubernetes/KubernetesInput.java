@@ -25,7 +25,7 @@ final class KubernetesInput {
   }
 
   static KubernetesInput load(Path deliveryManifest, LocalDate day) throws IOException {
-    return load(deliveryManifest, day, MatchingTopologyProfile.STANDARD_15_150);
+    return load(deliveryManifest, day, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   static KubernetesInput load(Path deliveryManifest, LocalDate day,

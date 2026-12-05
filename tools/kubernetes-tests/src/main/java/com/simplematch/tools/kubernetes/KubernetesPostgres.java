@@ -13,9 +13,11 @@ import java.util.function.Predicate;
 final class KubernetesPostgres {
   private final KubernetesClient client;
   private final String pod;
+  private final String targetRunId;
 
   KubernetesPostgres(KubernetesScenarioTarget target) throws Exception {
     client = target.client();
+    targetRunId = target.run().runId();
     final var pods = client.read("get", "pods", "-l",
         "app.kubernetes.io/name=postgres," + OwnedNamespace.OWNER_LABEL + "="
             + target.run().runId(), "-o", "json").path("items");
@@ -32,7 +34,8 @@ final class KubernetesPostgres {
   String execute(String statement, Map<String, String> variables, Duration budget)
       throws Exception {
     final var arguments = new ArrayList<>(List.of("exec", "-i", pod, "--", "psql",
-        "--no-psqlrc", "-U", "simplematch", "-d", "simplematch", "-Atq", "-v", "ON_ERROR_STOP=1"));
+        "--no-psqlrc", "-U", "simplematch", "-d",
+        LocalPostgresIdentity.database(targetRunId), "-Atq", "-v", "ON_ERROR_STOP=1"));
     variables.forEach((name, value) -> arguments.addAll(List.of("-v", name + "=" + value)));
     return client.execute(statement, budget, arguments.toArray(String[]::new)).checked();
   }

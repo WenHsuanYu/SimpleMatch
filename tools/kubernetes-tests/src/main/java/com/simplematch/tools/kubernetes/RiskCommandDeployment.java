@@ -3,13 +3,13 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.simplematch.tools.postgresql.PostgresMigration.Owner;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 
 /** Deploys canonical business dependencies in their explicit migration/topic/barrier order. */
@@ -57,48 +57,71 @@ final class RiskCommandDeployment {
     target.client().waitFor("jsonpath={.status.readyReplicas}=3", "statefulset/kafka");
     target.client().waitFor("jsonpath={.status.readyReplicas}=1", "statefulset/postgres");
     memory.sample("platform-ready");
+    final var postgres = new KubernetesPostgres(target);
+    final String database = LocalPostgresIdentity.database(target.run().runId());
+    final String identifier = postgres.execute(
+        "SELECT system_identifier::text FROM pg_control_system()", Map.of()).trim();
+    if (!identifier.matches("[0-9]{10,20}")
+        || !database.equals(postgres.execute("SELECT current_database()", Map.of()).trim())
+        || !database.equals(postgres.execute(
+            "SELECT current_setting('cluster_name')", Map.of()).trim())) {
+      throw new IllegalStateException("Disposable PostgreSQL run identity did not converge");
+    }
+    target.create(KubernetesDocuments.data("ConfigMap", "postgres-run-identity", Map.of(
+        "run_id", target.run().runId(), "database", database,
+        "system_identifier", identifier,
+        "SIMPLEMATCH_BOOTSTRAP_RUN_ID", target.run().runId(),
+        "SIMPLEMATCH_BOOTSTRAP_DATABASE", database,
+        "SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER", identifier,
+        "SIMPLEMATCH_POSTGRES_JDBC_URL", "jdbc:postgresql://postgres:5432/" + database)));
+    completeJob("postgres-bootstrap");
     final var jobs = new ArrayList<>(inputs.profile().migrationJobs());
-    jobs.add("kafka-topic-provisioning");
     for (String name : jobs) {
-      createNamed(name);
-      KubernetesJobs.awaitComplete(target.client(), name, target.run());
-      memory.sample("completed-" + name);
+      completeJob(name);
     }
-    if (inputs.profile().javaServices().contains("risk-service")) {
-      createNamed("risk-service-runtime-credentials");
-      KubernetesJobs.awaitComplete(
-          target.client(), "risk-service-runtime-credentials", target.run());
-      memory.sample("completed-risk-service-runtime-credentials");
-    }
+    completeJob("postgres-publications");
+    completeJob("postgres-publication-readiness");
+    completeJob("kafka-topic-provisioning");
     publishOpenBarriers();
     memory.sample("open-barriers-published");
+    configureUnifiedSource();
     KindHealth.requireStable(target.client(), target.run().evidence(), "after-bootstrap");
     startBusinessServices();
   }
 
-  /**
-   * The legacy fixture grants one PostgreSQL owner DSN to every selected Java workload.
-   * Reject the UMD successor before any Kubernetes or database resource is created.
-   */
-  static void requireSourceIdentityAndCredentials(KubernetesProfile profile) {
-    if (profile.javaServices().contains("unified-market-data")) {
-      throw new IllegalStateException(
-          "Unified Market Data Local verification requires dedicated runtime/migrator "
-              + "PostgreSQL identities, mTLS and pinned source generation; refusing the "
-              + "legacy shared database credentials before deployment");
+  private void configureUnifiedSource() throws Exception {
+    if (!inputs.profile().javaServices().contains("unified-market-data")) {
+      return;
     }
+    final var artifact = inputs.input().artifact();
+    target.create(KubernetesDocuments.data("ConfigMap",
+        "unified-market-data-source-config", Map.of(
+            "generation_id", UUID.randomUUID().toString(),
+            "market_reference_sha256", artifact.identity().contentSha256(),
+            "routing_algorithm_version",
+            artifact.artifact().metadata().routingAlgorithmVersion())));
+    KubernetesUnifiedTlsCredentials.provision(target);
+  }
+
+  private void completeJob(String name) throws Exception {
+    createNamed(name);
+    KubernetesJobs.awaitComplete(target.client(), name, target.run());
+    memory.sample("completed-" + name);
+  }
+
+  static void requireSourceIdentityAndCredentials(KubernetesProfile profile) {
     requireDatabaseBootstrap(profile);
   }
 
   static void requireDatabaseBootstrap(KubernetesProfile profile) {
-    if (profile.documents().stream().anyMatch(document ->
-        "Job".equals(document.path("kind").asText())
-            && "risk-service-runtime-credentials".equals(
-                document.at("/metadata/name").asText()))) {
-      throw new IllegalStateException(
-          "Local PostgreSQL bootstrap is incomplete (#285): risk-service-runtime-credentials "
-              + "assumes a role created by the retired Risk V17 migration. "
-              + "Require attested per-owner bootstrap, migration and grants before deployment.");
+    for (String name : Set.of("postgres-bootstrap", "postgres-publications",
+        "postgres-publication-readiness")) {
+      final long jobs = profile.documents().stream().filter(document ->
+          "Job".equals(document.path("kind").asText())
+              && name.equals(document.at("/metadata/name").asText())).count();
+      if (jobs != 1) {
+        throw new IllegalStateException("Missing or duplicate owned PostgreSQL initialization Job");
+      }
     }
     for (String name : profile.migrationJobs()) {
       final var job = profile.documents().stream().filter(document ->
@@ -106,15 +129,26 @@ final class RiskCommandDeployment {
               && name.equals(document.at("/metadata/name").asText()))
           .findFirst().orElseThrow(() -> new IllegalStateException(
               "Local PostgreSQL bootstrap is incomplete (#285): missing owner Flyway Job"));
-      for (var container : job.at("/spec/template/spec/containers")) {
-        for (var environment : container.path("env")) {
-          if ("SIMPLEMATCH_POSTGRES_DSN".equals(environment.path("name").asText())
-              && "simplematch-flyway-secrets".equals(
-                  environment.at("/valueFrom/secretKeyRef/name").asText())) {
-            throw new IllegalStateException(
-                "Local PostgreSQL bootstrap is incomplete (#285): owner Flyway Jobs "
-                    + "still use shared privileged PostgreSQL credentials");
-          }
+      final var pod = job.at("/spec/template/spec");
+      if (pod.path("containers").size() != 1) {
+        throw new IllegalStateException("Owner Flyway Job must have one migrator container");
+      }
+      final var container = pod.at("/containers/0");
+      final String owner = name.substring(0, name.length() - "-flyway".length());
+      boolean identity = false;
+      boolean credentials = false;
+      for (var source : container.path("envFrom")) {
+        identity |= "postgres-run-identity".equals(
+            source.at("/configMapRef/name").asText());
+        credentials |= (owner + "-owner-migration-secrets").equals(
+            source.at("/secretRef/name").asText());
+      }
+      if (!identity || !credentials || !container.path("env").isArray()) {
+        throw new IllegalStateException("Owner Flyway Job lacks run identity or dedicated logins");
+      }
+      for (var variable : container.path("env")) {
+        if ("SIMPLEMATCH_POSTGRES_DSN".equals(variable.path("name").asText())) {
+          throw new IllegalStateException("Owner Flyway Job retains legacy administrator DSN");
         }
       }
     }
@@ -173,6 +207,9 @@ final class RiskCommandDeployment {
   private void configureInputs(KubernetesFixCredentials credentials,
       KubernetesGatewayAdmission admission, KubernetesQueryCredentials queryCredentials)
       throws Exception {
+    final String database = LocalPostgresIdentity.database(target.run().runId());
+    target.create(KubernetesDocuments.data("ConfigMap", "postgres-run-config",
+        Map.of("database", database)));
     final ObjectNode artifact = inputs.input().configMap();
     artifact.withObject("metadata").put("name", "matching-daily-artifact");
     target.create(artifact);
@@ -180,35 +217,26 @@ final class RiskCommandDeployment {
     target.create(KubernetesDocuments.data("ConfigMap", "matching-session-config", Map.of(
         "trading_session_id", settings.day() + "-regular", "trading_day", settings.day().toString(),
         "matching_image_digest", matching)));
-    final String password = UUID.randomUUID().toString().replace("-", "");
-    final String dsn = "postgres://simplematch:" + password + "@postgres:5432/simplematch";
-    final String riskPassword = UUID.randomUUID().toString().replace("-", "");
-    final String riskDsn = "postgres://risk_service_runtime:" + riskPassword
-        + "@postgres:5432/simplematch";
-    target.create(KubernetesDocuments.data("Secret", "simplematch-postgres-secrets", Map.of(
-        "postgres_user", "simplematch", "postgres_password", password)));
-    final var databaseOwners = new TreeSet<>(inputs.profile().javaServices());
-    databaseOwners.add("simplematch-flyway");
-    for (String owner : databaseOwners) {
-      if ("quickfix-gateway".equals(owner)) {
+    final var access = new KubernetesPostgresCredentials(database);
+    access.createSecrets(target);
+    for (Owner owner : Owner.values()) {
+      if (!inputs.profile().javaServices().contains(owner.serviceId())) {
+        continue;
+      }
+      final String dsn = access.runtimeDsn(owner);
+      if (owner == Owner.QUICKFIX) {
         final var secret = credentials.gatewaySecret(dsn);
         final var data = secret.withObject("stringData");
         data.put("quickfix-gateway.properties",
             data.path("quickfix-gateway.properties").asText() + admission.properties());
         target.create(secret);
         target.create(credentials.tlsSecret());
-      } else if ("query-service".equals(owner)) {
+      } else if (owner == Owner.QUERY) {
         target.create(KubernetesDocuments.data("Secret", "query-service-secrets",
             queryCredentials.secret(dsn)));
-      } else if ("unified-market-data".equals(owner)) {
-        target.create(KubernetesDocuments.data("Secret", "market-data-projection-secrets",
-            Map.of("postgres_dsn", dsn)));
-      } else if ("risk-service".equals(owner)) {
-        target.create(KubernetesDocuments.data("Secret", "risk-service-secrets",
-            Map.of("postgres_dsn", riskDsn, "runtime_password", riskPassword)));
       } else {
         target.create(KubernetesDocuments.data(
-            "Secret", owner + "-secrets", Map.of("postgres_dsn", dsn)));
+            "Secret", owner.serviceId() + "-secrets", Map.of("postgres_dsn", dsn)));
       }
     }
   }

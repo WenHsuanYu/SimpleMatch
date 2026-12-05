@@ -17,7 +17,8 @@ record KubernetesProfile(List<JsonNode> documents) {
   private static final Set<String> EXTRA = Set.of(
       "ConfigMap/simplematch-platform-config", "ConfigMap/simplematch-kafka-connect-config",
       "Service/kafka-headless", "Job/kafka-topic-provisioning",
-      "Job/risk-service-runtime-credentials", "ConfigMap/risk-runtime-role-sql",
+      "Job/postgres-bootstrap", "Job/postgres-publications",
+      "Job/postgres-publication-readiness",
       "NetworkPolicy/simplematch-java-services",
       "NetworkPolicy/simplematch-java-services-kubernetes-api",
       "NetworkPolicy/simplematch-kafka-connect");

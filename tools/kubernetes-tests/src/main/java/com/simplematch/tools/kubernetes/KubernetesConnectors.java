@@ -27,7 +27,7 @@ final class KubernetesConnectors {
       throw new IllegalArgumentException("expected PAUSED or RUNNING connector state");
     }
     final var budget = OperationBudget.start(duration);
-    final String pod = connectPod(name, budget.remaining());
+    final String pod = connectPod(budget.remaining());
     connectRest(
         pod,
         "PUT",
@@ -78,7 +78,7 @@ final class KubernetesConnectors {
     if (!name.equals(expected.path("name").asText())) {
       throw new IllegalStateException("connector name differs from the selected contract");
     }
-    final var pod = connectPod(name, Duration.ofSeconds(45));
+    final var pod = connectPod(Duration.ofSeconds(45));
     final boolean existing =
         StreamSupport.stream(
                 json.readTree(connectRest(pod, "GET", "/connectors", "").checked()).spliterator(),
@@ -131,7 +131,7 @@ final class KubernetesConnectors {
         requireConnectorConfig(actual, expected);
         final var status = json.readTree(request.send("GET", "/connectors/" + name + "/status",
             "", budget.remaining(Duration.ofSeconds(65))));
-        if (hasConverged(status, "RUNNING", "market-data-projection-outbox".equals(name))) {
+        if (hasConverged(status, "RUNNING", false)) {
           budget.remaining();
           return;
         }
@@ -145,11 +145,8 @@ final class KubernetesConnectors {
     }
   }
 
-  private String connectPod(String connectorName, Duration budget) throws Exception {
-    final String workerName =
-        "market-data-projection-outbox".equals(connectorName)
-            ? "market-data-connect"
-            : "kafka-connect";
+  private String connectPod(Duration budget) throws Exception {
+    final String workerName = "kafka-connect";
     for (var pod :
         target
             .client()

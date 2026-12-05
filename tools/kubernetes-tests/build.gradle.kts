@@ -41,6 +41,8 @@ dependencies {
     implementation(libs.jackson.dataformat.yaml)
     implementation(project(":shared-java:market-reference-contract"))
     implementation(project(":shared-java:simplematch-contracts"))
+    implementation(project(":tools:postgresql-bootstrap"))
+    implementation(project(":tools:postgresql-migration"))
     implementation(project(":tools:risk-matching-e2e-verifier"))
     testImplementation(testFixtures(project(":services:quickfix-gateway")))
     testImplementation(libs.junit.jupiter)
