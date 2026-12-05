@@ -12,6 +12,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -254,6 +255,8 @@ private:
 
     auto operator<=>(const CommandIdentity &) const = default;
   };
+  static constexpr std::size_t kFingerprintTextBytes = 65;
+  using CommandFingerprint = std::array<char, kFingerprintTextBytes>;
 
   enum class PublicationProgress { kReady, kRetryPending, kUnavailable };
 
@@ -300,6 +303,9 @@ private:
     // Keep the encoded bytes alive across adapter calls without exposing a
     // reference into the pending queue. Selection also captures its ID.
     struct PublicationOffer {
+      PublicationOffer(const MatchingEventRecord& selected_record, PublicationId selected_id)
+          : record(selected_record), id(selected_id) {}
+
       MatchingEventRecord record;
       PublicationId id;
     };
@@ -348,8 +354,11 @@ private:
     enum class PublicationState { kPending, kSubmitted, kAcknowledged };
 
     struct PendingPublication {
+      PendingPublication(MatchingEventRecord encoded_record, PublicationId id)
+          : record(std::move(encoded_record)), publication_id(id) {}
+
       MatchingEventRecord record;
-      PublicationState state;
+      PublicationState state{PublicationState::kPending};
       PublicationId publication_id;
     };
 
@@ -386,8 +395,17 @@ private:
 
   [[nodiscard]] PartitionReplayResult ingest_internal(
       const AssignedCommandRecord &record, bool suppress_publication, bool process_immediately);
+  [[nodiscard]] PartitionReplayResult admit_duplicate(
+      std::int64_t offset, const MatchingCommandContext& context);
+  [[nodiscard]] PartitionReplayResult admit_distinct(
+      std::int64_t offset, const MatchingCommandDecodeResult& decoded,
+      const CommandIdentity& command_identity, const CommandFingerprint& fingerprint,
+      bool suppress_publication);
   [[nodiscard]] PartitionReplayResult drive_active_command();
   [[nodiscard]] PartitionReplayResult drain_active_command_outputs();
+  [[nodiscard]] PartitionReplayResult queue_active_event(
+      ActiveCommand& active, const RuntimeEventOutput& event);
+  [[nodiscard]] PartitionReplayResult complete_active_command(ActiveCommand& active);
   [[nodiscard]] bool accepts_context(const MatchingCommandContext &context) const;
   [[nodiscard]] bool accepts_open_barrier(const MatchingCommandDecodeResult &decoded) const;
   [[nodiscard]] bool accepts_next_offset(std::int64_t offset);
@@ -499,8 +517,7 @@ private:
   std::string failure_reason_;
   std::optional<std::int64_t> expected_next_input_offset_;
   std::optional<std::int64_t> open_barrier_offset_;
-  static constexpr std::size_t kFingerprintTextBytes = 65;
-  std::map<CommandIdentity, std::array<char, kFingerprintTextBytes>> command_fingerprints_;
+  std::map<CommandIdentity, CommandFingerprint> command_fingerprints_;
   std::optional<ActiveCommand> active_command_;
 };
 

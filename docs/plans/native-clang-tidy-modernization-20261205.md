@@ -872,35 +872,237 @@ diagnostic, selective second (trade ID) digest failure, or curl
 ownership fault injection. The startup CLI smoke exercises exit 2,
 not exits 3/4. These are not direct permanent regression coverage.
 
-### Current verification status
+## Batch J — Private domain roles and required state
+
+- Taker average-price calculation accepts the existing `ShareQuantity`
+  and `FixedPrice` types and returns a `FixedPrice`. The calculation,
+  rounding, integer bounds and allocation-free matching path are unchanged.
+- The private publication offer requires an owned record snapshot and its
+  publication ID. A pending publication requires its encoded record and
+  ID and starts in `kPending`. Braced initialization preserves the record
+  copy before ID advancement; copy/move retains the actual publication
+  state. ACK-before-commit, replay and fencing are unchanged.
+- The Kafka fixture publisher uses named command, order and account IDs
+  at the call sites; the serialized fields, fixture sequence and
+  publication gates are unchanged.
+- Public API and public aggregate layout are preserved. Public command/context
+  default construction, retained-offset bounds and artifact/command
+  factory parameter warnings require their own contract review; no
+  default sentinel or public signature is introduced to silence them.
+- Existing regression tests cover average-price rounding and large
+  products, allocation budgets, publication ACK and commit ordering,
+  deterministic replay and ownership fencing. No new permanent tests,
+  migration fixtures or production test hooks are needed.
+
+## Batch K — Remaining non-complexity diagnostic contracts
+
+- The private driver result mapping is static; the supervisor wait
+  strategy is const. Result classification, backoff, stop and fencing
+  behavior are unchanged; no public signatures or layouts change.
+- Benchmark argument parsing returns no options when help is requested;
+  main returns normally before allocating the workload. Usage bytes,
+  exit code, preceding argument errors and trailing-argument precedence
+  are preserved. Existing regression gates remain; no migration tests.
+
+Disposition of the other 38 non-complexity/non-malloc sites:
+
+| Sites | Contract | Treatment |
+| ---: | --- | --- |
+| 13 | Public API and aggregate construction (3 initialization, 3 swappable arguments, 5 value parameters, 2 static candidates) | Retain signatures/default-state semantics; require separate API/ABI review before redesign. |
+| 2 | Runtime-sized atomic availability array | Owned fixed-size storage via unique_ptr; do not replace with compile-time storage or change concurrent storage/layout solely for lint. |
+| 3 | Mutable atomic globals | Lock-free signal flag and allocation-hook counting state have deliberate shared lifetime; no new locks or recursive allocation. |
+| 10 | Environment reads | One startup snapshot and nine test admission reads; no environment writes in owned native sources. Preserve missing/empty distinctions and explicit high-resource/isolated-broker gates. Third-party concurrent environment mutation is not verified. |
+| 3 | Bounded string-view integer parsing | from_chars receives the exact exclusive end pointer; no null-termination precondition. Keep bounded parsing rather than changing spelling to evade the check. |
+| 3 | POSIX resource usage | ru_maxrss is a platform-owned union field; preserve getrusage and Linux units. |
+| 2 | SHA256 and librdkafka FFI casts | Preserve exact byte view and success-only COPY semantics; no allocation or API substitution solely to eliminate casts. |
+| 1 | Fixture producer header release | Successful enqueue transfers ownership; release must not delete the transferred header or affect failure ownership. |
+| 1 | Broker test abort cleanup | Best-effort noexcept cleanup preserves the primary assertion; real-broker fault behavior requires its own verification before change. |
+
+## Matching Core — New-order execution
+
+- The private new-order path separates read-only liquidity admission,
+  price-time matching and remainder disposition. FOK and a full ROD side
+  share the same crossing rule and reject insufficient liquidity before
+  mutating either side. A fully executable crossing ROD does not require a
+  free resting slot. The execution progress value carries the remaining
+  quantity and next output index to the remainder operation.
+- Maker prices, arrival ordering, cumulative quantities, exact average
+  prices, event defaults and ordering, and the deterministic state
+  checksum are unchanged. Cancellation and barrier behavior are unchanged.
+  No public interface, stored fields, allocation, locks or virtual calls
+  are introduced. Existing strong symbols are preserved, and the core,
+  command and event size/alignment measurements are unchanged.
+- Existing core, allocation, golden encoder, replay and capacity tests
+  remain the regression suite. A temporary before/after FOK probe
+  verifies successful multi-maker execution and atomic insufficient
+  liquidity on both sides; no permanent migration fixture or test hook
+  is added.
+- The vector front-erasure cost for a full maker sweep and the
+  relationship between extreme direct Standard-profile capacity and
+  signed event indices are pre-existing review observations, not changes
+  in this refactor. They require separate scoped evaluation.
+
+## Replay Coordinator — Admission and execution completion
+
+- Common record, identity and fingerprint validation precedes dispatch
+  to private duplicate and distinct admission paths. Duplicate inputs
+  reserve and track a sequence without publishing to the Input Ring;
+  distinct inputs retain the original capacity preflight, submit,
+  ledger append, fingerprint, offset and tracking order.
+- The output drain validates each event before advancing its count,
+  queues only unsuppressed events, and completes the active command
+  only after a matching end-of-input marker. The seal, Open/Close
+  Barrier transitions, active-state reset and zero-output completion
+  retain their order. ACK-before-commit, ownership checks, replay
+  suppression and all result/failure categories are unchanged.
+- The private fingerprint alias preserves the existing storage type.
+  No public interface, stored fields, new allocations, locks or virtual
+  calls are introduced. All existing strong symbols and the measured
+  size/alignment of the coordinator, replay status and assigned record
+  are preserved.
+- Existing coordinator and driver regressions cover identity conflict,
+  digest failures, backpressure, deduplication capacity, ordered
+  outputs, out-of-order ACK, retained replay and fencing. No permanent
+  migration fixture or production test hook is added. The internal
+  corruption and tracking failure branches are checked by source
+  equivalence, not by dedicated fault injection for every reason.
+- The admission paths intentionally retain their separate sequence and
+  ledger/offset operations because their ordering differs. The shared
+  fingerprint extent is unchanged. ADR-0014's separate tracking-before-
+  publication design remains unimplemented; this refactor does not
+  authorize or implement that behavioral change.
+
+## Runtime Lifecycle — ownership, operation and writer control
+
+- The CLI creates the partition permit and its optional Lease adapter
+  together. The adapter is destroyed before its borrowed permit; the
+  same adapter observes acquisition retries and subsequent renewals.
+  Static-mode fencing, missing/empty Kubernetes host handling, signal
+  cancellation, NOT_READY reporting and exit classification are unchanged.
+- The live partition loop owns driver start, readiness transitions,
+  metrics, shutdown and recovery baseline persistence. Both live and
+  successful shutdown paths save only a present, changed baseline and
+  update their saved value only after persistence succeeds. Failed
+  shutdown still obtains the baseline but does not save it. Primary and
+  secondary failure reporting retain their original order.
+- The Supervisor separates writer pinning and startup wait, the ordered
+  deadline/ownership/stop checks, and idle/backpressure transitions.
+  Strong and weak compare-exchange operations, acquire/release orders,
+  terminal-state exclusion, notifications, drain and failure reasons are
+  unchanged. No public interface, stored state, new locks, allocations,
+  virtual dispatch, ring topology or external effects are introduced.
+  All 36 existing Supervisor strong symbols and the measured layout of
+  the Supervisor, external-effect permit and options are preserved.
+- Existing startup, runtime, driver and fencing tests remain the
+  regression suite; no new permanent test or fixture is needed for
+  extraction. A temporary TLS loopback probe verifies SIGTERM during
+  acquisition of a foreign-held Lease: the baseline Native, current
+  Native and current ASan/UBSan binaries all return 0, report STOPPED
+  with NOT_READY metrics, make no PATCH and create no baseline.
+  The synthetic TLS fixtures and ABI probe are removed. This is not
+  real Kubernetes or broker verification, nor direct coverage of CLI
+  exit 3/4.
+
+## Regression test structure and retirement
+
+- Generic sequencing verifies terminal gating, dependent-stage ordering,
+  and bounded concurrent zero/one/many frames. Actual MatchingRuntime
+  tests verify command/event identity, rejection on a full input ring
+  and admission before Core mutation. The illustrative two-ring and
+  non-adopted one-ring Matching pipelines are retired; their independent
+  terminal-gating and payload checks are covered by these existing
+  interfaces. No production seam or permanent test case is added.
+  The generic checked-optional helper is independent of Matching Core;
+  its existing reference, value and failure semantics are preserved.
+- Capacity workloads own their Core, serial, encoder and summaries.
+  Independent expected identities, per-command assertions, checksums,
+  phase digests and resource gates remain. The bounded memory profile
+  uses one local context factory, preserving measurement lifetimes,
+  high-water and address-space restoration checks.
+- Driver pressure scenarios share setup without merging distinct fenced
+  owner and fatal-ACK outcomes. Scheduled replay owns its RNG, records
+  and delayed acknowledgements; commit ceilings, wire identity, ordering
+  and final checksum remain independent. Full-day recovery uses the
+  existing scoped baseline fixture. Seeded encoder replay maintains both
+  Core and encoder lifetimes across all commands, preserving the seed,
+  pauses and per-command byte comparison.
+- Fatal assertions stop the enclosing workload. Concurrent wait tests
+  coordinate both wait attempts while the observer is blocked, release
+  before joining and retain a bounded negative observation; this does not
+  prove an internal join-entry schedule. Resource opt-ins, real broker
+  exclusion, memory orders and production behavior are unchanged.
+
+## Current native verification status
 
 - Verified against the native port policy in `vcpkg-configuration.json`:
   Protobuf 6.33.4#2, OpenSSL 3.5.10 LTS, curl 8.23.0, librdkafka 2.14.2,
   and the remaining pinned dependency closure in
   [Native dependencies](../development/dependencies.md#native-port-version-policy).
-- Native CTest: 238/238 passed, zero failures or skips.
-- Strict ASan/UBSan CTest: 238/238 passed, zero failures or skips;
+- Native CTest: 236/236 passed, zero failures or skips.
+- Strict ASan/UBSan CTest: 236/236 passed, zero failures or skips;
   all 33 first-party compile entries are instrumented.
-- Bounded capacity: 6/6 passed; bounded memory: 5/5 passed.
-- Clang-tidy: 33/33 first-party TUs, raw exit 0, 108 unique complete
-  diagnostic tuples, 188 emissions, zero new or unmapped diagnostic
+- Bounded capacity: 6/6 passed in Native and ASan/UBSan; bounded memory:
+  5/5 passed in Native. Memory limits are not combined with ASan's virtual
+  address reservations. Five sequencing, waiter and driver cases also
+  passed 30 consecutive runs each. Earlier Batch O evidence covers the
+  bounded 150-book, 1,024-orders-per-side Native saturation case: two
+  equivalent runs each rested 307,200 orders, rejected 300 excess orders
+  and emitted no trades. This is a Core workload, not the full
+  high-resource profile.
+- Benchmark CLI parity evidence from the unchanged benchmark source:
+  6/6 command-line scenarios preserve exit status, stdout and stderr,
+  including help precedence and invalid arguments. The current full
+  CTest suite reruns the benchmark and invalid-argument gates.
+- Test lifecycle review: two illustrative GTest cases are retired, with
+  their independent contracts covered by existing production-interface
+  and generic sequencing tests. No new permanent case is added.
+  The capacity benchmark retains deterministic workload verification and
+  the invalid-argument CLI regression. The fixture publisher remains a
+  dependency of Kubernetes Open Barrier verification; its existing CLI
+  modes are unchanged. One-off CLI parity scripts are not maintained as
+  regression fixtures.
+- Clang-tidy: 33/33 first-party TUs, raw exit 0, 86 unique complete
+  diagnostic tuples, 147 emissions, zero new or missing mapped diagnostic
   identities, zero emission mismatches, and zero compiler errors.
-  The compilation database and 58 source/config hashes are verified.
+  New-order execution, coordinator admission and output draining no longer
+  exceed the cognitive complexity threshold; runtime startup, the live
+  lifecycle and writer control also satisfy the configured threshold.
+  The remaining sites include 40 cognitive complexity (all tests),
+  8 intentional allocation-hook and 38 other diagnostics.
+  Ten cognitive-complexity sites are removed and four are rescored,
+  including two increases that preserve independent regression oracles.
+  The compilation database and 59 source/config hashes are verified:
+  51 baseline paths are unchanged, seven existing test paths differ and
+  one test-only header is added. No production source differs from the
+  runtime lifecycle baseline.
   No policy or suppression changes.
-- Independent Standards and Spec review: no unresolved P0/P1/P2.
-- Release Matching and fixture publisher builds, startup and liveness
-  smoke passed. Loopback HTTPS checks confirm Lease GET/PATCH, rejection
-  of conflict/stale updates, and CA/hostname verification. The librdkafka
-  mock cluster confirms asynchronous ACK, binary copy, explicit next-offset
-  commit, and retained replay. Neither loopback check replaces deployment
-  or real-broker integration verification.
+- Independent Standards and Spec review: no new unresolved P0/P1/P2;
+  the pre-existing observations and coverage limits are recorded above.
+- Separate dependency-alignment evidence covers Release Matching and
+  fixture publisher builds, startup/liveness, loopback HTTPS Lease
+  GET/PATCH, conflict/stale rejection, CA/hostname verification, and a
+  librdkafka mock cluster's asynchronous ACK, binary copy, next-offset
+  commit and retained replay. These are not source-aligned current
+  re-executions or substitutes for deployment/real-broker verification.
 
 Real broker cases are excluded. Actual Kubernetes API interaction,
 TSan, full high-resource envelopes, production latency/throughput, and
 deployment certification are outside this verification scope.
 
-Verification evidence:
-`out/verification/native-dependency-alignment-20261205-fECtp1/`
-contains the CTest results, diagnostic ledger, source and registry hashes,
-bounded envelope results, sanitizer compilation database, Release smoke
-results, and loopback transport evidence.
+Current source-aligned verification evidence:
+`out/verification/native-clang-tidy/batch-o-test-nfh7cibd/`
+contains the final Native and sanitizer CTest results, diagnostic ledger,
+mapped comparison, source hashes, bounded envelopes, repeated test
+results and sanitizer compilation database.
+The earlier runtime lifecycle evidence in
+`out/verification/native-clang-tidy/batch-n-runtime-20261205-825ogvuk/`
+contains Supervisor ABI comparison and Lease cancellation parity for
+unchanged production sources. The previous coordinator ABI evidence is
+recorded in
+`out/verification/native-clang-tidy/batch-m-coordinator-20261205-vrdx_io8/`.
+Matching Core FOK parity and ABI evidence are recorded
+in `out/verification/native-clang-tidy/batch-l-core-20261205-plzenfxf/`.
+Benchmark CLI parity is recorded in
+`out/verification/native-clang-tidy/batch-k-20261205-li8WEJ/`.
+Dependency pins and transport evidence:
+`out/verification/native-dependency-alignment-20261205-fECtp1/`.

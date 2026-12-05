@@ -259,10 +259,22 @@ public:
 private:
   struct RestingOrder;
   struct Book;
+  struct FillProgress {
+    std::int64_t remaining{};
+    std::int32_t output_index{};
+  };
 
   [[nodiscard]] Book *find_book(const CoreInstrument &instrument);
   [[nodiscard]] const Book *find_book(const CoreInstrument &instrument) const;
   [[nodiscard]] MatchingProcessResult process_new_order(const CoreCommand &command, Book &book);
+  [[nodiscard]] static bool can_fully_fill(
+      const CoreNewOrder& incoming, std::span<const RestingOrder> opposite_side);
+  [[nodiscard]] FillProgress execute_crossing_orders(
+      const CoreNewOrder& incoming, std::vector<RestingOrder>& opposite_side);
+  void rest_remainder(const CoreNewOrder& incoming, std::vector<RestingOrder>& same_side,
+                      const FillProgress& progress);
+  void cancel_remainder(const CoreNewOrder& incoming, const FillProgress& progress,
+                        CoreCancellationReason reason);
   [[nodiscard]] MatchingProcessResult process_cancel_order(const CoreCommand &command, Book &book);
   [[nodiscard]] MatchingProcessResult process_open_barrier(const CoreCommand &command) const;
   void process_close_barrier(const CoreCommand &command);

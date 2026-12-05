@@ -380,26 +380,42 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     if (observed->second != *fingerprint) {
       return fail_closed("MATCHING_COMMAND_IDENTITY_CONFLICT");
     }
-    if (!publication_.has_input_capacity()) {
-      return PartitionReplayResult::kInputBackpressured;
-    }
-    const auto input_sequence = runtime_.reserve_input_sequence();
-    if (!input_sequence.has_value()) {
-      return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
-                                   : PartitionReplayResult::kOwnershipDenied;
-    }
-    if (publication_.append_sequence(*input_sequence, record.offset) !=
-        InputLedgerResult::kAccepted) {
-      return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
-    }
-    if (!accepts_next_offset(record.offset)) {
-      return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
-    }
-    publication_.track_input(record.offset, *input_sequence,
-                             decoded.command.context, true);
-    publication_.mark_completed(*this, record.offset);
-    return PartitionReplayResult::kDuplicate;
+    return admit_duplicate(record.offset, decoded.command.context);
   }
+  const auto admission =
+      admit_distinct(record.offset, decoded, command_identity, *fingerprint,
+                     suppress_publication);
+  return admission == PartitionReplayResult::kAccepted && process_immediately
+             ? drive_active_command()
+             : admission;
+}
+
+PartitionReplayResult PartitionReplayCoordinator::admit_duplicate(
+    std::int64_t offset, const MatchingCommandContext& context) {
+  if (!publication_.has_input_capacity()) {
+    return PartitionReplayResult::kInputBackpressured;
+  }
+  const auto input_sequence = runtime_.reserve_input_sequence();
+  if (!input_sequence.has_value()) {
+    return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
+                                 : PartitionReplayResult::kOwnershipDenied;
+  }
+  if (publication_.append_sequence(*input_sequence, offset) !=
+      InputLedgerResult::kAccepted) {
+    return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
+  }
+  if (!accepts_next_offset(offset)) {
+    return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
+  }
+  publication_.track_input(offset, *input_sequence, context, true);
+  publication_.mark_completed(*this, offset);
+  return PartitionReplayResult::kDuplicate;
+}
+
+PartitionReplayResult PartitionReplayCoordinator::admit_distinct(
+    std::int64_t offset, const MatchingCommandDecodeResult& decoded,
+    const CommandIdentity& command_identity, const CommandFingerprint& fingerprint,
+    bool suppress_publication) {
   if (command_fingerprints_.size() == maximum_distinct_commands_) {
     return fail_closed("MATCHING_COMMAND_DEDUPLICATION_CAPACITY_EXHAUSTED");
   }
@@ -431,24 +447,23 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
                                  : PartitionReplayResult::kOwnershipDenied;
   }
-  if (publication_.append_sequence(*input_sequence, record.offset) !=
+  if (publication_.append_sequence(*input_sequence, offset) !=
       InputLedgerResult::kAccepted) {
     return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
   }
 
-  command_fingerprints_.emplace(command_identity, *fingerprint);
-  if (!accepts_next_offset(record.offset)) {
+  command_fingerprints_.emplace(command_identity, fingerprint);
+  if (!accepts_next_offset(offset)) {
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
-  publication_.track_input(record.offset, *input_sequence,
-                           decoded.command.context, false);
+  publication_.track_input(offset, *input_sequence, decoded.command.context, false);
   active_command_ = ActiveCommand{.input_sequence = *input_sequence,
-                                  .input_offset = record.offset,
+                                  .input_offset = offset,
                                   .context = decoded.command.context,
                                   .type = decoded.command.type,
                                   .suppress_publication = suppress_publication,
                                   .output_count = 0};
-  return process_immediately ? drive_active_command() : PartitionReplayResult::kAccepted;
+  return PartitionReplayResult::kAccepted;
 }
 
 PartitionReplayResult PartitionReplayCoordinator::drive_active_command() {
@@ -496,24 +511,7 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
       saw_end_of_input = true;
       break;
     }
-    const auto &event = std::get<RuntimeEventOutput>(*output);
-    if (event.input_sequence != active.input_sequence ||
-        event.output_index != active.output_count || event.event.output_index < 0 ||
-        std::cmp_not_equal(event.event.output_index, active.output_count)) {
-      return fail_closed("MATCHING_OUTPUT_SEQUENCE_CORRUPTED");
-    }
-    ++active.output_count;
-    if (active.suppress_publication) {
-      continue;
-    }
-    if (publication_.publication_full()) {
-      return fail_closed("MATCHING_PUBLICATION_CAPACITY_EXHAUSTED");
-    }
-    const auto encoded = event_encoder_.encode(active.context, active.input_offset, event.event);
-    if (!encoded.has_value()) {
-      return fail_closed("MATCHING_EVENT_ENCODING_FAILED");
-    }
-    const auto queued = publication_.enqueue(*this, *encoded);
+    const auto queued = queue_active_event(active, std::get<RuntimeEventOutput>(*output));
     if (queued != PartitionReplayResult::kAccepted) {
       return queued;
     }
@@ -521,7 +519,32 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
   if (!saw_end_of_input) {
     return PartitionReplayResult::kInputBackpressured;
   }
+  return complete_active_command(active);
+}
 
+PartitionReplayResult PartitionReplayCoordinator::queue_active_event(
+    ActiveCommand& active, const RuntimeEventOutput& event) {
+  if (event.input_sequence != active.input_sequence ||
+      event.output_index != active.output_count || event.event.output_index < 0 ||
+      std::cmp_not_equal(event.event.output_index, active.output_count)) {
+    return fail_closed("MATCHING_OUTPUT_SEQUENCE_CORRUPTED");
+  }
+  ++active.output_count;
+  if (active.suppress_publication) {
+    return PartitionReplayResult::kAccepted;
+  }
+  if (publication_.publication_full()) {
+    return fail_closed("MATCHING_PUBLICATION_CAPACITY_EXHAUSTED");
+  }
+  const auto encoded = event_encoder_.encode(active.context, active.input_offset, event.event);
+  if (!encoded.has_value()) {
+    return fail_closed("MATCHING_EVENT_ENCODING_FAILED");
+  }
+  return publication_.enqueue(*this, *encoded);
+}
+
+PartitionReplayResult PartitionReplayCoordinator::complete_active_command(
+    ActiveCommand& active) {
   const auto expected_output_count =
       active.suppress_publication ? 0 : active.output_count;
   publication_.seal_input(active.input_offset, expected_output_count);

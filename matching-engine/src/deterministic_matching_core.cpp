@@ -84,6 +84,15 @@ CoreTradeLegState resulting_state(std::int64_t leaves_quantity) {
                               : CoreTradeLegState::kPartiallyFilled;
 }
 
+bool crosses(const CoreNewOrder& incoming, FixedPrice resting_price) {
+  if (incoming.order_type == CoreOrderType::kMarket) {
+    return true;
+  }
+  return incoming.side == CoreSide::kBuy
+             ? incoming.limit_price.value() >= resting_price.value()
+             : incoming.limit_price.value() <= resting_price.value();
+}
+
 struct QuotientRemainder {
   std::uint64_t quotient;
   std::uint64_t remainder;
@@ -126,10 +135,10 @@ QuotientRemainder divide_price_difference(std::uint64_t quantity,
 // C++20 integers.
 class TakerAveragePrice {
 public:
-  void add(std::int64_t matched, std::int64_t price, std::int64_t cumulative) {
-    const auto quantity = static_cast<std::uint64_t>(matched);
-    const auto price_units = static_cast<std::uint64_t>(price);
-    const auto total = static_cast<std::uint64_t>(cumulative);
+  void add(ShareQuantity matched, FixedPrice price, ShareQuantity cumulative) {
+    const auto quantity = static_cast<std::uint64_t>(matched.value());
+    const auto price_units = static_cast<std::uint64_t>(price.value());
+    const auto total = static_cast<std::uint64_t>(cumulative.value());
     if (total == quantity) {
       average_ = price_units;
       remainder_ = 0;
@@ -160,8 +169,8 @@ public:
     }
   }
 
-  [[nodiscard]] std::int64_t value() const {
-    return static_cast<std::int64_t>(average_);
+  [[nodiscard]] FixedPrice value() const {
+    return FixedPrice(static_cast<std::int64_t>(average_));
   }
 
 private:
@@ -506,71 +515,34 @@ const DeterministicMatchingCore::Book *DeterministicMatchingCore::find_book(
   return found == books_.end() ? nullptr : &*found;
 }
 
-MatchingProcessResult DeterministicMatchingCore::process_new_order(
-    const CoreCommand &command, Book &book) {
-  const CoreNewOrder &incoming = command.new_order();
-  if (incoming.quantity.value() <= 0 ||
-      (incoming.order_type == CoreOrderType::kLimit && incoming.limit_price.value() <= 0)) {
-    return MatchingProcessResult::kInvalidCommand;
-  }
-  std::vector<RestingOrder> &same_side =
-      incoming.side == CoreSide::kBuy ? book.buys : book.sells;
-  std::vector<RestingOrder> &opposite_side =
-      incoming.side == CoreSide::kBuy ? book.sells : book.buys;
-  const auto crosses = [&](const RestingOrder &resting) {
-    if (incoming.order_type == CoreOrderType::kMarket) {
+bool DeterministicMatchingCore::can_fully_fill(
+    const CoreNewOrder& incoming, std::span<const RestingOrder> opposite_side) {
+  // Admission is read-only: FOK and a full ROD side must never partially fill.
+  std::int64_t unfilled = incoming.quantity.value();
+  for (const RestingOrder& resting : opposite_side) {
+    if (!crosses(incoming, resting.price)) {
+      break;
+    }
+    if (resting.remaining.value() >= unfilled) {
       return true;
     }
-    return incoming.side == CoreSide::kBuy ? incoming.limit_price.value() >= resting.price.value()
-                                            : incoming.limit_price.value() <= resting.price.value();
-  };
-  const bool resting_side_full =
-      incoming.order_type == CoreOrderType::kLimit &&
-      incoming.time_in_force == CoreTimeInForce::kRod &&
-      same_side.size() == maximum_resting_orders_per_instrument_;
-  if (resting_side_full || incoming.time_in_force == CoreTimeInForce::kFok) {
-    // Admission must not mutate the book when a ROD remainder cannot rest.
-    // Use the same read-only liquidity check for FOK and capacity admission.
-    std::int64_t unfilled = incoming.quantity.value();
-    for (const RestingOrder &resting : opposite_side) {
-      if (!crosses(resting)) {
-        break;
-      }
-      if (resting.remaining.value() >= unfilled) {
-        unfilled = 0;
-        break;
-      }
-      unfilled -= resting.remaining.value();
-    }
-    if (unfilled != 0) {
-      if (resting_side_full) {
-        return MatchingProcessResult::kOrderBookFull;
-      }
-      CoreEvent event{};
-      event.type = CoreEventType::kOrderCancelled;
-      event.output_index = 0;
-      event.source_command_id = incoming.command_id;
-      event.order_id = incoming.order_id;
-      event.account_id = incoming.account_id;
-      event.instrument = incoming.instrument;
-      event.side = incoming.side;
-      event.leaves_quantity = incoming.quantity;
-      event.cancellation_reason = CoreCancellationReason::kFokNotFilled;
-      events_.push_back(event);
-      return MatchingProcessResult::kApplied;
-    }
+    unfilled -= resting.remaining.value();
   }
+  return false;
+}
 
-  std::int64_t remaining = incoming.quantity.value();
+DeterministicMatchingCore::FillProgress DeterministicMatchingCore::execute_crossing_orders(
+    const CoreNewOrder& incoming, std::vector<RestingOrder>& opposite_side) {
+  FillProgress progress{.remaining = incoming.quantity.value()};
   TakerAveragePrice taker_average;
-  std::int32_t output_index = 0;
   std::int32_t match_index = 0;
-  while (remaining > 0 && !opposite_side.empty() && crosses(opposite_side.front())) {
+  while (progress.remaining > 0 && !opposite_side.empty() &&
+         crosses(incoming, opposite_side.front().price)) {
     RestingOrder &maker = opposite_side.front();
-    const std::int64_t matched = std::min(remaining, maker.remaining.value());
+    const std::int64_t matched = std::min(progress.remaining, maker.remaining.value());
     CoreEvent event{};
     event.type = CoreEventType::kTradeExecuted;
-    event.output_index = output_index++;
+    event.output_index = progress.output_index++;
     event.match_index = match_index++;
     event.source_command_id = incoming.command_id;
     event.maker_order_id = maker.order_id;
@@ -586,15 +558,15 @@ MatchingProcessResult DeterministicMatchingCore::process_new_order(
         ShareQuantity(maker.original_quantity.value() - maker.remaining.value() + matched);
     event.maker_leaves_quantity = ShareQuantity(maker.remaining.value() - matched);
     event.taker_cumulative_quantity =
-        ShareQuantity(incoming.quantity.value() - remaining + matched);
-    event.taker_leaves_quantity = ShareQuantity(remaining - matched);
+        ShareQuantity(incoming.quantity.value() - progress.remaining + matched);
+    event.taker_leaves_quantity = ShareQuantity(progress.remaining - matched);
     event.maker_resulting_state = resulting_state(event.maker_leaves_quantity.value());
     event.taker_resulting_state = resulting_state(event.taker_leaves_quantity.value());
     event.maker_average_price = maker.price;
-    taker_average.add(matched, maker.price.value(), event.taker_cumulative_quantity.value());
-    event.taker_average_price = FixedPrice(taker_average.value());
+    taker_average.add(event.quantity, event.price, event.taker_cumulative_quantity);
+    event.taker_average_price = taker_average.value();
     events_.push_back(event);
-    remaining -= matched;
+    progress.remaining -= matched;
     const std::int64_t maker_remaining = maker.remaining.value() - matched;
     if (maker_remaining == 0) {
       opposite_side.erase(opposite_side.begin());
@@ -602,59 +574,97 @@ MatchingProcessResult DeterministicMatchingCore::process_new_order(
       maker.remaining = ShareQuantity(maker_remaining);
     }
   }
+  return progress;
+}
 
-  if (remaining == 0) {
-    return MatchingProcessResult::kApplied;
-  }
-  if (incoming.order_type == CoreOrderType::kLimit &&
-      incoming.time_in_force == CoreTimeInForce::kRod) {
-    RestingOrder resting{.order_id = incoming.order_id,
-                         .account_id = incoming.account_id,
-                         .side = incoming.side,
-                         .original_quantity = incoming.quantity,
-                         .remaining = ShareQuantity(remaining),
-                         .price = incoming.limit_price,
-                         .arrival_sequence = arrival_sequence_++};
-    const auto before =
-        std::ranges::find_if(same_side, [&](const RestingOrder& entry) {
-          if (incoming.side == CoreSide::kBuy) {
-            return resting.price.value() > entry.price.value() ||
-                   (resting.price.value() == entry.price.value() &&
-                    resting.arrival_sequence < entry.arrival_sequence);
-          }
-          return resting.price.value() < entry.price.value() ||
+void DeterministicMatchingCore::rest_remainder(
+    const CoreNewOrder& incoming, std::vector<RestingOrder>& same_side,
+    const FillProgress& progress) {
+  RestingOrder resting{.order_id = incoming.order_id,
+                       .account_id = incoming.account_id,
+                       .side = incoming.side,
+                       .original_quantity = incoming.quantity,
+                       .remaining = ShareQuantity(progress.remaining),
+                       .price = incoming.limit_price,
+                       .arrival_sequence = arrival_sequence_++};
+  const auto before =
+      std::ranges::find_if(same_side, [&](const RestingOrder& entry) {
+        if (incoming.side == CoreSide::kBuy) {
+          return resting.price.value() > entry.price.value() ||
                  (resting.price.value() == entry.price.value() &&
                   resting.arrival_sequence < entry.arrival_sequence);
-        });
-    same_side.insert(before, resting);
-    CoreEvent event{};
-    event.type = CoreEventType::kOrderRested;
-    event.output_index = output_index;
-    event.source_command_id = incoming.command_id;
-    event.order_id = incoming.order_id;
-    event.account_id = incoming.account_id;
-    event.instrument = incoming.instrument;
-    event.side = incoming.side;
-    event.leaves_quantity = ShareQuantity(remaining);
-    event.price = incoming.limit_price;
-    events_.push_back(event);
-    return MatchingProcessResult::kApplied;
-  }
-
+        }
+        return resting.price.value() < entry.price.value() ||
+               (resting.price.value() == entry.price.value() &&
+                resting.arrival_sequence < entry.arrival_sequence);
+      });
+  same_side.insert(before, resting);
   CoreEvent event{};
-  event.type = CoreEventType::kOrderCancelled;
-  event.output_index = output_index;
+  event.type = CoreEventType::kOrderRested;
+  event.output_index = progress.output_index;
   event.source_command_id = incoming.command_id;
   event.order_id = incoming.order_id;
   event.account_id = incoming.account_id;
   event.instrument = incoming.instrument;
   event.side = incoming.side;
-  event.leaves_quantity = ShareQuantity(remaining);
-  event.cancellation_reason =
-      incoming.time_in_force == CoreTimeInForce::kFok
-          ? CoreCancellationReason::kFokNotFilled
-          : CoreCancellationReason::kIocRemainder;
+  event.leaves_quantity = ShareQuantity(progress.remaining);
+  event.price = incoming.limit_price;
   events_.push_back(event);
+}
+
+void DeterministicMatchingCore::cancel_remainder(
+    const CoreNewOrder& incoming, const FillProgress& progress,
+    CoreCancellationReason reason) {
+  CoreEvent event{};
+  event.type = CoreEventType::kOrderCancelled;
+  event.output_index = progress.output_index;
+  event.source_command_id = incoming.command_id;
+  event.order_id = incoming.order_id;
+  event.account_id = incoming.account_id;
+  event.instrument = incoming.instrument;
+  event.side = incoming.side;
+  event.leaves_quantity = ShareQuantity(progress.remaining);
+  event.cancellation_reason = reason;
+  events_.push_back(event);
+}
+
+MatchingProcessResult DeterministicMatchingCore::process_new_order(
+    const CoreCommand &command, Book &book) {
+  const CoreNewOrder &incoming = command.new_order();
+  if (incoming.quantity.value() <= 0 ||
+      (incoming.order_type == CoreOrderType::kLimit && incoming.limit_price.value() <= 0)) {
+    return MatchingProcessResult::kInvalidCommand;
+  }
+  std::vector<RestingOrder> &same_side =
+      incoming.side == CoreSide::kBuy ? book.buys : book.sells;
+  std::vector<RestingOrder> &opposite_side =
+      incoming.side == CoreSide::kBuy ? book.sells : book.buys;
+  const bool may_rest = incoming.order_type == CoreOrderType::kLimit &&
+                        incoming.time_in_force == CoreTimeInForce::kRod;
+  const bool resting_side_full = may_rest &&
+      same_side.size() == maximum_resting_orders_per_instrument_;
+  if ((resting_side_full || incoming.time_in_force == CoreTimeInForce::kFok) &&
+      !can_fully_fill(incoming, opposite_side)) {
+    if (resting_side_full) {
+      return MatchingProcessResult::kOrderBookFull;
+    }
+    cancel_remainder(incoming, FillProgress{.remaining = incoming.quantity.value()},
+                     CoreCancellationReason::kFokNotFilled);
+    return MatchingProcessResult::kApplied;
+  }
+
+  const FillProgress progress = execute_crossing_orders(incoming, opposite_side);
+  if (progress.remaining == 0) {
+    return MatchingProcessResult::kApplied;
+  }
+  if (may_rest) {
+    rest_remainder(incoming, same_side, progress);
+  } else {
+    cancel_remainder(incoming, progress,
+                     incoming.time_in_force == CoreTimeInForce::kFok
+                         ? CoreCancellationReason::kFokNotFilled
+                         : CoreCancellationReason::kIocRemainder);
+  }
   return MatchingProcessResult::kApplied;
 }
 

@@ -59,7 +59,7 @@ private:
   [[nodiscard]] bool supervisor_failed();
   [[nodiscard]] MatchingPartitionDriverStep run_threaded_once();
   [[nodiscard]] bool drain_threaded_output_until_complete();
-  [[nodiscard]] MatchingPartitionDriverStep map_result(PartitionReplayResult result) const;
+  [[nodiscard]] static MatchingPartitionDriverStep map_result(PartitionReplayResult result);
 
   DirectPartitionKafkaConsumer &consumer_;
   DirectPartitionRuntimeDriver input_driver_;

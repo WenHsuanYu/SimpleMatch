@@ -488,6 +488,133 @@ void report_failure(const char* summary, const Write& write) noexcept {
   }
 }
 
+struct RuntimeOwnership {
+  std::shared_ptr<PartitionOwnershipPermit> permit;
+  std::unique_ptr<KubernetesLeaseOwnershipAdapter> lease_adapter;
+};
+
+RuntimeOwnership create_runtime_ownership(
+    const RuntimeConfiguration& configuration,
+    const PartitionOwnershipIdentity& identity) {
+  const auto kubernetes_host = captured_environment("KUBERNETES_SERVICE_HOST");
+  if (configuration.lease_mode == "static") {
+    // A boolean is not fencing evidence. Never silently bypass Lease in a
+    // Kubernetes Pod or in an explicitly production-labelled process.
+    if (!configuration.static_ownership_confirmed ||
+        kubernetes_host.has_value() ||
+        configuration.environment == "production") {
+      throw std::invalid_argument(
+          "static ownership requires non-production externally certified "
+          "exclusivity");
+    }
+    return {.permit = std::make_shared<StaticPartitionOwnershipPermit>(identity),
+            .lease_adapter = nullptr};
+  }
+  const auto connection = load_lease_configuration(configuration, kubernetes_host);
+  auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
+      identity, configuration.lease_uncertainty_deadline);
+  auto adapter = create_lease_adapter(configuration, connection, *permit, identity);
+  return {.permit = std::move(permit), .lease_adapter = std::move(adapter)};
+}
+
+std::optional<int> await_partition_ownership(
+    const RuntimeConfiguration& configuration,
+    const RuntimeOwnership& ownership) {
+  if (ownership.lease_adapter == nullptr) {
+    return std::nullopt;
+  }
+  // The same candidate must observe every attempt. Restarting the Pod on
+  // each foreign Lease would reset the conservative takeover interval.
+  while (!ownership.lease_adapter->refresh()) {
+    if (ownership.permit->status().state == PartitionOwnershipState::kSelfFenced) {
+      report_failure("Matching NOT_READY metrics reporting failed", [&] {
+        write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
+      });
+      report_failure("Matching NOT_READY status reporting failed", [&] {
+        write_status(configuration.status_path, "NOT_READY");
+      });
+      return kStartupNotReadyExitCode;
+    }
+    write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
+    write_status(configuration.status_path, "NOT_READY");
+    if (shutdown_requested.load(std::memory_order_relaxed)) {
+      write_status(configuration.status_path, "STOPPED");
+      return 0;
+    }
+    std::this_thread::sleep_for(configuration.lease_renew_interval);
+  }
+  return std::nullopt;
+}
+
+void save_changed_baseline(
+    const PvcBaselineMetadataStore& store,
+    const std::optional<PartitionBaselineMetadata>& baseline,
+    std::optional<PartitionBaselineMetadata>& last_saved_baseline) {
+  if (baseline.has_value() && baseline != last_saved_baseline) {
+    store.save(*baseline);
+    last_saved_baseline = baseline;
+  }
+}
+
+int run_live_partition(
+    const RuntimeConfiguration& configuration,
+    MatchingPartitionRuntimeDriver& driver,
+    const PartitionReplayCoordinator& coordinator,
+    const PartitionOwnershipPermit& permit,
+    const PvcBaselineMetadataStore& baseline_store,
+    const auto& write_metrics) {
+  const auto report_terminal_state = [&](std::string_view state) noexcept {
+    report_failure("Matching terminal metrics reporting failed", [&] {
+      write_metrics(state);
+    });
+    report_failure("Matching terminal status reporting failed", [&] {
+      write_status(configuration.status_path, state);
+    });
+  };
+  if (!driver.start(&baseline_store)) {
+    report_terminal_state("NOT_READY");
+    return kStartupNotReadyExitCode;
+  }
+  std::optional<PartitionBaselineMetadata> last_saved_baseline;
+  bool runtime_ready = false;
+  auto next_metrics_snapshot = std::chrono::steady_clock::now();
+  write_metrics("RUNNING");
+  write_status(configuration.status_path, "RUNNING");
+  for (;;) {
+    if (shutdown_requested.load(std::memory_order_relaxed)) {
+      const bool stopped = driver.shutdown(configuration.flush_timeout);
+      if (const auto baseline = coordinator.baseline_metadata(); stopped) {
+        save_changed_baseline(baseline_store, baseline, last_saved_baseline);
+      }
+      if (!stopped) {
+        report_terminal_state("FAILED");
+        return kRuntimeFailureExitCode;
+      }
+      write_metrics("STOPPED");
+      write_status(configuration.status_path, "STOPPED");
+      return 0;
+    }
+    const auto step = driver.run_once();
+    if (step == MatchingPartitionDriverStep::kFailedClosed ||
+        step == MatchingPartitionDriverStep::kOwnershipDenied) {
+      report_terminal_state("FAILED");
+      return kRuntimeFailureExitCode;
+    }
+    save_changed_baseline(baseline_store, coordinator.baseline_metadata(),
+                          last_saved_baseline);
+    const bool can_serve = coordinator.status().state == PartitionSessionState::kOpen &&
+                           permit.allows_processing();
+    if (can_serve != runtime_ready) {
+      write_status(configuration.status_path, can_serve ? "READY" : "RUNNING");
+      runtime_ready = can_serve;
+    }
+    if (std::chrono::steady_clock::now() >= next_metrics_snapshot) {
+      write_metrics(runtime_ready ? "READY" : "RUNNING");
+      next_metrics_snapshot = std::chrono::steady_clock::now() + 1s;
+    }
+  }
+}
+
 int run_runtime() {
   const RuntimeConfiguration configuration = load_configuration();
   shutdown_requested.store(false, std::memory_order_relaxed);
@@ -511,48 +638,9 @@ int run_runtime() {
         .holder_identity = required_environment("MATCHING_POD_NAME") + ":" +
                            required_environment("MATCHING_POD_UID"),
         .trading_session_id = configuration.trading_session_id};
-    const auto kubernetes_host = captured_environment("KUBERNETES_SERVICE_HOST");
-    std::shared_ptr<PartitionOwnershipPermit> permit;
-    std::unique_ptr<KubernetesLeaseOwnershipAdapter> lease_adapter;
-    if (configuration.lease_mode == "static") {
-      // A boolean is not fencing evidence. Never silently bypass Lease in a
-      // Kubernetes Pod or in an explicitly production-labelled process.
-      if (!configuration.static_ownership_confirmed ||
-          kubernetes_host.has_value() ||
-          configuration.environment == "production") {
-        throw std::invalid_argument(
-            "static ownership requires non-production externally certified "
-            "exclusivity");
-      }
-      permit =
-          std::make_shared<StaticPartitionOwnershipPermit>(ownership_identity);
-    } else {
-      const auto connection = load_lease_configuration(configuration, kubernetes_host);
-      auto lease_permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
-          ownership_identity, configuration.lease_uncertainty_deadline);
-      lease_adapter = create_lease_adapter(configuration, connection, *lease_permit,
-                                           ownership_identity);
-      permit = std::move(lease_permit);
-      // The same candidate must observe every attempt. Restarting the Pod on
-      // each foreign Lease would reset the conservative takeover interval.
-      while (!lease_adapter->refresh()) {
-        if (permit->status().state == PartitionOwnershipState::kSelfFenced) {
-          report_failure("Matching NOT_READY metrics reporting failed", [&] {
-            write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
-          });
-          report_failure("Matching NOT_READY status reporting failed", [&] {
-            write_status(configuration.status_path, "NOT_READY");
-          });
-          return kStartupNotReadyExitCode;
-        }
-        write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
-        write_status(configuration.status_path, "NOT_READY");
-        if (shutdown_requested.load(std::memory_order_relaxed)) {
-          write_status(configuration.status_path, "STOPPED");
-          return 0;
-        }
-        std::this_thread::sleep_for(configuration.lease_renew_interval);
-      }
+    const auto ownership = create_runtime_ownership(configuration, ownership_identity);
+    if (const auto terminal_exit = await_partition_ownership(configuration, ownership)) {
+      return *terminal_exit;
     }
 
     const PinnedMatchingIdentity pinned_identity{
@@ -581,7 +669,7 @@ int run_runtime() {
     PartitionReplayCoordinator coordinator(
         assignment,
         pinned_identity,
-        permit,
+        ownership.permit,
         std::move(core),
         configuration.input_capacity,
         configuration.output_capacity,
@@ -597,9 +685,9 @@ int run_runtime() {
     RuntimeSupervisorOptions supervisor_options;
     supervisor_options.ownership_poll_interval =
         configuration.lease_renew_interval;
-    if (lease_adapter != nullptr) {
-      supervisor_options.ownership_observer = [&lease_adapter] {
-        return lease_adapter->refresh();
+    if (ownership.lease_adapter != nullptr) {
+      supervisor_options.ownership_observer = [&ownership] {
+        return ownership.lease_adapter->refresh();
       };
     }
     MatchingPartitionRuntimeDriver driver(
@@ -608,69 +696,13 @@ int run_runtime() {
         publisher,
         std::move(cpu_affinity),
         std::move(supervisor_options));
-    const auto report_terminal_state = [&](std::string_view state) noexcept {
-      report_failure("Matching terminal metrics reporting failed", [&] {
-        write_runtime_metrics(
-            configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-            state);
-      });
-      report_failure("Matching terminal status reporting failed", [&] {
-        write_status(configuration.status_path, state);
-      });
+    const auto write_metrics = [&](std::string_view state) {
+      write_runtime_metrics(
+          configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
+          state);
     };
-    if (!driver.start(&baseline_store)) {
-      report_terminal_state("NOT_READY");
-      return kStartupNotReadyExitCode;
-    }
-    std::optional<PartitionBaselineMetadata> last_saved_baseline;
-    bool runtime_ready = false;
-    auto next_metrics_snapshot = std::chrono::steady_clock::now();
-    write_runtime_metrics(
-        configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-        "RUNNING");
-    write_status(configuration.status_path, "RUNNING");
-    for (;;) {
-      if (shutdown_requested.load(std::memory_order_relaxed)) {
-        const bool stopped = driver.shutdown(configuration.flush_timeout);
-        if (const auto baseline = coordinator.baseline_metadata();
-            stopped && baseline.has_value() && baseline != last_saved_baseline) {
-          baseline_store.save(*baseline);
-          last_saved_baseline = baseline;
-        }
-        if (!stopped) {
-          report_terminal_state("FAILED");
-          return kRuntimeFailureExitCode;
-        }
-        write_runtime_metrics(
-            configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-            "STOPPED");
-        write_status(configuration.status_path, "STOPPED");
-        return 0;
-      }
-      const auto step = driver.run_once();
-      if (step == MatchingPartitionDriverStep::kFailedClosed ||
-          step == MatchingPartitionDriverStep::kOwnershipDenied) {
-        report_terminal_state("FAILED");
-        return kRuntimeFailureExitCode;
-      }
-      if (const auto baseline = coordinator.baseline_metadata();
-          baseline.has_value() && baseline != last_saved_baseline) {
-        baseline_store.save(*baseline);
-        last_saved_baseline = baseline;
-      }
-      const bool can_serve = coordinator.status().state == PartitionSessionState::kOpen &&
-                             permit->allows_processing();
-      if (can_serve != runtime_ready) {
-        write_status(configuration.status_path, can_serve ? "READY" : "RUNNING");
-        runtime_ready = can_serve;
-      }
-      if (std::chrono::steady_clock::now() >= next_metrics_snapshot) {
-        write_runtime_metrics(
-            configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-            runtime_ready ? "READY" : "RUNNING");
-        next_metrics_snapshot = std::chrono::steady_clock::now() + 1s;
-      }
-    }
+    return run_live_partition(configuration, driver, coordinator, *ownership.permit,
+                              baseline_store, write_metrics);
   } catch (const std::exception &failure) {
     report_failure("Matching FAILED metrics reporting failed", [&] {
       write_runtime_state_metrics(configuration.metrics_path, "FAILED");

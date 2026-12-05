@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -208,91 +209,142 @@ struct ReplaySummary {
   std::int64_t elapsed_ms{};
 };
 
-// One core per invocation; the caller discards it before the sequential replay.
-void fill_envelope(ReplaySummary* summary) {
-  const auto start = std::chrono::steady_clock::now();
-  const auto keys = instruments(kInstrumentCount);
-  const auto command_context = context();
-  DeterministicMatchingCore core(keys, kRestingPerSide, 0);
-  MatchingEventEncoder const encoder;
-  std::unordered_set<std::string> event_keys;
-  event_keys.reserve(kRestingTotal);
-  ASSERT_EQ(core.maximum_output_events(), kRestingTotal + 1);
-  ASSERT_EQ(core.process(CoreCommand::open(command_context, uuid(0, 0x44), 15)),
-            MatchingProcessResult::kApplied);
-  ASSERT_TRUE(core.events().empty());
+// One core per invocation; the caller discards it before sequential replay.
+class FillEnvelope {
+ public:
+  FillEnvelope() { event_keys_.reserve(kRestingTotal); }
 
-  std::uint64_t serial = 0;
-  for (const CoreInstrument& instrument : keys) {
+  void run(ReplaySummary* result) {
+    ASSERT_EQ(core_.maximum_output_events(), kRestingTotal + 1);
+    ASSERT_EQ(core_.process(CoreCommand::open(context_, uuid(0, 0x44), 15)),
+              MatchingProcessResult::kApplied);
+    ASSERT_TRUE(core_.events().empty());
+    for (const auto& instrument : keys_) {
+      fill_book(instrument);
+      if (::testing::Test::HasFatalFailure()) {
+        return;
+      }
+    }
+    expect_complete();
+    if (::testing::Test::HasFatalFailure()) {
+      return;
+    }
+    summary_.state_checksum = core_.deterministic_state_checksum();
+    *result = summary_;
+  }
+
+ private:
+  void fill_book(const CoreInstrument& instrument) {
+    const bool check_state =
+        &instrument == &keys_.front() || &instrument == &keys_.back();
     for (const CoreSide side : {CoreSide::kBuy, CoreSide::kSell}) {
       for (std::size_t index = 0; index < kRestingPerSide; ++index) {
-        const auto command = order(command_context, instrument, side, ++serial);
-        summary->expected_commands.expected(command);
-        ASSERT_EQ(core.process(command), MatchingProcessResult::kApplied)
-            << "serial=" << serial;
-        ASSERT_EQ(core.events().size(), 1U) << "serial=" << serial;
-        const CoreEvent& event = core.events().front();
-        if (event.type == CoreEventType::kTradeExecuted) {
-          ++summary->trades;
+        place(instrument, side);
+        if (::testing::Test::HasFatalFailure()) {
+          return;
         }
-        ASSERT_EQ(event.type, CoreEventType::kOrderRested)
-            << "serial=" << serial;
-        ASSERT_EQ(event.source_command_id, command.command_id);
-        ASSERT_EQ(event.order_id, command.new_order().order_id);
-        ASSERT_EQ(event.account_id, command.new_order().account_id);
-        ASSERT_EQ(event.instrument, instrument);
-        ASSERT_EQ(event.side, side);
-        ASSERT_EQ(event.leaves_quantity.value(), kQuantity);
-        ASSERT_EQ(event.price.value(),
-                  side == CoreSide::kBuy ? kBuyPrice : kSellPrice);
-        ASSERT_EQ(event.output_index, 0);
-        summary->observed_events.observed(event);
-
-        const auto encoded = encoder.encode(
-            command_context, static_cast<std::int64_t>(100 + serial), event);
-        ASSERT_TRUE(encoded.has_value()) << "serial=" << serial;
-        ASSERT_EQ(test_support::checked_optional(encoded).key.size(), 32U);
-        ASSERT_TRUE(event_keys.insert(test_support::checked_optional(encoded).key).second)
-            << "serial=" << serial;
-        ASSERT_FALSE(test_support::checked_optional(encoded).value.empty());
-        ASSERT_EQ(test_support::checked_optional(encoded).partition_id, 0);
-        ASSERT_EQ(test_support::checked_optional(encoded).source_input_offset,
-                  static_cast<std::int64_t>(100 + serial));
-        ASSERT_EQ(test_support::checked_optional(encoded).output_index, 0);
-        summary->serialized_records.record(test_support::checked_optional(encoded));
-        ++summary->rested;
       }
-
-      const std::size_t expected_resting =
-          (side == CoreSide::kBuy ? 1 : 2) * kRestingPerSide;
-      ASSERT_EQ(core.resting_order_count(instrument), expected_resting);
-      const auto extra = order(command_context, instrument, side, ++serial);
-      // Verify state preservation on both sides at the first and final book.
-      // Rehashing the entire growing book for all 300 probes is quadratic.
-      const bool check_state =
-          &instrument == &keys.front() || &instrument == &keys.back();
-      const auto checksum_before_rejection =
-          check_state ? core.deterministic_state_checksum() : 0;
-      ASSERT_EQ(core.process(extra), MatchingProcessResult::kOrderBookFull)
-          << "overflow serial=" << serial;
-      ASSERT_TRUE(core.events().empty());
-      ASSERT_EQ(core.resting_order_count(instrument), expected_resting);
-      if (check_state) {
-        ASSERT_EQ(core.deterministic_state_checksum(),
-                  checksum_before_rejection);
+      reject_extra(instrument, side, check_state);
+      if (::testing::Test::HasFatalFailure()) {
+        return;
       }
-      ++summary->rejected;
     }
   }
 
-  ASSERT_EQ(summary->rested, kRestingTotal);
-  ASSERT_EQ(event_keys.size(), kRestingTotal);
-  ASSERT_EQ(summary->rejected, kInstrumentCount * 2);
-  ASSERT_EQ(serial, kRestingTotal + (kInstrumentCount * 2));
-  ASSERT_EQ(summary->trades, 0U);
-  ASSERT_EQ(summary->observed_events.value(),
-            summary->expected_commands.value());
-  summary->state_checksum = core.deterministic_state_checksum();
+  void place(const CoreInstrument& instrument, CoreSide side) {
+    const auto command = order(context_, instrument, side, ++serial_);
+    summary_.expected_commands.expected(command);
+    ASSERT_EQ(core_.process(command), MatchingProcessResult::kApplied)
+        << "serial=" << serial_;
+    ASSERT_EQ(core_.events().size(), 1U) << "serial=" << serial_;
+    const CoreEvent& event = core_.events().front();
+    if (event.type == CoreEventType::kTradeExecuted) {
+      ++summary_.trades;
+    }
+    expect_resting_event(command, event, instrument, side);
+    if (::testing::Test::HasFatalFailure()) {
+      return;
+    }
+    summary_.observed_events.observed(event);
+    record(event);
+    if (::testing::Test::HasFatalFailure()) {
+      return;
+    }
+    ++summary_.rested;
+  }
+
+  static void expect_resting_event(const CoreCommand& command,
+                                   const CoreEvent& event,
+                                   const CoreInstrument& instrument,
+                                   CoreSide side) {
+    const auto& expected = command.new_order();
+    ASSERT_EQ(event.type, CoreEventType::kOrderRested);
+    ASSERT_EQ((std::tie(event.source_command_id, event.order_id, event.account_id)),
+              (std::tie(command.command_id, expected.order_id, expected.account_id)));
+    ASSERT_EQ((std::tie(event.instrument, event.side)),
+              (std::tie(instrument, side)));
+    ASSERT_EQ(event.leaves_quantity.value(), kQuantity);
+    ASSERT_EQ(event.price.value(),
+              side == CoreSide::kBuy ? kBuyPrice : kSellPrice);
+    ASSERT_EQ(event.output_index, 0);
+  }
+
+  void record(const CoreEvent& event) {
+    const auto offset = static_cast<std::int64_t>(100 + serial_);
+    const auto encoded = encoder_.encode(context_, offset, event);
+    ASSERT_TRUE(encoded.has_value()) << "serial=" << serial_;
+    const auto& record = test_support::checked_optional(encoded);
+    ASSERT_EQ(record.key.size(), 32U);
+    ASSERT_TRUE(event_keys_.insert(record.key).second) << "serial=" << serial_;
+    ASSERT_FALSE(record.value.empty());
+    ASSERT_EQ((std::tuple{record.partition_id, record.source_input_offset,
+                          record.output_index}),
+              (std::tuple{0, offset, 0}));
+    summary_.serialized_records.record(record);
+  }
+
+  void reject_extra(const CoreInstrument& instrument, CoreSide side,
+                    bool check_state) {
+    const std::size_t expected_resting =
+        (side == CoreSide::kBuy ? 1 : 2) * kRestingPerSide;
+    ASSERT_EQ(core_.resting_order_count(instrument), expected_resting);
+    const auto extra = order(context_, instrument, side, ++serial_);
+    // Full checks on both sides at the first and final book avoid quadratic
+    // rehashing of the entire growing book on all 300 rejection probes.
+    const auto before = check_state ? core_.deterministic_state_checksum() : 0;
+    ASSERT_EQ(core_.process(extra), MatchingProcessResult::kOrderBookFull)
+        << "overflow serial=" << serial_;
+    ASSERT_TRUE(core_.events().empty());
+    ASSERT_EQ(core_.resting_order_count(instrument), expected_resting);
+    if (check_state) {
+      ASSERT_EQ(core_.deterministic_state_checksum(), before);
+    }
+    ++summary_.rejected;
+  }
+
+  void expect_complete() const {
+    ASSERT_EQ(summary_.rested, kRestingTotal);
+    ASSERT_EQ(event_keys_.size(), kRestingTotal);
+    ASSERT_EQ(summary_.rejected, kInstrumentCount * 2);
+    ASSERT_EQ(serial_, kRestingTotal + (kInstrumentCount * 2));
+    ASSERT_EQ(summary_.trades, 0U);
+    ASSERT_EQ(summary_.observed_events.value(),
+              summary_.expected_commands.value());
+  }
+
+  std::vector<CoreInstrument> keys_ = instruments(kInstrumentCount);
+  MatchingCommandContext context_ = context();
+  DeterministicMatchingCore core_{keys_, kRestingPerSide, 0};
+  MatchingEventEncoder encoder_;
+  std::unordered_set<std::string> event_keys_;
+  ReplaySummary summary_;
+  std::uint64_t serial_{};
+};
+
+void fill_envelope(ReplaySummary* summary) {
+  const auto start = std::chrono::steady_clock::now();
+  FillEnvelope workload;
+  ASSERT_NO_FATAL_FAILURE(workload.run(summary));
   summary->elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
                             .count();
@@ -376,77 +428,118 @@ void expect_staged_encoding(MatchingEventEncoder& encoder,
   serialized_records->record(test_support::checked_optional(encoded));
 }
 
-// No command or event transcript is retained. The initial fill's order IDs are
-// reconstructed by position for cancellation, so memory scales with live books.
-void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
-  const auto start = std::chrono::steady_clock::now();
-  const auto keys = instruments(book_count);
-  const auto command_context = context();
-  DeterministicMatchingCore core(keys, kHighRestingPerSide, 0);
-  MatchingEventEncoder encoder;
-  const std::size_t orders_per_phase = book_count * 2 * kHighRestingPerSide;
-  ASSERT_EQ(core.maximum_output_events(), orders_per_phase + 1);
-  ASSERT_EQ(core.process(CoreCommand::open(command_context, uuid(0, 0x44), 15)),
-            MatchingProcessResult::kApplied);
-  ASSERT_TRUE(core.events().empty());
-  summary->commands = 1;
+// No transcript is retained: the initial order IDs are reconstructed
+// by book/side position. Each phase owns a distinct workload and checksum.
+class StagedEnvelope {
+ public:
+  explicit StagedEnvelope(std::size_t book_count)
+      : keys_(instruments(book_count)),
+        core_(keys_, kHighRestingPerSide, 0) {}
 
-  std::uint64_t serial = 0;
-  for (std::size_t phase_index = 0; phase_index < kStagedPhaseCount;
-       ++phase_index) {
-    const StagedPhase phase = kStagedPhases.at(phase_index);
-    for (std::size_t book = 0; book < book_count; ++book) {
-      const CoreInstrument& instrument = keys.at(book);
-      for (std::size_t side_index = 0; side_index < kBookSideCount; ++side_index) {
-        const CoreSide side =
-            side_index == 0 ? CoreSide::kBuy : CoreSide::kSell;
-        for (std::size_t index = 0; index < kHighRestingPerSide; ++index) {
-          // The first fill is serials [1, orders_per_phase]. Later new orders
-          // and cancel commands use fresh serials, never recycled identities.
-          const StagedOrderSlot slot{
-              .instrument = instrument,
-              .side = side,
-              .initial_order_serial =
-                  1 + ((book * 2 + side_index) * kHighRestingPerSide) + index};
-          const std::uint64_t command_serial = ++serial;
-          const CoreCommand command =
-              staged_command(phase, command_context, slot, command_serial);
-
-          summary->expected_events.staged_expected(command);
-          ASSERT_EQ(core.process(command), MatchingProcessResult::kApplied)
-              << "phase_index=" << phase_index
-              << " command_serial=" << command_serial;
-          ASSERT_EQ(core.events().size(), 1U)
-              << "command_serial=" << command_serial;
-          const CoreEvent& event = core.events().front();
-          if (event.type == CoreEventType::kTradeExecuted) {
-            ++summary->trades;
-          }
-          ASSERT_NO_FATAL_FAILURE(
-              expect_staged_event(command, event, phase, slot, command_serial));
-          summary->observed_events.staged_observed(event);
-
-          ASSERT_NO_FATAL_FAILURE(expect_staged_encoding(
-              encoder, command_context, event, command_serial,
-              &summary->serialized_records));
-          ++summary->phase_events.at(phase_index);
-          ++summary->commands;
-        }
+  void run(StagedSummary* result) {
+    const std::size_t orders_per_phase = keys_.size() * 2 * kHighRestingPerSide;
+    ASSERT_EQ(core_.maximum_output_events(), orders_per_phase + 1);
+    ASSERT_EQ(core_.process(CoreCommand::open(context_, uuid(0, 0x44), 15)),
+              MatchingProcessResult::kApplied);
+    ASSERT_TRUE(core_.events().empty());
+    summary_.commands = 1;
+    for (std::size_t phase_index = 0; phase_index < kStagedPhaseCount;
+         ++phase_index) {
+      run_phase(phase_index, orders_per_phase);
+      if (::testing::Test::HasFatalFailure()) {
+        return;
       }
-      ASSERT_EQ(core.resting_order_count(instrument),
-                phase == StagedPhase::kCancel ? 0U : 2 * kHighRestingPerSide);
     }
-    ASSERT_EQ(summary->phase_events.at(phase_index), orders_per_phase);
-    summary->phase_record_checksums.at(phase_index) =
-        summary->serialized_records.value();
-    summary->phase_state_checksums.at(phase_index) =
-        core.deterministic_state_checksum();
+    expect_complete(orders_per_phase);
+    if (::testing::Test::HasFatalFailure()) {
+      return;
+    }
+    *result = summary_;
   }
 
-  ASSERT_EQ(serial, kStagedPhaseCount * orders_per_phase);
-  ASSERT_EQ(summary->commands, 1 + (kStagedPhaseCount * orders_per_phase));
-  ASSERT_EQ(summary->trades, 0U);
-  ASSERT_EQ(summary->expected_events.value(), summary->observed_events.value());
+ private:
+  void run_phase(std::size_t phase_index, std::size_t orders_per_phase) {
+    const StagedPhase phase = kStagedPhases.at(phase_index);
+    auto& completed = summary_.phase_events.at(phase_index);
+    for (std::size_t book = 0; book < keys_.size(); ++book) {
+      run_book(phase, book, completed);
+      if (::testing::Test::HasFatalFailure()) {
+        return;
+      }
+    }
+    ASSERT_EQ(completed, orders_per_phase);
+    summary_.phase_record_checksums.at(phase_index) =
+        summary_.serialized_records.value();
+    summary_.phase_state_checksums.at(phase_index) =
+        core_.deterministic_state_checksum();
+  }
+
+  void run_book(StagedPhase phase, std::size_t book, std::size_t& completed) {
+    const CoreInstrument& instrument = keys_.at(book);
+    for (std::size_t side_index = 0; side_index < kBookSideCount; ++side_index) {
+      const CoreSide side = side_index == 0 ? CoreSide::kBuy : CoreSide::kSell;
+      // First-fill serials are [1, orders_per_phase]; subsequent commands
+      // always receive fresh identities.
+      for (std::size_t index = 0; index < kHighRestingPerSide; ++index) {
+        const StagedOrderSlot slot{
+            .instrument = instrument,
+            .side = side,
+            .initial_order_serial =
+                1 + ((book * 2 + side_index) * kHighRestingPerSide) + index};
+        process(phase, slot);
+        if (::testing::Test::HasFatalFailure()) {
+          return;
+        }
+        ++completed;
+      }
+    }
+    ASSERT_EQ(core_.resting_order_count(instrument),
+              phase == StagedPhase::kCancel ? 0U : 2 * kHighRestingPerSide);
+  }
+
+  void process(StagedPhase phase, const StagedOrderSlot& slot) {
+    const auto command_serial = ++serial_;
+    const auto command = staged_command(phase, context_, slot, command_serial);
+    summary_.expected_events.staged_expected(command);
+    ASSERT_EQ(core_.process(command), MatchingProcessResult::kApplied)
+        << "command_serial=" << command_serial;
+    ASSERT_EQ(core_.events().size(), 1U) << "command_serial=" << command_serial;
+    const auto& event = core_.events().front();
+    if (event.type == CoreEventType::kTradeExecuted) {
+      ++summary_.trades;
+    }
+    expect_staged_event(command, event, phase, slot, command_serial);
+    if (::testing::Test::HasFatalFailure()) {
+      return;
+    }
+    summary_.observed_events.staged_observed(event);
+    expect_staged_encoding(
+        encoder_, context_, event, command_serial, &summary_.serialized_records);
+    if (::testing::Test::HasFatalFailure()) {
+      return;
+    }
+    ++summary_.commands;
+  }
+
+  void expect_complete(std::size_t orders_per_phase) const {
+    ASSERT_EQ(serial_, kStagedPhaseCount * orders_per_phase);
+    ASSERT_EQ(summary_.commands, 1 + (kStagedPhaseCount * orders_per_phase));
+    ASSERT_EQ(summary_.trades, 0U);
+    ASSERT_EQ(summary_.expected_events.value(), summary_.observed_events.value());
+  }
+
+  std::vector<CoreInstrument> keys_;
+  MatchingCommandContext context_ = context();
+  DeterministicMatchingCore core_;
+  MatchingEventEncoder encoder_;
+  StagedSummary summary_;
+  std::uint64_t serial_{};
+};
+
+void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
+  const auto start = std::chrono::steady_clock::now();
+  StagedEnvelope workload(book_count);
+  ASSERT_NO_FATAL_FAILURE(workload.run(summary));
   summary->elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
                             .count();

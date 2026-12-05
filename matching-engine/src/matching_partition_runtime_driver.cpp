@@ -234,7 +234,7 @@ bool MatchingPartitionRuntimeDriver::supervisor_failed() {
 }
 
 MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::map_result(
-    PartitionReplayResult result) const {
+    PartitionReplayResult result) {
   switch (result) {
     case PartitionReplayResult::kOwnershipDenied:
       return MatchingPartitionDriverStep::kOwnershipDenied;

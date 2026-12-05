@@ -11,17 +11,13 @@
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
-#include "matching_test_support.hpp"
-#include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "checked_optional.hpp"
 #include "simplematch/matching/disruptor/disruptor.hpp"
 #include "simplematch/matching/disruptor/spsc_channel.hpp"
-#include "simplematch/matching/runtime/input_sequence.hpp"
-#include "simplematch/matching/runtime/matching_runtime.hpp"
 
 namespace simplematch::matching::disruptor {
 namespace {
@@ -31,23 +27,16 @@ constexpr int kMaximumFramesPerCommand = 3;
 constexpr int kOutputCountCycle = 3;
 constexpr int kFastConsumerLastSequence = 3;
 constexpr int kStageResultMultiplier = 2;
-constexpr int kFixtureRestingPerSide = 3;
 
 constexpr auto kWraparoundCycles = 100;
 constexpr auto kSecondPublishedValue = 11;
 constexpr auto kFirstPublishedValue = 10;
 constexpr auto kConcurrentRingCapacity = 8;
 constexpr auto kPartialStageOutput = 42;
-constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 
 constexpr auto kExpectedSlotsPerCycle = 4;
 constexpr auto kExpectedOutputCountCycle = 3;
 constexpr auto kExpectedRetainedSlots = 4;
-constexpr auto kExpectedRestingInputs = 2;
-constexpr auto kExpectedRecordsPerRestingInput = 2;
-constexpr auto kExpectedCrossingOutputs = 3;
-constexpr auto kExpectedCrossingStart = 4;
-constexpr auto kExpectedCrossingEnd = 7;
 
 TEST(DisruptorSequencingTest, SpscChannelPreservesWrapAndCapacity) {
   DisruptorSpscChannel<int> channel(kFourSlotCapacity);
@@ -109,118 +98,123 @@ TEST(DisruptorSequencingTest, TerminalConsumerClearsSlotBeforeReleasingIt) {
   EXPECT_TRUE(ring.try_publish(43));
 }
 
-TEST(DisruptorSequencingTest,
-     TwoRingChannelsPreserveZeroOneManyFramesConcurrently) {
+// Exercise the transport's bounded concurrent progress independently of Core.
+class ConcurrentFrameTransfer {
+ public:
+  explicit ConcurrentFrameTransfer(int commands) : commands_(commands) {}
+
+  void submit() {
+    for (int sequence = 0; sequence < commands_; ++sequence) {
+      if (!retry({}, [&] {
+            return input_.try_push(
+                Input{sequence, sequence % kOutputCountCycle});
+          })) {
+        return;
+      }
+    }
+  }
+
+  void write(const std::stop_token& stop) {
+    for (int sequence = 0; sequence < commands_; ++sequence) {
+      std::optional<Input> command;
+      if (!retry(stop, [&] {
+            if (output_.available_to_write() < kMaximumFramesPerCommand) {
+              return false;
+            }
+            command = input_.try_pop();
+            return command.has_value();
+          })) {
+        return;
+      }
+      const auto& received = test_support::checked_optional(command);
+      if (received.sequence != sequence ||
+          received.output_count != sequence % kExpectedOutputCountCycle ||
+          !write_frame(received)) {
+        failed_.store(true);
+        return;
+      }
+    }
+  }
+
+  void read(const std::stop_token& stop) {
+    for (int sequence = 0; sequence < commands_; ++sequence) {
+      const int expected_count = sequence % kExpectedOutputCountCycle;
+      for (int index = 0; index <= expected_count; ++index) {
+        std::optional<Output> next;
+        if (!retry(stop, [&] {
+              next = output_.try_pop();
+              return next.has_value();
+            })) {
+          return;
+        }
+        if (next != Output{sequence, index, index == expected_count}) {
+          failed_.store(true);
+          return;
+        }
+      }
+    }
+  }
+
+  [[nodiscard]] bool failed() const { return failed_.load(); }
+  [[nodiscard]] std::size_t pending_inputs() const { return input_.size(); }
+  [[nodiscard]] std::size_t pending_outputs() const { return output_.size(); }
+
+ private:
   struct Input {
     int sequence;
     int output_count;
   };
+
   struct Output {
     int sequence;
     int index;
     bool end;
-  };
-  constexpr int kCommands = 300;
-  DisruptorSpscChannel<Input> input(kTwoSlotCapacity);
-  DisruptorSpscChannel<Output> output(kFourSlotCapacity);
-  std::atomic<bool> failed{};
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  const auto should_abort = [&] {
-    return failed.load(std::memory_order_acquire) ||
-           std::chrono::steady_clock::now() >= deadline;
+
+    bool operator==(const Output&) const = default;
   };
 
-  std::jthread writer([&](const std::stop_token& stop) {
-    for (int expected = 0; expected < kCommands && !stop.stop_requested();) {
-      // Maximum two business events plus one terminal marker per command.
-      if (output.available_to_write() < kMaximumFramesPerCommand) {
-        if (should_abort()) {
-          failed.store(true);
-          return;
-        }
-        std::this_thread::yield();
-        continue;
-      }
-      auto command = input.try_pop();
-      if (!command) {
-        if (should_abort()) {
-          failed.store(true);
-          return;
-        }
-        std::this_thread::yield();
-        continue;
-      }
-      if (command->sequence != expected ||
-          command->output_count != expected % kExpectedOutputCountCycle) {
-        failed.store(true);
-        return;
-      }
-      for (int index = 0; index < command->output_count; ++index) {
-        if (!output.try_push(
-                Output{.sequence = expected, .index = index, .end = false})) {
-          failed.store(true);
-          return;
-        }
-      }
-      if (!output.try_push(Output{.sequence = expected,
-                                  .index = command->output_count,
-                                  .end = true})) {
-        failed.store(true);
-        return;
-      }
-      ++expected;
-    }
-  });
-
-  std::jthread publisher([&](const std::stop_token& stop) {
-    int expected_command = 0;
-    int expected_index = 0;
-    while (expected_command < kCommands && !stop.stop_requested()) {
-      auto next = output.try_pop();
-      if (!next) {
-        if (should_abort()) {
-          failed.store(true);
-          return;
-        }
-        std::this_thread::yield();
-        continue;
-      }
-      if (next->sequence != expected_command || next->index != expected_index) {
-        failed.store(true);
-        return;
-      }
-      if (next->end) {
-        if (expected_index != expected_command % kExpectedOutputCountCycle) {
-          failed.store(true);
-          return;
-        }
-        ++expected_command;
-        expected_index = 0;
-      } else {
-        ++expected_index;
-      }
-    }
-  });
-
-  for (int sequence = 0; sequence < kCommands; ++sequence) {
-    while (!input.try_push(
-        Input{.sequence = sequence, .output_count = sequence % kOutputCountCycle})) {
-      if (should_abort()) {
-        failed.store(true);
-        break;
+  bool retry(const std::stop_token& stop, const auto& attempt) {
+    while (!stop.stop_requested() && !failed_.load(std::memory_order_acquire) &&
+           std::chrono::steady_clock::now() < deadline_) {
+      if (attempt()) {
+        return true;
       }
       std::this_thread::yield();
     }
-    if (failed.load()) {
-      break;
-    }
+    failed_.store(true);
+    return false;
   }
+
+  bool write_frame(const Input& command) {
+    for (int index = 0; index < command.output_count; ++index) {
+      if (!output_.try_push(Output{command.sequence, index, false})) {
+        return false;
+      }
+    }
+    return output_.try_push(
+        Output{command.sequence, command.output_count, true});
+  }
+
+  const int commands_;
+  DisruptorSpscChannel<Input> input_{kTwoSlotCapacity};
+  DisruptorSpscChannel<Output> output_{kFourSlotCapacity};
+  std::atomic<bool> failed_{false};
+  const std::chrono::steady_clock::time_point deadline_ =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+};
+
+TEST(DisruptorSequencingTest,
+     TwoRingChannelsPreserveZeroOneManyFramesConcurrently) {
+  constexpr int kCommands = 300;
+  ConcurrentFrameTransfer transfer(kCommands);
+  std::jthread writer([&](const std::stop_token& stop) { transfer.write(stop); });
+  std::jthread publisher([&](const std::stop_token& stop) { transfer.read(stop); });
+  transfer.submit();
   writer.join();
   publisher.join();
-  EXPECT_FALSE(failed.load());
-  EXPECT_EQ(input.size(), 0U);
-  EXPECT_EQ(output.size(), 0U);
+  EXPECT_FALSE(transfer.failed());
+  EXPECT_EQ(transfer.pending_inputs(), 0U);
+  EXPECT_EQ(transfer.pending_outputs(), 0U);
 }
 
 TEST(DisruptorSequencingTest, SingleProducerRespectsSlowestGatingConsumer) {
@@ -346,11 +340,11 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
   }
 }
 
-TEST(DisruptorSequencingTest, DependentProcessorCannotOvertakeItsPredecessor) {
+TEST(DisruptorSequencingTest, DependentStagesPreserveOrderAndTerminalGating) {
   Sequence first_done;
   Sequence second_done;
   const std::array<const Sequence*, 1> gates{&second_done};
-  RingBuffer<int, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   const std::array<const Sequence*, 1> dependencies{&first_done};
   SequenceBarrier first_barrier(ring.sequencer(), {});
   SequenceBarrier second_barrier(ring.sequencer(), dependencies);
@@ -364,9 +358,13 @@ TEST(DisruptorSequencingTest, DependentProcessorCannotOvertakeItsPredecessor) {
       [&](const int& value, SequenceNumber) { seen_second.push_back(value); });
   ASSERT_TRUE(ring.try_publish(10));
   ASSERT_TRUE(ring.try_publish(11));
-  EXPECT_EQ(second.poll(4), 0U);
-  EXPECT_EQ(first.poll(4), 2U);
-  EXPECT_EQ(second.poll(4), 2U);
+  EXPECT_EQ(second.poll(2), 0U);
+  EXPECT_EQ(first.poll(2), 2U);
+  EXPECT_FALSE(ring.try_publish(12));
+  ASSERT_EQ(second.poll(1), 1U);
+  EXPECT_TRUE(ring.try_publish(12));
+  EXPECT_FALSE(ring.try_publish(13));
+  EXPECT_EQ(second.poll(2), 1U);
   EXPECT_EQ(seen_first, (std::vector<int>{10, 11}));
   EXPECT_EQ(seen_second, (std::vector<int>{10, 11}));
   EXPECT_EQ(second_done.load(), 1);
@@ -671,204 +669,6 @@ TEST(DisruptorSequencingTest, RejectsInvalidCapacityAndMissingGates) {
                std::invalid_argument);
   EXPECT_THROW((RingBuffer<int, SingleProducerSequencer>(4, {})),
                std::invalid_argument);
-}
-
-TEST(DisruptorSequencingTest, TwoDirectionalRingsFrameOneMatchingCommand) {
-  // MatchingRuntime's RuntimeInput is private. Model its transport shape here
-  // without widening the production API or replacing the existing SPSC rings.
-  struct InputFrame {
-    InputSequence sequence;
-    CoreCommand command;
-  };
-  Sequence input_consumed;
-  Sequence output_consumed;
-  const std::array<const Sequence*, 1> input_gates{&input_consumed};
-  const std::array<const Sequence*, 1> output_gates{&output_consumed};
-  RingBuffer<InputFrame, SingleProducerSequencer> input(kFourSlotCapacity, input_gates);
-  RingBuffer<RuntimeOutput, SingleProducerSequencer> output(kFourSlotCapacity, output_gates);
-  SequenceBarrier input_barrier(input.sequencer(), {});
-  SequenceBarrier output_barrier(output.sequencer(), {});
-  DeterministicMatchingCore core({test_support::instrument()}, 1, 0);
-
-  BatchEventProcessor writer(
-      input, input_barrier, input_consumed,
-      [&](const InputFrame& next, SequenceNumber) {
-        // There is one output producer. Consumer progress can only increase
-        // available space, so this preflight covers the entire event frame.
-        if (output.available_to_write() < core.maximum_output_events() + 1) {
-          throw std::runtime_error(
-              "Output lacks a complete event-frame capacity");
-        }
-        if (core.process(next.command) != MatchingProcessResult::kApplied) {
-          throw std::runtime_error("Core rejected the test command");
-        }
-        std::size_t index = 0;
-        for (const CoreEvent& event : core.events()) {
-          if (!output.try_publish(
-                  RuntimeEventOutput{.input_sequence = next.sequence,
-                                     .output_index = index++,
-                                     .event = event})) {
-            throw std::runtime_error("Output ring backpressured");
-          }
-        }
-        if (!output.try_publish(RuntimeEndOfInput{
-                .input_sequence = next.sequence, .output_count = index})) {
-          throw std::runtime_error("Output end marker backpressured");
-        }
-      });
-  std::vector<RuntimeOutput> published;
-  BatchEventProcessor publisher(
-      output, output_barrier, output_consumed,
-      [&](const RuntimeOutput& frame, SequenceNumber) {
-        published.push_back(frame);
-      });
-
-  const auto command = CoreCommand::new_order(
-      test_support::context(),
-      test_support::uuid("0198a001-0000-7000-8000-000000000091"),
-      test_support::uuid("0198a001-0000-7000-8000-000000000092"),
-      test_support::uuid("0198a001-0000-7000-8000-000000000093"),
-      test_support::instrument(), CoreSide::kBuy, ShareQuantity(10),
-      FixedPrice(1'000'000), CoreOrderType::kLimit, CoreTimeInForce::kRod);
-  ASSERT_TRUE(input.try_publish(InputFrame{42, command}));
-  ASSERT_EQ(writer.poll(1), 1U);
-  ASSERT_EQ(publisher.poll(2), 2U);
-  ASSERT_EQ(published.size(), 2U);
-  const auto& rested = std::get<RuntimeEventOutput>(published.front());
-  const auto& end = std::get<RuntimeEndOfInput>(published.back());
-  EXPECT_EQ(rested.input_sequence, 42U);
-  EXPECT_EQ(rested.event.type, CoreEventType::kOrderRested);
-  EXPECT_EQ(rested.event.order_id, command.new_order().order_id);
-  EXPECT_EQ(end.input_sequence, 42U);
-  EXPECT_EQ(end.output_count, 1U);
-  EXPECT_EQ(core.resting_order_count(test_support::instrument()), 1U);
-}
-
-TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
-  // An event stays in the same ring across two dependent consumers. This is
-  // intentionally a small, bounded topology example, not a Kafka adapter.
-  constexpr std::size_t kMaximumFrames = 8;
-  struct MatchingFrame {
-    InputSequence input_sequence;
-    CoreCommand command;
-    std::array<std::optional<RuntimeOutput>, kMaximumFrames> outputs{};
-    std::size_t output_size{};
-  };
-
-  Sequence matched;
-  Sequence published;
-  const std::array<const Sequence*, 1> gates{&published};
-  const std::array<const Sequence*, 1> dependencies{&matched};
-  RingBuffer<MatchingFrame, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
-  PipelineFailure failure;
-  SequenceBarrier matching_barrier(ring.sequencer(), {}, &failure);
-  SequenceBarrier publishing_barrier(ring.sequencer(), dependencies, &failure);
-  DeterministicMatchingCore core({test_support::instrument()}, kFixtureRestingPerSide, 0);
-  ASSERT_LE(core.maximum_output_events() + 1, kMaximumFrames);
-
-  BatchEventProcessor matching(
-      ring, matching_barrier, matched,
-      [&](const MatchingFrame&, SequenceNumber sequence) {
-        MatchingFrame& frame = ring.at_for_stage(sequence);
-        if (core.process(frame.command) != MatchingProcessResult::kApplied) {
-          throw std::runtime_error("Single-ring Matching rejected command");
-        }
-        for (const CoreEvent& event : core.events()) {
-          if (frame.output_size == frame.outputs.size()) {
-            throw std::logic_error(
-                "Single-ring output batch exceeds slot bound");
-          }
-          const auto index = frame.output_size++;
-          frame.outputs.at(index).emplace(
-              RuntimeEventOutput{.input_sequence = frame.input_sequence,
-                                 .output_index = index,
-                                 .event = event});
-        }
-        if (frame.output_size == frame.outputs.size()) {
-          throw std::logic_error("Single-ring output end marker exceeds bound");
-        }
-        frame.outputs.at(frame.output_size++)
-            .emplace(RuntimeEndOfInput{.input_sequence = frame.input_sequence,
-                                       .output_count = core.events().size()});
-      },
-      &failure);
-  std::vector<RuntimeOutput> delivered;
-  BatchEventProcessor publisher(
-      ring, publishing_barrier, published,
-      [&](const MatchingFrame& frame, SequenceNumber) {
-        for (std::size_t index = 0; index < frame.output_size; ++index) {
-          delivered.push_back(frame.outputs.at(index).value());
-        }
-      },
-      &failure);
-
-  const auto make_order = [](std::string_view command_id,
-                             std::string_view order_id, CoreSide side,
-                             std::int64_t quantity, CoreTimeInForce tif) {
-    return CoreCommand::new_order(
-        test_support::context(), test_support::uuid(command_id),
-        test_support::uuid(order_id),
-        test_support::uuid("0198a001-0000-7000-8000-0000000000aa"),
-        test_support::instrument(), side, ShareQuantity(quantity),
-        FixedPrice(kFixtureLimitPriceUnits), CoreOrderType::kLimit, tif);
-  };
-  const auto resting_first =
-      make_order("0198a001-0000-7000-8000-000000000091",
-                 "0198a001-0000-7000-8000-000000000092", CoreSide::kBuy, 10,
-                 CoreTimeInForce::kRod);
-  const auto resting_second =
-      make_order("0198a001-0000-7000-8000-000000000093",
-                 "0198a001-0000-7000-8000-000000000094", CoreSide::kBuy, 10,
-                 CoreTimeInForce::kRod);
-  const auto crossing = make_order("0198a001-0000-7000-8000-000000000095",
-                                   "0198a001-0000-7000-8000-000000000096",
-                                   CoreSide::kSell, 30, CoreTimeInForce::kIoc);
-  ASSERT_TRUE(ring.try_publish(MatchingFrame{42, resting_first}));
-  ASSERT_TRUE(ring.try_publish(MatchingFrame{43, resting_second}));
-  EXPECT_EQ(publisher.poll(2), 0U);
-  EXPECT_FALSE(ring.try_publish(MatchingFrame{44, crossing}));
-  ASSERT_EQ(matching.poll(2), 2U);
-  EXPECT_EQ(matched.load(), 1);
-  EXPECT_FALSE(ring.try_publish(MatchingFrame{44, crossing}));
-  ASSERT_EQ(publisher.poll(1), 1U);
-  ASSERT_TRUE(ring.try_publish(MatchingFrame{44, crossing}));
-  EXPECT_EQ(publisher.poll(2), 1U);
-  ASSERT_EQ(matching.poll(1), 1U);
-  ASSERT_EQ(publisher.poll(1), 1U);
-  ASSERT_EQ(delivered.size(), 8U);
-  for (std::size_t index = 0; index < kExpectedRestingInputs; ++index) {
-    const auto& event = std::get<RuntimeEventOutput>(delivered[index * kExpectedRecordsPerRestingInput]);
-    const auto& end = std::get<RuntimeEndOfInput>(delivered[(index * kExpectedRecordsPerRestingInput) + 1]);
-    EXPECT_EQ(event.input_sequence, 42U + index);
-    EXPECT_EQ(event.output_index, 0U);
-    EXPECT_EQ(event.event.type, CoreEventType::kOrderRested);
-    EXPECT_EQ(end.input_sequence, 42U + index);
-    EXPECT_EQ(end.output_count, 1U);
-  }
-  for (std::size_t index = 0; index < kExpectedCrossingOutputs; ++index) {
-    const auto& event = std::get<RuntimeEventOutput>(delivered[kExpectedCrossingStart + index]);
-    EXPECT_EQ(event.input_sequence, 44U);
-    EXPECT_EQ(event.output_index, index);
-    EXPECT_EQ(event.event.type, index < 2 ? CoreEventType::kTradeExecuted
-                                          : CoreEventType::kOrderCancelled);
-  }
-  const auto& crossing_end = std::get<RuntimeEndOfInput>(delivered[kExpectedCrossingEnd]);
-  EXPECT_EQ(crossing_end.input_sequence, 44U);
-  EXPECT_EQ(crossing_end.output_count, 3U);
-  EXPECT_EQ(core.resting_order_count(test_support::instrument()), 0U);
-
-  const auto close = CoreCommand::close(
-      test_support::context(),
-      test_support::uuid("0198a001-0000-7000-8000-000000000097"));
-  ASSERT_TRUE(ring.try_publish(MatchingFrame{45, close}));
-  ASSERT_EQ(matching.poll(1), 1U);
-  ASSERT_EQ(publisher.poll(1), 1U);
-  ASSERT_EQ(delivered.size(), 9U);
-  const auto& empty_end = std::get<RuntimeEndOfInput>(delivered.back());
-  EXPECT_EQ(empty_end.input_sequence, 45U);
-  EXPECT_EQ(empty_end.output_count, 0U);
-  EXPECT_EQ(published.load(), 3);
-  EXPECT_FALSE(failure.failed());
 }
 
 }  // namespace

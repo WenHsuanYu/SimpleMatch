@@ -146,11 +146,13 @@ failure stops subsequent event processing when a processor observes it. A
 failure can race with an acknowledgement already in progress. This module
 does not provide a global atomic failure-and-acknowledgement transaction.
 
-The original two-ring GTest is an illustrative example, not the production
-integration. `MatchingRuntime` checks capacity for the maximum Core event
-burst and its end marker **before** it consumes a command or mutates the
-order book. An insufficient output capacity retains the unread input and
-returns ordinary backpressure, not terminal failure.
+The illustrative two-ring and one-ring Matching examples are retired.
+The actual `MatchingRuntime` tests cover command and event identity,
+framing and backpressure; the generic sequencing tests cover terminal
+gating and dependent-stage ordering. `MatchingRuntime` checks capacity for
+the maximum Core event burst and its end marker **before** it consumes a
+command or mutates the order book. An insufficient output capacity retains
+the unread input and returns ordinary backpressure, not terminal failure.
 `available_to_write()` is stable against new claims only for a single owning
 producer. It is advisory when several producers claim concurrently. An input
 consumer sequence records in-memory progress, not Kafka publication ACK or

@@ -363,13 +363,18 @@ configured_open_barrier(std::int32_t partition,
   return command;
 }
 
+struct FixtureOrderIdentity {
+  std::string_view command_id;
+  std::string_view order_id;
+  std::string_view account_id;
+};
+
 simplematch::matching::runtime::v1::MatchingCommand
-limit_order(std::string_view command_id, std::string_view order_id,
-            std::string_view account_id, simplematch::common::v2::Side side) {
-  auto command = base_command(command_id);
+limit_order(const FixtureOrderIdentity& identity, simplematch::common::v2::Side side) {
+  auto command = base_command(identity.command_id);
   auto *order = command.mutable_new_order();
-  order->set_order_id(std::string(order_id));
-  order->set_account_id(std::string(account_id));
+  order->set_order_id(std::string(identity.order_id));
+  order->set_account_id(std::string(identity.account_id));
   order->mutable_instrument()->set_venue_mic("XTAI");
   order->mutable_instrument()->set_symbol("2330");
   order->set_side(side);
@@ -423,14 +428,14 @@ void publish_fixture(std::string_view brokers, std::string_view topic) {
                                    "unable to create fixture producer: ");
   publish(*producer, topic, open_barrier());
   publish(*producer, topic,
-          limit_order("0198a001-0000-7000-8000-000000000002",
-                      "0198a001-0000-7000-8000-000000000012",
-                      "0198a001-0000-7000-8000-0000000000aa",
+          limit_order({.command_id = "0198a001-0000-7000-8000-000000000002",
+                       .order_id = "0198a001-0000-7000-8000-000000000012",
+                       .account_id = "0198a001-0000-7000-8000-0000000000aa"},
                       simplematch::common::v2::SIDE_SELL));
   publish(*producer, topic,
-          limit_order("0198a001-0000-7000-8000-000000000003",
-                      "0198a001-0000-7000-8000-000000000013",
-                      "0198a001-0000-7000-8000-0000000000bb",
+          limit_order({.command_id = "0198a001-0000-7000-8000-000000000003",
+                       .order_id = "0198a001-0000-7000-8000-000000000013",
+                       .account_id = "0198a001-0000-7000-8000-0000000000bb"},
                       simplematch::common::v2::SIDE_BUY));
   const auto flush_error = producer->flush(10'000);
   if (flush_error != RdKafka::ERR_NO_ERROR || delivery_state.failed()) {

@@ -275,14 +275,18 @@ CoreUuid uuid(std::string_view value) {
   return *parsed;
 }
 
-CoreCommand resting_buy() {
+MatchingCommandContext bounded_memory_context() {
   const auto context = MatchingCommandContext::create(
       kArtifactIdentity, "2026-08-11-regular", "stable-least-loaded-v1", 0);
   if (!context.has_value()) {
     throw std::logic_error("invalid memory profile context");
   }
+  return *context;
+}
+
+CoreCommand resting_buy() {
   return CoreCommand::new_order(
-      *context, uuid("0198a001-0000-7000-8000-000000000011"),
+      bounded_memory_context(), uuid("0198a001-0000-7000-8000-000000000011"),
       uuid("0198a001-0000-7000-8000-000000000022"),
       uuid("0198a001-0000-7000-8000-000000000033"), instruments(1).front(),
       CoreSide::kBuy, ShareQuantity(1), FixedPrice(kFixtureLimitPriceUnits),
@@ -765,6 +769,60 @@ TEST(MatchingMemoryEnvelopeTest,
   print_layout_projection();
 }
 
+void exercise_small_runtime(MatchingRuntime& runtime) {
+  ASSERT_TRUE(runtime.submit(CoreCommand::open(
+      bounded_memory_context(), uuid("0198a001-0000-7000-8000-000000000001"), 15)).has_value());
+  ASSERT_EQ(runtime.process_one(), MatchingRuntimeStep::kProcessed);
+  ASSERT_TRUE(runtime.take_output().has_value());
+  ASSERT_EQ(runtime.output_size(), 0U);
+  ASSERT_TRUE(runtime.submit(resting_buy()).has_value());
+  ASSERT_EQ(runtime.process_one(), MatchingRuntimeStep::kProcessed);
+}
+
+void expect_small_ring_high_water(const MatchingRuntime& runtime) {
+  const auto metrics = runtime.metrics();
+  EXPECT_EQ(metrics.input_capacity, kSmallInputSlots);
+  EXPECT_EQ(metrics.output_capacity, kSmallOutputSlots);
+  EXPECT_EQ(metrics.input_high_watermark, 1U);
+  EXPECT_EQ(metrics.output_high_watermark, 2U);
+  EXPECT_EQ(metrics.output_occupancy, 2U);
+  std::cout << "MEMORY_HIGH_WATER input=" << metrics.input_high_watermark
+            << " output=" << metrics.output_high_watermark << '\n';
+}
+
+void sample_small_runtime(const MemorySample& baseline,
+                          const std::shared_ptr<OfflinePermit>& permit) {
+  auto core = make_core(1, kSmallRestingPerSide);
+  ASSERT_EQ(core->maximum_output_events(), 17U);
+  const auto after_core = memory_sample();
+  ASSERT_TRUE(after_core.has_value());
+  print_sample("small_core", baseline, test_support::checked_optional(after_core));
+
+  MatchingRuntime runtime(std::move(core), kSmallInputSlots,
+                          kSmallOutputSlots, permit);
+  const auto after_runtime = memory_sample();
+  ASSERT_TRUE(after_runtime.has_value());
+  print_sample("small_runtime", test_support::checked_optional(after_core),
+               test_support::checked_optional(after_runtime));
+  ASSERT_NO_FATAL_FAILURE(exercise_small_runtime(runtime));
+  expect_small_ring_high_water(runtime);
+}
+
+void sample_small_coordinator(const MemorySample& baseline,
+                              const std::shared_ptr<OfflinePermit>& permit) {
+  PartitionReplayCoordinator coordinator(
+      {.topic = "matching.commands", .partition = 0}, identity(), permit,
+      make_core(1, kSmallRestingPerSide), kSmallInputSlots, kSmallOutputSlots,
+      kSmallMaximumDistinct, kSmallMaximumPending);
+  EXPECT_EQ(coordinator.runtime().maximum_output_events(), 17U);
+  EXPECT_EQ(coordinator.runtime().metrics().output_capacity, kSmallOutputSlots);
+  EXPECT_EQ(coordinator.status().pending_publication_count, 0U);
+  const auto after_coordinator = memory_sample();
+  ASSERT_TRUE(after_coordinator.has_value());
+  print_sample("small_coordinator", baseline,
+               test_support::checked_optional(after_coordinator));
+}
+
 TEST(MatchingMemoryEnvelopeTest,
      SamplesBoundedOneBookConstructorsAndRingHighWater) {
   const auto baseline = memory_sample();
@@ -772,59 +830,14 @@ TEST(MatchingMemoryEnvelopeTest,
     GTEST_SKIP() << "Linux /proc/self/status and getrusage are required";
   }
   const auto permit = std::make_shared<OfflinePermit>();
-  {
-    auto core = make_core(1, kSmallRestingPerSide);
-    ASSERT_EQ(core->maximum_output_events(), 17U);
-    const auto after_core = memory_sample();
-    ASSERT_TRUE(after_core.has_value());
-    print_sample("small_core", *baseline, test_support::checked_optional(after_core));
-
-    MatchingRuntime runtime(std::move(core), kSmallInputSlots,
-                            kSmallOutputSlots, permit);
-    const auto after_runtime = memory_sample();
-    ASSERT_TRUE(after_runtime.has_value());
-    print_sample("small_runtime", test_support::checked_optional(after_core), test_support::checked_optional(after_runtime));
-
-    const auto context = MatchingCommandContext::create(
-        kArtifactIdentity, "2026-08-11-regular", "stable-least-loaded-v1", 0);
-    ASSERT_TRUE(context.has_value());
-    ASSERT_TRUE(
-        runtime
-            .submit(CoreCommand::open(
-                test_support::checked_optional(context), uuid("0198a001-0000-7000-8000-000000000001"), 15))
-            .has_value());
-    ASSERT_EQ(runtime.process_one(), MatchingRuntimeStep::kProcessed);
-    ASSERT_TRUE(runtime.take_output().has_value());
-    ASSERT_EQ(runtime.output_size(), 0U);
-    ASSERT_TRUE(runtime.submit(resting_buy()).has_value());
-    ASSERT_EQ(runtime.process_one(), MatchingRuntimeStep::kProcessed);
-    const auto metrics = runtime.metrics();
-    EXPECT_EQ(metrics.input_capacity, kSmallInputSlots);
-    EXPECT_EQ(metrics.output_capacity, kSmallOutputSlots);
-    EXPECT_EQ(metrics.input_high_watermark, 1U);
-    EXPECT_EQ(metrics.output_high_watermark, 2U);
-    EXPECT_EQ(metrics.output_occupancy, 2U);
-    std::cout << "MEMORY_HIGH_WATER input=" << metrics.input_high_watermark
-              << " output=" << metrics.output_high_watermark << '\n';
-  }
+  ASSERT_NO_FATAL_FAILURE(sample_small_runtime(
+      test_support::checked_optional(baseline), permit));
   const auto after_runtime_destroy = memory_sample();
   ASSERT_TRUE(after_runtime_destroy.has_value());
-  print_sample("small_runtime_destroyed", *baseline, test_support::checked_optional(after_runtime_destroy));
-
-  {
-    PartitionReplayCoordinator coordinator(
-        {.topic = "matching.commands", .partition = 0}, identity(), permit,
-        make_core(1, kSmallRestingPerSide), kSmallInputSlots, kSmallOutputSlots,
-        kSmallMaximumDistinct, kSmallMaximumPending);
-    EXPECT_EQ(coordinator.runtime().maximum_output_events(), 17U);
-    EXPECT_EQ(coordinator.runtime().metrics().output_capacity,
-              kSmallOutputSlots);
-    EXPECT_EQ(coordinator.status().pending_publication_count, 0U);
-    const auto after_coordinator = memory_sample();
-    ASSERT_TRUE(after_coordinator.has_value());
-    print_sample("small_coordinator", test_support::checked_optional(after_runtime_destroy),
-                 test_support::checked_optional(after_coordinator));
-  }
+  print_sample("small_runtime_destroyed", test_support::checked_optional(baseline),
+               test_support::checked_optional(after_runtime_destroy));
+  sample_small_coordinator(test_support::checked_optional(after_runtime_destroy),
+                           permit);
 }
 
 TEST(MatchingMemoryEnvelopeTest,

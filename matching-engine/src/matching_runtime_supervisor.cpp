@@ -415,51 +415,80 @@ std::string MatchingRuntimeSupervisor::failure_reason() const {
   return failure_reason_;
 }
 
+bool MatchingRuntimeSupervisor::pin_and_wait_for_startup() {
+#ifdef __linux__
+  static_cast<void>(pthread_setname_np(pthread_self(), "matching-writer"));
+#endif
+  if (!cpu_affinity_->pin_current_thread()) {
+    fail_closed("MATCHING_WRITER_CPU_AFFINITY_FAILED");
+    return false;
+  }
+  {
+    std::scoped_lock const lock(control_mutex_);
+    writer_pinned_.store(true, std::memory_order_release);
+    if (state_.load(std::memory_order_acquire) == MatchingRuntimeSupervisorState::kStarting) {
+      state_.store(MatchingRuntimeSupervisorState::kParked, std::memory_order_release);
+    }
+  }
+  notify_all();
+
+  std::unique_lock lock(control_mutex_);
+  control_condition_.wait(lock, [this] {
+    return startup_released_.load(std::memory_order_acquire) ||
+           stop_requested_.load(std::memory_order_acquire);
+  });
+  lock.unlock();
+  return true;
+}
+
+bool MatchingRuntimeSupervisor::check_writer_processing_permission() {
+  if (state() == MatchingRuntimeSupervisorState::kQuiescing) {
+    bool deadline_expired = false;
+    {
+      std::scoped_lock const deadline_lock(control_mutex_);
+      deadline_expired = shutdown_deadline_.has_value() &&
+                         std::chrono::steady_clock::now() >= *shutdown_deadline_;
+    }
+    if (deadline_expired) {
+      fail_closed("MATCHING_SHUTDOWN_DEADLINE_EXCEEDED");
+      return false;
+    }
+  }
+  if (!ownership_permit_->allows_processing()) {
+    fail_closed("MATCHING_OWNERSHIP_LOST");
+    return false;
+  }
+  return !stop_requested();
+}
+
+void MatchingRuntimeSupervisor::update_writer_idle_state(MatchingRuntimeStep step) {
+  const auto desired = step == MatchingRuntimeStep::kOutputBackpressured
+                           ? MatchingRuntimeSupervisorState::kBackpressured
+                           : MatchingRuntimeSupervisorState::kRunning;
+  auto observed = state_.load(std::memory_order_acquire);
+  while (observed == MatchingRuntimeSupervisorState::kRunning ||
+         observed == MatchingRuntimeSupervisorState::kBackpressured) {
+    if (observed == desired) {
+      break;
+    }
+    if (state_.compare_exchange_weak(observed, desired,
+                                     std::memory_order_acq_rel,
+                                     std::memory_order_acquire)) {
+      break;
+    }
+  }
+}
+
 void MatchingRuntimeSupervisor::writer_loop() {
   try {
-#ifdef __linux__
-    static_cast<void>(pthread_setname_np(pthread_self(), "matching-writer"));
-#endif
-    if (!cpu_affinity_->pin_current_thread()) {
-      fail_closed("MATCHING_WRITER_CPU_AFFINITY_FAILED");
+    if (!pin_and_wait_for_startup()) {
       mark_writer_stopped();
       return;
     }
-    {
-      std::scoped_lock const lock(control_mutex_);
-      writer_pinned_.store(true, std::memory_order_release);
-      if (state_.load(std::memory_order_acquire) == MatchingRuntimeSupervisorState::kStarting) {
-        state_.store(MatchingRuntimeSupervisorState::kParked, std::memory_order_release);
-      }
-    }
-    notify_all();
-
-    std::unique_lock lock(control_mutex_);
-    control_condition_.wait(lock, [this] {
-      return startup_released_.load(std::memory_order_acquire) ||
-             stop_requested_.load(std::memory_order_acquire);
-    });
-    lock.unlock();
 
     std::chrono::microseconds backoff{1};
     while (!stop_requested_.load(std::memory_order_acquire)) {
-      if (state() == MatchingRuntimeSupervisorState::kQuiescing) {
-        bool deadline_expired = false;
-        {
-          std::scoped_lock const deadline_lock(control_mutex_);
-          deadline_expired = shutdown_deadline_.has_value() &&
-                             std::chrono::steady_clock::now() >= *shutdown_deadline_;
-        }
-        if (deadline_expired) {
-          fail_closed("MATCHING_SHUTDOWN_DEADLINE_EXCEEDED");
-          break;
-        }
-      }
-      if (!ownership_permit_->allows_processing()) {
-        fail_closed("MATCHING_OWNERSHIP_LOST");
-        break;
-      }
-      if (stop_requested()) {
+      if (!check_writer_processing_permission()) {
         break;
       }
       const auto step = runtime_.process_one();
@@ -487,21 +516,7 @@ void MatchingRuntimeSupervisor::writer_loop() {
           state() == MatchingRuntimeSupervisorState::kFailedClosed) {
         break;
       }
-      const auto desired = step == MatchingRuntimeStep::kOutputBackpressured
-                               ? MatchingRuntimeSupervisorState::kBackpressured
-                               : MatchingRuntimeSupervisorState::kRunning;
-      auto observed = state_.load(std::memory_order_acquire);
-      while (observed == MatchingRuntimeSupervisorState::kRunning ||
-             observed == MatchingRuntimeSupervisorState::kBackpressured) {
-        if (observed == desired) {
-          break;
-        }
-        if (state_.compare_exchange_weak(observed, desired,
-                                         std::memory_order_acq_rel,
-                                         std::memory_order_acquire)) {
-          break;
-        }
-      }
+      update_writer_idle_state(step);
       if (state() == MatchingRuntimeSupervisorState::kQuiescing &&
           runtime_.input_size() == 0) {
         break;
@@ -538,7 +553,7 @@ void MatchingRuntimeSupervisor::ownership_loop() {
   notify_all();
 }
 
-void MatchingRuntimeSupervisor::wait_for_work(std::chrono::microseconds &backoff) {
+void MatchingRuntimeSupervisor::wait_for_work(std::chrono::microseconds &backoff) const {
   switch (options_.wait_strategy) {
     case RuntimeWaitStrategy::kBusySpin:
       return;

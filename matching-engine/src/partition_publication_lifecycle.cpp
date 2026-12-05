@@ -78,9 +78,7 @@ PartitionReplayCoordinator::PartitionPublicationLifecycle::enqueue(
     return owner.fail_closed("MATCHING_PUBLICATION_ID_EXHAUSTED");
   }
   pending_publications_.push_back(PendingPublication{
-      .record = record,
-      .state = PublicationState::kPending,
-      .publication_id = PublicationId{next_publication_id_.value++}});
+      record, PublicationId{next_publication_id_.value++}});
   return PartitionReplayResult::kAccepted;
 }
 
@@ -137,8 +135,7 @@ PartitionReplayCoordinator::PartitionPublicationLifecycle::next_publication(
         retry->state != PublicationState::kPending) {
       return std::nullopt;
     }
-    return PublicationOffer{.record = retry->record,
-                            .id = retry->publication_id};
+    return PublicationOffer{retry->record, retry->publication_id};
   }
   const auto next = std::ranges::find_if(
       pending_publications_, [this](const PendingPublication& publication) {
@@ -150,7 +147,7 @@ PartitionReplayCoordinator::PartitionPublicationLifecycle::next_publication(
   if (next == pending_publications_.end()) {
     return std::nullopt;
   }
-  return PublicationOffer{.record = next->record, .id = next->publication_id};
+  return PublicationOffer{next->record, next->publication_id};
 }
 
 bool PartitionReplayCoordinator::PartitionPublicationLifecycle::

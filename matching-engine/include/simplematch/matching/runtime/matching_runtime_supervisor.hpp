@@ -167,9 +167,12 @@ public:
 private:
  enum class FailureMode { kAlways, kUnlessShuttingDown };
  [[nodiscard]] bool transition_to_failure(std::string reason, FailureMode mode);
+ [[nodiscard]] bool pin_and_wait_for_startup();
+ [[nodiscard]] bool check_writer_processing_permission();
+ void update_writer_idle_state(MatchingRuntimeStep step);
  void writer_loop();
  void ownership_loop();
- void wait_for_work(std::chrono::microseconds& backoff);
+ void wait_for_work(std::chrono::microseconds& backoff) const;
  void mark_writer_stopped();
  void notify_all();
  void join_threads();

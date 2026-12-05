@@ -3,7 +3,6 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <iomanip>
 #include <iostream>
@@ -191,7 +190,7 @@ std::size_t parse_positive_size(std::string_view name, std::string_view value) {
                               " must be a positive integer");
 }
 
-Options parse_options(int argc, char **argv) {
+std::optional<Options> parse_options(int argc, char **argv) {
   Options options;
   const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
   for (int index = 1; index < argc; ++index) {
@@ -199,7 +198,7 @@ Options parse_options(int argc, char **argv) {
     if (argument == "--help") {
       std::cout << "Usage: simplematch-matching-capacity-benchmark [--warmup N] "
                    "[--iterations N] [--maximum-resting-orders N]\n";
-      std::exit(0);
+      return std::nullopt;
     }
     if (index + 1 >= argc) {
       throw std::invalid_argument("missing value for " + std::string(argument));
@@ -532,7 +531,11 @@ int main(int argc, char **argv) {
   using simplematch::matching::effective_cpu_affinity;
   using simplematch::matching::kUsageErrorExitCode;
   try {
-    const Options options = parse_options(argc, argv);
+    const auto parsed_options = parse_options(argc, argv);
+    if (!parsed_options.has_value()) {
+      return 0;
+    }
+    const Options& options = *parsed_options;
     const std::vector<CoreInstrument> instruments = production_instruments();
     const std::vector<WorkItem> work = make_work(instruments, options);
     DeterministicMatchingCore core(instruments, options.maximum_resting_orders, 0);

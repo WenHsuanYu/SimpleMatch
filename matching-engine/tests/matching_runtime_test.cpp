@@ -1,5 +1,6 @@
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 
+#include <array>
 #include <atomic>
 #include <barrier>
 #include <chrono>
@@ -753,37 +754,45 @@ TEST(MatchingRuntimeSupervisorTest,
       writer_exited.try_acquire_for(std::chrono::seconds(5));
 
   std::barrier launch{kLaunchBarrierParticipants};
-  bool first_stopped = false;
-  bool second_stopped = false;
-  std::exception_ptr first_failure;
-  std::exception_ptr second_failure;
-  std::jthread first([&] {
+  std::counting_semaphore<2> calling_wait{0};
+  std::counting_semaphore<2> returned{0};
+  struct WaiterResult {
+    bool stopped{};
+    std::exception_ptr failure;
+  };
+  std::array<WaiterResult, 2> results{};
+  const auto wait = [&](WaiterResult& result) {
     launch.arrive_and_wait();
+    calling_wait.release();
     try {
-      first_stopped = supervisor.wait_until_stopped(std::chrono::seconds(kStopObservationTimeoutSeconds));
+      result.stopped =
+          supervisor.wait_until_stopped(std::chrono::seconds(kStopObservationTimeoutSeconds));
     } catch (...) {
-      first_failure = std::current_exception();
+      result.failure = std::current_exception();
     }
-  });
-  std::jthread second([&] {
-    launch.arrive_and_wait();
-    try {
-      second_stopped = supervisor.wait_until_stopped(std::chrono::seconds(kStopObservationTimeoutSeconds));
-    } catch (...) {
-      second_failure = std::current_exception();
-    }
-  });
+    returned.release();
+  };
+  std::jthread first([&] { wait(results.front()); });
+  std::jthread second([&] { wait(results.back()); });
   launch.arrive_and_wait();
-  // Both waiters have been released; the observer remains blocked.
+  const bool first_calling = calling_wait.try_acquire_for(std::chrono::seconds(kHandshakeTimeoutSeconds));
+  const bool second_calling = calling_wait.try_acquire_for(std::chrono::seconds(kHandshakeTimeoutSeconds));
+  // The public interface cannot prove entry into the internal join. Keep the
+  // observer blocked until both contenders have approached wait and neither
+  // has returned during the bounded observation window.
+  constexpr auto kConcurrentWaitObservation = std::chrono::milliseconds(100);
+  const bool returned_early = returned.try_acquire_for(kConcurrentWaitObservation);
   release_observer.release();
   first.join();
   second.join();
 
   EXPECT_TRUE(writer_stopped);
-  EXPECT_EQ(first_failure, nullptr);
-  EXPECT_EQ(second_failure, nullptr);
-  EXPECT_TRUE(first_stopped);
-  EXPECT_TRUE(second_stopped);
+  EXPECT_TRUE(first_calling && second_calling);
+  EXPECT_FALSE(returned_early);
+  for (const auto& result : results) {
+    EXPECT_EQ(result.failure, nullptr);
+    EXPECT_TRUE(result.stopped);
+  }
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
   EXPECT_EQ(supervisor.failure_reason(), "MATCHING_TEST_CONCURRENT_JOIN");
 }
@@ -1073,9 +1082,10 @@ TEST(MatchingRuntimeTest, BoundedInputRingNeverOverwritesAnUnreadCommand) {
   const auto permit = ready_permit();
   MatchingRuntime runtime(core(), 1, kFixtureOutputCapacity, permit);
 
-  EXPECT_TRUE(runtime.submit(order(
+  const auto first = order(
       "0198a001-0000-7000-8000-000000000001",
-      "0198a001-0000-7000-8000-000000000011")));
+      "0198a001-0000-7000-8000-000000000011");
+  EXPECT_TRUE(runtime.submit(first));
   EXPECT_FALSE(runtime.submit(order(
       "0198a001-0000-7000-8000-000000000002",
       "0198a001-0000-7000-8000-000000000012")));
@@ -1091,6 +1101,8 @@ TEST(MatchingRuntimeTest, BoundedInputRingNeverOverwritesAnUnreadCommand) {
   const auto &framed_end = std::get<RuntimeEndOfInput>(test_support::checked_optional(end));
   EXPECT_EQ(framed_event.input_sequence, 0U);
   EXPECT_EQ(framed_event.output_index, 0U);
+  EXPECT_EQ(framed_event.event.type, CoreEventType::kOrderRested);
+  EXPECT_EQ(framed_event.event.order_id, first.new_order().order_id);
   EXPECT_EQ(framed_end.input_sequence, 0U);
   EXPECT_EQ(framed_end.output_count, 1U);
 

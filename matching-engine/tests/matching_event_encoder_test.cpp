@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "common_v2.pb.h"
@@ -378,31 +379,33 @@ TEST(MatchingEventEncoderTest, ReplayProducesTheSameKafkaRecordsByteForByte) {
   }
 }
 
-TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
+constexpr std::uint32_t kSeededReplaySeed = 0x20261124U;
+
+std::vector<CoreCommand> seeded_replay_commands(const CoreInstrument& other) {
   constexpr auto kCloseCommandIdSuffix = 130;
-  constexpr auto kReplayRestingPerSide = 64;
-  constexpr auto kReplayPauseMicroseconds = 50;
-  constexpr std::uint32_t seed = 0x20261124U;
-  std::mt19937 workload(seed);
-  std::mt19937 pauses(seed + 1U);
+  constexpr auto kTimeInForceChoices = 3;
+  constexpr auto kQuantityChoices = 200;
+  constexpr auto kBasePrice = 990'000;
+  constexpr auto kPriceTick = 10'000;
+  constexpr auto kPriceChoices = 3;
+  std::mt19937 workload(kSeededReplaySeed);
   const auto identifier = [](std::uint8_t index) {
     auto id = uuid("0198a001-0000-7000-8000-000000000000");
     id.bytes.back() = index;
     return id;
   };
-  const auto other = test_support::checked_optional(CoreInstrument::create("XTAI", "2317"));
   const auto account = uuid("0198a001-0000-7000-8000-0000000000aa");
   std::vector<CoreCommand> commands;
   commands.push_back(CoreCommand::open(context(), identifier(1), kFixturePartitionCount));
   for (std::uint8_t index = kFirstReplayOrderId; index < kCloseCommandIdSuffix; index += kReplayOrderIdStride) {
     const auto book = workload() % 2 == 0 ? instrument() : other;
     const auto side = workload() % 2 == 0 ? CoreSide::kBuy : CoreSide::kSell;
-    const auto tif = workload() % 3;
+    const auto tif = workload() % kTimeInForceChoices;
     const auto immediate_tif = tif == 1 ? CoreTimeInForce::kIoc : CoreTimeInForce::kFok;
     const ShareQuantity quantity(1 +
-                                 static_cast<std::int64_t>(workload() % 200));
+                                 static_cast<std::int64_t>(workload() % kQuantityChoices));
     const FixedPrice price(
-        990'000 + (10'000 * static_cast<std::int64_t>(workload() % 3)));
+        kBasePrice + (kPriceTick * static_cast<std::int64_t>(workload() % kPriceChoices)));
     commands.push_back(CoreCommand::new_order(
         context(), identifier(index), identifier(index), account, book, side,
         quantity, price, CoreOrderType::kLimit,
@@ -415,13 +418,51 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
   }
   commands.push_back(
       CoreCommand::close(context(), identifier(kCloseCommandIdSuffix)));
+  return commands;
+}
 
-  DeterministicMatchingCore first({instrument(), other}, kReplayRestingPerSide,
-                                  0);
-  DeterministicMatchingCore replay({instrument(), other}, kReplayRestingPerSide,
-                                   0);
-  const MatchingEventEncoder first_encoder;
-  const MatchingEventEncoder replay_encoder;
+struct ReplayStream {
+  DeterministicMatchingCore core;
+  MatchingEventEncoder encoder;
+};
+
+struct ReplayStreams {
+  ReplayStream first;
+  ReplayStream replay;
+};
+
+void expect_replay_outputs(const CoreCommand& command, std::int64_t offset,
+                           const ReplayStreams& streams,
+                           std::size_t& event_count) {
+  const auto& [first, replay] = streams;
+  ASSERT_EQ(first.core.events().size(), replay.core.events().size());
+  for (std::size_t index = 0; index < first.core.events().size(); ++index) {
+    SCOPED_TRACE(index);
+    const auto expected = first.encoder.encode(command.context, offset, first.core.events()[index]);
+    const auto actual = replay.encoder.encode(command.context, offset, replay.core.events()[index]);
+    ASSERT_TRUE(expected.has_value());
+    ASSERT_TRUE(actual.has_value());
+    const auto& lhs = test_support::checked_optional(expected);
+    const auto& rhs = test_support::checked_optional(actual);
+    EXPECT_EQ((std::tie(lhs.key, lhs.value, lhs.partition_id,
+                        lhs.source_input_offset, lhs.output_index)),
+              (std::tie(rhs.key, rhs.value, rhs.partition_id,
+                        rhs.source_input_offset, rhs.output_index)));
+    ++event_count;
+  }
+}
+
+TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
+  constexpr auto kReplayRestingPerSide = 64;
+  constexpr auto kReplayPauseMicroseconds = 50;
+  std::mt19937 pauses(kSeededReplaySeed + 1U);
+  const auto other = test_support::checked_optional(CoreInstrument::create("XTAI", "2317"));
+  const auto commands = seeded_replay_commands(other);
+  ReplayStreams streams{
+      .first = {DeterministicMatchingCore({instrument(), other}, kReplayRestingPerSide, 0), {}},
+      .replay = {DeterministicMatchingCore({instrument(), other}, kReplayRestingPerSide, 0), {}}};
+  auto& first = streams.first.core;
+  auto& replay = streams.replay.core;
   std::size_t pause_count = 0;
   std::size_t event_count = 0;
   std::int64_t offset = kReplayFirstOffset;
@@ -434,20 +475,9 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
       ++pause_count;
     }
     ASSERT_EQ(replay.process(command), MatchingProcessResult::kApplied);
-    ASSERT_EQ(first.events().size(), replay.events().size());
-    for (std::size_t index = 0; index < first.events().size(); ++index) {
-      const auto expected =
-          first_encoder.encode(command.context, offset, first.events()[index]);
-      const auto actual = replay_encoder.encode(command.context, offset,
-                                                replay.events()[index]);
-      ASSERT_TRUE(expected.has_value());
-      ASSERT_TRUE(actual.has_value());
-      EXPECT_EQ(test_support::checked_optional(expected).key, test_support::checked_optional(actual).key);
-      EXPECT_EQ(test_support::checked_optional(expected).value, test_support::checked_optional(actual).value);
-      EXPECT_EQ(test_support::checked_optional(expected).partition_id, test_support::checked_optional(actual).partition_id);
-      EXPECT_EQ(test_support::checked_optional(expected).source_input_offset, test_support::checked_optional(actual).source_input_offset);
-      EXPECT_EQ(test_support::checked_optional(expected).output_index, test_support::checked_optional(actual).output_index);
-      ++event_count;
+    expect_replay_outputs(command, offset, streams, event_count);
+    if (::testing::Test::HasFatalFailure()) {
+      return;
     }
     EXPECT_EQ(first.deterministic_state_checksum(),
               replay.deterministic_state_checksum());
