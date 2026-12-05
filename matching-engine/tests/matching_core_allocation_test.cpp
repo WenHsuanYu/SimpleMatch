@@ -195,6 +195,8 @@ void operator delete[](void* pointer,
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kUuidSecondLastByteOffset = 2;
+constexpr auto kAllocationFixtureRestingPerSide = 2;
 
 constexpr auto kInstrumentIndexCardinality = 256;
 constexpr auto kRepresentativeOrderShares = 100;
@@ -213,7 +215,7 @@ CoreUuid uuid_for_instrument(std::string_view text,
   CoreUuid value = uuid(text);
   // Keep the final byte for the command role and use the preceding byte for the
   // instrument.
-  value.bytes[value.bytes.size() - 2] =
+  value.bytes[value.bytes.size() - kUuidSecondLastByteOffset] =
       static_cast<std::uint8_t>(instrument_index);
   return value;
 }
@@ -329,7 +331,7 @@ TEST(MatchingCoreAllocationTest, CounterDetectsNormalAndAlignedAllocations) {
 
 TEST(MatchingCoreAllocationTest, CloseBarrierDoesNotAllocateAfterWarmup) {
   const auto instruments = target_instruments();
-  DeterministicMatchingCore engine(instruments, 2, 0);
+  DeterministicMatchingCore engine(instruments, kAllocationFixtureRestingPerSide, 0);
   for (std::size_t index = 0; index < instruments.size(); ++index) {
     const CoreInstrument& instrument = instruments[index];
     const std::array resting_orders{
@@ -366,7 +368,7 @@ TEST(MatchingCoreAllocationTest, CloseBarrierDoesNotAllocateAfterWarmup) {
 TEST(MatchingCoreAllocationTest,
      RepresentativeCoreCommandsDoNotAllocateAfterInitialization) {
   const auto instruments = target_instruments();
-  DeterministicMatchingCore engine(instruments, 2, 0);
+  DeterministicMatchingCore engine(instruments, kAllocationFixtureRestingPerSide, 0);
   const auto command_sets = representative_command_sets(instruments);
   const auto close = CoreCommand::close(
       context(), uuid("0198a001-0000-7000-8000-0000000001ff"));

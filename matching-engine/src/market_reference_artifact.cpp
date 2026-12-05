@@ -29,6 +29,7 @@ constexpr std::size_t kMaximumPartitionCount = static_cast<std::size_t>(
         .partition_count);
 constexpr std::size_t kSha256HexLength = 64;
 constexpr unsigned int kSha256DigestLength = 32;
+constexpr int kHexNibbleBits = 4;
 constexpr int kHexLowNibbleMask = 0x0F;
 
 using Json = nlohmann::json;
@@ -70,9 +71,9 @@ std::string sha256(std::string_view content) {
   }
   constexpr std::string_view kHex = "0123456789abcdef";
   std::string encoded;
-  encoded.reserve(digest_size * 2);
+  encoded.reserve(kSha256HexLength);
   for (std::size_t index = 0; index < digest_size; ++index) {
-    encoded.push_back(kHex[digest.at(index) >> 4]);
+    encoded.push_back(kHex[digest.at(index) >> kHexNibbleBits]);
     encoded.push_back(kHex[digest.at(index) & kHexLowNibbleMask]);
   }
   return encoded;

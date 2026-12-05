@@ -14,6 +14,9 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kObservationFixturePartitionId = 4;
+constexpr auto kFenceClockAdvanceSeconds = 5;
+constexpr auto kExpiredPermitSampleSeconds = 6;
 
 constexpr auto kFixtureInputCapacity = 8;
 constexpr auto kFixtureOutputCapacity = 16;
@@ -41,7 +44,7 @@ MatchingRuntimeObservation valid_observation() {
   const std::string artifact_checksum(64, 'a');
   const std::string matching_image_digest = "sha256:" + std::string(64, 'b');
   return MatchingRuntimeObservation{
-      .partition_id = 4,
+      .partition_id = kObservationFixturePartitionId,
       .owner_id = "matching-4:pod-uid",
       .artifact_id = "market-reference-2026-10-05",
       .identity =
@@ -116,8 +119,8 @@ TEST(MatchingRuntimeObservationTest, ReportsUnconfirmedOwnershipDuringProcessing
   EXPECT_EQ(encoded.at("runtime_state"), "READY");
   EXPECT_FALSE(encoded.at("admission").at("ownership_permitted"));
   EXPECT_TRUE(encoded.at("admission").at("recovery_complete"));
-  clock.advance(std::chrono::seconds{5});
-  permit.evaluate_at(renewed_at + std::chrono::seconds{6});
+  clock.advance(std::chrono::seconds{kFenceClockAdvanceSeconds});
+  permit.evaluate_at(renewed_at + std::chrono::seconds{kExpiredPermitSampleSeconds});
   EXPECT_FALSE(permit.allows_processing());
 }
 

@@ -29,6 +29,12 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kCancelCommandIdTag = 0x04;
+constexpr auto kEventChecksumSeed = 1469598103934665603ULL;
+constexpr auto kSerializedRecordsPerWorkItem = 2;
+constexpr auto kBenchmarkDecimalPrecision = 3;
+constexpr auto kCommandsPerInstrumentIteration = 2;
+constexpr auto kUsageErrorExitCode = 2;
 
 constexpr std::size_t kProductionBookCount = 150;
 constexpr std::size_t kDefaultWarmupIterations = 10;
@@ -252,7 +258,7 @@ std::vector<WorkItem> make_work(
                                   ShareQuantity(kFixtureQuantityShares),
                                   FixedPrice(kFixtureLimitPriceUnits),
                                   CoreOrderType::kLimit, CoreTimeInForce::kRod),
-           CoreCommand::cancel(context, uuid(sequence++, 0x04), order_id,
+           CoreCommand::cancel(context, uuid(sequence++, kCancelCommandIdTag), order_id,
                                account_id, instrument, CoreSide::kSell)});
     }
   }
@@ -342,10 +348,10 @@ std::optional<ReplayChecksums> replay_checksum(
     const Options &options) {
   DeterministicMatchingCore replay(instruments, options.maximum_resting_orders, 0);
   MatchingEventEncoder const encoder;
-  std::uint64_t event_checksum = 1469598103934665603ULL;
-  std::uint64_t serialized_event_checksum = 1469598103934665603ULL;
+  std::uint64_t event_checksum = kEventChecksumSeed;
+  std::uint64_t serialized_event_checksum = kEventChecksumSeed;
   std::vector<std::string> serialized_event_bytes;
-  serialized_event_bytes.reserve(work.size() * 2);
+  serialized_event_bytes.reserve(work.size() * kSerializedRecordsPerWorkItem);
   for (std::size_t index = 0; index < work.size(); ++index) {
     const WorkItem &item = work[index];
     if (replay.process(item.rest) != MatchingProcessResult::kApplied || replay.events().size() != 1) {
@@ -458,7 +464,7 @@ void print_result(
       event_checksum_matches && serialized_event_checksum_matches &&
       serialized_event_bytes_match && state_checksum_matches;
   std::cout
-      << std::fixed << std::setprecision(3)
+      << std::fixed << std::setprecision(kBenchmarkDecimalPrecision)
       << R"({"schema_version":1,"status":")"
       << (lost_commands == 0 && lost_events == 0 &&
                   measurements.duplicate_event_ids == 0 && determinism_matches
@@ -507,7 +513,24 @@ void print_result(
 } // namespace simplematch::matching
 
 int main(int argc, char **argv) {
-  using namespace simplematch::matching;
+  using simplematch::matching::Options;
+  using simplematch::matching::parse_options;
+  using simplematch::matching::CoreInstrument;
+  using simplematch::matching::production_instruments;
+  using simplematch::matching::WorkItem;
+  using simplematch::matching::make_work;
+  using simplematch::matching::DeterministicMatchingCore;
+  using simplematch::matching::MatchingEventEncoder;
+  using simplematch::matching::Measurements;
+  using simplematch::matching::kCommandsPerInstrumentIteration;
+  using simplematch::matching::process_one;
+  using simplematch::matching::CoreEventType;
+  using simplematch::matching::kFirstInputOffset;
+  using simplematch::matching::ReplayChecksums;
+  using simplematch::matching::replay_checksum;
+  using simplematch::matching::print_result;
+  using simplematch::matching::effective_cpu_affinity;
+  using simplematch::matching::kUsageErrorExitCode;
   try {
     const Options options = parse_options(argc, argv);
     const std::vector<CoreInstrument> instruments = production_instruments();
@@ -516,20 +539,20 @@ int main(int argc, char **argv) {
     MatchingEventEncoder const encoder;
     Measurements measurements;
     measurements.process_latencies_ns.reserve(
-        options.measured_iterations * instruments.size() * 2);
+        options.measured_iterations * instruments.size() * kCommandsPerInstrumentIteration);
     measurements.serialized_event_bytes.reserve(
-        (options.warmup_iterations + options.measured_iterations) * instruments.size() * 2);
-    measurements.event_ids.reserve(options.measured_iterations * instruments.size() * 2);
+        (options.warmup_iterations + options.measured_iterations) * instruments.size() * kCommandsPerInstrumentIteration);
+    measurements.event_ids.reserve(options.measured_iterations * instruments.size() * kCommandsPerInstrumentIteration);
 
     const std::size_t warmup_work_items = options.warmup_iterations * instruments.size();
     for (std::size_t index = 0; index < warmup_work_items; ++index) {
       const WorkItem &item = work[index];
       if (!process_one(core, item.rest, CoreEventType::kOrderRested, encoder,
-                       kFirstInputOffset + static_cast<std::int64_t>(index * 2),
+                       kFirstInputOffset + static_cast<std::int64_t>(index * kCommandsPerInstrumentIteration),
                        false, measurements) ||
           !process_one(
               core, item.cancel, CoreEventType::kOrderCancelled, encoder,
-              kFirstInputOffset + static_cast<std::int64_t>((index * 2) + 1),
+              kFirstInputOffset + static_cast<std::int64_t>((index * kCommandsPerInstrumentIteration) + 1),
               false, measurements)) {
         std::cerr << "benchmark integrity check failed at work item " << index << '\n';
         return 1;
@@ -539,11 +562,11 @@ int main(int argc, char **argv) {
     for (std::size_t index = warmup_work_items; index < work.size(); ++index) {
       const WorkItem &item = work[index];
       if (!process_one(core, item.rest, CoreEventType::kOrderRested, encoder,
-                       kFirstInputOffset + static_cast<std::int64_t>(index * 2),
+                       kFirstInputOffset + static_cast<std::int64_t>(index * kCommandsPerInstrumentIteration),
                        true, measurements) ||
           !process_one(
               core, item.cancel, CoreEventType::kOrderCancelled, encoder,
-              kFirstInputOffset + static_cast<std::int64_t>((index * 2) + 1),
+              kFirstInputOffset + static_cast<std::int64_t>((index * kCommandsPerInstrumentIteration) + 1),
               true, measurements)) {
         std::cerr << "benchmark integrity check failed at work item " << index << '\n';
         return 1;
@@ -577,6 +600,6 @@ int main(int argc, char **argv) {
            : 1;
   } catch (const std::exception &error) {
     std::cerr << "benchmark setup failed: " << error.what() << '\n';
-    return 2;
+    return kUsageErrorExitCode;
   }
 }

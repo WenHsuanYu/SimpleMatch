@@ -33,12 +33,17 @@ namespace {
 
 constexpr std::string_view kCommandsTopic = "matching.commands";
 constexpr std::string_view kHex = "0123456789abcdef";
-constexpr std::size_t kSha256HexLength = SHA256_DIGEST_LENGTH * 2;
+constexpr int kHexDigitsPerByte = 2;
+constexpr std::size_t kSha256HexLength = SHA256_DIGEST_LENGTH * kHexDigitsPerByte;
 constexpr std::size_t kFingerprintTextBufferLength = kSha256HexLength + 1;
 constexpr std::string_view kSha256ImagePrefix = "sha256:";
 constexpr std::size_t kCanonicalUuidTextLength = 36;
-constexpr std::array<std::size_t, 4> kUuidHyphenBytePositions{4, 6, 8, 10};
+constexpr std::size_t kUuidFirstHyphenBytePosition = 4;
+constexpr std::size_t kUuidSecondHyphenBytePosition = 6;
+constexpr std::size_t kUuidThirdHyphenBytePosition = 8;
+constexpr std::size_t kUuidFourthHyphenBytePosition = 10;
 constexpr int kHexLowNibbleMask = 0x0F;
+constexpr int kHexNibbleBits = 4;
 
 bool canonical_sha256(std::string_view value) {
   return value.size() == kSha256HexLength &&
@@ -87,27 +92,30 @@ std::string uuid_text(const CoreUuid &value) {
   std::string encoded;
   encoded.reserve(kCanonicalUuidTextLength);
   for (std::size_t index = 0; index < value.bytes.size(); ++index) {
-    if (index == kUuidHyphenBytePositions[0] ||
-        index == kUuidHyphenBytePositions[1] ||
-        index == kUuidHyphenBytePositions[2] ||
-        index == kUuidHyphenBytePositions[3]) {
+    if (index == kUuidFirstHyphenBytePosition ||
+        index == kUuidSecondHyphenBytePosition ||
+        index == kUuidThirdHyphenBytePosition ||
+        index == kUuidFourthHyphenBytePosition) {
       encoded.push_back('-');
     }
-    encoded.push_back(kHex[value.bytes.at(index) >> 4]);
+    encoded.push_back(kHex[value.bytes.at(index) >> kHexNibbleBits]);
     encoded.push_back(kHex[value.bytes.at(index) & kHexLowNibbleMask]);
   }
   return encoded;
 }
 
-std::array<char, kFingerprintTextBufferLength> payload_fingerprint(
+std::optional<std::array<char, kFingerprintTextBufferLength>> payload_fingerprint(
     std::string_view value) {
   std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-  SHA256(
-      reinterpret_cast<const unsigned char *>(value.data()), value.size(), digest.data());
-  std::array<char, kFingerprintTextBufferLength> encoded{};
+  if (SHA256(
+          reinterpret_cast<const unsigned char *>(value.data()), value.size(),
+          digest.data()) == nullptr) {
+    return std::nullopt;
+  }
+  std::optional<std::array<char, kFingerprintTextBufferLength>> encoded{std::in_place};
   for (std::size_t index = 0; index < digest.size(); ++index) {
-    encoded.at(index * 2) = kHex[digest.at(index) >> 4];
-    encoded.at((index * 2) + 1) = kHex[digest.at(index) & kHexLowNibbleMask];
+    encoded->at(index * kHexDigitsPerByte) = kHex[digest.at(index) >> kHexNibbleBits];
+    encoded->at((index * kHexDigitsPerByte) + 1) = kHex[digest.at(index) & kHexLowNibbleMask];
   }
   return encoded;
 }
@@ -364,9 +372,12 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
 
   const CommandIdentity command_identity{decoded.command.command_id.bytes};
   const auto fingerprint = payload_fingerprint(record.value);
+  if (!fingerprint.has_value()) {
+    return fail_closed("MATCHING_COMMAND_FINGERPRINT_FAILED");
+  }
   const auto observed = command_fingerprints_.find(command_identity);
   if (observed != command_fingerprints_.end()) {
-    if (observed->second != fingerprint) {
+    if (observed->second != *fingerprint) {
       return fail_closed("MATCHING_COMMAND_IDENTITY_CONFLICT");
     }
     if (!publication_.has_input_capacity()) {
@@ -425,7 +436,7 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
   }
 
-  command_fingerprints_.emplace(command_identity, fingerprint);
+  command_fingerprints_.emplace(command_identity, *fingerprint);
   if (!accepts_next_offset(record.offset)) {
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
@@ -488,7 +499,7 @@ PartitionReplayResult PartitionReplayCoordinator::drain_active_command_outputs()
     const auto &event = std::get<RuntimeEventOutput>(*output);
     if (event.input_sequence != active.input_sequence ||
         event.output_index != active.output_count || event.event.output_index < 0 ||
-        static_cast<std::size_t>(event.event.output_index) != active.output_count) {
+        std::cmp_not_equal(event.event.output_index, active.output_count)) {
       return fail_closed("MATCHING_OUTPUT_SEQUENCE_CORRUPTED");
     }
     ++active.output_count;
@@ -579,15 +590,18 @@ bool PartitionReplayCoordinator::acknowledge_commit(std::int64_t next_offset) {
 }
 
 std::optional<PartitionBaselineMetadata> PartitionReplayCoordinator::baseline_metadata() const {
-  if (!open_barrier_offset_.has_value() ||
-      !publication_.committed_offset().has_value()) {
+  if (!open_barrier_offset_.has_value()) {
+    return std::nullopt;
+  }
+  const auto committed_offset = publication_.committed_offset();
+  if (!committed_offset.has_value()) {
     return std::nullopt;
   }
   return PartitionBaselineMetadata{
       .assignment = assignment_,
       .identity = identity_,
       .open_barrier_offset = *open_barrier_offset_,
-      .committed_offset = *publication_.committed_offset()};
+      .committed_offset = *committed_offset};
 }
 
 PartitionReplayStatus PartitionReplayCoordinator::status() const {

@@ -1,4 +1,5 @@
 #include <array>
+#include "matching_test_support.hpp"
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,14 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kChecksumPrime = 1099511628211ULL;
+constexpr auto kChecksumBitsPerByte = 8;
+constexpr auto kUuidTimestampByte2Index = 2;
+constexpr auto kUuidTimestampByte3Index = 3;
+constexpr auto kBookSideCount = 2;
+constexpr auto kFinalPhaseChecksumIndex = 2;
+constexpr auto kRefillPhaseChecksumIndex = 2;
+constexpr auto kLocalFixturePartitionId = 4;
 
 constexpr std::size_t kInstrumentCount = 150;
 constexpr std::size_t kLocalBookCount = 400;
@@ -52,12 +61,12 @@ struct Checksum {
 
   void byte(std::uint8_t item) {
     value_ ^= item;
-    value_ *= 1099511628211ULL;
+    value_ *= kChecksumPrime;
   }
 
   void integer(std::uint64_t item) {
     for (std::size_t index = 0; index < sizeof(item); ++index) {
-      byte(static_cast<std::uint8_t>(item >> (8 * index)));
+      byte(static_cast<std::uint8_t>(item >> (kChecksumBitsPerByte * index)));
     }
   }
 
@@ -147,8 +156,8 @@ CoreUuid uuid(std::uint64_t serial, std::uint8_t role) {
   CoreUuid result{};
   result.bytes[0] = 0x01;
   result.bytes[1] = kUuidTimestampByte1;
-  result.bytes[2] = kUuidTimestampByte2;
-  result.bytes[3] = 0x01;
+  result.bytes[kUuidTimestampByte2Index] = kUuidTimestampByte2;
+  result.bytes[kUuidTimestampByte3Index] = 0x01;
   result.bytes[kUuidVersionByteIndex] = kUuidVersionPattern;
   result.bytes[kUuidRoleByteIndex] = role;
   result.bytes[kUuidVariantByteIndex] = kUuidVariantPattern;
@@ -174,9 +183,8 @@ std::vector<CoreInstrument> instruments(std::size_t count) {
 }
 
 MatchingCommandContext context() {
-  return MatchingCommandContext::create(kArtifactIdentity, "2026-08-11-regular",
-                                        "stable-least-loaded-v1", 0)
-      .value();
+  return test_support::checked_optional(MatchingCommandContext::create(kArtifactIdentity, "2026-08-11-regular",
+                                        "stable-least-loaded-v1", 0));
 }
 
 CoreCommand order(const MatchingCommandContext& command_context,
@@ -243,15 +251,15 @@ void fill_envelope(ReplaySummary* summary) {
         const auto encoded = encoder.encode(
             command_context, static_cast<std::int64_t>(100 + serial), event);
         ASSERT_TRUE(encoded.has_value()) << "serial=" << serial;
-        ASSERT_EQ(encoded->key.size(), 32U);
-        ASSERT_TRUE(event_keys.insert(encoded->key).second)
+        ASSERT_EQ(test_support::checked_optional(encoded).key.size(), 32U);
+        ASSERT_TRUE(event_keys.insert(test_support::checked_optional(encoded).key).second)
             << "serial=" << serial;
-        ASSERT_FALSE(encoded->value.empty());
-        ASSERT_EQ(encoded->partition_id, 0);
-        ASSERT_EQ(encoded->source_input_offset,
+        ASSERT_FALSE(test_support::checked_optional(encoded).value.empty());
+        ASSERT_EQ(test_support::checked_optional(encoded).partition_id, 0);
+        ASSERT_EQ(test_support::checked_optional(encoded).source_input_offset,
                   static_cast<std::int64_t>(100 + serial));
-        ASSERT_EQ(encoded->output_index, 0);
-        summary->serialized_records.record(*encoded);
+        ASSERT_EQ(test_support::checked_optional(encoded).output_index, 0);
+        summary->serialized_records.record(test_support::checked_optional(encoded));
         ++summary->rested;
       }
 
@@ -360,12 +368,12 @@ void expect_staged_encoding(MatchingEventEncoder& encoder,
   const auto source_offset = static_cast<std::int64_t>(100 + command_serial);
   const auto encoded = encoder.encode(command_context, source_offset, event);
   ASSERT_TRUE(encoded.has_value()) << "command_serial=" << command_serial;
-  ASSERT_EQ(encoded->key.size(), 32U);
-  ASSERT_FALSE(encoded->value.empty());
-  ASSERT_EQ(encoded->partition_id, 0);
-  ASSERT_EQ(encoded->source_input_offset, source_offset);
-  ASSERT_EQ(encoded->output_index, 0);
-  serialized_records->record(*encoded);
+  ASSERT_EQ(test_support::checked_optional(encoded).key.size(), 32U);
+  ASSERT_FALSE(test_support::checked_optional(encoded).value.empty());
+  ASSERT_EQ(test_support::checked_optional(encoded).partition_id, 0);
+  ASSERT_EQ(test_support::checked_optional(encoded).source_input_offset, source_offset);
+  ASSERT_EQ(test_support::checked_optional(encoded).output_index, 0);
+  serialized_records->record(test_support::checked_optional(encoded));
 }
 
 // No command or event transcript is retained. The initial fill's order IDs are
@@ -389,7 +397,7 @@ void run_staged_envelope(std::size_t book_count, StagedSummary* summary) {
     const StagedPhase phase = kStagedPhases.at(phase_index);
     for (std::size_t book = 0; book < book_count; ++book) {
       const CoreInstrument& instrument = keys.at(book);
-      for (std::size_t side_index = 0; side_index < 2; ++side_index) {
+      for (std::size_t side_index = 0; side_index < kBookSideCount; ++side_index) {
         const CoreSide side =
             side_index == 0 ? CoreSide::kBuy : CoreSide::kSell;
         for (std::size_t index = 0; index < kHighRestingPerSide; ++index) {
@@ -473,7 +481,7 @@ TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter4096PerSideCancellation) {
             << " replay_ms=" << replay.elapsed_ms
             << " commands=" << first.commands
             << " events_checksum=" << first.serialized_records.value()
-            << " final_state_checksum=" << first.phase_state_checksums[2]
+            << " final_state_checksum=" << first.phase_state_checksums[kFinalPhaseChecksumIndex]
             << '\n';
 }
 
@@ -503,7 +511,7 @@ TEST(MatchingCapacityEnvelopeTest, DISABLED_StagedHigh150Books4096PerSide) {
             << " events_checksum=" << summary.serialized_records.value()
             << " fill_state_checksum=" << summary.phase_state_checksums[0]
             << " cleared_state_checksum=" << summary.phase_state_checksums[1]
-            << " refill_state_checksum=" << summary.phase_state_checksums[2]
+            << " refill_state_checksum=" << summary.phase_state_checksums[kRefillPhaseChecksumIndex]
             << '\n';
 }
 
@@ -536,10 +544,10 @@ TEST(MatchingCapacityEnvelopeTest, RejectsUnsupportedCoreCapacity) {
 TEST(MatchingCapacityEnvelopeTest, LocalProfileAdmits400BooksButRejects401) {
   const auto profile = MatchingTopologyProfile::kLocalFiveFourHundred;
   static_assert(kLocalBookCount == kLocalFiveFourHundredLimits.maximum_books_per_owner);
-  DeterministicMatchingCore local(instruments(kLocalBookCount), 1, 4, profile);
+  DeterministicMatchingCore local(instruments(kLocalBookCount), 1, kLocalFixturePartitionId, profile);
   EXPECT_EQ(local.maximum_output_events(), 801U);
   auto owner_context = context();
-  owner_context.partition_id = 4;
+  owner_context.partition_id = kLocalFixturePartitionId;
   EXPECT_EQ(local.process(CoreCommand::open(owner_context, uuid(0, 0x44), 5)),
             MatchingProcessResult::kApplied);
   EXPECT_THROW((DeterministicMatchingCore(instruments(kLocalBookCount + 1), 1, 0, profile)),

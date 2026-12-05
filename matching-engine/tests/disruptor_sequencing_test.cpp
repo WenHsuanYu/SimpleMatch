@@ -13,6 +13,7 @@
 #include <stop_token>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "matching_test_support.hpp"
@@ -24,6 +25,13 @@
 
 namespace simplematch::matching::disruptor {
 namespace {
+constexpr int kFourSlotCapacity = 4;
+constexpr int kTwoSlotCapacity = 2;
+constexpr int kMaximumFramesPerCommand = 3;
+constexpr int kOutputCountCycle = 3;
+constexpr int kFastConsumerLastSequence = 3;
+constexpr int kStageResultMultiplier = 2;
+constexpr int kFixtureRestingPerSide = 3;
 
 constexpr auto kWraparoundCycles = 100;
 constexpr auto kSecondPublishedValue = 11;
@@ -32,18 +40,27 @@ constexpr auto kConcurrentRingCapacity = 8;
 constexpr auto kPartialStageOutput = 42;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 
+constexpr auto kExpectedSlotsPerCycle = 4;
+constexpr auto kExpectedOutputCountCycle = 3;
+constexpr auto kExpectedRetainedSlots = 4;
+constexpr auto kExpectedRestingInputs = 2;
+constexpr auto kExpectedRecordsPerRestingInput = 2;
+constexpr auto kExpectedCrossingOutputs = 3;
+constexpr auto kExpectedCrossingStart = 4;
+constexpr auto kExpectedCrossingEnd = 7;
+
 TEST(DisruptorSequencingTest, SpscChannelPreservesWrapAndCapacity) {
-  DisruptorSpscChannel<int> channel(4);
+  DisruptorSpscChannel<int> channel(kFourSlotCapacity);
   EXPECT_EQ(channel.capacity(), 4U);
   EXPECT_EQ(channel.size(), 0U);
   EXPECT_EQ(channel.available_to_write(), 4U);
   for (int cycle = 0; cycle < kWraparoundCycles; ++cycle) {
-    for (int index = 0; index < 4; ++index) {
+    for (int index = 0; index < kFourSlotCapacity; ++index) {
       ASSERT_TRUE(channel.try_push((cycle * 4) + index));
     }
     EXPECT_EQ(channel.available_to_write(), 0U);
     EXPECT_FALSE(channel.try_push(-1));
-    for (int index = 0; index < 4; ++index) {
+    for (int index = 0; index < kExpectedSlotsPerCycle; ++index) {
       ASSERT_EQ(channel.try_pop(), (cycle * 4) + index);
     }
     EXPECT_EQ(channel.size(), 0U);
@@ -56,7 +73,7 @@ TEST(DisruptorSequencingTest, SpscChannelPublishesCompletedObjects) {
   DisruptorSpscChannel<std::array<int, 3>> channel(1);
   std::array<int, 3> observed{};
   std::atomic<bool> completed{};
-  std::jthread consumer([&](std::stop_token stop) {
+  std::jthread consumer([&](const std::stop_token& stop) {
     while (!stop.stop_requested()) {
       if (auto value = channel.try_pop()) {
         observed = *value;
@@ -86,7 +103,7 @@ TEST(DisruptorSequencingTest, TerminalConsumerClearsSlotBeforeReleasingIt) {
   ASSERT_TRUE(ring.try_publish(42));
   const auto value = ring.take_for_consumer(0);
   ASSERT_TRUE(value.has_value());
-  EXPECT_EQ(*value, 42);
+  EXPECT_EQ(test_support::checked_optional(value), 42);
   EXPECT_FALSE(ring.has_event(0));
   consumed.store(0);
   EXPECT_TRUE(ring.try_publish(43));
@@ -104,8 +121,8 @@ TEST(DisruptorSequencingTest,
     bool end;
   };
   constexpr int kCommands = 300;
-  DisruptorSpscChannel<Input> input(2);
-  DisruptorSpscChannel<Output> output(4);
+  DisruptorSpscChannel<Input> input(kTwoSlotCapacity);
+  DisruptorSpscChannel<Output> output(kFourSlotCapacity);
   std::atomic<bool> failed{};
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -114,10 +131,10 @@ TEST(DisruptorSequencingTest,
            std::chrono::steady_clock::now() >= deadline;
   };
 
-  std::jthread writer([&](std::stop_token stop) {
+  std::jthread writer([&](const std::stop_token& stop) {
     for (int expected = 0; expected < kCommands && !stop.stop_requested();) {
       // Maximum two business events plus one terminal marker per command.
-      if (output.available_to_write() < 3) {
+      if (output.available_to_write() < kMaximumFramesPerCommand) {
         if (should_abort()) {
           failed.store(true);
           return;
@@ -135,7 +152,7 @@ TEST(DisruptorSequencingTest,
         continue;
       }
       if (command->sequence != expected ||
-          command->output_count != expected % 3) {
+          command->output_count != expected % kExpectedOutputCountCycle) {
         failed.store(true);
         return;
       }
@@ -156,7 +173,7 @@ TEST(DisruptorSequencingTest,
     }
   });
 
-  std::jthread publisher([&](std::stop_token stop) {
+  std::jthread publisher([&](const std::stop_token& stop) {
     int expected_command = 0;
     int expected_index = 0;
     while (expected_command < kCommands && !stop.stop_requested()) {
@@ -174,7 +191,7 @@ TEST(DisruptorSequencingTest,
         return;
       }
       if (next->end) {
-        if (expected_index != expected_command % 3) {
+        if (expected_index != expected_command % kExpectedOutputCountCycle) {
           failed.store(true);
           return;
         }
@@ -188,7 +205,7 @@ TEST(DisruptorSequencingTest,
 
   for (int sequence = 0; sequence < kCommands; ++sequence) {
     while (!input.try_push(
-        Input{.sequence = sequence, .output_count = sequence % 3})) {
+        Input{.sequence = sequence, .output_count = sequence % kOutputCountCycle})) {
       if (should_abort()) {
         failed.store(true);
         break;
@@ -210,18 +227,18 @@ TEST(DisruptorSequencingTest, SingleProducerRespectsSlowestGatingConsumer) {
   Sequence fast;
   Sequence slow;
   const std::array<const Sequence*, 2> gates{&fast, &slow};
-  RingBuffer<int, SingleProducerSequencer> ring(4, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
 
-  for (int value = 0; value != 4; ++value) {
+  for (int value = 0; value != kFourSlotCapacity; ++value) {
     ASSERT_TRUE(ring.try_publish(value));
   }
   EXPECT_FALSE(ring.try_publish(4));
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), 3);
-  for (std::int64_t sequence = 0; sequence != 4; ++sequence) {
+  for (std::int64_t sequence = 0; sequence != kExpectedRetainedSlots; ++sequence) {
     EXPECT_EQ(ring.at(sequence), sequence);
   }
 
-  fast.store(3);
+  fast.store(kFastConsumerLastSequence);
   EXPECT_FALSE(ring.try_publish(4));
   slow.store(0);
   EXPECT_TRUE(ring.try_publish(4));
@@ -232,7 +249,7 @@ TEST(DisruptorSequencingTest, SingleProducerRespectsSlowestGatingConsumer) {
 TEST(DisruptorSequencingTest, OutputCapacityPreflightTracksSlowConsumer) {
   Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
-  RingBuffer<int, SingleProducerSequencer> ring(4, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
   EXPECT_EQ(ring.available_to_write(), 4U);
   ASSERT_TRUE(ring.try_publish(10));
   ASSERT_TRUE(ring.try_publish(11));
@@ -257,17 +274,17 @@ TEST(DisruptorSequencingTest, CapacityPreflightStopsAtSequenceExhaustion) {
 TEST(DisruptorSequencingTest, OutOfOrderMultiProducerPublishCannotExposeAHole) {
   const Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
-  RingBuffer<int, MultiProducerSequencer> ring(4, gates);
+  RingBuffer<int, MultiProducerSequencer> ring(kFourSlotCapacity, gates);
   auto first = ring.try_claim();
   auto second = ring.try_claim();
   ASSERT_TRUE(first.has_value());
   ASSERT_TRUE(second.has_value());
-  ASSERT_EQ(first->sequence(), 0);
-  ASSERT_EQ(second->sequence(), 1);
+  ASSERT_EQ(test_support::checked_optional(first).sequence(), 0);
+  ASSERT_EQ(test_support::checked_optional(second).sequence(), 1);
 
-  second->publish(kSecondPublishedValue);
+  test_support::checked_optional(second).publish(kSecondPublishedValue);
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), -1);
-  first->publish(kFirstPublishedValue);
+  test_support::checked_optional(first).publish(kFirstPublishedValue);
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), 1);
   EXPECT_EQ(ring.at(0), 10);
   EXPECT_EQ(ring.at(1), 11);
@@ -282,7 +299,7 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
   std::vector<std::jthread> producers;
   producers.reserve(kThreads);
   for (int thread = 0; thread < kThreads; ++thread) {
-    producers.emplace_back([&ring, thread](std::stop_token stop) {
+    producers.emplace_back([&ring, thread](const std::stop_token& stop) {
       for (int count = 0; count < kEventsPerThread; ++count) {
         while (!ring.try_publish((thread * kEventsPerThread) + count)) {
           if (stop.stop_requested()) {
@@ -294,7 +311,7 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
     });
   }
 
-  std::array<bool, kThreads * kEventsPerThread> seen{};
+  std::array<bool, static_cast<std::size_t>(kThreads) * kEventsPerThread> seen{};
   bool completed = true;
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -310,7 +327,7 @@ TEST(DisruptorSequencingTest, MultiProducerNeverOverwritesUnconsumedSlots) {
       break;
     }
     const int value = ring.at(count);
-    if (value < 0 || value >= static_cast<int>(seen.size())) {
+    if (value < 0 || std::cmp_greater_equal(value, seen.size())) {
       ADD_FAILURE() << "Out-of-range multi-producer payload: " << value;
       completed = false;
       break;
@@ -333,7 +350,7 @@ TEST(DisruptorSequencingTest, DependentProcessorCannotOvertakeItsPredecessor) {
   Sequence first_done;
   Sequence second_done;
   const std::array<const Sequence*, 1> gates{&second_done};
-  RingBuffer<int, SingleProducerSequencer> ring(4, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
   const std::array<const Sequence*, 1> dependencies{&first_done};
   SequenceBarrier first_barrier(ring.sequencer(), {});
   SequenceBarrier second_barrier(ring.sequencer(), dependencies);
@@ -362,18 +379,19 @@ TEST(DisruptorSequencingTest,
     int result;
   };
   constexpr int kEvents = 200;
+  constexpr int kProcessorBatchSize = 4;
   Sequence matched;
   Sequence published;
   const std::array<const Sequence*, 1> gates{&published};
   const std::array<const Sequence*, 1> dependencies{&matched};
-  RingBuffer<StageFrame, SingleProducerSequencer> ring(4, gates);
+  RingBuffer<StageFrame, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
   PipelineFailure failure;
   SequenceBarrier matching_barrier(ring.sequencer(), {}, &failure);
   SequenceBarrier publishing_barrier(ring.sequencer(), dependencies, &failure);
   BatchEventProcessor matching(
       ring, matching_barrier, matched,
       [&](const StageFrame& frame, SequenceNumber sequence) {
-        ring.at_for_stage(sequence).result = frame.input * 2;
+        ring.at_for_stage(sequence).result = frame.input * kStageResultMultiplier;
       },
       &failure);
   std::vector<int> observed;
@@ -386,10 +404,10 @@ TEST(DisruptorSequencingTest,
       &failure);
 
   std::jthread matching_thread([&](std::stop_token stop) {
-    matching.run(stop, WaitStrategy::kBlocking, 4);
+    matching.run(std::move(stop), WaitStrategy::kBlocking, kProcessorBatchSize);
   });
   std::jthread publishing_thread([&](std::stop_token stop) {
-    publisher.run(stop, WaitStrategy::kBlocking, 4);
+    publisher.run(std::move(stop), WaitStrategy::kBlocking, kProcessorBatchSize);
   });
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -430,7 +448,7 @@ TEST(DisruptorSequencingTest, FanOutWaitsForBothIndependentConsumers) {
   Sequence first_done;
   Sequence second_done;
   const std::array<const Sequence*, 2> gates{&first_done, &second_done};
-  RingBuffer<int, SingleProducerSequencer> ring(2, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   SequenceBarrier first_barrier(ring.sequencer(), {});
   SequenceBarrier second_barrier(ring.sequencer(), {});
   std::vector<int> first_values;
@@ -458,7 +476,7 @@ TEST(DisruptorSequencingTest, FanOutWaitsForBothIndependentConsumers) {
 TEST(DisruptorSequencingTest, HandlerFailureDoesNotAcknowledgeItsEvent) {
   Sequence consumed;
   const std::array<const Sequence*, 1> gates{&consumed};
-  RingBuffer<int, SingleProducerSequencer> ring(2, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   SequenceBarrier barrier(ring.sequencer(), {});
   BatchEventProcessor processor(ring, barrier, consumed,
                                 [](const int&, SequenceNumber) {
@@ -476,7 +494,7 @@ TEST(DisruptorSequencingTest,
      SharedPipelineFailureDuringHandlerDoesNotAcknowledgeEvent) {
   Sequence consumed;
   const std::array<const Sequence*, 1> gates{&consumed};
-  RingBuffer<int, SingleProducerSequencer> ring(2, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   PipelineFailure failure;
   SequenceBarrier barrier(ring.sequencer(), {}, &failure);
   BatchEventProcessor processor(
@@ -497,11 +515,11 @@ TEST(DisruptorSequencingTest,
      AbandonedClaimFailsClosedWithoutHangingFollowers) {
   Sequence consumed;
   const std::array<const Sequence*, 1> gates{&consumed};
-  RingBuffer<int, MultiProducerSequencer> ring(4, gates);
+  RingBuffer<int, MultiProducerSequencer> ring(kFourSlotCapacity, gates);
   {
     auto abandoned = ring.try_claim();
     ASSERT_TRUE(abandoned.has_value());
-    EXPECT_EQ(abandoned->sequence(), 0);
+    EXPECT_EQ(test_support::checked_optional(abandoned).sequence(), 0);
   }
   ASSERT_TRUE(ring.try_publish(42));
   SequenceBarrier barrier(ring.sequencer(), {});
@@ -519,15 +537,15 @@ TEST(DisruptorSequencingTest,
 TEST(DisruptorSequencingTest, SingleProducerCannotPublishClaimsOutOfOrder) {
   const Sequence consumed;
   const std::array<const Sequence*, 1> gates{&consumed};
-  RingBuffer<int, SingleProducerSequencer> ring(4, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
   auto first = ring.try_claim();
   ASSERT_TRUE(first.has_value());
   EXPECT_FALSE(ring.try_claim().has_value());
-  first->publish(kFirstPublishedValue);
+  test_support::checked_optional(first).publish(kFirstPublishedValue);
   auto second = ring.try_claim();
   ASSERT_TRUE(second.has_value());
-  EXPECT_EQ(second->sequence(), 1);
-  second->publish(kSecondPublishedValue);
+  EXPECT_EQ(test_support::checked_optional(second).sequence(), 1);
+  test_support::checked_optional(second).publish(kSecondPublishedValue);
   EXPECT_EQ(ring.sequencer().highest_contiguous_published(0), 1);
 }
 
@@ -535,7 +553,7 @@ TEST(DisruptorSequencingTest, UpstreamFailureStopsDependentConsumer) {
   Sequence upstream_done;
   Sequence downstream_done;
   const std::array<const Sequence*, 1> gates{&downstream_done};
-  RingBuffer<int, SingleProducerSequencer> ring(2, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   PipelineFailure failure;
   const std::array<const Sequence*, 1> dependencies{&upstream_done};
   SequenceBarrier upstream_barrier(ring.sequencer(), {}, &failure);
@@ -573,7 +591,7 @@ TEST(DisruptorSequencingTest,
   Sequence published;
   const std::array<const Sequence*, 1> gates{&published};
   const std::array<const Sequence*, 1> dependencies{&matched};
-  RingBuffer<StageFrame, SingleProducerSequencer> ring(2, gates);
+  RingBuffer<StageFrame, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   PipelineFailure failure;
   SequenceBarrier matching_barrier(ring.sequencer(), {}, &failure);
   SequenceBarrier publishing_barrier(ring.sequencer(), dependencies, &failure);
@@ -610,7 +628,7 @@ TEST(DisruptorSequencingTest, BarrierCanWaitAndHaltWithoutPublishing) {
   auto future = stopped.get_future();
   std::jthread waiter([&](std::stop_token stop) {
     stopped.set_value(
-        !barrier.wait_for(0, WaitStrategy::kBlocking, stop).has_value());
+        !barrier.wait_for(0, WaitStrategy::kBlocking, std::move(stop)).has_value());
   });
   barrier.alert();
   const auto ready = future.wait_for(std::chrono::seconds(3));
@@ -626,12 +644,12 @@ TEST(DisruptorSequencingTest, BarrierCanWaitAndHaltWithoutPublishing) {
 TEST(DisruptorSequencingTest, BlockingBarrierWakesForPublishedInput) {
   const Sequence consumer;
   const std::array<const Sequence*, 1> gates{&consumer};
-  RingBuffer<int, SingleProducerSequencer> ring(4, gates);
+  RingBuffer<int, SingleProducerSequencer> ring(kFourSlotCapacity, gates);
   SequenceBarrier barrier(ring.sequencer(), {});
   std::promise<std::optional<SequenceNumber>> result;
   auto future = result.get_future();
   std::jthread waiter([&](std::stop_token stop) {
-    result.set_value(barrier.wait_for(0, WaitStrategy::kBlocking, stop));
+    result.set_value(barrier.wait_for(0, WaitStrategy::kBlocking, std::move(stop)));
   });
   EXPECT_TRUE(ring.try_publish(7));
   const auto ready = future.wait_for(std::chrono::seconds(3));
@@ -666,8 +684,8 @@ TEST(DisruptorSequencingTest, TwoDirectionalRingsFrameOneMatchingCommand) {
   Sequence output_consumed;
   const std::array<const Sequence*, 1> input_gates{&input_consumed};
   const std::array<const Sequence*, 1> output_gates{&output_consumed};
-  RingBuffer<InputFrame, SingleProducerSequencer> input(4, input_gates);
-  RingBuffer<RuntimeOutput, SingleProducerSequencer> output(4, output_gates);
+  RingBuffer<InputFrame, SingleProducerSequencer> input(kFourSlotCapacity, input_gates);
+  RingBuffer<RuntimeOutput, SingleProducerSequencer> output(kFourSlotCapacity, output_gates);
   SequenceBarrier input_barrier(input.sequencer(), {});
   SequenceBarrier output_barrier(output.sequencer(), {});
   DeterministicMatchingCore core({test_support::instrument()}, 1, 0);
@@ -741,11 +759,11 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
   Sequence published;
   const std::array<const Sequence*, 1> gates{&published};
   const std::array<const Sequence*, 1> dependencies{&matched};
-  RingBuffer<MatchingFrame, SingleProducerSequencer> ring(2, gates);
+  RingBuffer<MatchingFrame, SingleProducerSequencer> ring(kTwoSlotCapacity, gates);
   PipelineFailure failure;
   SequenceBarrier matching_barrier(ring.sequencer(), {}, &failure);
   SequenceBarrier publishing_barrier(ring.sequencer(), dependencies, &failure);
-  DeterministicMatchingCore core({test_support::instrument()}, 3, 0);
+  DeterministicMatchingCore core({test_support::instrument()}, kFixtureRestingPerSide, 0);
   ASSERT_LE(core.maximum_output_events() + 1, kMaximumFrames);
 
   BatchEventProcessor matching(
@@ -818,23 +836,23 @@ TEST(DisruptorSequencingTest, OneRingMatchingPipelineGatesOnSlowPublisher) {
   ASSERT_EQ(matching.poll(1), 1U);
   ASSERT_EQ(publisher.poll(1), 1U);
   ASSERT_EQ(delivered.size(), 8U);
-  for (std::size_t index = 0; index < 2; ++index) {
-    const auto& event = std::get<RuntimeEventOutput>(delivered[index * 2]);
-    const auto& end = std::get<RuntimeEndOfInput>(delivered[(index * 2) + 1]);
+  for (std::size_t index = 0; index < kExpectedRestingInputs; ++index) {
+    const auto& event = std::get<RuntimeEventOutput>(delivered[index * kExpectedRecordsPerRestingInput]);
+    const auto& end = std::get<RuntimeEndOfInput>(delivered[(index * kExpectedRecordsPerRestingInput) + 1]);
     EXPECT_EQ(event.input_sequence, 42U + index);
     EXPECT_EQ(event.output_index, 0U);
     EXPECT_EQ(event.event.type, CoreEventType::kOrderRested);
     EXPECT_EQ(end.input_sequence, 42U + index);
     EXPECT_EQ(end.output_count, 1U);
   }
-  for (std::size_t index = 0; index < 3; ++index) {
-    const auto& event = std::get<RuntimeEventOutput>(delivered[4 + index]);
+  for (std::size_t index = 0; index < kExpectedCrossingOutputs; ++index) {
+    const auto& event = std::get<RuntimeEventOutput>(delivered[kExpectedCrossingStart + index]);
     EXPECT_EQ(event.input_sequence, 44U);
     EXPECT_EQ(event.output_index, index);
     EXPECT_EQ(event.event.type, index < 2 ? CoreEventType::kTradeExecuted
                                           : CoreEventType::kOrderCancelled);
   }
-  const auto& crossing_end = std::get<RuntimeEndOfInput>(delivered[7]);
+  const auto& crossing_end = std::get<RuntimeEndOfInput>(delivered[kExpectedCrossingEnd]);
   EXPECT_EQ(crossing_end.input_sequence, 44U);
   EXPECT_EQ(crossing_end.output_count, 3U);
   EXPECT_EQ(core.resting_order_count(test_support::instrument()), 0U);

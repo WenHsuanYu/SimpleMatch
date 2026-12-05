@@ -14,6 +14,8 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kFixturePartitionId = 3;
+constexpr auto kLocalFixturePartitionId = 4;
 
 constexpr auto kFixtureOrderShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
@@ -31,7 +33,7 @@ simplematch::matching::runtime::v1::MatchingCommand valid_new_order() {
   header->set_schema_version(1);
   header->set_command_id("0198a001-0000-7000-8000-000000000001");
   header->set_trading_session_id("2026-08-11-regular");
-  header->set_partition_id(3);
+  header->set_partition_id(kFixturePartitionId);
   header->mutable_artifact_identity()->set_trading_day("2026-08-11");
   header->mutable_artifact_identity()->set_content_sha256(
       std::string(kArtifactSha256));
@@ -110,7 +112,7 @@ TEST(MatchingCommandDecoderTest, PartitionHeaderMustFitSelectedProfile) {
   const MatchingCommandDecoder standard;
   auto wire = valid_new_order();
 
-  wire.mutable_header()->set_partition_id(4);
+  wire.mutable_header()->set_partition_id(kLocalFixturePartitionId);
   EXPECT_TRUE(local.decode(wire.SerializeAsString()).accepted());
   wire.mutable_header()->set_partition_id(kLocalPartitionCount);
   EXPECT_EQ(local.decode(wire.SerializeAsString()).error,

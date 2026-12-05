@@ -7,6 +7,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -36,6 +37,7 @@
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
+#include "matching_startup.hpp"
 
 namespace simplematch::matching {
 namespace {
@@ -49,6 +51,13 @@ constexpr std::int64_t kDefaultPollTimeoutMillis = 100;
 constexpr std::int64_t kDefaultFlushTimeoutMillis = 5000;
 constexpr std::int64_t kDefaultLeaseRequestTimeoutMillis = 1000;
 constexpr std::int64_t kRequiredLeaseFenceSeconds = 5;
+constexpr std::int64_t kDefaultLeaseRenewIntervalSeconds = 2;
+constexpr int kLeasePartitionIdWidth = 2;
+constexpr int kErrorExitCode = 2;
+constexpr int kStartupNotReadyExitCode = 3;
+constexpr int kRuntimeFailureExitCode = 4;
+static_assert(std::atomic<bool>::is_always_lock_free,
+              "Matching signal handler requires lock-free atomic operations");
 std::atomic<bool> shutdown_requested{};
 
 void request_shutdown(int /*unused*/) noexcept {
@@ -83,12 +92,21 @@ struct RuntimeConfiguration {
   std::optional<std::chrono::milliseconds> certified_takeover_margin;
   std::string lease_mode;
   bool static_ownership_confirmed{};
+  std::string environment;
+  std::string requested_cpu_set;
 };
 
-std::string environment_value(std::string_view name, std::string fallback = {}) {
+std::optional<std::string> captured_environment(std::string_view name) {
   const std::string key(name);
   const char *value = std::getenv(key.c_str());
-  return value == nullptr ? std::move(fallback) : std::string(value);
+  if (value == nullptr) {
+    return std::nullopt;
+  }
+  return std::string(value);
+}
+
+std::string environment_value(std::string_view name, std::string fallback = {}) {
+  return captured_environment(name).value_or(std::move(fallback));
 }
 
 std::string required_environment(std::string_view name) {
@@ -234,7 +252,7 @@ RuntimeConfiguration load_configuration() {
               kRequiredLeaseFenceSeconds)),
       .lease_renew_interval =
           std::chrono::seconds(positive_environment<std::int64_t>(
-              "MATCHING_LEASE_RENEW_INTERVAL_SECONDS", 2)),
+              "MATCHING_LEASE_RENEW_INTERVAL_SECONDS", kDefaultLeaseRenewIntervalSeconds)),
       .certified_takeover_margin =
           environment_value("MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS")
                   .empty()
@@ -244,12 +262,14 @@ RuntimeConfiguration load_configuration() {
                         "MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS", 0))),
       .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
       .static_ownership_confirmed =
-          boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false)};
+          boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false),
+      .environment = environment_value("MATCHING_ENVIRONMENT"),
+      .requested_cpu_set = environment_value("MATCHING_WRITER_CPU_SET")};
   if (!valid_matching_partition(configuration.profile, configuration.partition_id)) {
     throw std::invalid_argument("MATCHING_PARTITION_ID is outside the selected topology");
   }
   if (configuration.profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
-      (environment_value("MATCHING_ENVIRONMENT") != "local" ||
+      (configuration.environment != "local" ||
        configuration.input_capacity != limits.input_capacity ||
        configuration.output_capacity != limits.output_capacity ||
        configuration.maximum_resting_orders != limits.maximum_resting_orders_per_side ||
@@ -393,40 +413,86 @@ std::string artifact_routing_version(const std::string &artifact_json) {
   return Json::parse(artifact_json).at("metadata").at("routingAlgorithmVersion").get<std::string>();
 }
 
-std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
+struct LeaseConnectionConfiguration {
+  std::string host;
+  std::string port;
+  std::string namespace_path;
+  std::string token_path;
+  std::string ca_path;
+  std::string lease_prefix;
+};
+
+LeaseConnectionConfiguration load_lease_configuration(
     const RuntimeConfiguration& configuration,
-    LeaseFencedPartitionOwnershipPermit& permit,
-    const PartitionOwnershipIdentity& identity) {
+    const std::optional<std::string>& host) {
   if (configuration.lease_mode != "kubernetes") {
     throw std::invalid_argument(
         "Kubernetes Lease adapter requires MATCHING_LEASE_MODE=kubernetes");
   }
-  const auto host = required_environment("KUBERNETES_SERVICE_HOST");
-  const auto port = environment_value("KUBERNETES_SERVICE_PORT_HTTPS", "443");
-  const auto namespace_path =
-      environment_value("MATCHING_NAMESPACE_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/namespace");
-  const auto token_path =
-      environment_value("MATCHING_TOKEN_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/token");
-  const auto ca_path =
-      environment_value("MATCHING_CA_CERTIFICATE_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt");
-  const auto namespace_name = trim_text(read_file(namespace_path));
-  const auto token = trim_text(read_file(token_path));
-  const auto lease_prefix = environment_value("MATCHING_LEASE_NAME_PREFIX", "matching-partition-");
+  if (!host.has_value() || host->empty()) {
+    throw std::invalid_argument(
+        "required Matching environment variable is missing: KUBERNETES_SERVICE_HOST");
+  }
+  return {.host = *host,
+          .port = environment_value("KUBERNETES_SERVICE_PORT_HTTPS", "443"),
+          .namespace_path = environment_value("MATCHING_NAMESPACE_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/namespace"),
+          .token_path = environment_value("MATCHING_TOKEN_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/token"),
+          .ca_path = environment_value("MATCHING_CA_CERTIFICATE_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"),
+          .lease_prefix = environment_value("MATCHING_LEASE_NAME_PREFIX", "matching-partition-")};
+}
+
+std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
+    const RuntimeConfiguration& configuration,
+    const LeaseConnectionConfiguration& connection,
+    LeaseFencedPartitionOwnershipPermit& permit,
+    const PartitionOwnershipIdentity& identity) {
+  const auto namespace_name = trim_text(read_file(connection.namespace_path));
+  const auto token = trim_text(read_file(connection.token_path));
   std::ostringstream lease_name;
-  lease_name << lease_prefix << std::setfill('0') << std::setw(2) << configuration.partition_id;
+  lease_name << connection.lease_prefix << std::setfill('0') << std::setw(kLeasePartitionIdWidth) << configuration.partition_id;
   return std::make_unique<KubernetesLeaseOwnershipAdapter>(
       permit, identity, lease_name.str(), namespace_name,
-      "https://" + host + ":" + port, token, ca_path,
+      "https://" + connection.host + ":" + connection.port, token, connection.ca_path,
       configuration.lease_request_timeout,
       configuration.certified_takeover_margin);
+}
+
+void log_failure(const char* summary, const std::exception& failure) noexcept {
+  try {
+    spdlog::error("{}: {}", summary, failure.what());
+  } catch (...) {
+    // No exception from the logger may replace the primary runtime failure.
+    if (std::fputs(summary, stderr) == EOF ||
+        std::fputs(": ", stderr) == EOF ||
+        std::fputs(failure.what(), stderr) == EOF) {
+      return;
+    }
+    if (std::fputc('\n', stderr) == EOF) {
+      return;
+    }
+  }
+}
+
+template <typename Write>
+void report_failure(const char* summary, const Write& write) noexcept {
+  try {
+    write();
+  } catch (const std::exception& failure) {
+    log_failure(summary, failure);
+  } catch (...) {
+    // The reporting operation cannot throw past this best-effort boundary.
+    if (std::fputs(summary, stderr) != EOF &&
+        std::fputs(": unknown failure\n", stderr) == EOF) {
+      return;
+    }
+  }
 }
 
 int run_runtime() {
   const RuntimeConfiguration configuration = load_configuration();
   shutdown_requested.store(false, std::memory_order_relaxed);
-  std::signal(SIGINT, request_shutdown);
-  std::signal(SIGTERM, request_shutdown);
   try {
+    startup::install_shutdown_signals(std::signal, request_shutdown);
     write_runtime_state_metrics(configuration.metrics_path, "STARTING");
     write_status(configuration.status_path, "STARTING");
     const std::string artifact_json = read_file(configuration.artifact_path);
@@ -434,7 +500,6 @@ int run_runtime() {
     const auto decision = MarketReferenceArtifactLoader::load(
         artifact_json, checksum, configuration.trading_day, configuration.profile);
     if (decision.action != MarketReferenceArtifactAction::kProceed) {
-      write_status(configuration.status_path, "FAILED");
       throw std::runtime_error("Matching artifact rejected: " + decision.reason);
     }
 
@@ -446,14 +511,15 @@ int run_runtime() {
         .holder_identity = required_environment("MATCHING_POD_NAME") + ":" +
                            required_environment("MATCHING_POD_UID"),
         .trading_session_id = configuration.trading_session_id};
+    const auto kubernetes_host = captured_environment("KUBERNETES_SERVICE_HOST");
     std::shared_ptr<PartitionOwnershipPermit> permit;
     std::unique_ptr<KubernetesLeaseOwnershipAdapter> lease_adapter;
     if (configuration.lease_mode == "static") {
       // A boolean is not fencing evidence. Never silently bypass Lease in a
       // Kubernetes Pod or in an explicitly production-labelled process.
       if (!configuration.static_ownership_confirmed ||
-          std::getenv("KUBERNETES_SERVICE_HOST") != nullptr ||
-          environment_value("MATCHING_ENVIRONMENT") == "production") {
+          kubernetes_host.has_value() ||
+          configuration.environment == "production") {
         throw std::invalid_argument(
             "static ownership requires non-production externally certified "
             "exclusivity");
@@ -461,19 +527,26 @@ int run_runtime() {
       permit =
           std::make_shared<StaticPartitionOwnershipPermit>(ownership_identity);
     } else {
+      const auto connection = load_lease_configuration(configuration, kubernetes_host);
       auto lease_permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
           ownership_identity, configuration.lease_uncertainty_deadline);
-      lease_adapter = create_lease_adapter(configuration, *lease_permit,
+      lease_adapter = create_lease_adapter(configuration, connection, *lease_permit,
                                            ownership_identity);
       permit = std::move(lease_permit);
       // The same candidate must observe every attempt. Restarting the Pod on
       // each foreign Lease would reset the conservative takeover interval.
       while (!lease_adapter->refresh()) {
+        if (permit->status().state == PartitionOwnershipState::kSelfFenced) {
+          report_failure("Matching NOT_READY metrics reporting failed", [&] {
+            write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
+          });
+          report_failure("Matching NOT_READY status reporting failed", [&] {
+            write_status(configuration.status_path, "NOT_READY");
+          });
+          return kStartupNotReadyExitCode;
+        }
         write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
         write_status(configuration.status_path, "NOT_READY");
-        if (permit->status().state == PartitionOwnershipState::kSelfFenced) {
-          return 3;
-        }
         if (shutdown_requested.load(std::memory_order_relaxed)) {
           write_status(configuration.status_path, "STOPPED");
           return 0;
@@ -516,9 +589,8 @@ int run_runtime() {
         configuration.maximum_pending_publications);
     const PvcBaselineMetadataStore baseline_store(configuration.baseline_path);
     std::unique_ptr<RuntimeCpuAffinity> cpu_affinity;
-    const auto requested_cpu_set = environment_value("MATCHING_WRITER_CPU_SET");
-    if (!requested_cpu_set.empty()) {
-      cpu_affinity = std::make_unique<RequestedCpuAffinity>(requested_cpu_set);
+    if (!configuration.requested_cpu_set.empty()) {
+      cpu_affinity = std::make_unique<RequestedCpuAffinity>(configuration.requested_cpu_set);
     } else {
       cpu_affinity = std::make_unique<CgroupCpuAffinity>();
     }
@@ -536,12 +608,19 @@ int run_runtime() {
         publisher,
         std::move(cpu_affinity),
         std::move(supervisor_options));
+    const auto report_terminal_state = [&](std::string_view state) noexcept {
+      report_failure("Matching terminal metrics reporting failed", [&] {
+        write_runtime_metrics(
+            configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
+            state);
+      });
+      report_failure("Matching terminal status reporting failed", [&] {
+        write_status(configuration.status_path, state);
+      });
+    };
     if (!driver.start(&baseline_store)) {
-      write_runtime_metrics(
-          configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-          "NOT_READY");
-      write_status(configuration.status_path, "NOT_READY");
-      return 3;
+      report_terminal_state("NOT_READY");
+      return kStartupNotReadyExitCode;
     }
     std::optional<PartitionBaselineMetadata> last_saved_baseline;
     bool runtime_ready = false;
@@ -558,20 +637,21 @@ int run_runtime() {
           baseline_store.save(*baseline);
           last_saved_baseline = baseline;
         }
+        if (!stopped) {
+          report_terminal_state("FAILED");
+          return kRuntimeFailureExitCode;
+        }
         write_runtime_metrics(
             configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-            stopped ? "STOPPED" : "FAILED");
-        write_status(configuration.status_path, stopped ? "STOPPED" : "FAILED");
-        return stopped ? 0 : 4;
+            "STOPPED");
+        write_status(configuration.status_path, "STOPPED");
+        return 0;
       }
       const auto step = driver.run_once();
       if (step == MatchingPartitionDriverStep::kFailedClosed ||
           step == MatchingPartitionDriverStep::kOwnershipDenied) {
-        write_runtime_metrics(
-            configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-            "FAILED");
-        write_status(configuration.status_path, "FAILED");
-        return 4;
+        report_terminal_state("FAILED");
+        return kRuntimeFailureExitCode;
       }
       if (const auto baseline = coordinator.baseline_metadata();
           baseline.has_value() && baseline != last_saved_baseline) {
@@ -592,16 +672,14 @@ int run_runtime() {
       }
     }
   } catch (const std::exception &failure) {
-    try {
+    report_failure("Matching FAILED metrics reporting failed", [&] {
       write_runtime_state_metrics(configuration.metrics_path, "FAILED");
-    } catch (const std::exception &) {
-    }
-    try {
+    });
+    report_failure("Matching FAILED status reporting failed", [&] {
       write_status(configuration.status_path, "FAILED");
-    } catch (const std::exception &) {
-    }
-    spdlog::error("Matching runtime terminated: {}", failure.what());
-    return 2;
+    });
+    log_failure("Matching runtime terminated", failure);
+    return kErrorExitCode;
   }
 }
 
@@ -609,11 +687,12 @@ int run_runtime() {
 } // namespace simplematch::matching
 
 int main(int argc, char **argv) {
+  constexpr int kProbeArgumentCount = 2;
   try {
     const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
     spdlog::set_pattern("%Y-%m-%dT%H:%M:%S.%e [%l] %v");
     spdlog::flush_on(spdlog::level::err);
-    if (argc == 2 && (std::string_view(arguments[1]) == "readiness" ||
+    if (argc == kProbeArgumentCount && (std::string_view(arguments[1]) == "readiness" ||
                       std::string_view(arguments[1]) == "liveness")) {
       return simplematch::matching::run_probe(arguments[1]);
     }
@@ -622,7 +701,7 @@ int main(int argc, char **argv) {
     }
     throw std::invalid_argument("usage: simplematch-matching [readiness|liveness]");
   } catch (const std::exception &failure) {
-    spdlog::error("Matching command-line invocation failed: {}", failure.what());
-    return 2;
+    simplematch::matching::log_failure("Matching command-line invocation failed", failure);
+    return simplematch::matching::kErrorExitCode;
   }
 }

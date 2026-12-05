@@ -36,6 +36,7 @@ namespace simplematch::matching {
 namespace {
 
 constexpr auto kDestructorShutdownDeadline = std::chrono::milliseconds(5000);
+constexpr int kBackoffMultiplier = 2;
 
 #ifdef __linux__
 constexpr int kMaximumParsedCpuId = CPU_SETSIZE - 1;
@@ -43,6 +44,20 @@ constexpr int kMaximumParsedCpuId = CPU_SETSIZE - 1;
 // Native affinity is unavailable on other platforms; bound parsing anyway.
 constexpr int kMaximumParsedCpuId = 1023;
 #endif
+
+int parse_cpu(std::string_view text) {
+  if (text.empty()) {
+    throw std::invalid_argument("Matching CPU set contains an empty CPU ID");
+  }
+  int value{};
+  const auto* end = std::to_address(text.end());
+  const auto parsed = std::from_chars(text.data(), end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0 ||
+      value > kMaximumParsedCpuId) {
+    throw std::invalid_argument("Matching CPU set contains an invalid or out-of-range CPU ID");
+  }
+  return value;
+}
 
 std::vector<int> parse_cpu_set(std::string_view encoded) {
   if (encoded.empty()) {
@@ -55,19 +70,6 @@ std::vector<int> parse_cpu_set(std::string_view encoded) {
     const auto token_end = comma == std::string_view::npos ? encoded.size() : comma;
     const auto dash = encoded.find('-', token_start);
     const bool dash_in_token = dash != std::string_view::npos && dash < token_end;
-    const auto parse_cpu = [](std::string_view text) {
-      if (text.empty()) {
-        throw std::invalid_argument("Matching CPU set contains an empty CPU ID");
-      }
-      int value{};
-      const auto* end = std::to_address(text.end());
-      const auto parsed = std::from_chars(text.data(), end, value);
-      if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0 ||
-          value > kMaximumParsedCpuId) {
-        throw std::invalid_argument("Matching CPU set contains an invalid or out-of-range CPU ID");
-      }
-      return value;
-    };
     if (!dash_in_token) {
       cpus.push_back(parse_cpu(encoded.substr(token_start, token_end - token_start)));
     } else {
@@ -286,7 +288,7 @@ std::optional<InputSequence> MatchingRuntimeSupervisor::submit(CoreCommand comma
                               MatchingRuntimeSupervisorState::kRunning) {
     return std::nullopt;
   }
-  const auto sequence = runtime_.submit(std::move(command));
+  const auto sequence = runtime_.submit(command);
   if (!sequence.has_value() && ownership_permit_->allows_processing()) {
     auto expected = MatchingRuntimeSupervisorState::kRunning;
     static_cast<void>(state_.compare_exchange_strong(
@@ -545,7 +547,7 @@ void MatchingRuntimeSupervisor::wait_for_work(std::chrono::microseconds &backoff
       return;
     case RuntimeWaitStrategy::kBoundedBackoff:
       std::this_thread::sleep_for(backoff);
-      backoff = std::min(backoff * 2, options_.maximum_backoff);
+      backoff = std::min(backoff * kBackoffMultiplier, options_.maximum_backoff);
       return;
   }
 }

@@ -398,13 +398,13 @@ class DeliveryState {
   disruptor::DisruptorSpscChannel<DeliveryCompletion> completions;
   // A full completion channel violates the in-flight context bound. Preserve
   // the first missing callback so the coordinator fails closed without an ACK.
-  std::atomic<DeliveryContext*> first_lost_context{};
+  std::atomic<DeliveryContext*> first_lost_context;
   bool fatal_reported{};  // Written only by the completion consumer.
 };
 
 struct DeliveryContext {
   std::uint64_t publication_id{};
-  std::atomic<bool> occupied{};
+  std::atomic<bool> occupied;
   DeliveryState *state{};
 };
 
@@ -610,9 +610,10 @@ MatchingPublicationSubmitResult RdkafkaMatchingEventPublisher::submit_async(
       record.value.size(), record.key.data(), record.key.size(), context);
   if (error != RdKafka::ERR_NO_ERROR) {
     context->occupied.store(false, std::memory_order_release);
-    return error == RdKafka::ERR__QUEUE_FULL
-               ? MatchingPublicationSubmitResult::kBackpressured
-           : error == RdKafka::ERR__FATAL
+    if (error == RdKafka::ERR__QUEUE_FULL) {
+      return MatchingPublicationSubmitResult::kBackpressured;
+    }
+    return error == RdKafka::ERR__FATAL
                ? MatchingPublicationSubmitResult::kFailedClosed
                : MatchingPublicationSubmitResult::kUnavailable;
   }

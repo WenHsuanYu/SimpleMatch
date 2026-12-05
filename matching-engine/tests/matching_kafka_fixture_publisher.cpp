@@ -26,6 +26,19 @@
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace {
+constexpr int kDecimalDigitCount = 10;
+constexpr int kSha256HexLength = 64;
+constexpr int kSha256PrefixLength = 7;
+constexpr int kHexDigitsPerByte = 2;
+constexpr int kUsageErrorExitCode = 2;
+constexpr int kValidateTradingDayArgIndex = 2;
+constexpr int kValidateTradingSessionArgIndex = 3;
+constexpr int kValidateArtifactShaArgIndex = 4;
+constexpr int kDefaultPublishArgumentCount = 3;
+constexpr int kPublishTopicArgIndex = 2;
+constexpr int kPublishTradingDayArgIndex = 3;
+constexpr int kPublishTradingSessionArgIndex = 4;
+constexpr int kBitsPerNibble = 4;
 
 constexpr std::string_view kTradingDay = "2026-08-11";
 constexpr std::string_view kTradingSession = "2026-08-11-regular";
@@ -118,16 +131,16 @@ int hex_value(unsigned char value) {
     return value - '0';
   }
   if (value >= 'a' && value <= 'f') {
-    return value - 'a' + 10;
+    return value - 'a' + kDecimalDigitCount;
   }
   if (value >= 'A' && value <= 'F') {
-    return value - 'A' + 10;
+    return value - 'A' + kDecimalDigitCount;
   }
   return -1;
 }
 
 bool canonical_sha256(std::string_view value) {
-  return value.size() == 64 &&
+  return value.size() == kSha256HexLength &&
          std::ranges::all_of(value, [](unsigned char character) {
            return (character >= '0' && character <= '9') ||
                   (character >= 'a' && character <= 'f');
@@ -135,22 +148,22 @@ bool canonical_sha256(std::string_view value) {
 }
 
 bool canonical_image_digest(std::string_view value) {
-  return value.starts_with("sha256:") && canonical_sha256(value.substr(7));
+  return value.starts_with("sha256:") && canonical_sha256(value.substr(kSha256PrefixLength));
 }
 
 std::string decode_hex(std::string_view encoded) {
-  if (encoded.empty() || encoded.size() % 2 != 0) {
+  if (encoded.empty() || encoded.size() % kHexDigitsPerByte != 0) {
     validation_failure("payload is not a non-empty hexadecimal byte sequence");
   }
   std::string decoded;
-  decoded.resize(encoded.size() / 2);
-  for (std::size_t index = 0; index < encoded.size(); index += 2) {
+  decoded.resize(encoded.size() / kHexDigitsPerByte);
+  for (std::size_t index = 0; index < encoded.size(); index += kHexDigitsPerByte) {
     const int high = hex_value(static_cast<unsigned char>(encoded[index]));
     const int low = hex_value(static_cast<unsigned char>(encoded[index + 1]));
     if (high < 0 || low < 0) {
       validation_failure("payload contains a non-hexadecimal byte");
     }
-    decoded[index / 2] = static_cast<char>((high << 4) | low);
+    decoded[index / kHexDigitsPerByte] = static_cast<char>((high << kBitsPerNibble) | low);
   }
   return decoded;
 }
@@ -636,7 +649,7 @@ int main(int argc, char **argv) {
     if (argc != kValidateBarrierArgumentCount &&
         argc != kValidateBarrierWithCountArgumentCount) {
       std::cerr << "--validate-open-barrier requires 7 or 8 arguments\n";
-      return 2;
+      return kUsageErrorExitCode;
     }
     try {
       const auto partition_count =
@@ -646,9 +659,9 @@ int main(int argc, char **argv) {
       validate_open_barrier(
           std::cin,
           BarrierValidationConfiguration{
-              .trading_day = arguments[2],
-              .trading_session = arguments[3],
-              .artifact_sha256 = arguments[4],
+              .trading_day = arguments[kValidateTradingDayArgIndex],
+              .trading_session = arguments[kValidateTradingSessionArgIndex],
+              .artifact_sha256 = arguments[kValidateArtifactShaArgIndex],
               .routing_version = arguments[kValidateRoutingVersionArgIndex],
               .image_digest = arguments[kValidateImageDigestArgIndex],
               .partition =
@@ -662,7 +675,7 @@ int main(int argc, char **argv) {
       return 1;
     }
   }
-  if (argc != 3 && argc != kConfiguredPublishArgumentCount &&
+  if (argc != kDefaultPublishArgumentCount && argc != kConfiguredPublishArgumentCount &&
       argc != kConfiguredPublishWithCountArgumentCount) {
     std::cerr << "usage: simplematch-matching-kafka-fixture-publisher BROKERS "
                  "TOPIC [TRADING_DAY "
@@ -672,17 +685,17 @@ int main(int argc, char **argv) {
                  "--validate-open-barrier TRADING_DAY TRADING_SESSION "
                  "ARTIFACT_SHA256 ROUTING_VERSION MATCHING_IMAGE_DIGEST "
                  "PARTITION KEY [PARTITION_COUNT(5|15)] < PAYLOAD_HEX\n";
-    return 2;
+    return kUsageErrorExitCode;
   }
   try {
-    if (argc == 3) {
-      publish_fixture(arguments[1], arguments[2]);
+    if (argc == kDefaultPublishArgumentCount) {
+      publish_fixture(arguments[1], arguments[kPublishTopicArgIndex]);
     } else {
       publish_open_barriers(
-          arguments[1], arguments[2],
+          arguments[1], arguments[kPublishTopicArgIndex],
           BarrierBootstrapConfiguration{
-              .trading_day = arguments[3],
-              .trading_session = arguments[4],
+              .trading_day = arguments[kPublishTradingDayArgIndex],
+              .trading_session = arguments[kPublishTradingSessionArgIndex],
               .artifact_sha256 = arguments[kPublishArtifactShaArgIndex],
               .routing_version = arguments[kPublishRoutingVersionArgIndex],
               .image_digest = arguments[kPublishImageDigestArgIndex],

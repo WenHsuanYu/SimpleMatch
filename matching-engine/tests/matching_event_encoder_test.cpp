@@ -1,4 +1,5 @@
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
+#include "matching_test_support.hpp"
 
 #include <gtest/gtest.h>
 
@@ -21,6 +22,27 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kExpectedCloseOutputCount = 2;
+constexpr auto kMaximumContextTextCapacity = 64;
+constexpr auto kMaximumSessionTextLength = 64;
+constexpr auto kMaximumRoutingTextLength = 64;
+constexpr int kDecimalDigitCount = 10;
+constexpr int kHexDigitsPerByte = 2;
+constexpr int kBitsPerNibble = 4;
+constexpr int kNibbleMask = 0x0F;
+constexpr int kFixturePartitionCount = 15;
+constexpr int kSequenceOpenOffset = 40;
+constexpr int kSequenceRestingOffset = 41;
+constexpr int kSequenceTradeOffset = 42;
+constexpr int kSequenceThirdOrderOffset = 43;
+constexpr int kSequenceFourthOrderOffset = 44;
+constexpr int kCancelSelectionDivisor = 3;
+constexpr int kReplayFirstOffset = 40;
+constexpr int kPauseSelectionDivisor = 3;
+constexpr int kTwoRestingPerSide = 2;
+constexpr int kSequenceCloseOffset = 45;
+constexpr int kFirstReplayOrderId = 2;
+constexpr int kReplayOrderIdStride = 2;
 
 constexpr auto kFixtureQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
@@ -44,7 +66,7 @@ int hex_value(char character) {
     return character - '0';
   }
   if (character >= 'a' && character <= 'f') {
-    return character - 'a' + 10;
+    return character - 'a' + kDecimalDigitCount;
   }
   return -1;
 }
@@ -52,10 +74,10 @@ int hex_value(char character) {
 std::string hex(std::string_view value) {
   constexpr std::string_view digits = "0123456789abcdef";
   std::string encoded;
-  encoded.reserve(value.size() * 2);
+  encoded.reserve(value.size() * kHexDigitsPerByte);
   for (const unsigned char character : value) {
-    encoded.push_back(digits[character >> 4]);
-    encoded.push_back(digits[character & 0x0F]);
+    encoded.push_back(digits[character >> kBitsPerNibble]);
+    encoded.push_back(digits[character & kNibbleMask]);
   }
   return encoded;
 }
@@ -80,23 +102,22 @@ std::string decode_hex(std::string_view encoded) {
     if (low < 0) {
       return {};
     }
-    decoded.push_back(static_cast<char>((high << 4) | low));
+    decoded.push_back(static_cast<char>((high << kBitsPerNibble) | low));
   }
   return decoded;
 }
 
 CoreUuid uuid(std::string_view value) {
-  return CoreUuid::parse(value).value();
+  return test_support::checked_optional(CoreUuid::parse(value));
 }
 
 CoreInstrument instrument() {
-  return CoreInstrument::create("XTAI", "2330").value();
+  return test_support::checked_optional(CoreInstrument::create("XTAI", "2330"));
 }
 
 MatchingCommandContext context() {
-  return MatchingCommandContext::create(
-             kArtifactIdentity, "2026-08-11-regular", "stable-least-loaded-v1", 0)
-      .value();
+  return test_support::checked_optional(MatchingCommandContext::create(
+             kArtifactIdentity, "2026-08-11-regular", "stable-least-loaded-v1", 0));
 }
 
 CoreCommand new_order(
@@ -140,7 +161,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderRestedRecord) {
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
-      *encoded,
+      test_support::checked_optional(encoded),
       "cpp-matching-order-rested-v1.hex",
       kRestedEventId,
       simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_RESTED);
@@ -199,9 +220,9 @@ TEST(MatchingEventEncoderTest, AcceptsMaximumLengthContextText) {
   ASSERT_EQ(core.events().size(), 1U);
   auto maximum_context = context();
   maximum_context.trading_session_id =
-      *FixedText<64>::create(std::string(64, 's'));
+      test_support::checked_optional(FixedText<kMaximumContextTextCapacity>::create(std::string(kMaximumSessionTextLength, 's')));
   maximum_context.routing_algorithm_version =
-      *FixedText<64>::create(std::string(64, 'r'));
+      test_support::checked_optional(FixedText<kMaximumContextTextCapacity>::create(std::string(kMaximumRoutingTextLength, 'r')));
   EXPECT_TRUE(MatchingEventEncoder()
                   .encode(maximum_context, 41, core.events().front())
                   .has_value());
@@ -227,12 +248,12 @@ TEST(MatchingEventEncoderTest, PublishesPinnedCompleteTradeRecord) {
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
-      *encoded,
+      test_support::checked_optional(encoded),
       "cpp-matching-trade-executed-v1.hex",
       kTradeEventId,
       simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_TRADE_EXECUTED);
   simplematch::matching::runtime::v1::MatchingEvent parsed;
-  ASSERT_TRUE(parsed.ParseFromString(encoded->value));
+  ASSERT_TRUE(parsed.ParseFromString(test_support::checked_optional(encoded).value));
   EXPECT_EQ(hex(parsed.trade_executed().trade_id()), kTradeId);
   EXPECT_EQ(parsed.trade_executed().match_index(), 0);
   EXPECT_EQ(parsed.trade_executed().aggressor_side(), simplematch::common::v2::SIDE_BUY);
@@ -266,7 +287,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderCancelledRecord) {
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
-      *encoded,
+      test_support::checked_optional(encoded),
       "cpp-matching-order-cancelled-v1.hex",
       kCancelledEventId,
       simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_CANCELLED);
@@ -290,7 +311,7 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
-      *encoded,
+      test_support::checked_optional(encoded),
       "cpp-matching-order-expired-v1.hex",
       kExpiredEventId,
       simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_EXPIRED);
@@ -312,28 +333,28 @@ std::vector<MatchingEventRecord> publish_command_sequence() {
       }
     }
   };
-  publish(CoreCommand::open(context(), uuid("0198a001-0000-7000-8000-000000000010"), 15),
-          40, 0);
+  publish(CoreCommand::open(context(), uuid("0198a001-0000-7000-8000-000000000010"), kFixturePartitionCount),
+          kSequenceOpenOffset, 0);
   publish(
       new_order(
           "0198a001-0000-7000-8000-000000000001",
           "0198a001-0000-7000-8000-000000000011",
           CoreSide::kSell),
-      41, 1);
+      kSequenceRestingOffset, 1);
   publish(
       new_order(
           "0198a001-0000-7000-8000-000000000002",
           "0198a001-0000-7000-8000-000000000012",
           CoreSide::kBuy),
-      42, 1);
+      kSequenceTradeOffset, 1);
   publish(new_order("0198a001-0000-7000-8000-000000000003",
                     "0198a001-0000-7000-8000-000000000013", CoreSide::kSell),
-          43, 1);
+          kSequenceThirdOrderOffset, 1);
   publish(new_order("0198a001-0000-7000-8000-000000000004",
                     "0198a001-0000-7000-8000-000000000014", CoreSide::kSell),
-          44, 1);
+          kSequenceFourthOrderOffset, 1);
   publish(CoreCommand::close(context(), uuid("0198a001-0000-7000-8000-000000000005")),
-          45, 2);
+          kSequenceCloseOffset, kExpectedCloseOutputCount);
   return records;
 }
 
@@ -369,14 +390,15 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
     id.bytes.back() = index;
     return id;
   };
-  const auto other = CoreInstrument::create("XTAI", "2317").value();
+  const auto other = test_support::checked_optional(CoreInstrument::create("XTAI", "2317"));
   const auto account = uuid("0198a001-0000-7000-8000-0000000000aa");
   std::vector<CoreCommand> commands;
-  commands.push_back(CoreCommand::open(context(), identifier(1), 15));
-  for (std::uint8_t index = 2; index < kCloseCommandIdSuffix; index += 2) {
+  commands.push_back(CoreCommand::open(context(), identifier(1), kFixturePartitionCount));
+  for (std::uint8_t index = kFirstReplayOrderId; index < kCloseCommandIdSuffix; index += kReplayOrderIdStride) {
     const auto book = workload() % 2 == 0 ? instrument() : other;
     const auto side = workload() % 2 == 0 ? CoreSide::kBuy : CoreSide::kSell;
     const auto tif = workload() % 3;
+    const auto immediate_tif = tif == 1 ? CoreTimeInForce::kIoc : CoreTimeInForce::kFok;
     const ShareQuantity quantity(1 +
                                  static_cast<std::int64_t>(workload() % 200));
     const FixedPrice price(
@@ -384,9 +406,8 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
     commands.push_back(CoreCommand::new_order(
         context(), identifier(index), identifier(index), account, book, side,
         quantity, price, CoreOrderType::kLimit,
-        tif == 0 ? CoreTimeInForce::kRod
-                 : (tif == 1 ? CoreTimeInForce::kIoc : CoreTimeInForce::kFok)));
-    if (workload() % 3 == 0) {
+        tif == 0 ? CoreTimeInForce::kRod : immediate_tif));
+    if (workload() % kCancelSelectionDivisor == 0) {
       commands.push_back(CoreCommand::cancel(
           context(), identifier(static_cast<std::uint8_t>(index + 1)),
           identifier(index), account, book, side));
@@ -403,11 +424,11 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
   const MatchingEventEncoder replay_encoder;
   std::size_t pause_count = 0;
   std::size_t event_count = 0;
-  std::int64_t offset = 40;
+  std::int64_t offset = kReplayFirstOffset;
   for (const auto& command : commands) {
     SCOPED_TRACE(offset);
     ASSERT_EQ(first.process(command), MatchingProcessResult::kApplied);
-    if (pauses() % 3 == 0) {
+    if (pauses() % kPauseSelectionDivisor == 0) {
       std::this_thread::sleep_for(
           std::chrono::microseconds(kReplayPauseMicroseconds));
       ++pause_count;
@@ -421,11 +442,11 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
                                                 replay.events()[index]);
       ASSERT_TRUE(expected.has_value());
       ASSERT_TRUE(actual.has_value());
-      EXPECT_EQ(expected->key, actual->key);
-      EXPECT_EQ(expected->value, actual->value);
-      EXPECT_EQ(expected->partition_id, actual->partition_id);
-      EXPECT_EQ(expected->source_input_offset, actual->source_input_offset);
-      EXPECT_EQ(expected->output_index, actual->output_index);
+      EXPECT_EQ(test_support::checked_optional(expected).key, test_support::checked_optional(actual).key);
+      EXPECT_EQ(test_support::checked_optional(expected).value, test_support::checked_optional(actual).value);
+      EXPECT_EQ(test_support::checked_optional(expected).partition_id, test_support::checked_optional(actual).partition_id);
+      EXPECT_EQ(test_support::checked_optional(expected).source_input_offset, test_support::checked_optional(actual).source_input_offset);
+      EXPECT_EQ(test_support::checked_optional(expected).output_index, test_support::checked_optional(actual).output_index);
       ++event_count;
     }
     EXPECT_EQ(first.deterministic_state_checksum(),
@@ -440,7 +461,7 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
 
 TEST(MatchingEventEncoderTest, RestingCapacityIsAnExternalReplayInput) {
   DeterministicMatchingCore smaller({instrument()}, 1, 0);
-  DeterministicMatchingCore larger({instrument()}, 2, 0);
+  DeterministicMatchingCore larger({instrument()}, kTwoRestingPerSide, 0);
   const auto first =
       new_order("0198a001-0000-7000-8000-000000000001",
                 "0198a001-0000-7000-8000-000000000011", CoreSide::kBuy);
@@ -462,9 +483,9 @@ TEST(MatchingEventEncoderTest, RestingCapacityIsAnExternalReplayInput) {
 
 TEST(MatchingEventEncoderTest,
      AssignedInstrumentOrderDeterminesCloseOutputOrder) {
-  const auto other = CoreInstrument::create("XTAI", "2317").value();
-  DeterministicMatchingCore first({instrument(), other}, 2, 0);
-  DeterministicMatchingCore reversed({other, instrument()}, 2, 0);
+  const auto other = test_support::checked_optional(CoreInstrument::create("XTAI", "2317"));
+  DeterministicMatchingCore first({instrument(), other}, kTwoRestingPerSide, 0);
+  DeterministicMatchingCore reversed({other, instrument()}, kTwoRestingPerSide, 0);
   const auto one =
       new_order("0198a001-0000-7000-8000-000000000001",
                 "0198a001-0000-7000-8000-000000000011", CoreSide::kBuy);
@@ -486,8 +507,8 @@ TEST(MatchingEventEncoderTest,
   const auto changed = encoder.encode(context(), 43, reversed.events()[0]);
   ASSERT_TRUE(original.has_value());
   ASSERT_TRUE(changed.has_value());
-  EXPECT_EQ(original->key, changed->key);
-  EXPECT_NE(original->value, changed->value);
+  EXPECT_EQ(test_support::checked_optional(original).key, test_support::checked_optional(changed).key);
+  EXPECT_NE(test_support::checked_optional(original).value, test_support::checked_optional(changed).value);
 }
 
 }  // namespace

@@ -14,6 +14,7 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kCloseBarrierRestingPerSide = 2;
 
 constexpr auto kFixtureRestingCapacity = 16;
 constexpr auto kFixtureOrderShares = 100;
@@ -69,15 +70,15 @@ TEST(DeterministicMatchingCoreTest,
      AcceptsAssignedInstrumentAtMaximumSymbolLength) {
   const auto maximum_symbol = CoreInstrument::create("XTAI", "ABCDEFGHIJKL");
   ASSERT_TRUE(maximum_symbol.has_value());
-  DeterministicMatchingCore engine({*maximum_symbol}, 1, 0);
+  DeterministicMatchingCore engine({test_support::checked_optional(maximum_symbol)}, 1, 0);
   auto order = new_order("0198a001-0000-7000-8000-000000000001",
                          "0198a001-0000-7000-8000-000000000011", CoreSide::kBuy,
                          kFixtureOrderShares, kFixtureLimitPriceUnits);
-  order.new_order_payload.instrument = *maximum_symbol;
+  order.new_order_payload.instrument = test_support::checked_optional(maximum_symbol);
   ASSERT_EQ(engine.process(order), MatchingProcessResult::kApplied);
   ASSERT_EQ(engine.events().size(), 1U);
-  EXPECT_EQ(engine.events().front().instrument, *maximum_symbol);
-  EXPECT_EQ(engine.resting_order_count(*maximum_symbol), 1U);
+  EXPECT_EQ(engine.events().front().instrument, test_support::checked_optional(maximum_symbol));
+  EXPECT_EQ(engine.resting_order_count(test_support::checked_optional(maximum_symbol)), 1U);
   EXPECT_NO_THROW((void)engine.deterministic_state_checksum());
 }
 
@@ -495,7 +496,7 @@ TEST(DeterministicMatchingCoreTest,
 }
 
 TEST(DeterministicMatchingCoreTest, ReservesOutputCapacityForBothSidesOfCloseBarrier) {
-  auto engine = DeterministicMatchingCore({instrument()}, 2, 0);
+  auto engine = DeterministicMatchingCore({instrument()}, kCloseBarrierRestingPerSide, 0);
 
   ASSERT_EQ(
       engine.process(new_order(

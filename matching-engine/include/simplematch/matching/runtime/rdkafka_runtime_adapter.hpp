@@ -53,6 +53,8 @@ public:
 
   RdkafkaDirectPartitionKafkaConsumer(const RdkafkaDirectPartitionKafkaConsumer &) = delete;
   RdkafkaDirectPartitionKafkaConsumer &operator=(const RdkafkaDirectPartitionKafkaConsumer &) = delete;
+  RdkafkaDirectPartitionKafkaConsumer(RdkafkaDirectPartitionKafkaConsumer&&) = delete;
+  RdkafkaDirectPartitionKafkaConsumer& operator=(RdkafkaDirectPartitionKafkaConsumer&&) = delete;
 
   void assign(const DirectKafkaPartitionAssignment &assignment) override;
   [[nodiscard]] std::optional<AssignedCommandRecord> poll() override;
@@ -97,6 +99,8 @@ public:
 
   RdkafkaMatchingEventPublisher(const RdkafkaMatchingEventPublisher &) = delete;
   RdkafkaMatchingEventPublisher &operator=(const RdkafkaMatchingEventPublisher &) = delete;
+  RdkafkaMatchingEventPublisher(RdkafkaMatchingEventPublisher&&) = delete;
+  RdkafkaMatchingEventPublisher& operator=(RdkafkaMatchingEventPublisher&&) = delete;
 
   [[nodiscard]] bool publish(const MatchingEventRecord &record) override;
   [[nodiscard]] bool supports_async() const noexcept override { return true; }

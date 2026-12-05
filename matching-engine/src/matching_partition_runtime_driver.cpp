@@ -144,6 +144,16 @@ bool MatchingPartitionRuntimeDriver::shutdown(std::chrono::milliseconds deadline
 }
 
 MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() {
+  const auto interrupted = [this](MatchingPartitionDriverStep permitted_step) {
+    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
+        supervisor_failed()) {
+      return MatchingPartitionDriverStep::kFailedClosed;
+    }
+    return coordinator_.ownership_permitted()
+               ? permitted_step
+               : MatchingPartitionDriverStep::kOwnershipDenied;
+  };
+
   if (supervisor_ == nullptr || supervisor_failed() ||
       supervisor_->state() == MatchingRuntimeSupervisorState::kStopped) {
     return coordinator_.ownership_permitted() ? MatchingPartitionDriverStep::kFailedClosed
@@ -156,13 +166,7 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
       coordinator_.progress_publications(publisher_, *supervisor_);
   if (progress ==
       PartitionReplayCoordinator::PublicationProgress::kUnavailable) {
-    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
-        supervisor_failed()) {
-      return MatchingPartitionDriverStep::kFailedClosed;
-    }
-    return coordinator_.ownership_permitted()
-               ? MatchingPartitionDriverStep::kPublicationUnavailable
-               : MatchingPartitionDriverStep::kOwnershipDenied;
+    return interrupted(MatchingPartitionDriverStep::kPublicationUnavailable);
   }
   if (supervisor_failed()) {
     return MatchingPartitionDriverStep::kFailedClosed;
@@ -180,25 +184,13 @@ MatchingPartitionDriverStep MatchingPartitionRuntimeDriver::run_threaded_once() 
   // An unadmitted record is retained by the ingress driver. Continue draining
   // and committing only completed inputs so backpressure can clear.
   if (!drain_threaded_output_until_complete()) {
-    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
-        supervisor_failed()) {
-      return MatchingPartitionDriverStep::kFailedClosed;
-    }
-    return coordinator_.ownership_permitted()
-               ? MatchingPartitionDriverStep::kBackpressured
-               : MatchingPartitionDriverStep::kOwnershipDenied;
+    return interrupted(MatchingPartitionDriverStep::kBackpressured);
   }
   const auto post_drain_progress =
       coordinator_.progress_publications(publisher_, *supervisor_);
   if (post_drain_progress ==
       PartitionReplayCoordinator::PublicationProgress::kUnavailable) {
-    if (coordinator_.status().state == PartitionSessionState::kFailedClosed ||
-        supervisor_failed()) {
-      return MatchingPartitionDriverStep::kFailedClosed;
-    }
-    return coordinator_.ownership_permitted()
-               ? MatchingPartitionDriverStep::kPublicationUnavailable
-               : MatchingPartitionDriverStep::kOwnershipDenied;
+    return interrupted(MatchingPartitionDriverStep::kPublicationUnavailable);
   }
   if (!coordinator_.commit_completed(consumer_, *supervisor_)) {
     return MatchingPartitionDriverStep::kFailedClosed;

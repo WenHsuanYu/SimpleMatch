@@ -12,24 +12,34 @@ The root `.clang-format` uses `BasedOnStyle: Google` for C++ formatting, with
 Formatting is a separate operation from clang-tidy. This policy does not
 reformat existing Native sources or add a repository-wide formatting gate.
 
-The root `.clang-tidy` enables the following categories:
+The root `.clang-tidy` enables the following broad check families, with
+explicit exclusions for non-target platforms, duplicate aliases and selected
+style/design refactorings:
 
 - `clang-analyzer-*`
+- `bugprone-*`
 - `modernize-*`
 - `performance-*`
 - `readability-*`
 - `cppcoreguidelines-*`
 - `misc-*`
-- `google-*`
+- `concurrency-*`
 
-The pinned LLVM 21 clang-tidy configuration enables all seven positive
-check families and excludes `modernize-use-trailing-return-type` to retain
-Google-style leading return types. The effective check set is determined by
+The policy also selects specific Google and portability checks, retains
+Google-style leading return types and consolidates CERT ERR33-C return-value
+coverage into `bugprone-unused-return-value`. The effective set depends on
 the configured LLVM release; overlapping diagnostics are not independent defects.
+See [ADR-0021](../adr/0021-native-clang-tidy-baseline.md).
 
-The selected checks are **report-only during initial adoption**.
-`WarningsAsErrors` remains empty. The C++ Google formatting preset and
-`google-*` diagnostics are complementary, not interchangeable.
+Direct clang-tidy invocations use `WarningsAsErrors: '*'`.
+`matching-engine/tests/.clang-tidy` inherits the same checks and options
+but keeps magic numbers, non-const globals and mixed member visibility
+diagnostics advisory for test/benchmark translation units. Do not pass a
+root-only `--config-file` when relying on inheritance. The CMake report
+target explicitly passes `-warnings-as-errors=-*` so local and hosted
+reports remain **advisory-only** without disabling enabled checks. Compiler
+errors and tool failures still fail. Formatting remains separate:
+clang-tidy uses `FormatStyle: none`; the Google formatting preset is unchanged.
 
 ## Reproducing the report
 
@@ -145,7 +155,8 @@ source path reported by `run-clang-tidy` against that set. Matching only
 the number of compiled or scanned units is insufficient. Generated protobuf
 and third-party translation units remain excluded. The full preset must
 still contain its three generated protobuf units. The enabled check list
-must retain all seven approved families and at least 300 checks.
+must retain coverage from the seven original approved families (including
+the selected Google checks) and at least 300 checks.
 
 The workflow serves two purposes. GitHub Actions reports tool failures,
 invalid configuration and incomplete analysis. The analyzer step log shows
@@ -157,7 +168,9 @@ It contains:
 
 - The analyzed commit SHA.
 - The clang-tidy version, expanded check names, analyzed source paths and
-  digests for owned source content, policy and compilation database.
+  digests for owned source content, root policy and compilation database.
+  The checkout commit identifies the test child configuration; the advisory
+  report overrides the strict-test severity policy.
 - The warning count, distinct location count, counts by diagnostic tag,
   and one repository-relative example for up to ten frequent tags.
 

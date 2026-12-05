@@ -50,7 +50,7 @@ using TraversalStop = std::variant<TraversalFailure, PartitionReplayResult>;
 template <typename Range, typename Visitor>
 [[nodiscard]] std::optional<TraversalStop> traverse_retained(
     const Range& range, std::size_t capacity,
-    const RetainedRecordBatchReader& reader, Visitor&& visitor) {
+    const RetainedRecordBatchReader& reader, Visitor visitor) {
   auto next = range.first().value;
   const auto end = range.end().value;
   while (next < end) {
@@ -266,6 +266,9 @@ PartitionReplayResult PartitionReplayCoordinator::recover_baseline(
   const auto range =
       RecoveryRange::from_inclusive(RecordOffset{baseline.open_barrier_offset},
                                     RecordOffset{baseline.committed_offset});
+  if (!range.has_value()) {
+    return fail_retention("MATCHING_REPLAY_RANGE_INVALID");
+  }
   return recovery_result(replay_range(*range, reader, execution_step));
 }
 

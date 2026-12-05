@@ -1,7 +1,240 @@
-# Use the requested Google conventions plus all six requested analysis families.
-# A broad initial selection is intentional; CI gating follows baseline triage.
-Checks: '-*,clang-analyzer-*,modernize-*,performance-*,readability-*,cppcoreguidelines-*,misc-*,google-*,-modernize-use-trailing-return-type'
-WarningsAsErrors: ''
-HeaderFilterRegex: '(^|.*/)matching-engine/(include|src|tests)/'
+# SimpleMatch / modern C++ systems baseline.
+# Reference rules: LLVM clang-tidy 22.1.x; CI pins 21.1.6 and local validation
+# uses 21.1.8. Review --list-checks whenever upgrading; wildcards can change.
+#
+# Policy references:
+# https://github.com/ClickHouse/ClickHouse/blob/master/.clang-tidy
+# https://releases.llvm.org/22.1.0/tools/clang/tools/extra/docs/clang-tidy/checks/list.html
+# https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines
+# https://discourse.llvm.org/t/rfc-create-hardened-clang-tidy-config-for-clang-tidy-directory/87247
+#
+# Do not apply fix-its in bulk. Review behavior, ABI, deterministic replay,
+# ownership, exception guarantees and hot-path costs independently.
+# Suppress safety-policy diagnostics only at reviewed interoperability
+# boundaries, with exact check names and documented invariants.
+---
+InheritParentConfig: false
+Checks:
+  - '-*'
+
+  # Defect detection and performance: retain narrowing, dropped results,
+  # optional access, swapped arguments, pointer order and exception checks.
+  - 'clang-analyzer-*'
+  - 'bugprone-*'
+  - 'performance-*'
+
+  # Existing coding/design families: broad coverage, explicit exclusions.
+  - 'cppcoreguidelines-*'
+  - 'modernize-*'
+  - 'readability-*'
+  - 'misc-*'
+
+  # Select rules from project-specific families rather than enabling aliases
+  # or every Google/CERT/platform convention indiscriminately.
+  # CERT ERR33-C function coverage is merged into bugprone below.
+  - 'google-build-using-namespace'
+  - 'google-global-names-in-headers'
+  - 'google-explicit-constructor'
+  - 'concurrency-*'
+  - 'portability-std-allocator-const'
+  - 'portability-template-virtual-member-function'
+
+  # Non-target platforms (Linux C++ baseline, not Cocoa, MPI or WebKit).
+  - '-clang-analyzer-osx.*'
+  - '-clang-analyzer-optin.osx.*'
+  - '-clang-analyzer-optin.mpi.*'
+  - '-clang-analyzer-webkit.*'
+
+  # A wildcard also enables opt-in analyzers. GCD is Apple-specific;
+  # Padding reports layout waste, which may be intentional for ABI, protocols
+  # or measured cache behavior. Follow ClickHouse for Padding; review layout
+  # separately with ABI assertions, cache measurements and code review.
+  - '-clang-analyzer-optin.performance.GCDAntipattern'
+  - '-clang-analyzer-optin.performance.Padding'
+
+  # ClickHouse-inspired exclusions: syntax preferences and refactorings
+  # with possible API, overload-selection or source-compatibility effects.
+  - '-modernize-use-trailing-return-type'
+  - '-modernize-use-auto'
+  - '-modernize-pass-by-value'
+  - '-modernize-use-emplace'
+  - '-modernize-use-ranges'
+  - '-modernize-use-designated-initializers'
+  - '-modernize-return-braced-init-list'
+
+  # A smaller underlying enum type is not necessarily faster and can change
+  # ABI/layout. Select the representation explicitly and measure it.
+  - '-performance-enum-size'
+
+  # Permit valid runtime array indices and prevalidated access. This check
+  # rejects nonconstant indices even when their bounds have been proved.
+  # Keep the analyzer and compiler bounds diagnostics, the unchecked-container
+  # access policy, pointer arithmetic, array decay and cast checks active.
+  - '-cppcoreguidelines-pro-bounds-constant-array-index'
+
+  # GSL-owner annotations are a separate ownership model. Exclude this check
+  # if ownership is expressed with RAII handles rather than gsl::owner<T*>.
+  # Retain no-malloc, use-after-move, leak/double-free and RAII checks.
+  - '-cppcoreguidelines-owning-memory'
+
+  # Permit intentional fixed bindings and immutable members in non-value
+  # contexts, views and functors. Review borrowing lifetime and copy/move/
+  # assignment contracts; ordinary assignable values still follow C.12.
+  # Do not change member representation just to silence this check.
+  - '-cppcoreguidelines-avoid-const-or-ref-data-members'
+
+  # Style: length does not imply clarity; recursion is not universally unsafe.
+  # Require bounded stack use separately on real-time execution paths.
+  - '-readability-identifier-length'
+  - '-readability-else-after-return'
+  - '-readability-named-parameter'
+  - '-readability-function-size'
+  - '-readability-implicit-bool-conversion'
+  - '-readability-use-concise-preprocessor-directives'
+  - '-misc-no-recursion'
+
+  # Separate optional const-correctness audit from the blocking baseline:
+  # translation-unit-local mutation analysis can be expensive and const
+  # suggestions may interact with moves and overloads. Keep move checks.
+  # https://github.com/llvm/llvm-project/pull/72705
+  # https://reviews.llvm.org/D135829
+  - '-misc-const-correctness'
+
+  # Audit include hygiene separately until public/private header mappings,
+  # umbrellas and false positives are reviewed. No assumed CI speedup.
+  # ClickHouse excludes this check; Cppcheck runs include cleanup separately.
+  # https://github.com/llvm/llvm-project/issues/68213
+  # https://github.com/llvm/llvm-project/issues/213817
+  # https://github.com/cppcheck-opensource/cppcheck/blob/main/clang-tidy.md
+  - '-misc-include-cleaner'
+  - '-misc-use-anonymous-namespace'
+  - '-misc-use-internal-linkage'
+
+  # Naming is a separate team convention; configure naming options explicitly
+  # before enabling this rule. Do not use this to replace an existing gate.
+  - '-readability-identifier-naming'
+
+  # Remove redundant aliases; keep their canonical check enabled by the
+  # corresponding family above. This also centralizes the CheckOptions.
+  # Alias names below follow the LLVM 22.1 check registry.
+  - '-cppcoreguidelines-avoid-c-arrays'                  # modernize-avoid-c-arrays
+  - '-cppcoreguidelines-avoid-magic-numbers'             # readability-magic-numbers
+  - '-cppcoreguidelines-c-copy-assignment-signature'     # misc-unconventional-assign-operator
+  - '-cppcoreguidelines-explicit-virtual-functions'      # modernize-use-override
+  - '-cppcoreguidelines-macro-to-enum'                   # modernize-macro-to-enum
+  - '-cppcoreguidelines-narrowing-conversions'           # bugprone-narrowing-conversions
+  - '-cppcoreguidelines-noexcept-destructor'             # performance-noexcept-destructor
+  - '-cppcoreguidelines-noexcept-move-operations'        # performance-noexcept-move-constructor
+  - '-cppcoreguidelines-noexcept-swap'                   # performance-noexcept-swap
+  - '-cppcoreguidelines-non-private-member-variables-in-classes' # misc-non-private-member-variables-in-classes
+  - '-cppcoreguidelines-use-default-member-init'         # modernize-use-default-member-init
+
+# Direct clang-tidy runs are strict. The existing CMake report target explicitly
+# overrides warnings-as-errors to remain advisory during baseline triage.
+WarningsAsErrors: '*'
+# First-party header diagnostic scope, verified against SimpleMatch CMakeLists.txt.
+# Match relative and absolute Linux compiler paths; the current CMake report
+# target also supplies an exact absolute header filter and a source filter.
+# The exclusion is scoped BELOW matching-engine to avoid accidentally hiding
+# a checkout located under a directory named build/external. Protobuf and
+# FlatBuffers generated filename conventions are also excluded explicitly.
+# Header filters DO NOT select TUs or prevent parsing included headers.
+# Keep the current CMake hand-written source filter; never analyze generated
+# sources as main TUs merely because they appear in compile_commands.json.
+HeaderFilterRegex: '(^|/)matching-engine/(include|src|tests)/'
+ExcludeHeaderFilterRegex: '(^|/)matching-engine/(include|src|tests)/([^/]+/)*(third_party|third-party|thirdparty|external|generated|_deps|vcpkg_installed|build|cmake-build-[^/]+)/|([.]pb|_generated)[.](h|hh|hpp|hxx)$'
 SystemHeaders: false
-FormatStyle: google
+FormatStyle: none
+
+CheckOptions:
+  # Lock the conservative union of the POSIX and glibc function lists.
+  # Linux alone does not guarantee glibc everywhere. Even on glibc, narrowing
+  # would drop findings (e.g. getenv in the POSIX list). Review startup-only
+  # calls and synchronization contracts, not just the host libc.
+  concurrency-mt-unsafe.FunctionSet: 'any'
+
+  # Consolidated LLVM 22.1 defaults: preserve the bugprone function patterns
+  # and add the documented CERT ERR33-C C-library functions, without duplicate
+  # patterns. This overrides (rather than extends) the upstream default list;
+  # rebaseline on LLVM upgrades. CheckedReturnTypes stays at LLVM defaults.
+  # Explicit void casts remain diagnostics under the stricter bugprone policy.
+  # https://releases.llvm.org/22.1.0/tools/clang/tools/extra/docs/clang-tidy/checks/bugprone/unused-return-value.html
+  # https://releases.llvm.org/22.1.0/tools/clang/tools/extra/docs/clang-tidy/checks/cert/err33-c.html
+  bugprone-unused-return-value.CheckedFunctions: >-
+    ^::std::async$; ^::std::launder$; ^::std::remove$; ^::std::remove_if$; ^::std::unique$;
+    ^::std::unique_ptr::release$; ^::std::basic_string::empty$; ^::std::vector::empty$;
+    ^::std::back_inserter$; ^::std::distance$; ^::std::find$; ^::std::find_if$;
+    ^::std::inserter$; ^::std::lower_bound$; ^::std::make_pair$; ^::std::map::count$;
+    ^::std::map::find$; ^::std::map::lower_bound$; ^::std::multimap::equal_range$;
+    ^::std::multimap::upper_bound$; ^::std::set::count$; ^::std::set::find$; ^::std::setfill$;
+    ^::std::setprecision$; ^::std::setw$; ^::std::upper_bound$; ^::std::vector::at$;
+    ^::bsearch$; ^::ferror$; ^::feof$; ^::isalnum$; ^::isalpha$; ^::isblank$; ^::iscntrl$;
+    ^::isdigit$; ^::isgraph$; ^::islower$; ^::isprint$; ^::ispunct$; ^::isspace$; ^::isupper$;
+    ^::iswalnum$; ^::iswprint$; ^::iswspace$; ^::isxdigit$; ^::memchr$; ^::memcmp$; ^::strcmp$;
+    ^::strcoll$; ^::strncmp$; ^::strpbrk$; ^::strrchr$; ^::strspn$; ^::strstr$; ^::wcscmp$;
+    ^::access$; ^::bind$; ^::connect$; ^::difftime$; ^::dlsym$; ^::fnmatch$; ^::getaddrinfo$;
+    ^::getopt$; ^::htonl$; ^::htons$; ^::iconv_open$; ^::inet_addr$; isascii$; isatty$;
+    ^::mmap$; ^::newlocale$; ^::openat$; ^::pathconf$; ^::pthread_equal$;
+    ^::pthread_getspecific$; ^::pthread_mutex_trylock$; ^::readdir$; ^::readlink$; ^::recvmsg$;
+    ^::regexec$; ^::scandir$; ^::semget$; ^::setjmp$; ^::shm_open$; ^::shmget$;
+    ^::sigismember$; ^::strcasecmp$; ^::strsignal$; ^::ttyname$; ^::aligned_alloc$;
+    ^::asctime_s$; ^::at_quick_exit$; ^::atexit$; ^::bsearch_s$; ^::btowc$; ^::c16rtomb$;
+    ^::c32rtomb$; ^::calloc$; ^::clock$; ^::cnd_broadcast$; ^::cnd_init$; ^::cnd_signal$;
+    ^::cnd_timedwait$; ^::cnd_wait$; ^::ctime_s$; ^::fclose$; ^::fflush$; ^::fgetc$;
+    ^::fgetpos$; ^::fgets$; ^::fgetwc$; ^::fopen$; ^::fopen_s$; ^::fprintf$; ^::fprintf_s$;
+    ^::fputc$; ^::fputs$; ^::fputwc$; ^::fputws$; ^::fread$; ^::freopen$; ^::freopen_s$;
+    ^::fscanf$; ^::fscanf_s$; ^::fseek$; ^::fsetpos$; ^::ftell$; ^::fwprintf$; ^::fwprintf_s$;
+    ^::fwrite$; ^::fwscanf$; ^::fwscanf_s$; ^::getc$; ^::getchar$; ^::getenv$; ^::getenv_s$;
+    ^::gets_s$; ^::getwc$; ^::getwchar$; ^::gmtime$; ^::gmtime_s$; ^::localtime$;
+    ^::localtime_s$; ^::malloc$; ^::mbrtoc16$; ^::mbrtoc32$; ^::mbsrtowcs$; ^::mbsrtowcs_s$;
+    ^::mbstowcs$; ^::mbstowcs_s$; ^::mktime$; ^::mtx_init$; ^::mtx_lock$; ^::mtx_timedlock$;
+    ^::mtx_trylock$; ^::mtx_unlock$; ^::printf_s$; ^::putc$; ^::putwc$; ^::raise$; ^::realloc$;
+    ^::remove$; ^::rename$; ^::setlocale$; ^::setvbuf$; ^::scanf$; ^::scanf_s$; ^::signal$;
+    ^::snprintf$; ^::snprintf_s$; ^::sprintf$; ^::sprintf_s$; ^::sscanf$; ^::sscanf_s$;
+    ^::strchr$; ^::strerror_s$; ^::strftime$; ^::strtod$; ^::strtof$; ^::strtoimax$;
+    ^::strtok$; ^::strtok_s$; ^::strtol$; ^::strtold$; ^::strtoll$; ^::strtoumax$; ^::strtoul$;
+    ^::strtoull$; ^::strxfrm$; ^::swprintf$; ^::swprintf_s$; ^::swscanf$; ^::swscanf_s$;
+    ^::thrd_create$; ^::thrd_detach$; ^::thrd_join$; ^::thrd_sleep$; ^::time$;
+    ^::timespec_get$; ^::tmpfile$; ^::tmpfile_s$; ^::tmpnam$; ^::tmpnam_s$; ^::tss_create$;
+    ^::tss_get$; ^::tss_set$; ^::ungetc$; ^::ungetwc$; ^::vfprintf$; ^::vfprintf_s$;
+    ^::vfscanf$; ^::vfscanf_s$; ^::vfwprintf$; ^::vfwprintf_s$; ^::vfwscanf$; ^::vfwscanf_s$;
+    ^::vprintf_s$; ^::vscanf$; ^::vscanf_s$; ^::vsnprintf$; ^::vsnprintf_s$; ^::vsprintf$;
+    ^::vsprintf_s$; ^::vsscanf$; ^::vsscanf_s$; ^::vswprintf$; ^::vswprintf_s$; ^::vswscanf$;
+    ^::vswscanf_s$; ^::vwprintf_s$; ^::vwscanf$; ^::vwscanf_s$; ^::wcrtomb$; ^::wcschr$;
+    ^::wcsftime$; ^::wcspbrk$; ^::wcsrchr$; ^::wcsrtombs$; ^::wcsrtombs_s$; ^::wcsstr$;
+    ^::wcstod$; ^::wcstof$; ^::wcstoimax$; ^::wcstok$; ^::wcstok_s$; ^::wcstol$; ^::wcstold$;
+    ^::wcstoll$; ^::wcstombs$; ^::wcstombs_s$; ^::wcstoumax$; ^::wcstoul$; ^::wcstoull$;
+    ^::wcsxfrm$; ^::wctob$; ^::wctrans$; ^::wctype$; ^::wmemchr$; ^::wprintf_s$; ^::wscanf$;
+    ^::wscanf_s$
+  bugprone-unused-return-value.AllowCastToVoid: 'false'
+
+  # Permit the single-statement do { ... } while (0) macro idiom without
+  # disabling the ordinary do-while loop check or other macro diagnostics.
+  cppcoreguidelines-avoid-do-while.IgnoreMacros: 'true'
+
+  # Diagnose runs of at least three adjacent mutually swappable parameters.
+  # Two-parameter runs are deliberately not diagnosed by this check; require
+  # domain-specific strong types and review order-sensitive interfaces.
+  # Keep the other default heuristics and suspicious-call-argument checks.
+  bugprone-easily-swappable-parameters.MinimumLength: '3'
+
+  # LLVM default threshold made explicit; the diagnostic is a review signal,
+  # not proof that a state machine should be split.
+  readability-function-cognitive-complexity.Threshold: '25'
+
+  # Retain semantic integer/floating point constants, including powers of two.
+  # Zero is implicitly accepted by the check; negatives of ignored values
+  # are also accepted. Do not globally exempt ring sizes, limits or timeouts.
+  # Keep the deliberately strict integer allowlist (0 implicitly, +/-1);
+  # LLVM's option default is 1;2;3;4. Broaden only after reviewing measured
+  # diagnostic noise; a literal 2 may encode a protocol or domain invariant.
+  readability-magic-numbers.IgnoredIntegerValues: '1'
+  readability-magic-numbers.IgnoredFloatingPointValues: '1.0'
+  readability-magic-numbers.IgnorePowersOf2IntegerValues: 'false'
+  readability-magic-numbers.IgnoreAllFloatingPointValues: 'false'
+
+  # Permit all-public value/record types but still check classes with mixed
+  # data-member visibility. Such classes should protect their invariants.
+  misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: 'true'
+  misc-non-private-member-variables-in-classes.IgnorePublicMemberVariables: 'false'
+...

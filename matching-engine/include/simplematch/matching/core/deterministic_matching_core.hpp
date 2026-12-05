@@ -13,9 +13,18 @@
 
 namespace simplematch::matching {
 
+namespace detail {
+inline constexpr std::size_t kCoreUuidBytes = 16;
+inline constexpr std::size_t kCoreVenueBytes = 4;
+inline constexpr std::size_t kCoreSymbolBytes = 12;
+inline constexpr std::size_t kArtifactIdentityCapacity = 96;
+inline constexpr std::size_t kTradingSessionCapacity = 64;
+inline constexpr std::size_t kRoutingAlgorithmCapacity = 64;
+} // namespace detail
+
 /** Fixed sixteen-byte identity used by the matching hot path. */
 struct CoreUuid {
-  std::array<std::uint8_t, 16> bytes{};
+  std::array<std::uint8_t, detail::kCoreUuidBytes> bytes{};
 
   static std::optional<CoreUuid> parse(std::string_view text);
 
@@ -50,8 +59,8 @@ private:
 
 /** Fixed-size XTAI or ROCO instrument key with no hot-path string allocation. */
 struct CoreInstrument {
-  std::array<char, 4> venue{};
-  std::array<char, 12> symbol{};
+  std::array<char, detail::kCoreVenueBytes> venue{};
+  std::array<char, detail::kCoreSymbolBytes> symbol{};
   std::uint8_t symbol_length{};
 
   static std::optional<CoreInstrument> create(std::string_view venue, std::string_view symbol);
@@ -109,15 +118,15 @@ enum class MatchingProcessResult {
 
 /** Immutable execution context shared by a command and its externally published results. */
 struct MatchingCommandContext {
-  FixedText<96> artifact_identity;
-  FixedText<64> trading_session_id;
-  FixedText<64> routing_algorithm_version;
+  FixedText<detail::kArtifactIdentityCapacity> artifact_identity;
+  FixedText<detail::kTradingSessionCapacity> trading_session_id;
+  FixedText<detail::kRoutingAlgorithmCapacity> routing_algorithm_version;
   std::int32_t partition_id;
 
   static std::optional<MatchingCommandContext> create(
       std::string_view artifact_identity,
-      std::string_view trading_session_id,
-      std::string_view routing_algorithm_version,
+      std::string_view trading_session_value,
+      std::string_view routing_algorithm_value,
       std::int32_t partition_id);
 
   bool operator==(const MatchingCommandContext &) const = default;
@@ -237,6 +246,8 @@ public:
 
   DeterministicMatchingCore(const DeterministicMatchingCore &) = delete;
   DeterministicMatchingCore &operator=(const DeterministicMatchingCore &) = delete;
+  DeterministicMatchingCore(DeterministicMatchingCore&&) = delete;
+  DeterministicMatchingCore& operator=(DeterministicMatchingCore&&) = delete;
 
   [[nodiscard]] MatchingProcessResult process(const CoreCommand &command);
   [[nodiscard]] std::span<const CoreEvent> events() const;

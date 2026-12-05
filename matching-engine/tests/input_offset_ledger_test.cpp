@@ -1,4 +1,5 @@
 #include "simplematch/matching/runtime/input_offset_ledger.hpp"
+#include "matching_test_support.hpp"
 
 #include <gtest/gtest.h>
 
@@ -8,11 +9,13 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr int kFourSlotLedgerCapacity = 4;
+constexpr int kTwoSlotLedgerCapacity = 2;
 
 constexpr auto kWraparoundInputCount = 8;
 
 TEST(InputOffsetLedgerTest, MapsInputSequencesAndCommitsOnlyContiguousCompletion) {
-  InputOffsetLedger ledger(4);
+  InputOffsetLedger ledger(kFourSlotLedgerCapacity);
 
   EXPECT_EQ(ledger.append(0, 100), InputLedgerResult::kAccepted);
   EXPECT_EQ(ledger.append(1, 101), InputLedgerResult::kAccepted);
@@ -23,19 +26,19 @@ TEST(InputOffsetLedgerTest, MapsInputSequencesAndCommitsOnlyContiguousCompletion
 
   EXPECT_EQ(ledger.complete(0), InputLedgerResult::kAccepted);
   ASSERT_TRUE(ledger.next_commit_offset().has_value());
-  EXPECT_EQ(*ledger.next_commit_offset(), 101);
+  EXPECT_EQ(test_support::checked_optional(ledger.next_commit_offset()), 101);
   EXPECT_TRUE(ledger.acknowledge_commit(101));
 
   EXPECT_EQ(ledger.complete(1), InputLedgerResult::kAccepted);
   ASSERT_TRUE(ledger.next_commit_offset().has_value());
-  EXPECT_EQ(*ledger.next_commit_offset(), 103);
+  EXPECT_EQ(test_support::checked_optional(ledger.next_commit_offset()), 103);
   EXPECT_TRUE(ledger.acknowledge_commit(103));
   EXPECT_FALSE(ledger.next_commit_offset().has_value());
   EXPECT_EQ(ledger.pending_count(), 0);
 }
 
 TEST(InputOffsetLedgerTest, RejectsGapsAndDuplicateSequencesWithoutAdvancingTheLedger) {
-  InputOffsetLedger ledger(2);
+  InputOffsetLedger ledger(kTwoSlotLedgerCapacity);
 
   EXPECT_EQ(ledger.append(0, 100), InputLedgerResult::kAccepted);
   EXPECT_EQ(ledger.append(2, 102), InputLedgerResult::kSequenceOutOfOrder);
@@ -46,7 +49,7 @@ TEST(InputOffsetLedgerTest, RejectsGapsAndDuplicateSequencesWithoutAdvancingTheL
 }
 
 TEST(InputOffsetLedgerTest, AppliesBoundedBackpressureUntilCompletedPrefixIsReleased) {
-  InputOffsetLedger ledger(2);
+  InputOffsetLedger ledger(kTwoSlotLedgerCapacity);
 
   EXPECT_EQ(ledger.append(0, 10), InputLedgerResult::kAccepted);
   EXPECT_EQ(ledger.append(1, 11), InputLedgerResult::kAccepted);
@@ -60,7 +63,7 @@ TEST(InputOffsetLedgerTest, AppliesBoundedBackpressureUntilCompletedPrefixIsRele
 }
 
 TEST(InputOffsetLedgerTest, DistinguishesUnknownAndRepeatedCompletion) {
-  InputOffsetLedger ledger(2);
+  InputOffsetLedger ledger(kTwoSlotLedgerCapacity);
 
   EXPECT_EQ(ledger.complete(0), InputLedgerResult::kUnknownSequence);
   EXPECT_EQ(ledger.append(0, 50), InputLedgerResult::kAccepted);
@@ -70,7 +73,7 @@ TEST(InputOffsetLedgerTest, DistinguishesUnknownAndRepeatedCompletion) {
 }
 
 TEST(InputOffsetLedgerTest, RequiresTheExactContiguousCommitWatermark) {
-  InputOffsetLedger ledger(2);
+  InputOffsetLedger ledger(kTwoSlotLedgerCapacity);
 
   EXPECT_EQ(ledger.append(0, 7), InputLedgerResult::kAccepted);
   EXPECT_EQ(ledger.complete(0), InputLedgerResult::kAccepted);
@@ -80,7 +83,7 @@ TEST(InputOffsetLedgerTest, RequiresTheExactContiguousCommitWatermark) {
 }
 
 TEST(InputOffsetLedgerTest, ReusesReleasedSlotsAcrossRepeatedWrapAround) {
-  InputOffsetLedger ledger(2);
+  InputOffsetLedger ledger(kTwoSlotLedgerCapacity);
 
   for (InputSequence sequence = 0; sequence < kWraparoundInputCount;
        ++sequence) {

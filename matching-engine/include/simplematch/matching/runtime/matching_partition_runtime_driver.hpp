@@ -38,6 +38,10 @@ public:
       std::unique_ptr<RuntimeCpuAffinity> cpu_affinity = nullptr,
       RuntimeSupervisorOptions supervisor_options = {});
 
+  MatchingPartitionRuntimeDriver(const MatchingPartitionRuntimeDriver&) = delete;
+  MatchingPartitionRuntimeDriver& operator=(const MatchingPartitionRuntimeDriver&) = delete;
+  MatchingPartitionRuntimeDriver(MatchingPartitionRuntimeDriver&&) = delete;
+  MatchingPartitionRuntimeDriver& operator=(MatchingPartitionRuntimeDriver&&) = delete;
   ~MatchingPartitionRuntimeDriver();
 
   /** Assigns the fixed partition after ownership has been confirmed. */

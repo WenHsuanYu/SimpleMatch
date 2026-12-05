@@ -30,6 +30,11 @@ struct MatchingPublicationCompletion {
  * core. */
 class MatchingEventPublisher {
  public:
+  MatchingEventPublisher() = default;
+  MatchingEventPublisher(const MatchingEventPublisher&) = default;
+  MatchingEventPublisher& operator=(const MatchingEventPublisher&) = default;
+  MatchingEventPublisher(MatchingEventPublisher&&) = default;
+  MatchingEventPublisher& operator=(MatchingEventPublisher&&) = default;
   virtual ~MatchingEventPublisher() = default;
 
   /** Publishes one event and returns false without acknowledging it when the

@@ -122,6 +122,13 @@ if(SIMPLEMATCH_ENABLE_MESSAGING)
         COMMAND bash
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test-matching-liveness-probe.sh"
                 "$<TARGET_FILE:simplematch-matching>")
+    add_test(
+        NAME simplematch_matching_startup
+        COMMAND bash
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test-matching-startup.sh"
+                "$<TARGET_FILE:simplematch-matching>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shared-java/market-reference-contract/src/test/resources/market-reference-fixtures")
+    set_tests_properties(simplematch_matching_startup PROPERTIES TIMEOUT 20)
   endif()
 endif()
 
@@ -280,6 +287,8 @@ if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
               "-p=${CMAKE_CURRENT_BINARY_DIR}"
               "-clang-tidy-binary=${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}"
               "-j=2"
+              # Preserve the report-only interface even when the project config is strict.
+              "-warnings-as-errors=-*"
               "-source-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(src|tests)/.*[.]cpp$"
               "-header-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(include|src|tests)/"
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

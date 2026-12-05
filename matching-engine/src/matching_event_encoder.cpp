@@ -28,8 +28,13 @@ constexpr std::size_t kHashInputCapacity = 256;
 constexpr std::int32_t kIdentityVersion = 1;
 constexpr std::string_view kHex = "0123456789abcdef";
 constexpr std::size_t kCanonicalUuidTextLength = 36;
-constexpr std::array<std::size_t, 4> kUuidHyphenBytePositions{4, 6, 8, 10};
+constexpr std::size_t kUuidFirstHyphenBytePosition = 4;
+constexpr std::size_t kUuidSecondHyphenBytePosition = 6;
+constexpr std::size_t kUuidThirdHyphenBytePosition = 8;
+constexpr std::size_t kUuidFourthHyphenBytePosition = 10;
 constexpr int kHexLowNibbleMask = 0x0F;
+constexpr int kHexNibbleBits = 4;
+constexpr int kMostSignificantHashByteIndex = 3;
 constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
 
 struct ArtifactParts {
@@ -46,7 +51,7 @@ public:
 
   void integer(std::int32_t value) {
     const auto unsigned_value = static_cast<std::uint32_t>(value);
-    for (int byte = 3; byte >= 0; --byte) {
+    for (int byte = kMostSignificantHashByteIndex; byte >= 0; --byte) {
       append_byte(
           static_cast<std::uint8_t>(unsigned_value >> (byte * kBitsPerByte)));
     }
@@ -58,9 +63,11 @@ public:
     }
   }
 
-  [[nodiscard]] std::array<unsigned char, SHA256_DIGEST_LENGTH> digest() const {
-    std::array<unsigned char, SHA256_DIGEST_LENGTH> result{};
-    SHA256(bytes_.data(), size_, result.data());
+  [[nodiscard]] std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> digest() const {
+    std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> result{std::in_place};
+    if (SHA256(bytes_.data(), size_, result->data()) == nullptr) {
+      return std::nullopt;
+    }
     return result;
   }
 
@@ -92,7 +99,7 @@ private:
   std::size_t size_{};
 };
 
-std::array<unsigned char, SHA256_DIGEST_LENGTH> event_id(
+std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> event_id(
     const MatchingCommandContext &context, const CoreUuid &command_id, std::int32_t output_index) {
   HashInput input;
   input.text("simplematch.event-id.v1");
@@ -104,7 +111,7 @@ std::array<unsigned char, SHA256_DIGEST_LENGTH> event_id(
   return input.digest();
 }
 
-std::array<unsigned char, SHA256_DIGEST_LENGTH> trade_id(
+std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> trade_id(
     const MatchingCommandContext &context, const CoreUuid &command_id, std::int32_t match_index) {
   HashInput input;
   input.text("simplematch.trade-id.v1");
@@ -144,13 +151,13 @@ std::string uuid_text(const CoreUuid &value) {
   std::string encoded;
   encoded.reserve(kCanonicalUuidTextLength);
   for (std::size_t index = 0; index < value.bytes.size(); ++index) {
-    if (index == kUuidHyphenBytePositions[0] ||
-        index == kUuidHyphenBytePositions[1] ||
-        index == kUuidHyphenBytePositions[2] ||
-        index == kUuidHyphenBytePositions[3]) {
+    if (index == kUuidFirstHyphenBytePosition ||
+        index == kUuidSecondHyphenBytePosition ||
+        index == kUuidThirdHyphenBytePosition ||
+        index == kUuidFourthHyphenBytePosition) {
       encoded.push_back('-');
     }
-    encoded.push_back(kHex[value.bytes.at(index) >> 4]);
+    encoded.push_back(kHex[value.bytes.at(index) >> kHexNibbleBits]);
     encoded.push_back(kHex[value.bytes.at(index) & kHexLowNibbleMask]);
   }
   return encoded;
@@ -268,7 +275,10 @@ std::optional<MatchingEventRecord> MatchingEventEncoder::encode(
   }
 
   const auto encoded_event_id = event_id(context, event.source_command_id, event.output_index);
-  const std::string event_id_bytes = raw_bytes(encoded_event_id);
+  if (!encoded_event_id.has_value()) {
+    return std::nullopt;
+  }
+  const std::string event_id_bytes = raw_bytes(*encoded_event_id);
 
   simplematch::matching::runtime::v1::MatchingEvent wire;
   wire.set_schema_version(1);
@@ -303,8 +313,11 @@ std::optional<MatchingEventRecord> MatchingEventEncoder::encode(
         return std::nullopt;
       }
       const auto encoded_trade_id = trade_id(context, event.source_command_id, event.match_index);
+      if (!encoded_trade_id.has_value()) {
+        return std::nullopt;
+      }
       auto *trade = wire.mutable_trade_executed();
-      trade->set_trade_id(raw_bytes(encoded_trade_id));
+      trade->set_trade_id(raw_bytes(*encoded_trade_id));
       set_instrument(event.instrument, trade->mutable_instrument());
       trade->set_match_index(event.match_index);
       trade->set_aggressor_side(side(event.taker_side));

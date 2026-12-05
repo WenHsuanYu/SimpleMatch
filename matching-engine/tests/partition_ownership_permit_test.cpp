@@ -1,4 +1,5 @@
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+#include "matching_test_support.hpp"
 
 #include <gtest/gtest.h>
 
@@ -49,9 +50,9 @@ class ManualLeaseClock final : public LeaseMonotonicClock {
   }
 
  private:
-  std::atomic<std::int64_t> nanos_{};
-  std::atomic<bool> unavailable_{};
-  mutable std::atomic<std::size_t> samples_{};
+  std::atomic<std::int64_t> nanos_;
+  std::atomic<bool> unavailable_;
+  mutable std::atomic<std::size_t> samples_;
 };
 
 TEST(LeaseFencedPartitionOwnershipPermitTest,
@@ -229,7 +230,7 @@ TEST(LeaseFencedPartitionOwnershipPermitTest,
 TEST(LeaseFencedPartitionOwnershipPermitTest,
      DelayedInitialLeaseResponseMustBeFreshAtActualPermitDecision) {
   ManualLeaseClock clock;
-  const auto prepared_at = clock.now().value();
+  const auto prepared_at = test_support::checked_optional(clock.now());
   LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s, clock);
 
   // A response may have been validated earlier, before this thread was paused.
@@ -244,7 +245,7 @@ TEST(LeaseFencedPartitionOwnershipPermitTest,
 TEST(LeaseFencedPartitionOwnershipPermitTest,
      FreshInitialLeaseResponseMayConfirmWithinFiveSecondBudget) {
   ManualLeaseClock clock;
-  const auto prepared_at = clock.now().value();
+  const auto prepared_at = test_support::checked_optional(clock.now());
   LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s, clock);
   clock.advance(5s - 1ns);
   EXPECT_TRUE(permit.confirm_renewal_with_freshness(expected_identity(), {},

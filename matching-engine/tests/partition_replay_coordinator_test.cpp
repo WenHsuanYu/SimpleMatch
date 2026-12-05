@@ -30,8 +30,28 @@
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
+#include "matching_test_support.hpp"
+#include "sha256_failure_scope.hpp"
+
 namespace simplematch::matching {
 namespace {
+constexpr auto kOversizeFirstOffset = 20;
+constexpr auto kOversizeSecondOffset = 21;
+constexpr auto kOversizeThirdOffset = 22;
+constexpr auto kRetainedFirstOffset = 20;
+constexpr auto kRetainedSecondOffset = 21;
+constexpr int kFixturePermitFenceSeconds = 5;
+constexpr int kFixtureInputCapacity = 4;
+constexpr int kFixtureExpectedPartitionCount = 15;
+constexpr int kConflictingBarrierOffset = 11;
+constexpr int kConflictingEventSchemaVersion = 2;
+constexpr int kMalformedBarrierOffset = 21;
+constexpr int kWrongKeyBarrierOffset = 23;
+constexpr int kWrongAssignmentBarrierOffset = 24;
+constexpr int kWrongImageBarrierOffset = 25;
+constexpr int kShortReadBatchSize = 2;
+constexpr int kGapFirstRecordOffset = 20;
+constexpr int kGapSecondRecordOffset = 22;
 
 constexpr auto kFixtureRestingPerSide = 8;
 constexpr auto kFixtureOutputCapacity = 32;
@@ -79,7 +99,7 @@ std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
       PartitionOwnershipIdentity{.partition_id = 0,
                                  .holder_identity = "matching-0:pod-uid-123",
                                  .trading_session_id = "2026-08-11-regular"},
-      std::chrono::seconds(5));
+      std::chrono::seconds(kFixturePermitFenceSeconds));
   EXPECT_TRUE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
       std::chrono::steady_clock::time_point{}));
@@ -87,7 +107,7 @@ std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
 }
 
 CoreInstrument instrument() {
-  return CoreInstrument::create("XTAI", "2330").value();
+  return test_support::checked_optional(CoreInstrument::create("XTAI", "2330"));
 }
 
 std::unique_ptr<DeterministicMatchingCore> core() {
@@ -101,7 +121,7 @@ PartitionReplayCoordinator coordinator(
           identity(),
           std::move(permit),
           core(),
-          4,
+          kFixtureInputCapacity,
           kFixtureOutputCapacity,
           kFixtureMaximumDistinctCommands,
           kFixtureMaximumPendingPublications};
@@ -137,7 +157,7 @@ simplematch::matching::runtime::v1::MatchingCommand base_command(std::string_vie
 
 AssignedCommandRecord open_record(std::int64_t offset) {
   auto command = base_command("0198a001-0000-7000-8000-000000000001");
-  command.mutable_open_barrier()->set_expected_partition_count(15);
+  command.mutable_open_barrier()->set_expected_partition_count(kFixtureExpectedPartitionCount);
   command.mutable_open_barrier()->set_event_schema_version(1);
   command.mutable_open_barrier()->set_event_identity_version(1);
   command.mutable_open_barrier()->set_matching_image_digest(std::string(kImageDigest));
@@ -176,6 +196,52 @@ AssignedCommandRecord order_record(
           .offset = offset,
           .key = command.header().command_id(),
           .value = command.SerializeAsString()};
+}
+
+TEST(PartitionReplayCoordinatorTest, DigestFailureRejectsInputBeforeAdmission) {
+  auto runtime = coordinator();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_TRUE(runtime.acknowledge_commit(11));
+  const auto baseline = runtime.baseline_metadata();
+  ASSERT_TRUE(baseline.has_value());
+  const auto record = order_record(
+      11, "0198a001-0000-7000-8000-000000000002",
+      "0198a001-0000-7000-8000-000000000012", simplematch::common::v2::SIDE_BUY);
+
+  const test_support::UnavailableSha256 unavailable;
+  EXPECT_EQ(runtime.ingest_for_threaded_writer(record), PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(runtime.status().reason, "MATCHING_COMMAND_FINGERPRINT_FAILED");
+  EXPECT_EQ(runtime.status().pending_input_count, 0U);
+  EXPECT_EQ(runtime.runtime().input_size(), 0U);
+  EXPECT_FALSE(runtime.next_unacknowledged_publication().has_value());
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_FALSE(runtime.acknowledge_commit(12));
+  EXPECT_EQ(runtime.baseline_metadata(), baseline);
+}
+
+TEST(PartitionReplayCoordinatorTest, DigestFailureCannotPublishOrCommitExecutedInput) {
+  auto runtime = coordinator();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_TRUE(runtime.acknowledge_commit(11));
+  const auto baseline = runtime.baseline_metadata();
+  ASSERT_TRUE(baseline.has_value());
+  const auto record = order_record(
+      11, "0198a001-0000-7000-8000-000000000002",
+      "0198a001-0000-7000-8000-000000000012", simplematch::common::v2::SIDE_BUY);
+  ASSERT_EQ(runtime.ingest_for_threaded_writer(record), PartitionReplayResult::kAccepted);
+  ASSERT_EQ(runtime.runtime().process_one(), MatchingRuntimeStep::kProcessed);
+  ASSERT_EQ(runtime.status().pending_input_count, 1U);
+
+  const test_support::UnavailableSha256 unavailable;
+  EXPECT_EQ(runtime.drain_threaded_outputs(), PartitionReplayResult::kFailedClosed);
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
+  EXPECT_EQ(runtime.status().reason, "MATCHING_EVENT_ENCODING_FAILED");
+  EXPECT_EQ(runtime.status().pending_publication_count, 0U);
+  EXPECT_FALSE(runtime.next_unacknowledged_publication().has_value());
+  EXPECT_FALSE(runtime.next_commit_offset().has_value());
+  EXPECT_FALSE(runtime.acknowledge_commit(12));
+  EXPECT_EQ(runtime.baseline_metadata(), baseline);
 }
 
 TEST(PartitionReplayCoordinatorTest, RequiresOnePinnedOpenBarrierBeforeOrders) {
@@ -290,23 +356,23 @@ TEST(PartitionReplayCoordinatorTest,
   const auto second_id = runtime.publication_id_for(12, 0);
   ASSERT_TRUE(first_id.has_value());
   ASSERT_TRUE(second_id.has_value());
-  ASSERT_EQ(runtime.mark_publication_submitted(11, 0, *first_id),
+  ASSERT_EQ(runtime.mark_publication_submitted(11, 0, test_support::checked_optional(first_id)),
             PartitionReplayResult::kAccepted);
   const auto remaining = runtime.next_unacknowledged_publication();
   ASSERT_TRUE(remaining.has_value());
-  ASSERT_EQ(remaining->source_input_offset, 12);
+  ASSERT_EQ(test_support::checked_optional(remaining).source_input_offset, 12);
   ASSERT_EQ(runtime.next_commit_offset(), 11);
 
-  EXPECT_EQ(runtime.acknowledge_published(*first_id,
+  EXPECT_EQ(runtime.acknowledge_published(test_support::checked_optional(first_id),
                                           MatchingPublicationDelivery::kFatal),
             PartitionReplayResult::kFailedClosed);
   EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
   EXPECT_EQ(runtime.status().reason, "MATCHING_PUBLICATION_FATAL_FAILURE");
   EXPECT_FALSE(runtime.next_unacknowledged_publication().has_value());
-  EXPECT_EQ(runtime.mark_publication_submitted(12, 0, *second_id),
+  EXPECT_EQ(runtime.mark_publication_submitted(12, 0, test_support::checked_optional(second_id)),
             PartitionReplayResult::kFailedClosed);
   EXPECT_EQ(runtime.acknowledge_published(
-                *first_id, MatchingPublicationDelivery::kPersisted),
+                test_support::checked_optional(first_id), MatchingPublicationDelivery::kPersisted),
             PartitionReplayResult::kFailedClosed);
   EXPECT_FALSE(runtime.next_commit_offset().has_value());
   EXPECT_FALSE(runtime.acknowledge_commit(11));
@@ -321,14 +387,14 @@ TEST(PartitionReplayCoordinatorTest, AssignsASequenceToDeduplicatedInputsBeforeC
 
   EXPECT_EQ(runtime.ingest(open_record(11)), PartitionReplayResult::kDuplicate);
   ASSERT_TRUE(runtime.next_commit_offset().has_value());
-  EXPECT_EQ(*runtime.next_commit_offset(), 12);
+  EXPECT_EQ(test_support::checked_optional(runtime.next_commit_offset()), 12);
   EXPECT_TRUE(runtime.acknowledge_commit(12));
   EXPECT_FALSE(runtime.next_commit_offset().has_value());
 }
 
 TEST(PartitionReplayCoordinatorTest, DuplicateDoesNotConsumeDistinctCommandBudget) {
   PartitionReplayCoordinator runtime(assignment(), identity(), ready_permit(),
-                                     core(), 4, kFixtureOutputCapacity, 1,
+                                     core(), kFixtureInputCapacity, kFixtureOutputCapacity, 1,
                                      kFixtureMaximumPendingPublications);
 
   ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
@@ -352,10 +418,10 @@ TEST(PartitionReplayCoordinatorTest, ReusedCommandIdWithDifferentPayloadFailsClo
   ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
   ASSERT_TRUE(runtime.acknowledge_commit(11));
 
-  auto conflicting = open_record(11);
+  auto conflicting = open_record(kConflictingBarrierOffset);
   simplematch::matching::runtime::v1::MatchingCommand changed;
   ASSERT_TRUE(changed.ParseFromString(conflicting.value));
-  changed.mutable_open_barrier()->set_event_schema_version(2);
+  changed.mutable_open_barrier()->set_event_schema_version(kConflictingEventSchemaVersion);
   conflicting.value = changed.SerializeAsString();
 
   EXPECT_EQ(runtime.ingest(conflicting), PartitionReplayResult::kFailedClosed);
@@ -382,7 +448,7 @@ TEST(PartitionReplayCoordinatorTest, RebuildsFromTheRetainedBarrierWithoutRepubl
 
   auto restarted = coordinator();
   const std::vector<AssignedCommandRecord> retained{open, sell};
-  ASSERT_EQ(restarted.recover(*baseline, 20, retained), PartitionReplayResult::kRecovered);
+  ASSERT_EQ(restarted.recover(test_support::checked_optional(baseline), 20, retained), PartitionReplayResult::kRecovered);
   EXPECT_FALSE(restarted.next_unacknowledged_publication().has_value());
 
   ASSERT_EQ(
@@ -393,11 +459,11 @@ TEST(PartitionReplayCoordinatorTest, RebuildsFromTheRetainedBarrierWithoutRepubl
           simplematch::common::v2::SIDE_BUY)),
       PartitionReplayResult::kAccepted);
   ASSERT_TRUE(restarted.next_unacknowledged_publication().has_value());
-  EXPECT_EQ(restarted.next_unacknowledged_publication()->source_input_offset, 22);
+  EXPECT_EQ(test_support::checked_optional(restarted.next_unacknowledged_publication()).source_input_offset, 22);
 
   auto missing = coordinator();
   EXPECT_EQ(
-      missing.recover(*baseline, 22, retained),
+      missing.recover(test_support::checked_optional(baseline), 22, retained),
       PartitionReplayResult::kMissingRetainedOpenBarrier);
 }
 
@@ -428,8 +494,8 @@ TEST(PartitionReplayCoordinatorTest, ReplaysIdenticalEventAfterOutputAckBeforeIn
   ASSERT_EQ(restarted.ingest(sell), PartitionReplayResult::kAccepted);
   const auto replayed = restarted.next_unacknowledged_publication();
   ASSERT_TRUE(replayed.has_value());
-  EXPECT_EQ(replayed->key, original->key);
-  EXPECT_EQ(replayed->value, original->value);
+  EXPECT_EQ(test_support::checked_optional(replayed).key, test_support::checked_optional(original).key);
+  EXPECT_EQ(test_support::checked_optional(replayed).value, test_support::checked_optional(original).value);
 }
 
 TEST(PartitionReplayCoordinatorTest, ReplaysRetainedRecordsInBoundedBatches) {
@@ -488,13 +554,13 @@ TEST(PartitionReplayCoordinatorTest, ReplaysRetainedRecordsInBoundedBatches) {
 TEST(PartitionReplayCoordinatorTest,
      DiscoversLatestValidBarrierAcrossShortBatchesWithoutMutatingRuntime) {
   auto restarted = coordinator();
-  auto malformed = open_record(21);
+  auto malformed = open_record(kMalformedBarrierOffset);
   malformed.value = "not-a-command";
-  auto wrong_key = open_record(23);
+  auto wrong_key = open_record(kWrongKeyBarrierOffset);
   wrong_key.key = "wrong-key";
-  auto wrong_assignment = open_record(24);
+  auto wrong_assignment = open_record(kWrongAssignmentBarrierOffset);
   wrong_assignment.assignment.partition = 1;
-  auto wrong_image = open_record(25);
+  auto wrong_image = open_record(kWrongImageBarrierOffset);
   simplematch::matching::runtime::v1::MatchingCommand command;
   ASSERT_TRUE(command.ParseFromString(wrong_image.value));
   command.mutable_open_barrier()->set_matching_image_digest(
@@ -513,7 +579,7 @@ TEST(PartitionReplayCoordinatorTest,
         for (const auto& record : retained) {
           if (record.offset >= first && record.offset < end) {
             batch.push_back(record);
-            if (batch.size() == 2) {
+            if (batch.size() == kShortReadBatchSize) {
               break;
             }
           }
@@ -524,7 +590,7 @@ TEST(PartitionReplayCoordinatorTest,
   const auto baseline =
       restarted.discover_retained_recovery_baseline(20, 26, reader);
   ASSERT_TRUE(baseline.has_value());
-  EXPECT_EQ(*baseline,
+  EXPECT_EQ(test_support::checked_optional(baseline),
             (PartitionBaselineMetadata{assignment(), identity(), 22, 26}));
   EXPECT_EQ(requests, (std::vector<Request>{
                           {20, 24, 4}, {22, 26, 4}, {24, 27, 4}, {26, 27, 4}}));
@@ -537,7 +603,7 @@ TEST(PartitionReplayCoordinatorTest,
 TEST(PartitionReplayCoordinatorTest,
      ReplaysOnlyFromLatestValidRetainedBarrier) {
   auto restarted = coordinator();
-  auto malformed = open_record(21);
+  auto malformed = open_record(kMalformedBarrierOffset);
   malformed.value = "not-a-command";
   const std::vector<AssignedCommandRecord> retained{
       open_record(20), malformed, open_record(22), close_record(23)};
@@ -581,9 +647,9 @@ TEST(PartitionReplayCoordinatorTest, RejectsARetainedBatchWithAnOffsetGap) {
   auto restarted = coordinator();
   const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t, std::size_t) {
     return std::vector<AssignedCommandRecord>{
-        open_record(20),
+        open_record(kGapFirstRecordOffset),
         order_record(
-            22,
+            kGapSecondRecordOffset,
             "0198a001-0000-7000-8000-000000000004",
             "0198a001-0000-7000-8000-000000000014",
             simplematch::common::v2::SIDE_SELL)};
@@ -604,12 +670,12 @@ TEST(PartitionReplayCoordinatorTest,
   auto restarted = coordinator();
   const RetainedRecordBatchReader reader = [](std::int64_t first, std::int64_t,
                                               std::size_t) {
-    if (first == 20) {
-      return std::vector<AssignedCommandRecord>{open_record(20)};
+    if (first == kOversizeFirstOffset) {
+      return std::vector<AssignedCommandRecord>{open_record(kOversizeFirstOffset)};
     }
     // The second requested range is [21, 22); both records would otherwise
     // be valid duplicate commands, but the response exceeds that range.
-    return std::vector<AssignedCommandRecord>{open_record(21), open_record(22)};
+    return std::vector<AssignedCommandRecord>{open_record(kOversizeSecondOffset), open_record(kOversizeThirdOffset)};
   };
 
   EXPECT_EQ(restarted.recover(
@@ -653,7 +719,7 @@ TEST(PartitionReplayCoordinatorTest,
   auto restarted = coordinator();
   const RetainedRecordBatchReader reader = [](std::int64_t, std::int64_t,
                                               std::size_t) {
-    return std::vector<AssignedCommandRecord>{open_record(20), open_record(21)};
+    return std::vector<AssignedCommandRecord>{open_record(kRetainedFirstOffset), open_record(kRetainedSecondOffset)};
   };
   std::size_t execution_calls = 0;
   const ThreadedRecoveryStep execution = [&] {
@@ -822,6 +888,8 @@ public:
 
   ScopedBaselineFixture(const ScopedBaselineFixture &) = delete;
   ScopedBaselineFixture &operator=(const ScopedBaselineFixture &) = delete;
+  ScopedBaselineFixture(ScopedBaselineFixture&&) = delete;
+  ScopedBaselineFixture& operator=(ScopedBaselineFixture&&) = delete;
 
   [[nodiscard]] std::filesystem::path file() const { return directory_ / "metadata.json"; }
 
@@ -1160,16 +1228,16 @@ TEST(PartitionReplayCoordinatorTest,
 
   const auto publication_id = runtime.publication_id_for(11, 0);
   ASSERT_TRUE(publication_id.has_value());
-  ASSERT_EQ(runtime.mark_publication_submitted(11, 0, *publication_id),
+  ASSERT_EQ(runtime.mark_publication_submitted(11, 0, test_support::checked_optional(publication_id)),
             PartitionReplayResult::kAccepted);
   ASSERT_FALSE(runtime.next_commit_offset().has_value());
 
   EXPECT_FALSE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "foreign-pod", "2026-08-11-regular"}, {}));
   EXPECT_EQ(runtime.acknowledge_published(
-                *publication_id, MatchingPublicationDelivery::kPersisted),
+                test_support::checked_optional(publication_id), MatchingPublicationDelivery::kPersisted),
             PartitionReplayResult::kOwnershipDenied);
-  EXPECT_EQ(runtime.mark_publication_submitted(11, 0, *publication_id),
+  EXPECT_EQ(runtime.mark_publication_submitted(11, 0, test_support::checked_optional(publication_id)),
             PartitionReplayResult::kOwnershipDenied);
   EXPECT_FALSE(runtime.next_commit_offset().has_value());
   EXPECT_EQ(runtime.status().pending_publication_count, 1U);

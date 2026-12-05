@@ -33,6 +33,11 @@ enum class RuntimeWaitStrategy { kBusySpin, kYield, kBoundedBackoff };
 /** Platform seam for the one thread that owns the mutable Matching core. */
 class RuntimeCpuAffinity {
 public:
+  RuntimeCpuAffinity() = default;
+  RuntimeCpuAffinity(const RuntimeCpuAffinity&) = default;
+  RuntimeCpuAffinity& operator=(const RuntimeCpuAffinity&) = default;
+  RuntimeCpuAffinity(RuntimeCpuAffinity&&) = default;
+  RuntimeCpuAffinity& operator=(RuntimeCpuAffinity&&) = default;
   virtual ~RuntimeCpuAffinity() = default;
 
   /**
@@ -65,12 +70,19 @@ public:
   [[nodiscard]] bool pin_current_thread() override { return true; }
 };
 
+namespace detail {
+inline constexpr auto kDefaultMaximumBackoffMicros = 1000;
+inline constexpr auto kDefaultStartupTimeoutMillis = 5000;
+inline constexpr auto kDefaultOutputDrainTimeoutMillis = 5000;
+inline constexpr auto kDefaultOwnershipPollIntervalMillis = 100;
+} // namespace detail
+
 struct RuntimeSupervisorOptions {
   RuntimeWaitStrategy wait_strategy{RuntimeWaitStrategy::kBoundedBackoff};
-  std::chrono::microseconds maximum_backoff{1000};
-  std::chrono::milliseconds startup_timeout{5000};
-  std::chrono::milliseconds output_drain_timeout{5000};
-  std::chrono::milliseconds ownership_poll_interval{100};
+  std::chrono::microseconds maximum_backoff{detail::kDefaultMaximumBackoffMicros};
+  std::chrono::milliseconds startup_timeout{detail::kDefaultStartupTimeoutMillis};
+  std::chrono::milliseconds output_drain_timeout{detail::kDefaultOutputDrainTimeoutMillis};
+  std::chrono::milliseconds ownership_poll_interval{detail::kDefaultOwnershipPollIntervalMillis};
   // Runs on the Supervisor's owned observer thread. It may call fail_closed,
   // but must not call start/shutdown/wait_until_stopped, destroy the
   // Supervisor, or wait for another thread performing those operations.
@@ -121,6 +133,8 @@ public:
 
   MatchingRuntimeSupervisor(const MatchingRuntimeSupervisor &) = delete;
   MatchingRuntimeSupervisor &operator=(const MatchingRuntimeSupervisor &) = delete;
+  MatchingRuntimeSupervisor(MatchingRuntimeSupervisor&&) = delete;
+  MatchingRuntimeSupervisor& operator=(MatchingRuntimeSupervisor&&) = delete;
 
   /** Starts the writer and ownership observer while leaving the writer parked. */
   [[nodiscard]] bool start();
@@ -169,11 +183,11 @@ private:
 
  std::atomic<MatchingRuntimeSupervisorState> state_{
      MatchingRuntimeSupervisorState::kStarting};
- std::atomic<bool> startup_released_{};
- std::atomic<bool> stop_requested_{};
- std::atomic<bool> writer_pinned_{};
- std::atomic<bool> writer_stopped_{};
- std::atomic<bool> ownership_stopped_{};
+ std::atomic<bool> startup_released_;
+ std::atomic<bool> stop_requested_;
+ std::atomic<bool> writer_pinned_;
+ std::atomic<bool> writer_stopped_;
+ std::atomic<bool> ownership_stopped_;
  mutable std::mutex control_mutex_;
  std::condition_variable control_condition_;
  std::string failure_reason_;

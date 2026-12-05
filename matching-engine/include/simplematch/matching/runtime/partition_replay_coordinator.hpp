@@ -66,6 +66,11 @@ struct DirectKafkaPartitionOffsets {
 /** Infrastructure boundary implemented by a Kafka adapter with direct assign(), never subscribe(). */
 class DirectPartitionKafkaConsumer {
 public:
+  DirectPartitionKafkaConsumer() = default;
+  DirectPartitionKafkaConsumer(const DirectPartitionKafkaConsumer&) = default;
+  DirectPartitionKafkaConsumer& operator=(const DirectPartitionKafkaConsumer&) = default;
+  DirectPartitionKafkaConsumer(DirectPartitionKafkaConsumer&&) = default;
+  DirectPartitionKafkaConsumer& operator=(DirectPartitionKafkaConsumer&&) = default;
   virtual ~DirectPartitionKafkaConsumer() = default;
 
   virtual void assign(const DirectKafkaPartitionAssignment &assignment) = 0;
@@ -245,7 +250,7 @@ public:
 
 private:
   struct CommandIdentity {
-    std::array<std::uint8_t, 16> bytes;
+    decltype(CoreUuid::bytes) bytes;
 
     auto operator<=>(const CommandIdentity &) const = default;
   };
@@ -494,7 +499,8 @@ private:
   std::string failure_reason_;
   std::optional<std::int64_t> expected_next_input_offset_;
   std::optional<std::int64_t> open_barrier_offset_;
-  std::map<CommandIdentity, std::array<char, 65>> command_fingerprints_;
+  static constexpr std::size_t kFingerprintTextBytes = 65;
+  std::map<CommandIdentity, std::array<char, kFingerprintTextBytes>> command_fingerprints_;
   std::optional<ActiveCommand> active_command_;
 };
 

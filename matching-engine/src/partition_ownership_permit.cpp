@@ -172,7 +172,7 @@ bool LeaseFencedPartitionOwnershipPermit::OwnershipPolicy::confirm(
     return false;
   }
   const auto confirmed_at = sample_boot_time(clock);
-  if (!deadline_valid_at(confirmed_at)) {
+  if (!deadline_valid_at(confirmed_at) || !confirmed_at.has_value()) {
     return false;
   }
   if (freshness.has_value() &&

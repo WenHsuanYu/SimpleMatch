@@ -26,6 +26,9 @@ class DisruptorSpscChannel final {
 
   DisruptorSpscChannel(const DisruptorSpscChannel&) = delete;
   DisruptorSpscChannel& operator=(const DisruptorSpscChannel&) = delete;
+  DisruptorSpscChannel(DisruptorSpscChannel&&) = delete;
+  DisruptorSpscChannel& operator=(DisruptorSpscChannel&&) = delete;
+  ~DisruptorSpscChannel() = default;
 
   [[nodiscard]] bool try_push(T value) noexcept {
     return ring_.try_publish(std::move(value));

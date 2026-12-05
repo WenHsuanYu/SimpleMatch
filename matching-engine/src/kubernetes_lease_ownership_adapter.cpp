@@ -29,6 +29,7 @@ using SystemTime = std::chrono::system_clock::time_point;
 constexpr int kHttpOkStatus = 200;
 constexpr int kHttpSuccessStatusUpperExclusive = 300;
 constexpr std::size_t kMinimumUtcTimestampLength = 20;
+constexpr std::size_t kYearSeparatorOffset = 4;
 constexpr std::size_t kDaySeparatorOffset = 7;
 constexpr std::size_t kDateTimeSeparatorOffset = 10;
 constexpr std::size_t kHourSeparatorOffset = 13;
@@ -49,6 +50,11 @@ struct CurlGlobalLifecycle {
       throw std::runtime_error("The process could not initialize libcurl");
     }
   }
+
+  CurlGlobalLifecycle(const CurlGlobalLifecycle&) = delete;
+  CurlGlobalLifecycle& operator=(const CurlGlobalLifecycle&) = delete;
+  CurlGlobalLifecycle(CurlGlobalLifecycle&&) = delete;
+  CurlGlobalLifecycle& operator=(CurlGlobalLifecycle&&) = delete;
 
   ~CurlGlobalLifecycle() { curl_global_cleanup(); }
 };
@@ -102,8 +108,7 @@ void append_header(CurlHeaders& headers, const std::string& value) {
     throw std::runtime_error(
         "The Kubernetes Lease adapter could not allocate HTTP headers");
   }
-  if (headers.get() != appended) {
-    static_cast<void>(headers.release());
+  if (!headers) {
     headers.reset(appended);
   }
 }
@@ -127,6 +132,8 @@ class CurlRequest final {
 
   CurlRequest(const CurlRequest&) = delete;
   CurlRequest& operator=(const CurlRequest&) = delete;
+  CurlRequest(CurlRequest&&) = delete;
+  CurlRequest& operator=(CurlRequest&&) = delete;
 
   ~CurlRequest() noexcept {
     // libcurl borrows the header list, callback context and PATCH body. Reset
@@ -209,8 +216,47 @@ class CurlRequest final {
   CurlResponseBuffer response_;
 };
 
+std::optional<unsigned> parse_timestamp_fraction(std::string_view value) {
+  unsigned microseconds = 0;
+  if (value[kUtcSuffixOffset] == 'Z') {
+    if (value.size() != kMinimumUtcTimestampLength) {
+      return std::nullopt;
+    }
+  } else if (value[kUtcSuffixOffset] == '.' &&
+             value.size() > kMinimumFractionalLengthExclusive &&
+             value.back() == 'Z') {
+    std::size_t digits = 0;
+    bool discarded_nonzero_digit = false;
+    for (std::size_t index = kFractionalDigitStartOffset;
+         index < value.size() - 1; ++index) {
+      const char digit = value[index];
+      if (digit < '0' || digit > '9') {
+        return std::nullopt;
+      }
+      if (digits < kMicrosecondDigits) {
+        microseconds =
+            (microseconds * kDecimalRadix) + static_cast<unsigned>(digit - '0');
+      } else if (digit != '0') {
+        discarded_nonzero_digit = true;
+      }
+      ++digits;
+    }
+    while (digits < kMicrosecondDigits) {
+      microseconds *= kDecimalRadix;
+      ++digits;
+    }
+    if (discarded_nonzero_digit) {
+      ++microseconds;
+    }
+  } else {
+    return std::nullopt;
+  }
+
+  return microseconds;
+}
+
 std::optional<SystemTime> parse_timestamp(std::string_view value) {
-  if (value.size() < kMinimumUtcTimestampLength || value[4] != '-' ||
+  if (value.size() < kMinimumUtcTimestampLength || value[kYearSeparatorOffset] != '-' ||
       value[kDaySeparatorOffset] != '-' ||
       value[kDateTimeSeparatorOffset] != 'T' ||
       value[kHourSeparatorOffset] != ':' ||
@@ -248,38 +294,8 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
     return std::nullopt;
   }
 
-  unsigned microseconds = 0;
-  if (value[kUtcSuffixOffset] == 'Z') {
-    if (value.size() != kMinimumUtcTimestampLength) {
-      return std::nullopt;
-    }
-  } else if (value[kUtcSuffixOffset] == '.' &&
-             value.size() > kMinimumFractionalLengthExclusive &&
-             value.back() == 'Z') {
-    std::size_t digits = 0;
-    bool discarded_nonzero_digit = false;
-    for (std::size_t index = kFractionalDigitStartOffset;
-         index < value.size() - 1; ++index) {
-      const char digit = value[index];
-      if (digit < '0' || digit > '9') {
-        return std::nullopt;
-      }
-      if (digits < kMicrosecondDigits) {
-        microseconds =
-            (microseconds * kDecimalRadix) + static_cast<unsigned>(digit - '0');
-      } else if (digit != '0') {
-        discarded_nonzero_digit = true;
-      }
-      ++digits;
-    }
-    while (digits < kMicrosecondDigits) {
-      microseconds *= kDecimalRadix;
-      ++digits;
-    }
-    if (discarded_nonzero_digit) {
-      ++microseconds;
-    }
-  } else {
+  const auto microseconds = parse_timestamp_fraction(value);
+  if (!microseconds.has_value()) {
     return std::nullopt;
   }
 
@@ -287,7 +303,7 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
   // holder's Lease cannot be considered expired before its actual deadline.
   const auto timestamp = std::chrono::sys_days{date} + std::chrono::hours{*hour} +
                          std::chrono::minutes{*minute} + std::chrono::seconds{*second} +
-                         std::chrono::microseconds{microseconds};
+                         std::chrono::microseconds{*microseconds};
   const auto min_time =
       std::chrono::time_point_cast<std::chrono::microseconds>(SystemTime::min());
   const auto max_time =
@@ -369,26 +385,17 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
     holder = entry->get<std::string>();
   }
 
-  int duration_seconds = kPinnedLeaseDurationSeconds;
-  if (const auto entry = spec.find("leaseDurationSeconds"); entry != spec.end()) {
-    if (entry->is_number_unsigned()) {
-      const auto duration = entry->get<std::uint64_t>();
-      if (duration == 0 || duration > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
-        return std::nullopt;
-      }
-      duration_seconds = static_cast<int>(duration);
-    } else if (entry->is_number_integer()) {
-      const auto duration = entry->get<std::int64_t>();
-      if (duration <= 0 || duration > std::numeric_limits<int>::max()) {
-        return std::nullopt;
-      }
-      duration_seconds = static_cast<int>(duration);
-    } else {
-      return std::nullopt;
-    }
+  const auto duration = spec.find("leaseDurationSeconds");
+  if (duration == spec.end()) {
+    return std::nullopt;
   }
-  if (!spec.contains("leaseDurationSeconds") ||
-      duration_seconds != kPinnedLeaseDurationSeconds) {
+  const bool pinned_duration =
+      duration->is_number_unsigned()
+          ? duration->get<std::uint64_t>() ==
+                static_cast<std::uint64_t>(kPinnedLeaseDurationSeconds)
+          : duration->is_number_integer() &&
+                duration->get<std::int64_t>() == kPinnedLeaseDurationSeconds;
+  if (!pinned_duration) {
     return std::nullopt;
   }
 
@@ -409,7 +416,7 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
   // A foreign holder's wall-clock timestamp is never expiry authority.
   const bool expired = holder.empty();
   return KubernetesLeaseObservation{.holder_identity = holder,
-                                    .duration_seconds = duration_seconds,
+                                    .duration_seconds = kPinnedLeaseDurationSeconds,
                                     .expired = expired};
 }
 
@@ -593,7 +600,7 @@ class AcquisitionPolicy final {
 
   void reset_candidate() noexcept {
     if (candidate_ != nullptr) {
-      candidate_->reset();
+      (*candidate_).reset();
     }
   }
 

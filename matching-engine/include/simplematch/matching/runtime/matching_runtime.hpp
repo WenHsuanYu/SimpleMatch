@@ -80,8 +80,8 @@ private:
   std::unique_ptr<DeterministicMatchingCore> core_;
   disruptor::DisruptorSpscChannel<RuntimeInput> input_ring_;
   disruptor::DisruptorSpscChannel<RuntimeOutput> output_ring_;
-  std::atomic<std::size_t> input_high_watermark_{};
-  std::atomic<std::size_t> output_high_watermark_{};
+  std::atomic<std::size_t> input_high_watermark_;
+  std::atomic<std::size_t> output_high_watermark_;
   InputSequence next_input_sequence_{};
 };
 

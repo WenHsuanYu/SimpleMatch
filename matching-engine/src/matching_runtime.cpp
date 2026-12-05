@@ -52,7 +52,7 @@ std::optional<InputSequence> MatchingRuntime::submit(CoreCommand command) {
   }
   const InputSequence sequence = next_input_sequence_;
   if (!input_ring_.try_push(
-          RuntimeInput{.sequence = sequence, .command = std::move(command)})) {
+          RuntimeInput{.sequence = sequence, .command = command})) {
     return std::nullopt;
   }
   update_high_watermark(input_high_watermark_, input_ring_.size());

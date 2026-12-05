@@ -3,6 +3,7 @@
 #include <atomic>
 #include <barrier>
 #include <chrono>
+#include <csignal>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -30,25 +31,86 @@
 
 #include <gtest/gtest.h>
 
+#include "matching_test_support.hpp"
+#include "../src/matching_startup.hpp"
+
 namespace simplematch::matching {
 namespace {
+template <typename Install>
+bool startup_rejected(const Install& install, startup::SignalHandler handler) {
+  try {
+    startup::install_shutdown_signals(install, handler);
+  } catch (const std::runtime_error&) {
+    return true;
+  }
+  return false;
+}
+
+TEST(MatchingStartupTest, FailedSecondSignalRegistrationRestoresFirstHandler) {
+  using startup::SignalHandler;
+  const SignalHandler previous = +[](int) {};
+  const SignalHandler requested = +[](int) {};
+  SignalHandler installed = previous;
+  std::vector<std::pair<int, SignalHandler>> attempts;
+  const auto install = [&](int signal, SignalHandler handler) -> SignalHandler {
+    attempts.emplace_back(signal, handler);
+    if (signal == SIGTERM) {
+      return SIG_ERR;
+    }
+    return std::exchange(installed, handler);
+  };
+
+  EXPECT_TRUE(startup_rejected(install, requested));
+  const std::vector<std::pair<int, SignalHandler>> expected{
+      {SIGINT, requested}, {SIGTERM, requested}, {SIGINT, previous}};
+  EXPECT_EQ(std::make_pair(installed, attempts), std::make_pair(previous, expected));
+}
+
+TEST(MatchingStartupTest, FailedFirstRegistrationDoesNotInstallSecondHandler) {
+  std::vector<int> signals;
+  const auto install = [&](int signal, startup::SignalHandler) -> startup::SignalHandler {
+    signals.push_back(signal);
+    return SIG_ERR;
+  };
+
+  EXPECT_TRUE(startup_rejected(install, +[](int) {}));
+  EXPECT_EQ(signals, std::vector<int>{SIGINT});
+}
+
+constexpr auto kSecondSubmitterCheck = 2;
+constexpr auto kLaunchBarrierParticipants = 3;
 
 constexpr auto kRestingBuyQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 constexpr auto kIocSellQuantityShares = 150;
+constexpr int kTwoSlotInputCapacity = 2;
+constexpr int kFixtureOutputCapacity = 4;
+constexpr int kFixtureLeaseFenceSeconds = 5;
+constexpr int kThreadReleaseTimeoutSeconds = 10;
+constexpr int kBlockedCallbackReleaseTimeoutSeconds = 5;
+constexpr int kHandshakeTimeoutSeconds = 2;
+constexpr int kInterleavingWaitTimeoutSeconds = 3;
+constexpr int kInterleavingReleaseTimeoutSeconds = 10;
+constexpr int kSupervisorStartupTimeoutSeconds = 10;
+constexpr int kSupervisorDrainTimeoutSeconds = 10;
+constexpr int kLongShutdownTimeoutSeconds = 10;
+constexpr int kShutdownTimeoutSeconds = 2;
+constexpr int kExtendedShutdownTimeoutSeconds = 5;
+constexpr int kStopObservationTimeoutSeconds = 5;
+constexpr int kIncompleteStopTimeoutMillis = 40;
+constexpr int kShortObserverReleaseTimeoutSeconds = 2;
 
 CoreUuid uuid(std::string_view value) {
-  return CoreUuid::parse(value).value();
+  return test_support::checked_optional(CoreUuid::parse(value));
 }
 
 CoreInstrument instrument() {
-  return CoreInstrument::create("XTAI", "2330").value();
+  return test_support::checked_optional(CoreInstrument::create("XTAI", "2330"));
 }
 
 MatchingCommandContext context() {
-  return MatchingCommandContext::create(
-             "2026-08-11:aaaaaaaa", "2026-08-11-regular", "stable-least-loaded-v1", 0)
-      .value();
+  return test_support::checked_optional(MatchingCommandContext::create(
+             "2026-08-11:aaaaaaaa", "2026-08-11-regular", "stable-least-loaded-v1", 0));
 }
 
 CoreCommand order(std::string_view command_id, std::string_view order_id) {
@@ -79,7 +141,7 @@ std::shared_ptr<LeaseFencedPartitionOwnershipPermit> ready_permit() {
       PartitionOwnershipIdentity{.partition_id = 0,
                                  .holder_identity = "matching-0:pod-uid-123",
                                  .trading_session_id = "2026-08-11-regular"},
-      std::chrono::seconds(5));
+      std::chrono::seconds(kFixtureLeaseFenceSeconds));
   EXPECT_TRUE(permit->confirm_renewal(
       PartitionOwnershipIdentity{0, "matching-0:pod-uid-123", "2026-08-11-regular"},
       std::chrono::steady_clock::time_point{}));
@@ -110,7 +172,7 @@ class BlockingStartupAffinity final : public RuntimeCpuAffinity {
 
   bool pin_current_thread() override {
     pin_entered_.release();
-    return allow_pin_.try_acquire_for(std::chrono::seconds(10));
+    return allow_pin_.try_acquire_for(std::chrono::seconds(kThreadReleaseTimeoutSeconds));
   }
 
  private:
@@ -133,7 +195,7 @@ class BlockingStartupOwnershipPermit final : public PartitionOwnershipPermit {
         (blocked_thread_ == std::thread::id{} ||
          blocked_thread_ == std::this_thread::get_id())) {
       check_entered_.release();
-      return release_check_.try_acquire_for(std::chrono::seconds(5));
+      return release_check_.try_acquire_for(std::chrono::seconds(kBlockedCallbackReleaseTimeoutSeconds));
     }
     return true;
   }
@@ -147,7 +209,7 @@ class BlockingStartupOwnershipPermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] bool wait_for_check() {
-    return check_entered_.try_acquire_for(std::chrono::seconds(2));
+    return check_entered_.try_acquire_for(std::chrono::seconds(kHandshakeTimeoutSeconds));
   }
 
   void release_check() noexcept {
@@ -157,7 +219,7 @@ class BlockingStartupOwnershipPermit final : public PartitionOwnershipPermit {
 
  private:
   const std::thread::id blocked_thread_;
-  std::atomic<bool> block_check_{};
+  std::atomic<bool> block_check_;
   mutable std::binary_semaphore check_entered_{0};
   mutable std::binary_semaphore release_check_{0};
 };
@@ -178,7 +240,7 @@ class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
     const bool permitted = !fenced_.load(std::memory_order_acquire);
     if (pause_snapshot_.load(std::memory_order_acquire)) {
       snapshot_entered_.release();
-      if (!release_snapshot_.try_acquire_for(std::chrono::seconds(5))) {
+      if (!release_snapshot_.try_acquire_for(std::chrono::seconds(kBlockedCallbackReleaseTimeoutSeconds))) {
         return false;
       }
     }
@@ -197,7 +259,7 @@ class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
     if (std::this_thread::get_id() == driver_thread_ &&
         pause_snapshot_.load(std::memory_order_acquire)) {
       snapshot_entered_.release();
-      if (!release_snapshot_.try_acquire_for(std::chrono::seconds(5))) {
+      if (!release_snapshot_.try_acquire_for(std::chrono::seconds(kBlockedCallbackReleaseTimeoutSeconds))) {
         return std::nullopt;
       }
     }
@@ -213,7 +275,7 @@ class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
   }
 
   [[nodiscard]] bool wait_for_snapshot() {
-    return snapshot_entered_.try_acquire_for(std::chrono::seconds(2));
+    return snapshot_entered_.try_acquire_for(std::chrono::seconds(kHandshakeTimeoutSeconds));
   }
 
   void fence_and_release() noexcept {
@@ -228,8 +290,8 @@ class SnapshotBeforeFencePermit final : public PartitionOwnershipPermit {
  private:
   const std::thread::id driver_thread_;
   mutable std::mutex fence_mutex_;
-  std::atomic<bool> fenced_{};
-  std::atomic<bool> pause_snapshot_{};
+  std::atomic<bool> fenced_;
+  std::atomic<bool> pause_snapshot_;
   mutable std::binary_semaphore snapshot_entered_{0};
   mutable std::binary_semaphore release_snapshot_{0};
 };
@@ -243,6 +305,10 @@ class ExitNotifyingAffinity final : public RuntimeCpuAffinity {
   bool pin_current_thread() override {
     struct ExitSignal final {
       explicit ExitSignal(std::binary_semaphore& signal) : signal_(signal) {}
+      ExitSignal(const ExitSignal&) = delete;
+      ExitSignal& operator=(const ExitSignal&) = delete;
+      ExitSignal(ExitSignal&&) = delete;
+      ExitSignal& operator=(ExitSignal&&) = delete;
       ~ExitSignal() { signal_.release(); }
 
      private:
@@ -281,7 +347,7 @@ class DriverObservedFencePermit final : public PartitionOwnershipPermit {
 
  private:
   const std::thread::id driver_thread_;
-  std::atomic<bool> fenced_{};
+  std::atomic<bool> fenced_;
 };
 
 // Holds the writer before process_one() and the submitter immediately before
@@ -299,17 +365,17 @@ class InterleavedOwnershipPermit final : public PartitionOwnershipPermit {
       return true;
     }
     if (caller == submitter_thread_) {
-      if (++submitter_checks_ == 2) {
+      if (++submitter_checks_ == kSecondSubmitterCheck) {
         submitter_blocked_ = true;
         condition_.notify_all();
-        return condition_.wait_for(lock, std::chrono::seconds(3),
+        return condition_.wait_for(lock, std::chrono::seconds(kInterleavingWaitTimeoutSeconds),
                                    [this] { return release_submitter_; });
       }
       return true;
     }
     writer_blocked_ = true;
     condition_.notify_all();
-    condition_.wait_for(lock, std::chrono::seconds(10),
+    condition_.wait_for(lock, std::chrono::seconds(kInterleavingReleaseTimeoutSeconds),
                         [this] { return release_writer_; });
     return false;
   }
@@ -325,13 +391,13 @@ class InterleavedOwnershipPermit final : public PartitionOwnershipPermit {
 
   [[nodiscard]] bool wait_for_writer() const {
     std::unique_lock lock(mutex_);
-    return condition_.wait_for(lock, std::chrono::seconds(3),
+    return condition_.wait_for(lock, std::chrono::seconds(kInterleavingWaitTimeoutSeconds),
                                [this] { return writer_blocked_; });
   }
 
   [[nodiscard]] bool wait_for_submitter() const {
     std::unique_lock lock(mutex_);
-    return condition_.wait_for(lock, std::chrono::seconds(3),
+    return condition_.wait_for(lock, std::chrono::seconds(kInterleavingWaitTimeoutSeconds),
                                [this] { return submitter_blocked_; });
   }
 
@@ -351,7 +417,7 @@ class InterleavedOwnershipPermit final : public PartitionOwnershipPermit {
   const std::thread::id owner_thread_;
   mutable std::mutex mutex_;
   mutable std::condition_variable condition_;
-  std::thread::id submitter_thread_{};
+  std::thread::id submitter_thread_;
   mutable int submitter_checks_{};
   mutable bool writer_blocked_{};
   mutable bool submitter_blocked_{};
@@ -372,8 +438,8 @@ bool wait_for_output(MatchingRuntimeSupervisor &supervisor, std::size_t count) {
 
 RuntimeSupervisorOptions sanitizer_tolerant_supervisor_options() {
   RuntimeSupervisorOptions options;
-  options.startup_timeout = std::chrono::seconds(10);
-  options.output_drain_timeout = std::chrono::seconds(10);
+  options.startup_timeout = std::chrono::seconds(kSupervisorStartupTimeoutSeconds);
+  options.output_drain_timeout = std::chrono::seconds(kSupervisorDrainTimeoutSeconds);
   return options;
 }
 
@@ -393,7 +459,7 @@ TEST(RequestedCpuAffinityTest,
 TEST(MatchingRuntimeSupervisorTest, KeepsWriterParkedUntilStartupGateIsReleased) {
   const auto permit = ready_permit();
   auto affinity = std::make_unique<AlwaysPinnedAffinity>();
-  MatchingRuntime runtime(core(), 2, 4, permit);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, permit);
   MatchingRuntimeSupervisor supervisor(
       runtime, permit, std::move(affinity), sanitizer_tolerant_supervisor_options());
 
@@ -412,14 +478,14 @@ TEST(MatchingRuntimeSupervisorTest, KeepsWriterParkedUntilStartupGateIsReleased)
       << ", failure=" << supervisor.failure_reason()
       << ", input_size=" << runtime.input_size()
       << ", output_size=" << runtime.output_size();
-  supervisor.shutdown(std::chrono::seconds(10));
+  supervisor.shutdown(std::chrono::seconds(kLongShutdownTimeoutSeconds));
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
 }
 
 TEST(MatchingRuntimeSupervisorTest,
      ShutdownWithHealthyOwnershipObserverStopsWithoutFabricatedFailure) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   auto options = sanitizer_tolerant_supervisor_options();
   options.ownership_poll_interval = std::chrono::milliseconds(1);
   options.ownership_observer = [] { return true; };
@@ -429,14 +495,14 @@ TEST(MatchingRuntimeSupervisorTest,
   ASSERT_TRUE(supervisor.start());
   ASSERT_TRUE(supervisor.release_startup());
 
-  supervisor.shutdown(std::chrono::seconds(2));
+  supervisor.shutdown(std::chrono::seconds(kShutdownTimeoutSeconds));
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
   EXPECT_TRUE(supervisor.failure_reason().empty());
 }
 
 TEST(MatchingRuntimeSupervisorTest, ConvertsWriterPinFailureIntoTerminalFailure) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, permit);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, permit);
   MatchingRuntimeSupervisor supervisor(
       runtime,
       permit,
@@ -450,7 +516,7 @@ TEST(MatchingRuntimeSupervisorTest, ConvertsWriterPinFailureIntoTerminalFailure)
 
 TEST(MatchingRuntimeSupervisorTest, TerminalAlertStopsTheWriterWithoutUsingADataRing) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, permit);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, permit);
   MatchingRuntimeSupervisor supervisor(
       runtime,
       permit,
@@ -469,7 +535,7 @@ TEST(MatchingRuntimeSupervisorTest, TerminalAlertStopsTheWriterWithoutUsingAData
 TEST(MatchingRuntimeSupervisorTest,
      StartupOwnershipCheckMustNotBlockConcurrentFailClosed) {
   const auto ownership = std::make_shared<BlockingStartupOwnershipPermit>();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   MatchingRuntimeSupervisor supervisor(runtime, ownership,
                                        std::make_unique<AlwaysPinnedAffinity>(),
                                        sanitizer_tolerant_supervisor_options());
@@ -514,13 +580,13 @@ TEST(MatchingRuntimeSupervisorTest,
      ShutdownCancelsBlockedStartupGateWithoutFabricatingFailure) {
   const auto ownership = std::make_shared<BlockingStartupOwnershipPermit>(
       std::this_thread::get_id());
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   std::binary_semaphore observer_entered{0};
   std::binary_semaphore allow_observer{0};
   auto options = sanitizer_tolerant_supervisor_options();
   options.ownership_observer = [&] {
     observer_entered.release();
-    return allow_observer.try_acquire_for(std::chrono::seconds(10));
+    return allow_observer.try_acquire_for(std::chrono::seconds(kThreadReleaseTimeoutSeconds));
   };
   MatchingRuntimeSupervisor supervisor(runtime, ownership,
                                        std::make_unique<AlwaysPinnedAffinity>(),
@@ -537,7 +603,7 @@ TEST(MatchingRuntimeSupervisorTest,
     check_entered = ownership->wait_for_check();
     if (check_entered) {
       std::jthread stopper(
-          [&] { supervisor.shutdown(std::chrono::seconds(5)); });
+          [&] { supervisor.shutdown(std::chrono::seconds(kExtendedShutdownTimeoutSeconds)); });
       const auto deadline =
           std::chrono::steady_clock::now() + std::chrono::seconds(2);
       while (supervisor.state() != MatchingRuntimeSupervisorState::kQuiescing &&
@@ -548,7 +614,7 @@ TEST(MatchingRuntimeSupervisorTest,
           supervisor.state() == MatchingRuntimeSupervisorState::kQuiescing;
       ownership->release_check();
       startup_gate_returned =
-          release_returned.try_acquire_for(std::chrono::seconds(2));
+          release_returned.try_acquire_for(std::chrono::seconds(kHandshakeTimeoutSeconds));
       allow_observer.release();
       stopper.join();
     } else {
@@ -577,11 +643,11 @@ TEST(MatchingRuntimeSupervisorTest,
   constexpr auto kConcurrentLifecycleAttempts = 8;
   for (int attempt = 0; attempt < kConcurrentLifecycleAttempts; ++attempt) {
     const auto ownership = ready_permit();
-    MatchingRuntime runtime(core(), 2, 4, ownership);
+    MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
     MatchingRuntimeSupervisor supervisor(
         runtime, ownership, std::make_unique<AlwaysPinnedAffinity>(),
         sanitizer_tolerant_supervisor_options());
-    std::barrier launch{3};
+    std::barrier launch{kLaunchBarrierParticipants};
     std::exception_ptr startup_failure;
     std::exception_ptr shutdown_failure;
     std::jthread starter([&] {
@@ -595,7 +661,7 @@ TEST(MatchingRuntimeSupervisorTest,
     std::jthread stopper([&] {
       launch.arrive_and_wait();
       try {
-        supervisor.shutdown(std::chrono::seconds(2));
+        supervisor.shutdown(std::chrono::seconds(kShutdownTimeoutSeconds));
       } catch (...) {
         shutdown_failure = std::current_exception();
       }
@@ -605,7 +671,7 @@ TEST(MatchingRuntimeSupervisorTest,
     stopper.join();
     EXPECT_EQ(startup_failure, nullptr);
     EXPECT_EQ(shutdown_failure, nullptr);
-    supervisor.shutdown(std::chrono::seconds(2));
+    supervisor.shutdown(std::chrono::seconds(kShutdownTimeoutSeconds));
     EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
   }
 }
@@ -613,7 +679,7 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ConcurrentShutdownDuringStartupDoesNotInventAStartupFailure) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   std::binary_semaphore pin_entered{0};
   std::binary_semaphore allow_pin{0};
   std::binary_semaphore observer_entered{0};
@@ -624,7 +690,7 @@ TEST(MatchingRuntimeSupervisorTest,
     if (first_observer_call.exchange(false, std::memory_order_acq_rel)) {
       observer_entered.release();
     }
-    return allow_observer.try_acquire_for(std::chrono::seconds(10));
+    return allow_observer.try_acquire_for(std::chrono::seconds(kThreadReleaseTimeoutSeconds));
   };
   MatchingRuntimeSupervisor supervisor(
       runtime, ownership,
@@ -637,7 +703,7 @@ TEST(MatchingRuntimeSupervisorTest,
       pin_entered.try_acquire_for(std::chrono::seconds(2));
   const bool observer_running =
       observer_entered.try_acquire_for(std::chrono::seconds(2));
-  std::jthread stopper([&] { supervisor.shutdown(std::chrono::seconds(10)); });
+  std::jthread stopper([&] { supervisor.shutdown(std::chrono::seconds(kLongShutdownTimeoutSeconds)); });
 
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -666,14 +732,14 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ConcurrentWaitersCannotJoinTheSameWriterOrObserverTwice) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   std::binary_semaphore observer_entered{0};
   std::binary_semaphore release_observer{0};
   std::binary_semaphore writer_exited{0};
   auto options = sanitizer_tolerant_supervisor_options();
   options.ownership_observer = [&]() -> bool {
     observer_entered.release();
-    return release_observer.try_acquire_for(std::chrono::seconds(10));
+    return release_observer.try_acquire_for(std::chrono::seconds(kThreadReleaseTimeoutSeconds));
   };
   MatchingRuntimeSupervisor supervisor(
       runtime, ownership,
@@ -686,7 +752,7 @@ TEST(MatchingRuntimeSupervisorTest,
   const bool writer_stopped =
       writer_exited.try_acquire_for(std::chrono::seconds(5));
 
-  std::barrier launch{3};
+  std::barrier launch{kLaunchBarrierParticipants};
   bool first_stopped = false;
   bool second_stopped = false;
   std::exception_ptr first_failure;
@@ -694,7 +760,7 @@ TEST(MatchingRuntimeSupervisorTest,
   std::jthread first([&] {
     launch.arrive_and_wait();
     try {
-      first_stopped = supervisor.wait_until_stopped(std::chrono::seconds(5));
+      first_stopped = supervisor.wait_until_stopped(std::chrono::seconds(kStopObservationTimeoutSeconds));
     } catch (...) {
       first_failure = std::current_exception();
     }
@@ -702,7 +768,7 @@ TEST(MatchingRuntimeSupervisorTest,
   std::jthread second([&] {
     launch.arrive_and_wait();
     try {
-      second_stopped = supervisor.wait_until_stopped(std::chrono::seconds(5));
+      second_stopped = supervisor.wait_until_stopped(std::chrono::seconds(kStopObservationTimeoutSeconds));
     } catch (...) {
       second_failure = std::current_exception();
     }
@@ -725,14 +791,14 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      WaitUntilStoppedMustRespectTimeoutWithObserverStillInFlight) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   std::binary_semaphore observer_entered{0};
   std::binary_semaphore release_observer{0};
   std::binary_semaphore writer_exited{0};
   auto options = sanitizer_tolerant_supervisor_options();
   options.ownership_observer = [&]() -> bool {
     observer_entered.release();
-    return release_observer.try_acquire_for(std::chrono::seconds(10));
+    return release_observer.try_acquire_for(std::chrono::seconds(kThreadReleaseTimeoutSeconds));
   };
   MatchingRuntimeSupervisor supervisor(
       runtime, ownership,
@@ -750,7 +816,7 @@ TEST(MatchingRuntimeSupervisorTest,
   bool stopped = true;
   std::jthread waiter([&] {
     waiter_started.release();
-    stopped = supervisor.wait_until_stopped(std::chrono::milliseconds(40));
+    stopped = supervisor.wait_until_stopped(std::chrono::milliseconds(kIncompleteStopTimeoutMillis));
     waiter_returned.release();
   });
   const bool started = waiter_started.try_acquire_for(std::chrono::seconds(2));
@@ -780,7 +846,7 @@ TEST(MatchingRuntimeSupervisorTest,
                 MatchingRuntimeSupervisor::ExternalEffectPermit>);
 
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   MatchingRuntimeSupervisor supervisor(runtime, ownership,
                                        std::make_unique<AlwaysPinnedAffinity>(),
                                        sanitizer_tolerant_supervisor_options());
@@ -807,7 +873,7 @@ TEST(MatchingRuntimeSupervisorTest,
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
   EXPECT_FALSE(supervisor.try_begin_external_effect().has_value());
   ASSERT_TRUE(supervisor.wait_until_stopped(std::chrono::seconds(2)));
-  supervisor.shutdown(std::chrono::seconds(2));
+  supervisor.shutdown(std::chrono::seconds(kShutdownTimeoutSeconds));
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kFailedClosed);
   EXPECT_EQ(supervisor.failure_reason(),
             "MATCHING_TEST_EXTERNAL_EFFECT_FAILURE");
@@ -816,11 +882,11 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      BackgroundOwnershipObserverCannotAdmitEffectsAfterFailure) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   std::binary_semaphore release_observer{0};
   auto options = sanitizer_tolerant_supervisor_options();
   options.ownership_observer = [&release_observer]() -> bool {
-    if (release_observer.try_acquire_for(std::chrono::seconds(2))) {
+    if (release_observer.try_acquire_for(std::chrono::seconds(kShortObserverReleaseTimeoutSeconds))) {
       throw std::runtime_error(
           "simulated asynchronous ownership observer failure");
     }
@@ -856,7 +922,7 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ExternalEffectAdmissionRejectsOwnershipRevokedBeforeObserverFailure) {
   const auto ownership = std::make_shared<DriverObservedFencePermit>();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   MatchingRuntimeSupervisor supervisor(runtime, ownership,
                                        std::make_unique<AlwaysPinnedAffinity>(),
                                        sanitizer_tolerant_supervisor_options());
@@ -874,7 +940,7 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ExternalEffectCannotAdmitAStaleOwnershipSnapshotAfterSelfFence) {
   const auto ownership = std::make_shared<SnapshotBeforeFencePermit>();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   MatchingRuntimeSupervisor supervisor(runtime, ownership,
                                        std::make_unique<AlwaysPinnedAffinity>(),
                                        sanitizer_tolerant_supervisor_options());
@@ -899,7 +965,7 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ShutdownDoesNotReportStoppedWithExternalEffectStillInFlight) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   MatchingRuntimeSupervisor supervisor(runtime, ownership,
                                        std::make_unique<AlwaysPinnedAffinity>(),
                                        sanitizer_tolerant_supervisor_options());
@@ -909,7 +975,7 @@ TEST(MatchingRuntimeSupervisorTest,
   auto effect = supervisor.try_begin_external_effect();
   ASSERT_TRUE(effect.has_value());
 
-  supervisor.shutdown(std::chrono::seconds(5));
+  supervisor.shutdown(std::chrono::seconds(kExtendedShutdownTimeoutSeconds));
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kQuiescing);
   effect.reset();
   EXPECT_EQ(supervisor.state(), MatchingRuntimeSupervisorState::kStopped);
@@ -918,14 +984,14 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ShutdownMustNotMaskFailureFromAnInFlightOwnershipObserver) {
   const auto ownership = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, ownership);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, ownership);
   std::binary_semaphore observer_entered{0};
   std::binary_semaphore release_observer{0};
   std::binary_semaphore writer_exited{0};
   auto options = sanitizer_tolerant_supervisor_options();
   options.ownership_observer = [&]() -> bool {
     observer_entered.release();
-    if (release_observer.try_acquire_for(std::chrono::seconds(10))) {
+    if (release_observer.try_acquire_for(std::chrono::seconds(kThreadReleaseTimeoutSeconds))) {
       throw std::runtime_error("observer failure during shutdown");
     }
     return true;
@@ -941,7 +1007,7 @@ TEST(MatchingRuntimeSupervisorTest,
   ASSERT_TRUE(effect.has_value());
 
   std::jthread shutdown_thread(
-      [&] { supervisor.shutdown(std::chrono::seconds(10)); });
+      [&] { supervisor.shutdown(std::chrono::seconds(kLongShutdownTimeoutSeconds)); });
   // The writer's thread-local destructor runs after mark_writer_stopped().
   // The observer remains blocked until the last effect has been released.
   const bool writer_stopped =
@@ -964,7 +1030,7 @@ TEST(MatchingRuntimeSupervisorTest,
 TEST(MatchingRuntimeSupervisorTest,
      ConcurrentBackpressureCannotReplaceTerminalFailure) {
   auto permit = std::make_shared<InterleavedOwnershipPermit>();
-  MatchingRuntime runtime(core(), 1, 4, permit);
+  MatchingRuntime runtime(core(), 1, kFixtureOutputCapacity, permit);
   ASSERT_TRUE(runtime.submit(order("0198a001-0000-7000-8000-000000000070",
                                    "0198a001-0000-7000-8000-000000000080")));
   MatchingRuntimeSupervisor supervisor(runtime, permit,
@@ -1005,7 +1071,7 @@ TEST(MatchingRuntimeSupervisorTest,
 
 TEST(MatchingRuntimeTest, BoundedInputRingNeverOverwritesAnUnreadCommand) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 1, 4, permit);
+  MatchingRuntime runtime(core(), 1, kFixtureOutputCapacity, permit);
 
   EXPECT_TRUE(runtime.submit(order(
       "0198a001-0000-7000-8000-000000000001",
@@ -1021,8 +1087,8 @@ TEST(MatchingRuntimeTest, BoundedInputRingNeverOverwritesAnUnreadCommand) {
   const auto end = runtime.take_output();
   ASSERT_TRUE(event.has_value());
   ASSERT_TRUE(end.has_value());
-  const auto &framed_event = std::get<RuntimeEventOutput>(*event);
-  const auto &framed_end = std::get<RuntimeEndOfInput>(*end);
+  const auto &framed_event = std::get<RuntimeEventOutput>(test_support::checked_optional(event));
+  const auto &framed_end = std::get<RuntimeEndOfInput>(test_support::checked_optional(end));
   EXPECT_EQ(framed_event.input_sequence, 0U);
   EXPECT_EQ(framed_event.output_index, 0U);
   EXPECT_EQ(framed_end.input_sequence, 0U);
@@ -1039,7 +1105,7 @@ TEST(MatchingRuntimeTest, BoundedInputRingNeverOverwritesAnUnreadCommand) {
 
 TEST(MatchingRuntimeTest, DoesNotConsumeInputSequenceWhenTheRingIsFull) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 1, 4, permit);
+  MatchingRuntime runtime(core(), 1, kFixtureOutputCapacity, permit);
 
   ASSERT_TRUE(runtime.submit(order(
       "0198a001-0000-7000-8000-000000000007",
@@ -1056,12 +1122,12 @@ TEST(MatchingRuntimeTest, DoesNotConsumeInputSequenceWhenTheRingIsFull) {
       "0198a001-0000-7000-8000-000000000009",
       "0198a001-0000-7000-8000-000000000019"));
   ASSERT_TRUE(sequence.has_value());
-  EXPECT_EQ(*sequence, 1U);
+  EXPECT_EQ(test_support::checked_optional(sequence), 1U);
 }
 
 TEST(MatchingRuntimeTest, FramesConsecutiveInputsAndAMultiEventBurst) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 2, 4, permit);
+  MatchingRuntime runtime(core(), kTwoSlotInputCapacity, kFixtureOutputCapacity, permit);
   ASSERT_TRUE(runtime.submit(order(
       "0198a001-0000-7000-8000-000000000005",
       "0198a001-0000-7000-8000-000000000015")));
@@ -1069,7 +1135,7 @@ TEST(MatchingRuntimeTest, FramesConsecutiveInputsAndAMultiEventBurst) {
   ASSERT_TRUE(runtime.take_output().has_value());
   const auto first_end = runtime.take_output();
   ASSERT_TRUE(first_end.has_value());
-  EXPECT_EQ(std::get<RuntimeEndOfInput>(*first_end).input_sequence, 0U);
+  EXPECT_EQ(std::get<RuntimeEndOfInput>(test_support::checked_optional(first_end)).input_sequence, 0U);
 
   ASSERT_TRUE(runtime.submit(ioc_sell(
       "0198a001-0000-7000-8000-000000000006",
@@ -1082,9 +1148,9 @@ TEST(MatchingRuntimeTest, FramesConsecutiveInputsAndAMultiEventBurst) {
   ASSERT_TRUE(first_event.has_value());
   ASSERT_TRUE(second_event.has_value());
   ASSERT_TRUE(second_end.has_value());
-  const auto &first = std::get<RuntimeEventOutput>(*first_event);
-  const auto &second = std::get<RuntimeEventOutput>(*second_event);
-  const auto &end = std::get<RuntimeEndOfInput>(*second_end);
+  const auto &first = std::get<RuntimeEventOutput>(test_support::checked_optional(first_event));
+  const auto &second = std::get<RuntimeEventOutput>(test_support::checked_optional(second_event));
+  const auto &end = std::get<RuntimeEndOfInput>(test_support::checked_optional(second_end));
   EXPECT_EQ(first.input_sequence, 1U);
   EXPECT_EQ(first.output_index, 0U);
   EXPECT_EQ(second.input_sequence, 1U);
@@ -1101,7 +1167,7 @@ TEST(MatchingRuntimeTest, RejectsAnOutputRingThatCannotHoldOneWorstCaseFrame) {
 
 TEST(MatchingRuntimeTest, OutputBackpressureLeavesTheInputCommandUnconsumed) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 1, 4, permit);
+  MatchingRuntime runtime(core(), 1, kFixtureOutputCapacity, permit);
   ASSERT_TRUE(runtime.submit(order(
       "0198a001-0000-7000-8000-000000000003",
       "0198a001-0000-7000-8000-000000000013")));
@@ -1120,13 +1186,13 @@ TEST(MatchingRuntimeTest, OutputBackpressureLeavesTheInputCommandUnconsumed) {
   EXPECT_EQ(runtime.input_size(), 0U);
   const auto end = runtime.take_output();
   ASSERT_TRUE(end.has_value());
-  ASSERT_TRUE(std::holds_alternative<RuntimeEndOfInput>(*end));
-  EXPECT_EQ(std::get<RuntimeEndOfInput>(*end).output_count, 0U);
+  ASSERT_TRUE(std::holds_alternative<RuntimeEndOfInput>(test_support::checked_optional(end)));
+  EXPECT_EQ(std::get<RuntimeEndOfInput>(test_support::checked_optional(end)).output_count, 0U);
 }
 
 TEST(MatchingRuntimeTest, SelfFencedPermitLeavesQueuedCommandsUnread) {
   const auto permit = ready_permit();
-  MatchingRuntime runtime(core(), 1, 4, permit);
+  MatchingRuntime runtime(core(), 1, kFixtureOutputCapacity, permit);
   ASSERT_TRUE(runtime.submit(order(
       "0198a001-0000-7000-8000-000000000004",
       "0198a001-0000-7000-8000-000000000014")));

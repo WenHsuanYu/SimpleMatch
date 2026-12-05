@@ -19,10 +19,15 @@ namespace simplematch::matching {
 namespace {
 
 constexpr int kHexAlphabetDigitOffset = 10;
+constexpr int kHexNibbleBits = 4;
+constexpr int kBinaryRadix = 2;
+constexpr std::size_t kVenueMicLength = 4;
 constexpr std::size_t kMaximumSymbolCharacters = CoreInstrument{}.symbol.size();
 constexpr std::size_t kCanonicalUuidTextLength = 36;
-constexpr std::array<std::size_t, 4> kCanonicalUuidHyphenPositions{8, 13, 18,
-                                                                   23};
+constexpr std::size_t kUuidFirstHyphenOffset = 8;
+constexpr std::size_t kUuidSecondHyphenOffset = 13;
+constexpr std::size_t kUuidThirdHyphenOffset = 18;
+constexpr std::size_t kUuidFourthHyphenOffset = 23;
 constexpr std::uint64_t kStateChecksumSeed = 1469598103934665603ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
@@ -99,8 +104,8 @@ QuotientRemainder divide_price_difference(std::uint64_t quantity,
   std::uint64_t quotient = 0;
   std::uint64_t remainder = 0;
   for (int bit = std::bit_width(difference) - 1; bit >= 0; --bit) {
-    quotient *= 2;
-    remainder *= 2;
+    quotient *= kBinaryRadix;
+    remainder *= kBinaryRadix;
     if (remainder >= total) {
       remainder -= total;
       ++quotient;
@@ -196,10 +201,10 @@ DeterministicMatchingCore::~DeterministicMatchingCore() = default;
 
 std::optional<CoreUuid> CoreUuid::parse(std::string_view text) {
   if (text.size() != kCanonicalUuidTextLength ||
-      text[kCanonicalUuidHyphenPositions[0]] != '-' ||
-      text[kCanonicalUuidHyphenPositions[1]] != '-' ||
-      text[kCanonicalUuidHyphenPositions[2]] != '-' ||
-      text[kCanonicalUuidHyphenPositions[3]] != '-') {
+      text[kUuidFirstHyphenOffset] != '-' ||
+      text[kUuidSecondHyphenOffset] != '-' ||
+      text[kUuidThirdHyphenOffset] != '-' ||
+      text[kUuidFourthHyphenOffset] != '-') {
     return std::nullopt;
   }
   CoreUuid parsed;
@@ -217,7 +222,7 @@ std::optional<CoreUuid> CoreUuid::parse(std::string_view text) {
     if (high < 0 || low < 0 || target >= parsed.bytes.size()) {
       return std::nullopt;
     }
-    parsed.bytes.at(target++) = static_cast<std::uint8_t>((high << 4) | low);
+    parsed.bytes.at(target++) = static_cast<std::uint8_t>((high << kHexNibbleBits) | low);
   }
   return target == parsed.bytes.size() ? std::optional(parsed) : std::nullopt;
 }
@@ -236,7 +241,7 @@ std::int64_t FixedPrice::value() const {
 
 std::optional<CoreInstrument> CoreInstrument::create(
     std::string_view venue_value, std::string_view symbol_value) {
-  if (venue_value.size() != 4 || !valid_symbol(symbol_value)) {
+  if (venue_value.size() != kVenueMicLength || !valid_symbol(symbol_value)) {
     return std::nullopt;
   }
   CoreInstrument instrument;

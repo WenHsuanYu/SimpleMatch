@@ -45,6 +45,7 @@ class alignas(kCacheLineBytes) Sequence final {
 static_assert(sizeof(Sequence) == kCacheLineBytes);
 
 namespace detail {
+inline constexpr std::size_t kDefaultProcessorBatch = 256;
 
 inline std::size_t checked_capacity(std::size_t capacity) {
   if (capacity == 0 || (capacity & (capacity - 1)) != 0 ||
@@ -100,7 +101,7 @@ class PublicationSignal final {
     waiters_.fetch_add(1, std::memory_order_acq_rel);
     // A bounded fallback also covers progress of dependent consumers that
     // does not result in an additional producer notification.
-    condition_.wait_for(lock, stop, std::chrono::milliseconds(1),
+    condition_.wait_for(lock, std::move(stop), std::chrono::milliseconds(1),
                         std::forward<Predicate>(ready));
     waiters_.fetch_sub(1, std::memory_order_acq_rel);
   }
@@ -108,7 +109,7 @@ class PublicationSignal final {
  private:
   mutable std::mutex mutex_;
   mutable std::condition_variable_any condition_;
-  mutable std::atomic<std::size_t> waiters_{};
+  mutable std::atomic<std::size_t> waiters_;
 };
 
 // Difference remains correct for initial -1 without signed overflow.
@@ -185,7 +186,7 @@ class SingleProducerSequencer final {
 
   template <typename Predicate>
   void wait_for_change(std::stop_token stop, Predicate&& ready) const {
-    signal_.wait(stop, std::forward<Predicate>(ready));
+    signal_.wait(std::move(stop), std::forward<Predicate>(ready));
   }
 
   void signal_waiters() const noexcept { signal_.notify(); }
@@ -442,7 +443,7 @@ class PipelineFailure final {
  private:
   mutable std::mutex mutex_;
   std::exception_ptr reason_;
-  std::atomic<bool> failed_{};
+  std::atomic<bool> failed_;
 };
 
 // The dependent processors, if any, must all advance past a sequence before
@@ -522,7 +523,7 @@ class SequenceBarrier final {
   const Sequencer& sequencer_;
   std::vector<const Sequence*> dependencies_;
   const PipelineFailure* pipeline_failure_;
-  std::atomic<bool> alerted_{};
+  std::atomic<bool> alerted_;
 };
 
 // The event handler, barrier and cursor are owned by one consumer thread.
@@ -592,7 +593,7 @@ class BatchEventProcessor final {
   }
 
   void run(std::stop_token stop, WaitStrategy wait_strategy,
-           std::size_t maximum_batch = 256) {
+           std::size_t maximum_batch = detail::kDefaultProcessorBatch) {
     if (maximum_batch == 0) {
       throw std::invalid_argument(
           "Disruptor processor requires a positive batch bound");
@@ -618,7 +619,7 @@ class BatchEventProcessor final {
   }
 
  private:
-  void report_failure(std::exception_ptr reason) {
+  void report_failure(const std::exception_ptr& reason) {
     failure_ = reason;
     if (pipeline_failure_ != nullptr) {
       pipeline_failure_->fail(reason);
@@ -632,7 +633,7 @@ class BatchEventProcessor final {
   Sequence& consumed_;
   Handler handler_;
   PipelineFailure* pipeline_failure_;
-  std::atomic<bool> failed_{};
+  std::atomic<bool> failed_;
   std::exception_ptr failure_;
 };
 

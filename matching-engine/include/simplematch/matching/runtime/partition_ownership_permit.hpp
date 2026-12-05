@@ -35,6 +35,11 @@ struct PartitionOwnershipStatus {
  * permit. */
 class LeaseMonotonicClock {
  public:
+  LeaseMonotonicClock() = default;
+  LeaseMonotonicClock(const LeaseMonotonicClock&) = default;
+  LeaseMonotonicClock& operator=(const LeaseMonotonicClock&) = default;
+  LeaseMonotonicClock(LeaseMonotonicClock&&) = default;
+  LeaseMonotonicClock& operator=(LeaseMonotonicClock&&) = default;
   virtual ~LeaseMonotonicClock() = default;
   [[nodiscard]] virtual std::optional<std::chrono::steady_clock::time_point>
   now() const noexcept = 0;
@@ -65,11 +70,17 @@ public:
    ExternalAdmission& operator=(const ExternalAdmission&) = delete;
    ExternalAdmission(ExternalAdmission&&) noexcept = default;
    ExternalAdmission& operator=(ExternalAdmission&&) noexcept = default;
+   ~ExternalAdmission() = default;
 
   private:
    std::unique_lock<std::mutex> lock_;
  };
 
+  PartitionOwnershipPermit() = default;
+  PartitionOwnershipPermit(const PartitionOwnershipPermit&) = default;
+  PartitionOwnershipPermit& operator=(const PartitionOwnershipPermit&) = default;
+  PartitionOwnershipPermit(PartitionOwnershipPermit&&) = default;
+  PartitionOwnershipPermit& operator=(PartitionOwnershipPermit&&) = default;
   virtual ~PartitionOwnershipPermit() = default;
 
   [[nodiscard]] virtual std::int32_t partition_id() const = 0;
@@ -201,7 +212,7 @@ public:
     std::chrono::steady_clock::duration self_fence_after_;
     std::optional<BootTimePoint> last_confirmed_at_;
     std::optional<ObservationTimePoint> latest_uncertainty_observed_at_;
-    std::atomic<bool> has_confirmed_renewal_{};
+    std::atomic<bool> has_confirmed_renewal_;
     mutable std::atomic<PartitionOwnershipState> state_{
         PartitionOwnershipState::kAwaitingLease};
     mutable std::string reason_{"LEASE_NOT_CONFIRMED"};

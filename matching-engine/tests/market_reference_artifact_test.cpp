@@ -22,8 +22,10 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kBitsPerNibble = 4;
 
 constexpr auto kExpectedSha256DigestBytes = 32;
+constexpr std::size_t kExpectedSha256HexLength = 64;
 constexpr auto kLowHexNibbleMask = 0x0f;
 constexpr std::int32_t kLocalPartitionCount = 5;
 constexpr std::size_t kLocalMaximumBooksPerOwner = 400;
@@ -66,9 +68,9 @@ std::string sha256(const std::string &content) {
   }
   constexpr std::string_view kHex = "0123456789abcdef";
   std::string encoded;
-  encoded.reserve(digest_size * 2);
+  encoded.reserve(kExpectedSha256HexLength);
   for (std::size_t index = 0; index < digest_size; ++index) {
-    encoded.push_back(kHex[digest.at(index) >> 4]);
+    encoded.push_back(kHex[digest.at(index) >> kBitsPerNibble]);
     encoded.push_back(kHex[digest.at(index) & kLowHexNibbleMask]);
   }
   return encoded;

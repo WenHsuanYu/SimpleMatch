@@ -98,6 +98,8 @@ public:
 
   KubernetesLeaseOwnershipAdapter(const KubernetesLeaseOwnershipAdapter &) = delete;
   KubernetesLeaseOwnershipAdapter &operator=(const KubernetesLeaseOwnershipAdapter &) = delete;
+  KubernetesLeaseOwnershipAdapter(KubernetesLeaseOwnershipAdapter&&) = delete;
+  KubernetesLeaseOwnershipAdapter& operator=(KubernetesLeaseOwnershipAdapter&&) = delete;
 
   /** Attempts one GET/renew cycle and returns true only after the Lease is confirmed. */
   [[nodiscard]] bool refresh();

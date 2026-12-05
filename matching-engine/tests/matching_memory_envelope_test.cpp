@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "matching_test_support.hpp"
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -37,6 +38,11 @@
 
 namespace simplematch::matching {
 namespace {
+constexpr auto kUuidHexBitsPerDigit = 4U;
+constexpr auto kCgroupPrefixLength = 4;
+constexpr auto kBlockedRetryOffset = 2;
+constexpr auto kSecondFixtureOffset = 2;
+constexpr auto kMinimumExpectedOutputHighWatermark = 2;
 
 constexpr auto kProxyUuidBytes = 16;
 constexpr auto kProxyFingerprintTextBytes = 65;
@@ -176,6 +182,8 @@ class ScopedAddressSpaceLimit final {
 
   ScopedAddressSpaceLimit(const ScopedAddressSpaceLimit&) = delete;
   ScopedAddressSpaceLimit& operator=(const ScopedAddressSpaceLimit&) = delete;
+  ScopedAddressSpaceLimit(ScopedAddressSpaceLimit&&) = delete;
+  ScopedAddressSpaceLimit& operator=(ScopedAddressSpaceLimit&&) = delete;
 
   ~ScopedAddressSpaceLimit() {
     if (applied_ && setrlimit(RLIMIT_AS, &original_) != 0) {
@@ -213,8 +221,8 @@ void exit_early_with_scoped_address_space_limit() {
   ASSERT_TRUE(baseline.has_value());
   ScopedAddressSpaceLimit limit(original);
   ASSERT_TRUE(limit.apply(
-      static_cast<rlim_t>((baseline->vm_size_kib * kKiB) + (128 * kMiB)),
-      baseline->vm_size_kib * kKiB));
+      static_cast<rlim_t>((test_support::checked_optional(baseline).vm_size_kib * kKiB) + (128 * kMiB)),
+      test_support::checked_optional(baseline).vm_size_kib * kKiB));
   FAIL() << "intentional fatal assertion inside resource limit scope";
 }
 #endif
@@ -287,7 +295,7 @@ std::string local_uuid(std::uint64_t serial, char role) {
   result.at(kLocalUuidRoleIndex) = role;
   for (std::size_t index = 0; index < kLocalUuidSerialDigits; ++index) {
     result.at(kLocalUuidLastDigitIndex - index) = hex.at(serial & kLocalHexMask);
-    serial >>= 4U;
+    serial >>= kUuidHexBitsPerDigit;
   }
   return result;
 }
@@ -428,7 +436,7 @@ std::optional<std::uint64_t> local_cgroup_available_bytes() {
     return std::nullopt;
   }
   const std::filesystem::path root("/sys/fs/cgroup");
-  auto path = root / group.substr(4);
+  auto path = root / group.substr(kCgroupPrefixLength);
   std::uint64_t headroom = std::numeric_limits<std::uint64_t>::max();
   while (true) {
     const auto available = local_cgroup_path_available_bytes(path, path == root);
@@ -485,7 +493,7 @@ void verify_retryable_local_backpressure(
     PartitionReplayCoordinator* coordinator,
     std::optional<AssignedCommandRecord>* blocked_retry,
     std::string_view symbol, CoreSide side) {
-  *blocked_retry = local_order_record(2, symbol, side);
+  *blocked_retry = local_order_record(kBlockedRetryOffset, symbol, side);
   const auto before = coordinator->status();
   const auto refused = coordinator->ingest(**blocked_retry);
   const auto after_refusal = coordinator->status();
@@ -577,7 +585,7 @@ void ingest_and_complete_local_order(
     result->observed_output_backpressure = true;
   }
   acknowledge_local_output(coordinator, offset, result);
-  if (offset == 2) {
+  if (offset == kSecondFixtureOffset) {
     result->resumed_same_input = true;
     blocked_retry->reset();
   }
@@ -637,7 +645,7 @@ void print_local_400_summary(const Local400Summary& summary) {
       summary.ring_metrics.input_capacity != limits.input_capacity ||
       summary.ring_metrics.output_capacity != limits.output_capacity ||
       summary.ring_metrics.input_high_watermark == 0 ||
-      summary.ring_metrics.output_high_watermark < 2 ||
+      summary.ring_metrics.output_high_watermark < kMinimumExpectedOutputHighWatermark ||
       summary.ring_metrics.input_occupancy != 0 ||
       summary.ring_metrics.output_occupancy != 0) {
     throw std::runtime_error("Incorrect Local filled workload or ring high-water measurement");
@@ -769,13 +777,13 @@ TEST(MatchingMemoryEnvelopeTest,
     ASSERT_EQ(core->maximum_output_events(), 17U);
     const auto after_core = memory_sample();
     ASSERT_TRUE(after_core.has_value());
-    print_sample("small_core", *baseline, *after_core);
+    print_sample("small_core", *baseline, test_support::checked_optional(after_core));
 
     MatchingRuntime runtime(std::move(core), kSmallInputSlots,
                             kSmallOutputSlots, permit);
     const auto after_runtime = memory_sample();
     ASSERT_TRUE(after_runtime.has_value());
-    print_sample("small_runtime", *after_core, *after_runtime);
+    print_sample("small_runtime", test_support::checked_optional(after_core), test_support::checked_optional(after_runtime));
 
     const auto context = MatchingCommandContext::create(
         kArtifactIdentity, "2026-08-11-regular", "stable-least-loaded-v1", 0);
@@ -783,7 +791,7 @@ TEST(MatchingMemoryEnvelopeTest,
     ASSERT_TRUE(
         runtime
             .submit(CoreCommand::open(
-                *context, uuid("0198a001-0000-7000-8000-000000000001"), 15))
+                test_support::checked_optional(context), uuid("0198a001-0000-7000-8000-000000000001"), 15))
             .has_value());
     ASSERT_EQ(runtime.process_one(), MatchingRuntimeStep::kProcessed);
     ASSERT_TRUE(runtime.take_output().has_value());
@@ -801,7 +809,7 @@ TEST(MatchingMemoryEnvelopeTest,
   }
   const auto after_runtime_destroy = memory_sample();
   ASSERT_TRUE(after_runtime_destroy.has_value());
-  print_sample("small_runtime_destroyed", *baseline, *after_runtime_destroy);
+  print_sample("small_runtime_destroyed", *baseline, test_support::checked_optional(after_runtime_destroy));
 
   {
     PartitionReplayCoordinator coordinator(
@@ -814,8 +822,8 @@ TEST(MatchingMemoryEnvelopeTest,
     EXPECT_EQ(coordinator.status().pending_publication_count, 0U);
     const auto after_coordinator = memory_sample();
     ASSERT_TRUE(after_coordinator.has_value());
-    print_sample("small_coordinator", *after_runtime_destroy,
-                 *after_coordinator);
+    print_sample("small_coordinator", test_support::checked_optional(after_runtime_destroy),
+                 test_support::checked_optional(after_coordinator));
   }
 }
 
@@ -837,7 +845,7 @@ TEST(MatchingMemoryEnvelopeTest,
   ASSERT_EQ(fingerprints.size(), kProxyNodes);
   const auto populated = memory_sample();
   ASSERT_TRUE(populated.has_value());
-  print_sample("proxy_map_8192_nodes", *baseline, *populated);
+  print_sample("proxy_map_8192_nodes", *baseline, test_support::checked_optional(populated));
   std::cout
       << "MEMORY_CAVEAT proxy_map_delta_is_not_coordinator_fingerprint_usage"
          " and_cannot_extrapolate_four_million_entries_exactly\n";
@@ -849,7 +857,7 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterScope) {
   ASSERT_EQ(getrlimit(RLIMIT_AS, &original), 0);
   const auto baseline = memory_sample();
   ASSERT_TRUE(baseline.has_value());
-  const auto bounded_bytes = (baseline->vm_size_kib * kKiB) + (128 * kMiB);
+  const auto bounded_bytes = (test_support::checked_optional(baseline).vm_size_kib * kKiB) + (128 * kMiB);
   if (original.rlim_cur != RLIM_INFINITY &&
       original.rlim_cur <= bounded_bytes) {
     GTEST_SKIP() << "Process virtual-memory limit leaves no test headroom";
@@ -857,7 +865,7 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterScope) {
   {
     ScopedAddressSpaceLimit limit(original);
     ASSERT_TRUE(limit.apply(static_cast<rlim_t>(bounded_bytes),
-                            baseline->vm_size_kib * kKiB));
+                            test_support::checked_optional(baseline).vm_size_kib * kKiB));
     struct rlimit during{};
     ASSERT_EQ(getrlimit(RLIMIT_AS, &during), 0);
     EXPECT_EQ(during.rlim_cur, static_cast<rlim_t>(bounded_bytes));
@@ -875,7 +883,7 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterFatalAssertion) {
   const auto baseline = memory_sample();
   ASSERT_TRUE(baseline.has_value());
   if (original.rlim_cur != RLIM_INFINITY &&
-      original.rlim_cur <= (baseline->vm_size_kib * kKiB) +
+      original.rlim_cur <= (test_support::checked_optional(baseline).vm_size_kib * kKiB) +
                                (kMinimumAddressSpaceHeadroomMiB * kMiB)) {
     GTEST_SKIP() << "Process virtual-memory limit leaves no test headroom";
   }
@@ -909,7 +917,7 @@ TEST(MatchingMemoryEnvelopeTest,
   }
   ScopedAddressSpaceLimit limit(current_limit);
   if (!limit.apply(static_cast<rlim_t>(kTwoGiB),
-                   baseline->vm_size_kib * kKiB)) {
+                   test_support::checked_optional(baseline).vm_size_kib * kKiB)) {
     GTEST_SKIP() << "Cannot apply the 2-GiB process virtual-memory bound";
   }
 
@@ -931,7 +939,7 @@ TEST(MatchingMemoryEnvelopeTest,
       print_sample(index + 1 == kIntermediateDistinctSampleCount
                        ? "proxy_map_500000"
                        : "proxy_map_4000000",
-                   *baseline, *current);
+                   test_support::checked_optional(baseline), test_support::checked_optional(current));
     }
   }
   ASSERT_EQ(fingerprints.size(), kFullMaximumDistinct);
@@ -967,7 +975,7 @@ TEST(MatchingMemoryEnvelopeTest,
   std::cout << "MEMORY_ADMISSION modeled_plus_guard_bytes=" << guarded_bytes
             << " max_process_virtual_bytes=" << kTwoGiB << '\n';
   if (guarded_bytes >= kTwoGiB ||
-      baseline->vm_size_kib * kKiB >= kTwoGiB - guarded_bytes) {
+      test_support::checked_optional(baseline).vm_size_kib * kKiB >= kTwoGiB - guarded_bytes) {
     GTEST_SKIP()
         << "Full constructor projection exceeds the 2-GiB virtual limit";
   }
@@ -977,7 +985,7 @@ TEST(MatchingMemoryEnvelopeTest,
   }
   ScopedAddressSpaceLimit limit(current_limit);
   if (!limit.apply(static_cast<rlim_t>(kTwoGiB),
-                   baseline->vm_size_kib * kKiB)) {
+                   test_support::checked_optional(baseline).vm_size_kib * kKiB)) {
     GTEST_SKIP() << "Cannot apply a safe process virtual-memory ceiling";
   }
 
@@ -987,19 +995,19 @@ TEST(MatchingMemoryEnvelopeTest,
     ASSERT_EQ(core->maximum_output_events(), kFullCoreEvents);
     const auto after_core = memory_sample();
     ASSERT_TRUE(after_core.has_value());
-    print_sample("full_core", *baseline, *after_core);
+    print_sample("full_core", test_support::checked_optional(baseline), test_support::checked_optional(after_core));
 
     const MatchingRuntime runtime(std::move(core), kFullInputSlots,
                                   kFullOutputSlots, permit);
     const auto after_runtime = memory_sample();
     ASSERT_TRUE(after_runtime.has_value());
-    print_sample("full_runtime", *after_core, *after_runtime);
+    print_sample("full_runtime", test_support::checked_optional(after_core), test_support::checked_optional(after_runtime));
     EXPECT_EQ(runtime.metrics().output_capacity, kFullOutputSlots);
     EXPECT_EQ(runtime.maximum_output_events(), kFullCoreEvents);
   }
   const auto after_runtime_destroy = memory_sample();
   ASSERT_TRUE(after_runtime_destroy.has_value());
-  print_sample("full_runtime_destroyed", *baseline, *after_runtime_destroy);
+  print_sample("full_runtime_destroyed", test_support::checked_optional(baseline), test_support::checked_optional(after_runtime_destroy));
 
   {
     PartitionReplayCoordinator coordinator(
@@ -1012,8 +1020,8 @@ TEST(MatchingMemoryEnvelopeTest,
     EXPECT_EQ(coordinator.status().pending_publication_count, 0U);
     const auto after_coordinator = memory_sample();
     ASSERT_TRUE(after_coordinator.has_value());
-    print_sample("full_coordinator", *after_runtime_destroy,
-                 *after_coordinator);
+    print_sample("full_coordinator", test_support::checked_optional(after_runtime_destroy),
+                 test_support::checked_optional(after_coordinator));
   }
   std::cout << "MEMORY_CAVEAT full_profile_measures_construction_only"
                " map_four_million_nodes_and_pending_1_5m_are_NOT_populated"
