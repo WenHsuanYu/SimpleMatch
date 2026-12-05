@@ -14,15 +14,15 @@ import java.util.Set;
 public final class StableRoutingAllocator {
   /** Fixed Phase 1 routing algorithm version. */
   public static final String ALGORITHM_VERSION = "stable-least-loaded-v1";
-  /** Standard fleet count retained for callers of the original fixed-profile API. */
-  public static final int PARTITION_COUNT = 15;
-  /** Standard fleet capacity retained for callers of the original fixed-profile API. */
-  public static final int MAXIMUM_INSTRUMENTS_PER_PARTITION = 150;
+  /** Number of current Matching owners. */
+  public static final int PARTITION_COUNT = 5;
+  /** Maximum number of books assigned to any current owner. */
+  public static final int MAXIMUM_INSTRUMENTS_PER_PARTITION = 400;
   private final MatchingTopologyProfile profile;
 
-  /** Creates the original Standard allocator for existing Standard-only callers. */
+  /** Creates the single current Local allocator. */
   public StableRoutingAllocator() {
-    this(MatchingTopologyProfile.STANDARD_15_150);
+    this(MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /** Creates an allocator bound to one explicitly selected immutable fleet profile. */

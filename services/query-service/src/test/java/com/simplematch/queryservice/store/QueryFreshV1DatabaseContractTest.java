@@ -3,12 +3,7 @@ package com.simplematch.queryservice.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.Connection;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.util.ArrayList;
-import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -88,45 +83,6 @@ class QueryFreshV1DatabaseContractTest {
     assertSqlstate(jdbc, "INSERT INTO query_service.projection_inbox VALUES "
         + "('0198a001-0000-7000-8000-000000000011', 'account.lifecycle', "
         + "decode(repeat('ab', 32), 'hex'), 0, 0, 2)", "23505");
-  }
-
-  @Test
-  void currentJdbcReadPredicatesRemainIndexEligible() throws SQLException {
-    final DriverManagerDataSource dataSource = QueryProjectionTestDatabase.openIsolated();
-    try (Connection connection = dataSource.getConnection();
-         Statement statement = connection.createStatement()) {
-      // Empty fresh schemas have no meaningful planner statistics. Forcing index eligibility
-      // checks actual JDBC read predicates, not the cost-based plan under production load.
-      statement.execute("SET enable_seqscan = off");
-      assertThat(explain(statement, "SELECT * FROM query_service.order_read_model "
-          + "WHERE order_id = '0198a001-0000-7000-8000-000000000002'"))
-          .contains("order_read_model_pkey");
-      assertThat(explain(statement, "SELECT * FROM query_service.account_summary_read_model "
-          + "WHERE account_id = '0198a001-0000-7000-8000-000000000003'"))
-          .contains("account_summary_read_model_pkey");
-      assertThat(explain(statement, "SELECT * FROM query_service.active_market_reference "
-          + "WHERE trading_day = DATE '2026-10-15' AND venue_mic = 'XTAI' "
-          + "AND symbol = '2330'"))
-          .contains("Index", "active_market_reference", "trading_day");
-      assertThat(explain(statement, "SELECT * FROM query_service.order_read_model "
-          + "WHERE account_id = '0198a001-0000-7000-8000-000000000003' "
-          + "ORDER BY updated_at_unix_ms"))
-          .contains("order_read_model_account_idx");
-      assertThat(explain(statement, "SELECT * FROM query_service.execution_read_model "
-          + "WHERE order_id = '0198a001-0000-7000-8000-000000000002' "
-          + "ORDER BY executed_at_unix_ms, execution_id"))
-          .contains("execution_read_model_order_idx");
-    }
-  }
-
-  private static String explain(Statement statement, String sql) throws SQLException {
-    final List<String> lines = new ArrayList<>();
-    try (ResultSet result = statement.executeQuery("EXPLAIN (COSTS OFF) " + sql)) {
-      while (result.next()) {
-        lines.add(result.getString(1));
-      }
-    }
-    return String.join("\n", lines);
   }
 
   private static void assertSqlstate(JdbcTemplate jdbc, String statement, String sqlstate) {

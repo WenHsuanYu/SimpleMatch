@@ -27,7 +27,7 @@ public final class MarketReferenceArtifactStartupValidator {
         artifactBytes,
         externalChecksum,
         expectedTradingDay,
-        MatchingTopologyProfile.STANDARD_15_150);
+        MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /**

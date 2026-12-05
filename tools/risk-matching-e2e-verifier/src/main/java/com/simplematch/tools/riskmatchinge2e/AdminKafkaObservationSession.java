@@ -43,7 +43,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
   AdminKafkaObservationSession(
       String bootstrapServers, String commandsTopic, String eventsTopic, int queryTimeoutMillis) {
     this(bootstrapServers, commandsTopic, eventsTopic, queryTimeoutMillis,
-        MatchingTopologyProfile.STANDARD_15_150);
+        MatchingTopologyProfile.LOCAL_5_400);
   }
 
   AdminKafkaObservationSession(String bootstrapServers, String commandsTopic, String eventsTopic,

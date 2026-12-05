@@ -152,7 +152,7 @@ class MatchingEventObservationMainTest {
 
   @Test
   @Timeout(45)
-  void mainRejectsActualFivePartitionBrokerForExplicitStandardProfile(
+  void mainRejectsRetiredStandardProfileBeforeUsingTheBroker(
       EmbeddedKafkaBroker broker, @TempDir Path temporaryDirectory) throws Exception {
     final var json = new ObjectMapper().findAndRegisterModules();
     final Path boundary = writeCommandBoundary(json, temporaryDirectory, 15);
@@ -161,14 +161,9 @@ class MatchingEventObservationMainTest {
     assertThatThrownBy(() ->
             MatchingEventObservationMain.main(
                 mainOptions(broker.getBrokersAsString(), boundary, evidence, "STANDARD_15_150")))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining(
-            "matching.commands has 5 partitions. The selected profile requires 15");
-    assertThat(
-            json.readTree(evidence.resolve("matching-event-observer-verdict.json").toFile())
-                .required("status")
-                .asText())
-        .isEqualTo("FAIL");
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("unsupported Kafka observation topology profile");
+    assertThat(Files.exists(evidence.resolve("matching-event-observer-verdict.json"))).isFalse();
     assertThat(Files.exists(evidence.resolve("matching-command-observation.json"))).isFalse();
   }
 
@@ -208,13 +203,13 @@ class MatchingEventObservationMainTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("unsupported Kafka observation topology profile");
 
-    final var standard = MatchingEventObservationMain.ObservationArguments.parse(
-        observationOptions("STANDARD_15_150", "14"));
-    assertThat(standard.topologyProfile()).isEqualTo(MatchingTopologyProfile.STANDARD_15_150);
-    final String[] explicit = observationOptions("STANDARD_15_150", "14");
+    assertThatThrownBy(() -> MatchingEventObservationMain.ObservationArguments.parse(
+        observationOptions("STANDARD_15_150", "14")))
+        .isInstanceOf(IllegalArgumentException.class);
+    final String[] explicit = observationOptions("LOCAL_5_400", "4");
     final var legacy = MatchingEventObservationMain.ObservationArguments.parse(
         Arrays.copyOf(explicit, explicit.length - 2));
-    assertThat(legacy.topologyProfile()).isEqualTo(MatchingTopologyProfile.STANDARD_15_150);
+    assertThat(legacy.topologyProfile()).isEqualTo(MatchingTopologyProfile.LOCAL_5_400);
   }
 
   @Test
@@ -223,16 +218,9 @@ class MatchingEventObservationMainTest {
     final var fifteen = commandPositions(15);
     MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
         five, MatchingTopologyProfile.LOCAL_5_400);
-    MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
-        fifteen, MatchingTopologyProfile.STANDARD_15_150);
     assertThatThrownBy(() ->
             MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
                 fifteen, MatchingTopologyProfile.LOCAL_5_400))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("selected topology profile");
-    assertThatThrownBy(() ->
-            MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
-                five, MatchingTopologyProfile.STANDARD_15_150))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("selected topology profile");
   }

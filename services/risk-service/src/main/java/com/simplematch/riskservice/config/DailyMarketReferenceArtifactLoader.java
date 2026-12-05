@@ -26,9 +26,9 @@ public final class DailyMarketReferenceArtifactLoader {
         new MarketReferenceArtifactStartupValidator(Objects.requireNonNull(objectMapper));
   }
 
-  /** Loads the Standard final artifact for callers that use the original API. */
+  /** Loads the current Local final artifact for callers of the original API. */
   public VerifiedMarketReferenceArtifact load(MarketReferenceArtifactProperties properties) {
-    return load(properties, MatchingTopologyProfile.STANDARD_15_150);
+    return load(properties, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /** Loads and verifies the artifact against the explicitly selected deployment profile. */

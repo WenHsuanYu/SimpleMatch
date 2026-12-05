@@ -23,7 +23,7 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
 
   /** Creates a plaintext local-lab probe over the production-shaped topic contract. */
   public KafkaMatchingCommandProbe(String bootstrapServers, String topic, String runId) {
-    this(bootstrapServers, topic, runId, MatchingTopologyProfile.STANDARD_15_150);
+    this(bootstrapServers, topic, runId, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /** Creates an explicitly selected five- or fifteen-partition probe. */

@@ -36,7 +36,7 @@ public final class QueryProjectionKafkaConsumer {
   public QueryProjectionKafkaConsumer(
       QueryProjectionApplicationService projectionService, QueryProjectionStore store,
       Clock clock) {
-    this(projectionService, store, clock, MatchingTopologyProfile.STANDARD_15_150);
+    this(projectionService, store, clock, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /** Creates the query-only consumer seam; no critical service is called from this class. */

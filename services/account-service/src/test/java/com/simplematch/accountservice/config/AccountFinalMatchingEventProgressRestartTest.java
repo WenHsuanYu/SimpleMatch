@@ -103,7 +103,7 @@ class AccountFinalMatchingEventProgressRestartTest {
         .withUserConfiguration(AccountFinalMatchingEventConsumerConfiguration.class)
         .withPropertyValues(
             "simplematch.account-service.final-matching-events.enabled=true",
-            "simplematch.matching.topology-profile=STANDARD_15_150")
+            "simplematch.matching.topology-profile=LOCAL_5_400")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)
         .withBean(Clock.class, Clock::systemUTC)
         .withBean(

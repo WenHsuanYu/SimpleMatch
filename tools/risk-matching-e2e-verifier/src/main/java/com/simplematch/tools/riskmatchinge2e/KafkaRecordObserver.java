@@ -40,7 +40,7 @@ final class KafkaRecordObserver implements AutoCloseable {
 
   /** Creates a plaintext local-lab consumer over the production-shaped topic contract. */
   KafkaRecordObserver(String bootstrapServers, String topic, String runId) {
-    this(bootstrapServers, topic, runId, MatchingTopologyProfile.STANDARD_15_150);
+    this(bootstrapServers, topic, runId, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   KafkaRecordObserver(String bootstrapServers, String topic, String runId,

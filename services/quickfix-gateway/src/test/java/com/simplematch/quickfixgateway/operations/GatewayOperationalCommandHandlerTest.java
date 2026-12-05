@@ -21,7 +21,7 @@ class GatewayOperationalCommandHandlerTest {
         new GatewayOperationalController(
             gate,
             new TradingSystemStatusEvaluator(
-                MatchingTopologyProfile.STANDARD_15_150,
+                MatchingTopologyProfile.LOCAL_5_400,
                 Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2)),
             new GatewayOperationalPolicy(
                 3,

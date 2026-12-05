@@ -363,7 +363,7 @@ public final class MatchingEventObservationMain {
         String commandId, String orderId, Duration timeout, Path evidenceDir,
         Path commandsBefore) {
       this(bootstrap, topic, partition, startOffset, commandId, orderId, timeout,
-          evidenceDir, commandsBefore, MatchingTopologyProfile.STANDARD_15_150);
+          evidenceDir, commandsBefore, MatchingTopologyProfile.LOCAL_5_400);
     }
 
     /**

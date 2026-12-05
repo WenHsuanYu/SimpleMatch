@@ -102,7 +102,7 @@ class FinalMatchingEventAccountConsumerTest {
             realHandler(),
             controller(new RecordingQuarantineStore(), 2),
             new AccountFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
 
     matchingConsumer.onMatchingEvent(
         record(EVENT_ID, nativeTradePayload()), acknowledgment, kafkaConsumer);
@@ -132,7 +132,7 @@ class FinalMatchingEventAccountConsumerTest {
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final FinalMatchingEventAccountConsumer matchingConsumer =
         new FinalMatchingEventAccountConsumer(
-            realHandler(), controller, status, MatchingTopologyProfile.STANDARD_15_150);
+            realHandler(), controller, status, MatchingTopologyProfile.LOCAL_5_400);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
     matchingConsumer.onMatchingEvent(
@@ -159,7 +159,7 @@ class FinalMatchingEventAccountConsumerTest {
     final FinalMatchingEventAccountConsumer matchingConsumer =
         new FinalMatchingEventAccountConsumer(
             realHandler(), controller(quarantines, 2), new AccountFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
     final ConsumerRecord<byte[], byte[]> record = record(EVENT_ID, partialMakerPayload());
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
@@ -185,7 +185,7 @@ class FinalMatchingEventAccountConsumerTest {
             (command, partition, offset) -> FinalMatchingEventAccountOutcome.APPLIED,
             controller(quarantines, 2),
             new AccountFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
     final ConsumerRecord<byte[], byte[]> record = record(new byte[32], nativeTradePayload());
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 

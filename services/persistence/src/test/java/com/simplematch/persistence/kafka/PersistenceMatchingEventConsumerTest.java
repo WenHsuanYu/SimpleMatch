@@ -336,7 +336,7 @@ class PersistenceMatchingEventConsumerTest {
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final PersistenceMatchingEventConsumer matchingConsumer =
         new PersistenceMatchingEventConsumer(
-            handler, controller, status, MatchingTopologyProfile.STANDARD_15_150);
+            handler, controller, status, MatchingTopologyProfile.LOCAL_5_400);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
     matchingConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
@@ -358,7 +358,7 @@ class PersistenceMatchingEventConsumerTest {
             handler,
             controller(quarantines, 2),
             new PersistenceMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
     final ConsumerRecord<byte[], byte[]> record = record(new byte[32]);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 

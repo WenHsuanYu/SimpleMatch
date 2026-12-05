@@ -15,9 +15,9 @@ import org.springframework.test.context.DynamicPropertySource;
       "simplematch.risk-service.grpc.enabled=false",
       "simplematch.risk-service.scheduling-enabled=false",
       "simplematch.risk-service.market-reference.artifact-location="
-          + "classpath:/market-reference/market_reference.json",
+          + "classpath:/market-reference/market_reference_local.json",
       "simplematch.risk-service.market-reference.checksum-location="
-          + "classpath:/market-reference/market_reference.sha256",
+          + "classpath:/market-reference/market_reference_local.sha256",
       "simplematch.risk-service.market-reference.trading-day=2026-08-11",
       "simplematch.risk-service.market-reference.matching-image-digest=sha256:"
           + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

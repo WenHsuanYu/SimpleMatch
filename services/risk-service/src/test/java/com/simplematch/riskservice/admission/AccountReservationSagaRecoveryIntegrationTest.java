@@ -97,7 +97,7 @@ class AccountReservationSagaRecoveryIntegrationTest {
             new JdbcAdmissionJournalRepository(riskJdbc),
             riskOutbox,
             new AdmissionOutboxFactory("matching.commands", CLOCK),
-            (command, at) -> AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, "stable-v2", 7),
+            (command, at) -> AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, "stable-v2", 3),
             CLOCK,
             transactionTemplate);
     accountClient =

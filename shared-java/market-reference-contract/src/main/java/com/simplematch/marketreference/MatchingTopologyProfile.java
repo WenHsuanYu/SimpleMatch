@@ -4,8 +4,7 @@ import java.util.Objects;
 
 /** Supported immutable Matching fleet dimensions for one trading session. */
 public enum MatchingTopologyProfile {
-  LOCAL_5_400(5, 400),
-  STANDARD_15_150(15, 150);
+  LOCAL_5_400(5, 400);
 
   private final int partitionCount;
   private final int maximumBooksPerPartition;
@@ -25,7 +24,7 @@ public enum MatchingTopologyProfile {
     return maximumBooksPerPartition;
   }
 
-  /** Resolves only the two supported routing dimensions, without a default. */
+  /** Resolves the only active Matching fleet dimensions, without a fallback. */
   public static MatchingTopologyProfile fromRoutingDimensions(
       int partitionCount, int maximumBooksPerPartition) {
     for (MatchingTopologyProfile profile : values()) {

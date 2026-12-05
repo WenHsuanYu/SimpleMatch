@@ -98,8 +98,10 @@ class DailyArtifactAdmissionRoutingResolverTest {
     final MarketReferenceArtifactStartupValidator validator =
         new MarketReferenceArtifactStartupValidator(new ObjectMapper());
     return validator.validate(
-        resource("/market-reference/market_reference.json"),
-        new String(resource("/market-reference/market_reference.sha256"), StandardCharsets.US_ASCII)
+        resource("/market-reference/market_reference_local.json"),
+        new String(
+            resource("/market-reference/market_reference_local.sha256"),
+            StandardCharsets.US_ASCII)
             .trim(),
         TRADING_DAY);
   }

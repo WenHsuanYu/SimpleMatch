@@ -43,7 +43,7 @@ class AdminKafkaAdmissionClientTest {
   private final Admin admin = mock(Admin.class);
   private final Map<String, Map<TopicPartition, OffsetAndMetadata>> groupOffsets = new HashMap<>();
   private long commandEndOffset = 100;
-  private MatchingTopologyProfile profile = MatchingTopologyProfile.STANDARD_15_150;
+  private MatchingTopologyProfile profile = MatchingTopologyProfile.LOCAL_5_400;
 
   @BeforeEach
   void configureKafkaResponses() {
@@ -104,8 +104,8 @@ class AdminKafkaAdmissionClientTest {
   void readsEachMatchingCommandCommitSeparatelyFromCriticalEventCommits() {
     final KafkaAdmissionSnapshot snapshot = client().observe();
 
-    assertThat(snapshot.matchingCommittedOffsets()).hasSize(15).containsEntry(0, 1L)
-        .containsEntry(14, 15L);
+    assertThat(snapshot.matchingCommittedOffsets()).hasSize(5).containsEntry(0, 1L)
+        .containsEntry(4, 5L);
     assertThat(snapshot.consumerCommittedOffsets().get(CriticalConsumer.ACCOUNT))
         .containsExactlyEntriesOf(Map.of(0, 5L));
     assertThat(snapshot.observedAt()).isEqualTo(NOW);

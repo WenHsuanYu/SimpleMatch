@@ -13,7 +13,7 @@ final class TradingSystemStatusFixtures {
   private TradingSystemStatusFixtures() {}
 
   static TradingSystemObservation readyObservation(Instant observedAt) {
-    return readyObservation(observedAt, MatchingTopologyProfile.STANDARD_15_150);
+    return readyObservation(observedAt, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   static TradingSystemObservation readyObservation(

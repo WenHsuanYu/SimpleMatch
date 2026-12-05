@@ -199,9 +199,9 @@ class KafkaObservationHttpServerTest {
   }
 
   @Test
-  void kafkaObserverTopologyChoiceDefaultsToStandardAndRejectsUnknownProfiles() {
+  void kafkaObserverTopologyChoiceDefaultsToLocalAndRejectsUnknownProfiles() {
     assertThat(KafkaObservationServerMain.selectedProfile(java.util.Map.of()))
-        .isEqualTo(MatchingTopologyProfile.STANDARD_15_150);
+        .isEqualTo(MatchingTopologyProfile.LOCAL_5_400);
     assertThat(KafkaObservationServerMain.selectedProfile(
         java.util.Map.of("--topology-profile", "LOCAL_5_400")))
         .isEqualTo(MatchingTopologyProfile.LOCAL_5_400);

@@ -24,7 +24,7 @@ class StableRoutingAllocatorTest {
             new RoutingAssignment(new InstrumentRef("ROCO", "6488"), 0),
             new RoutingAssignment(new InstrumentRef("XTAI", "1101"), 1),
             new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 2));
-    assertThat(result.partitionLoads()).containsEntry(0, 1).containsEntry(14, 0);
+    assertThat(result.partitionLoads()).containsEntry(0, 1).containsEntry(4, 0);
   }
 
   @DisplayName(
@@ -34,9 +34,9 @@ class StableRoutingAllocatorTest {
     final RoutingPolicy previous =
         new RoutingPolicy(
             "stable-least-loaded-v1",
-            15,
-            150,
-            List.of(new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 9)));
+            5,
+            400,
+            List.of(new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 4)));
 
     final RoutingAllocationResult result =
         allocator.allocate(List.of(eligible("XTAI", "2330"), eligible("ROCO", "6488")), previous);
@@ -44,7 +44,7 @@ class StableRoutingAllocatorTest {
     assertThat(result.routingPolicy().assignments())
         .containsExactly(
             new RoutingAssignment(new InstrumentRef("ROCO", "6488"), 0),
-            new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 9));
+            new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 4));
     assertThat(result.routeChanges())
         .containsExactly(new RouteChange(new InstrumentRef("ROCO", "6488"), null, 0));
   }
@@ -81,14 +81,14 @@ class StableRoutingAllocatorTest {
   @Test
   void rejectsEligibleUniverseBeyondFleetCapacity() {
     final List<ArtifactInstrument> instruments =
-        java.util.stream.IntStream.range(0, 2_251)
+        java.util.stream.IntStream.range(0, 2_001)
             .mapToObj(index -> eligible("XTAI", "%04d".formatted(index)))
             .toList();
 
     assertThatThrownBy(() -> allocator.allocate(instruments, null))
         .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("2,250")
-        .hasMessageContaining("2,251");
+        .hasMessageContaining("2,000")
+        .hasMessageContaining("2,001");
   }
 
   private ArtifactInstrument eligible(String venueMic, String symbol) {

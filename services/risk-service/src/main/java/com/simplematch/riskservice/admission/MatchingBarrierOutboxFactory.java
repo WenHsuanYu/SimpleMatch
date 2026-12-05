@@ -29,7 +29,7 @@ public final class MatchingBarrierOutboxFactory {
       VerifiedMarketReferenceArtifact artifact,
       String matchingImageDigest,
       Clock clock) {
-    this(topic, artifact, MatchingTopologyProfile.STANDARD_15_150, matchingImageDigest, clock);
+    this(topic, artifact, MatchingTopologyProfile.LOCAL_5_400, matchingImageDigest, clock);
   }
 
   /** Creates daily barriers only when the verified artifact matches the selected topology. */

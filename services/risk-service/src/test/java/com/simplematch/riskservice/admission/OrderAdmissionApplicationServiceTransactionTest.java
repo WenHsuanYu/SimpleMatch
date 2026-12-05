@@ -265,11 +265,11 @@ class OrderAdmissionApplicationServiceTransactionTest {
     assertThat(pending.decision()).isInstanceOf(AdmissionDecision.Pending.class);
     assertThat(pending.route())
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3));
     assertThat(accepted.decision()).isInstanceOf(AdmissionDecision.AcceptedNew.class);
     assertThat(accepted.route())
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3));
     assertThat(routingResolver.calls).isEqualTo(1);
     assertThat(routingResolver.lastSymbol).isEqualTo("2330");
     assertThat(
@@ -279,7 +279,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT routing_partition FROM risk_service.admission_journal", Integer.class))
-        .isEqualTo(7);
+        .isEqualTo(3);
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT artifact_trading_day FROM risk_service.admission_journal", LocalDate.class))
@@ -298,13 +298,13 @@ class OrderAdmissionApplicationServiceTransactionTest {
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT kafka_partition_id FROM risk_service.outbox", Integer.class))
-        .isEqualTo(7);
+        .isEqualTo(3);
     final byte[] payload =
         jdbcTemplate.queryForObject(
             "SELECT payload FROM risk_service.outbox",
             (resultSet, rowNum) -> resultSet.getBytes("payload"));
     final MatchingCommand acceptedPayload = MatchingCommand.parseFrom(payload);
-    assertThat(acceptedPayload.getHeader().getPartitionId()).isEqualTo(7);
+    assertThat(acceptedPayload.getHeader().getPartitionId()).isEqualTo(3);
     assertThat(acceptedPayload.getHeader().getArtifactIdentity().getContentSha256())
         .isEqualTo(ARTIFACT_IDENTITY.contentSha256());
   }
@@ -331,21 +331,21 @@ class OrderAdmissionApplicationServiceTransactionTest {
     final NewOrderCommand command = command();
 
     final AdmissionResult first = lifecycleTransactions.beginAdmission(validator.validate(command));
-    routingResolver.partition = 11;
+    routingResolver.partition = 4;
     final AdmissionResult replay =
         lifecycleTransactions.beginAdmission(validator.validate(command));
 
     assertThat(first.route())
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3));
     assertThat(replay.route())
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3));
     assertThat(routingResolver.calls).isEqualTo(1);
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT routing_partition FROM risk_service.admission_journal", Integer.class))
-        .isEqualTo(7);
+        .isEqualTo(3);
   }
 
   @DisplayName("concurrent equivalent commands reuse one persisted pending admission")
@@ -489,15 +489,15 @@ class OrderAdmissionApplicationServiceTransactionTest {
     assertNoAdmissionSideEffects();
   }
 
-  @DisplayName("a route outside the fifteen Matching partitions cannot enter the journal")
+  @DisplayName("a route outside the five Matching partitions cannot enter the journal")
   @Test
   void invalidResolvedPartitionFailsBeforePersistenceAndAccount() {
     routingResolver.routeOverride =
-        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 15);
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 5);
 
     assertThatThrownBy(() -> admissions.admit(command()))
         .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("partition must be between 0 and 14");
+        .hasMessageContaining("partition must be between 0 and 4");
     assertNoAdmissionSideEffects();
   }
 
@@ -544,7 +544,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
   private static Stream<Arguments> validProfilePartitions() {
     return Stream.of(
         Arguments.of(MatchingTopologyProfile.LOCAL_5_400, 4),
-        Arguments.of(MatchingTopologyProfile.STANDARD_15_150, 14));
+        Arguments.of(MatchingTopologyProfile.LOCAL_5_400, 0));
   }
 
   @DisplayName("Local admission replay retains the original partition after resolver changes")
@@ -592,7 +592,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
         new ArtifactIdentity(ARTIFACT_IDENTITY.tradingDay().plusDays(1),
             ARTIFACT_IDENTITY.contentSha256());
     routingResolver.routeOverride =
-        AdmissionDeliveryRoute.assigned(otherTradingDay, ROUTING_ALGORITHM_VERSION, 7);
+        AdmissionDeliveryRoute.assigned(otherTradingDay, ROUTING_ALGORITHM_VERSION, 3);
 
     assertThatThrownBy(() -> admissions.admit(command()))
         .isInstanceOf(IllegalStateException.class)
@@ -682,13 +682,13 @@ class OrderAdmissionApplicationServiceTransactionTest {
 
     assertThat(first.route())
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3));
     assertThat(second.route())
         .isEqualTo(
-            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7));
+            AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3));
     assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM risk_service.outbox WHERE kafka_partition_id = 7",
+                "SELECT COUNT(*) FROM risk_service.outbox WHERE kafka_partition_id = 3",
                 Integer.class))
         .isEqualTo(2);
     assertThat(routingResolver.calls).isEqualTo(2);
@@ -1041,7 +1041,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
         "UPDATE risk_service.admission_journal SET created_at_unix_ms = 0, updated_at_unix_ms = 0");
 
     account.fail = false;
-    routingResolver.partition = 11;
+    routingResolver.partition = 4;
     assertThat(recovery.recover()).isEqualTo(1);
     assertThat(
             jdbcTemplate.queryForObject(
@@ -1050,14 +1050,14 @@ class OrderAdmissionApplicationServiceTransactionTest {
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT routing_partition FROM risk_service.admission_journal", Integer.class))
-        .isEqualTo(7);
+        .isEqualTo(3);
     assertThat(
             jdbcTemplate.queryForObject("SELECT COUNT(*) FROM risk_service.outbox", Integer.class))
         .isEqualTo(1);
     assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT kafka_partition_id FROM risk_service.outbox", Integer.class))
-        .isEqualTo(7);
+        .isEqualTo(3);
     assertThat(routingResolver.calls).isEqualTo(1);
     assertThat(recovery.recover()).isZero();
   }
@@ -1067,7 +1067,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
   void pendingRecoveryPreservesArtifactRoute() {
     final AdmissionCommand persistedCommand = new OrderAdmissionValidator().validate(command());
     final AdmissionDeliveryRoute persistedRoute =
-        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 7);
+        AdmissionDeliveryRoute.assigned(ARTIFACT_IDENTITY, ROUTING_ALGORITHM_VERSION, 3);
     final AdmissionJournalEntry pending =
         AdmissionJournalEntry.pending(persistedCommand, persistedRoute, 100L);
     assertThat(journal.insert(pending)).isTrue();
@@ -1501,7 +1501,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
 
   static final class TestAdmissionRoutingPolicyResolver
       implements AdmissionRoutingPolicyResolver {
-    private int partition = 7;
+    private int partition = 3;
     private int calls;
     private String lastSymbol;
     private boolean fail;
@@ -1522,7 +1522,7 @@ class OrderAdmissionApplicationServiceTransactionTest {
     }
 
     private void reset() {
-      partition = 7;
+      partition = 3;
       calls = 0;
       lastSymbol = null;
       fail = false;

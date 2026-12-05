@@ -15,8 +15,15 @@ public record RoutingPolicy(
     if (algorithmVersion == null || algorithmVersion.isBlank()) {
       throw new MarketReferenceValidationException("routing algorithm version is required");
     }
-    MatchingTopologyProfile.fromRoutingDimensions(
-        partitionCount, maximumInstrumentsPerPartition);
+    // Historical approved Standard artifacts must remain readable as immutable parent
+    // provenance; current startup independently requires the sole Local topology.
+    if (!(partitionCount == MatchingTopologyProfile.LOCAL_5_400.partitionCount()
+        && maximumInstrumentsPerPartition
+            == MatchingTopologyProfile.LOCAL_5_400.maximumBooksPerPartition())
+        && !(partitionCount == 15 && maximumInstrumentsPerPartition == 150)) {
+      throw new MarketReferenceValidationException(
+          "routing policy has unsupported Matching topology");
+    }
     assignments =
         List.copyOf(
             Objects.requireNonNull(assignments, "routing assignments are required").stream()

@@ -59,7 +59,7 @@ class TradingSessionBarrierServiceTransactionTest {
 
           @Override
           public boolean insertIfAbsent(OutboxRecord record) {
-            if (attempts.incrementAndGet() == 8) {
+            if (attempts.incrementAndGet() == 3) {
               throw new IllegalStateException("injected barrier failure");
             }
             return jdbcOutbox.insertIfAbsent(record);
@@ -75,9 +75,9 @@ class TradingSessionBarrierServiceTransactionTest {
 
     final TradingSessionBarrierService service =
         new TradingSessionBarrierService(factory, jdbcOutbox, transactionTemplate);
-    assertThat(service.close("2026-08-11-regular")).isEqualTo(15);
+    assertThat(service.close("2026-08-11-regular")).isEqualTo(5);
     assertThat(service.close("2026-08-11-regular")).isZero();
-    assertThat(outboxRowCount()).isEqualTo(15);
+    assertThat(outboxRowCount()).isEqualTo(5);
   }
 
   private int outboxRowCount() {
@@ -98,9 +98,9 @@ class TradingSessionBarrierServiceTransactionTest {
     try {
       return new MarketReferenceArtifactStartupValidator(new ObjectMapper())
           .validate(
-              resource("/market-reference/market_reference.json"),
+              resource("/market-reference/market_reference_local.json"),
               new String(
-                      resource("/market-reference/market_reference.sha256"),
+                      resource("/market-reference/market_reference_local.sha256"),
                       StandardCharsets.US_ASCII)
                   .trim(),
               LocalDate.of(2026, 8, 11));

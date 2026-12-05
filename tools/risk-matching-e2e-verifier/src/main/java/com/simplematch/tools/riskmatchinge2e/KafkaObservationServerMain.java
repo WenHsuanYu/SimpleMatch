@@ -41,7 +41,7 @@ public final class KafkaObservationServerMain {
   static MatchingTopologyProfile selectedProfile(Map<String, String> options) {
     final String raw = options.get("--topology-profile");
     if (raw == null) {
-      return MatchingTopologyProfile.STANDARD_15_150;
+      return MatchingTopologyProfile.LOCAL_5_400;
     }
     try {
       return MatchingTopologyProfile.valueOf(raw);

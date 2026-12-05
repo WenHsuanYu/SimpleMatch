@@ -100,7 +100,7 @@ class QuickFixFinalMatchingEventProgressRestartTest {
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)
         .withBean(Clock.class, Clock::systemUTC)
         .withBean(
-            MatchingTopologyProfile.class, () -> MatchingTopologyProfile.STANDARD_15_150)
+            MatchingTopologyProfile.class, () -> MatchingTopologyProfile.LOCAL_5_400)
         .withBean(OrderSessionRegistry.class, OrderSessionRegistry::new)
         .withBean(FixSessionMessageSender.class, () -> (sessionId, message) -> {});
   }

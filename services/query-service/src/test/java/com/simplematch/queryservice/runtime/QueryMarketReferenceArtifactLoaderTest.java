@@ -25,7 +25,7 @@ class QueryMarketReferenceArtifactLoaderTest {
   @TempDir Path workspace;
 
   @Test
-  void acceptsExplicitLocalProfileAndPreservesOriginalStandardDefault() throws Exception {
+  void acceptsCurrentLocalProfileAndRejectsArchivedStandard() throws Exception {
     final byte[] standard = standardFixture();
     final byte[] local = localFixture(standard);
     final var localProperties = mounted(local, ArtifactChecksum.sha256(local));
@@ -33,14 +33,12 @@ class QueryMarketReferenceArtifactLoaderTest {
     assertThat(accepted.artifact().routingPolicy().partitionCount()).isEqualTo(5);
     assertThat(accepted.artifact().routingPolicy().maximumInstrumentsPerPartition())
         .isEqualTo(400);
-    assertThatThrownBy(() -> loader(localProperties, MatchingTopologyProfile.STANDARD_15_150)
-        .load(DAY)).isInstanceOf(MarketReferenceValidationException.class);
-    assertThatThrownBy(() -> originalLoader(localProperties).load(DAY))
-        .isInstanceOf(MarketReferenceValidationException.class);
+    assertThat(originalLoader(localProperties).load(DAY).artifact().routingPolicy()
+        .partitionCount()).isEqualTo(5);
 
     final var standardProperties = mounted(standard, ArtifactChecksum.sha256(standard));
-    assertThat(originalLoader(standardProperties).load(DAY).artifact().routingPolicy()
-        .partitionCount()).isEqualTo(15);
+    assertThatThrownBy(() -> originalLoader(standardProperties).load(DAY))
+        .isInstanceOf(MarketReferenceValidationException.class);
     assertThatThrownBy(() -> loader(standardProperties, MatchingTopologyProfile.LOCAL_5_400)
         .load(DAY)).isInstanceOf(MarketReferenceValidationException.class);
   }

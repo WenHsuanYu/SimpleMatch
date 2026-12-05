@@ -48,7 +48,7 @@ class QueryProjectionKafkaConsumerTest {
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final QueryProjectionKafkaConsumer consumer =
         new QueryProjectionKafkaConsumer(
-            projectionService, store, CLOCK, MatchingTopologyProfile.STANDARD_15_150);
+            projectionService, store, CLOCK, MatchingTopologyProfile.LOCAL_5_400);
 
     assertThatThrownBy(
             () ->
@@ -70,7 +70,7 @@ class QueryProjectionKafkaConsumerTest {
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final QueryProjectionKafkaConsumer consumer =
         new QueryProjectionKafkaConsumer(
-            projectionService, store, CLOCK, MatchingTopologyProfile.STANDARD_15_150);
+            projectionService, store, CLOCK, MatchingTopologyProfile.LOCAL_5_400);
     final QueryProjectionGapException gap =
         new QueryProjectionGapException("physical Kafka offset cannot be verified");
     doThrow(gap).when(projectionService).projectMatching(any(), any());
@@ -90,34 +90,24 @@ class QueryProjectionKafkaConsumerTest {
     verifyNoInteractions(acknowledgment);
   }
 
-  @ParameterizedTest
-  @CsvSource({"LOCAL_5_400,false", "STANDARD_15_150,true"})
-  void appliesTheSelectedMatchingTopologyAtTheAsynchronousConsumerBoundary(
-      MatchingTopologyProfile profile, boolean accepted) {
+  @Test
+  void rejectsOutOfRangePartitionAtTheAsynchronousConsumerBoundary() {
     final QueryProjectionApplicationService projectionService =
         mock(QueryProjectionApplicationService.class);
     final QueryProjectionStore store = mock(QueryProjectionStore.class);
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final QueryProjectionKafkaConsumer consumer =
-        new QueryProjectionKafkaConsumer(projectionService, store, CLOCK, profile);
+        new QueryProjectionKafkaConsumer(
+            projectionService, store, CLOCK, MatchingTopologyProfile.LOCAL_5_400);
     final int partition = 5;
     final ConsumerRecord<byte[], byte[]> record =
         new ConsumerRecord<>(
             "matching.events", partition, 7L, eventId(partition), eventPayload(partition));
 
-    if (accepted) {
-      consumer.onMatchingEvent(record, acknowledgment);
-      verify(projectionService)
-          .projectMatching(
-              any(), org.mockito.ArgumentMatchers.eq(
-                  new QueryProjectionSource("matching.events", partition, 7L, CLOCK.millis())));
-      verify(acknowledgment).acknowledge();
-    } else {
-      assertThatThrownBy(() -> consumer.onMatchingEvent(record, acknowledgment))
-          .isInstanceOf(IllegalStateException.class)
-          .hasCauseInstanceOf(IllegalArgumentException.class);
-      verifyNoInteractions(projectionService, store, acknowledgment);
-    }
+    assertThatThrownBy(() -> consumer.onMatchingEvent(record, acknowledgment))
+        .isInstanceOf(IllegalStateException.class)
+        .hasCauseInstanceOf(IllegalArgumentException.class);
+    verifyNoInteractions(projectionService, store, acknowledgment);
   }
 
   @Test

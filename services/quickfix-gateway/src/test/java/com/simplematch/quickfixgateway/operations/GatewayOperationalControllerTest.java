@@ -283,7 +283,7 @@ class GatewayOperationalControllerTest {
     return new GatewayOperationalController(
         gate,
         new TradingSystemStatusEvaluator(
-            MatchingTopologyProfile.STANDARD_15_150,
+            MatchingTopologyProfile.LOCAL_5_400,
             Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120)),
         new GatewayOperationalPolicy(
             3,

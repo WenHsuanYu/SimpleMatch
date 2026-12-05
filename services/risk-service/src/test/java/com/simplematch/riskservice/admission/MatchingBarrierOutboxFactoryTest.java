@@ -33,17 +33,17 @@ class MatchingBarrierOutboxFactoryTest {
   private final MatchingBarrierOutboxFactory factory =
       new MatchingBarrierOutboxFactory(
           "matching.commands",
-          artifact(),
+          syntheticLocalArtifact(),
           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           Clock.fixed(Instant.ofEpochMilli(100L), ZoneOffset.UTC));
 
-  @DisplayName("open creates fifteen explicit-partition commands with one shared daily identity")
+  @DisplayName("open creates five explicit-partition commands with one shared daily identity")
   @Test
   void createsOpenBarriersForEveryPartition() throws Exception {
     final List<OutboxRecord> records = factory.open("2026-08-11-regular");
 
-    assertThat(records).hasSize(15);
-    for (int partition = 0; partition < 15; partition++) {
+    assertThat(records).hasSize(5);
+    for (int partition = 0; partition < 5; partition++) {
       final OutboxRecord record = records.get(partition);
       final MatchingCommand command = MatchingCommand.parseFrom(record.payloadEnvelope().payload());
 
@@ -51,13 +51,13 @@ class MatchingBarrierOutboxFactoryTest {
       assertThat(record.routing().kafkaPartitionId()).isEqualTo(partition);
       assertThat(record.routing().messageKey()).isEqualTo(command.getHeader().getCommandId());
       assertThat(command.getHeader().getPartitionId()).isEqualTo(partition);
-      assertThat(command.getOpenBarrier().getExpectedPartitionCount()).isEqualTo(15);
+      assertThat(command.getOpenBarrier().getExpectedPartitionCount()).isEqualTo(5);
       assertThat(command.getOpenBarrier().getEventSchemaVersion()).isEqualTo(1);
       assertThat(command.getOpenBarrier().getEventIdentityVersion()).isEqualTo(1);
       assertThat(command.getOpenBarrier().getMatchingImageDigest())
           .isEqualTo("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
       assertThat(command.getHeader().getArtifactIdentity().getContentSha256())
-          .isEqualTo(artifact().identity().contentSha256());
+          .isEqualTo(syntheticLocalArtifact().identity().contentSha256());
     }
   }
 
@@ -70,7 +70,7 @@ class MatchingBarrierOutboxFactoryTest {
     final List<OutboxRecord> close = factory.close("2026-08-11-regular");
 
     assertThat(replayOpen).isEqualTo(firstOpen);
-    assertThat(close).hasSize(15);
+    assertThat(close).hasSize(5);
     assertThat(
             MatchingCommand.parseFrom(close.get(0).payloadEnvelope().payload()).hasCloseBarrier())
         .isTrue();
@@ -91,16 +91,11 @@ class MatchingBarrierOutboxFactoryTest {
   void createsLocalBarriersWithoutDependingOnUntrackedApprovalFiles() throws Exception {
     final VerifiedMarketReferenceArtifact local = syntheticLocalArtifact();
     assertLocalBarriers(local, "2026-08-11-regular");
-    assertThatThrownBy(
-            () ->
-                new MatchingBarrierOutboxFactory(
-                    "matching.commands",
-                    local,
-                    MatchingTopologyProfile.STANDARD_15_150,
-                    "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                    Clock.fixed(Instant.ofEpochMilli(100L), ZoneOffset.UTC)))
-        .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("incompatible topology");
+    assertThat(new MatchingBarrierOutboxFactory(
+            "matching.commands", local,
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            Clock.fixed(Instant.ofEpochMilli(100L), ZoneOffset.UTC))
+        .open("2026-08-11-regular")).hasSize(5);
   }
 
   private static void assertLocalBarriers(
@@ -137,10 +132,18 @@ class MatchingBarrierOutboxFactoryTest {
     assertThat(localFactory.open(tradingSessionId)).isEqualTo(open);
   }
 
-  private static VerifiedMarketReferenceArtifact syntheticLocalArtifact() throws IOException {
+  private static VerifiedMarketReferenceArtifact syntheticLocalArtifact() {
+    try {
+      return buildSyntheticLocalArtifact();
+    } catch (IOException failure) {
+      throw new IllegalStateException("cannot read Local artifact fixture", failure);
+    }
+  }
+
+  private static VerifiedMarketReferenceArtifact buildSyntheticLocalArtifact() throws IOException {
     final MarketReferenceArtifactCodec codec = new MarketReferenceArtifactCodec(new ObjectMapper());
     final MarketReferenceArtifact standard =
-        codec.read(resource("/market-reference/market_reference.json"));
+        codec.read(resource("/market-reference/market_reference_local.json"));
     final MarketReferenceArtifact synthetic =
         new MarketReferenceArtifact(
             standard.metadata(),
@@ -189,21 +192,6 @@ class MatchingBarrierOutboxFactoryTest {
             checksum,
             LocalDate.of(2026, 8, 17),
             MatchingTopologyProfile.LOCAL_5_400);
-  }
-
-  private static VerifiedMarketReferenceArtifact artifact() {
-    try {
-      return new MarketReferenceArtifactStartupValidator(new ObjectMapper())
-          .validate(
-              resource("/market-reference/market_reference.json"),
-              new String(
-                      resource("/market-reference/market_reference.sha256"),
-                      StandardCharsets.US_ASCII)
-                  .trim(),
-              LocalDate.of(2026, 8, 11));
-    } catch (IOException failure) {
-      throw new IllegalStateException(failure);
-    }
   }
 
   private static byte[] resource(String path) throws IOException {

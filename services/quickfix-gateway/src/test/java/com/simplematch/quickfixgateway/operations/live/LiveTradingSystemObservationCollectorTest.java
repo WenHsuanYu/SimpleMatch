@@ -58,7 +58,7 @@ class LiveTradingSystemObservationCollectorTest {
 
     assertThat(evaluate(observation, NOW).readiness())
         .isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
-    assertThat(observation.matchingFleet().partitions()).hasSize(15);
+    assertThat(observation.matchingFleet().partitions()).hasSize(5);
     assertThat(observation.criticalConsumers()).hasSize(3);
   }
 
@@ -112,7 +112,7 @@ class LiveTradingSystemObservationCollectorTest {
   @Test
   void missingPartitionDocumentFailsClosedWithoutPartialObservation() {
     final Fixture fixture = fixture(NOW);
-    fixture.documents().remove("matching-9");
+    fixture.documents().remove("matching-3");
 
     assertThatThrownBy(() -> fixture.collector().collect())
         .isInstanceOf(IllegalStateException.class)
@@ -187,7 +187,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   private Fixture fixture(Instant observedAt) {
-    return fixture(observedAt, MatchingTopologyProfile.STANDARD_15_150);
+    return fixture(observedAt, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   private Fixture fixture(Instant observedAt, MatchingTopologyProfile profile) {
@@ -297,7 +297,7 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   private static Map<Integer, Long> zeroOffsets() {
-    return zeroOffsets(MatchingTopologyProfile.STANDARD_15_150);
+    return zeroOffsets(MatchingTopologyProfile.LOCAL_5_400);
   }
 
   private static Map<Integer, Long> zeroOffsets(MatchingTopologyProfile profile) {
@@ -310,7 +310,7 @@ class LiveTradingSystemObservationCollectorTest {
 
   private static TradingSystemStatus evaluate(
       TradingSystemObservation observation, Instant now) {
-    return evaluate(observation, now, MatchingTopologyProfile.STANDARD_15_150);
+    return evaluate(observation, now, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   private static TradingSystemStatus evaluate(

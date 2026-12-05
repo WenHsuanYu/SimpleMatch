@@ -15,7 +15,7 @@ class TradingSystemStatusEvaluatorTest {
   private static final Instant NOW = Instant.parse("2026-08-11T01:00:00Z");
   private final TradingSystemStatusEvaluator evaluator =
       new TradingSystemStatusEvaluator(
-          MatchingTopologyProfile.STANDARD_15_150,
+          MatchingTopologyProfile.LOCAL_5_400,
           Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120));
 
   @ParameterizedTest
@@ -85,7 +85,7 @@ class TradingSystemStatusEvaluatorTest {
     final TradingSystemObservation observation =
         TradingSystemStatusFixtures.withMatchingIdentity(
             TradingSystemStatusFixtures.readyObservation(NOW),
-            7,
+            3,
             TradingSystemStatusFixtures.differentArtifactIdentity());
 
     final TradingSystemStatus status = evaluator.evaluate(observation, NOW);

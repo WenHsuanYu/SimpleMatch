@@ -63,17 +63,17 @@ public record AdmissionDeliveryRoute(
   }
 
   /**
-   * Validates against the legacy Standard fifteen-partition topology.
+   * Validates against the only current five-partition topology.
    *
    * <p>Retained for existing callers. Production journal inserts must use the overload that
    * receives the selected, artifact-verified Matching topology profile.
    *
    * @param tradingDay validated order trading day
-   * @return this route when the Standard persistence requirements hold
+   * @return this route when the Local persistence requirements hold
    * @throws IllegalStateException if provenance, partition, or trading day is invalid
    */
   public AdmissionDeliveryRoute requirePersistableFor(LocalDate tradingDay) {
-    return requirePersistableFor(tradingDay, MatchingTopologyProfile.STANDARD_15_150);
+    return requirePersistableFor(tradingDay, MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /**

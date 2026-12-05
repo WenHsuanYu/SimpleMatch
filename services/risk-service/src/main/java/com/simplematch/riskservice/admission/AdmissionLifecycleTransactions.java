@@ -37,7 +37,7 @@ public final class AdmissionLifecycleTransactions {
       Clock clock,
       TransactionTemplate transactionTemplate) {
     this(journal, outbox, events, routingPolicyResolver, clock, transactionTemplate,
-        MatchingTopologyProfile.STANDARD_15_150);
+        MatchingTopologyProfile.LOCAL_5_400);
   }
 
   /**

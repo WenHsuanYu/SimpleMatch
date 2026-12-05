@@ -15,31 +15,30 @@ class MarketReferenceArtifactStartupValidatorTest {
   private final MarketReferenceArtifactStartupValidator validator =
       new MarketReferenceArtifactStartupValidator(new ObjectMapper());
 
-  @DisplayName("the reusable startup validator reads the shared final artifact fixture")
+  @DisplayName("startup validates current Local routing and rejects archived Standard routing")
   @Test
-  void readsTheSharedFinalArtifactFixture() throws IOException {
-    final byte[] artifact = resource("/market-reference-fixtures/market_reference.json");
-    final String checksum =
+  void validatesOnlyCurrentLocalTopology() throws IOException {
+    final byte[] archived = resource("/market-reference-fixtures/market_reference.json");
+    final String archivedChecksum =
         new String(
                 resource("/market-reference-fixtures/market_reference.sha256"),
                 StandardCharsets.US_ASCII)
             .trim();
+    final var codec = new MarketReferenceArtifactCodec(new ObjectMapper());
+    final var source = codec.read(archived);
+    final var policy = new RoutingPolicy(source.routingPolicy().algorithmVersion(),
+        5, 400, source.routingPolicy().assignments());
+    final byte[] artifact = codec.write(new MarketReferenceArtifact(
+        source.metadata(), source.marketRules(), source.marketSnapshot(), policy));
+    final String checksum = ArtifactChecksum.sha256(artifact);
 
     final VerifiedMarketReferenceArtifact verified =
         validator.validate(artifact, checksum, TRADING_DAY);
 
     assertThat(verified.identity().value()).isEqualTo(TRADING_DAY + ":" + checksum);
     assertThat(verified.artifact().routingPolicy().assignments()).hasSize(1);
-    assertThat(
-            validator
-                .validate(
-                    artifact, checksum, TRADING_DAY, MatchingTopologyProfile.STANDARD_15_150)
-                .identity())
-        .isEqualTo(verified.identity());
     assertThatThrownBy(
-            () ->
-                validator.validate(
-                    artifact, checksum, TRADING_DAY, MatchingTopologyProfile.LOCAL_5_400))
+            () -> validator.validate(archived, archivedChecksum, TRADING_DAY))
         .isInstanceOf(MarketReferenceValidationException.class)
         .hasMessageContaining("incompatible topology");
   }

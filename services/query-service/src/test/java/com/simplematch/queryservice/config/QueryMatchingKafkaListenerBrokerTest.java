@@ -116,7 +116,7 @@ class QueryMatchingKafkaListenerBrokerTest {
                 + "org.apache.kafka.common.serialization.ByteArrayDeserializer",
             "spring.kafka.consumer.properties.isolation.level=read_committed",
             "spring.kafka.listener.ack-mode=manual_immediate",
-            "simplematch.matching.topology-profile=STANDARD_15_150",
+            "simplematch.matching.topology-profile=LOCAL_5_400",
             "simplematch.query-service.matching-events.enabled=true",
             "simplematch.query-service.matching-events.consumer-group=" + group,
             "simplematch.query-service.account-lifecycle.enabled=false")

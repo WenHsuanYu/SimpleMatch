@@ -38,7 +38,7 @@ class AccountFinalMatchingEventOperationalStatusTest {
                 CLOCK,
                 new NoopQuarantineStore()),
             status,
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
 

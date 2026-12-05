@@ -104,7 +104,7 @@ class PersistenceMatchingEventProgressRestartTest {
         .withUserConfiguration(PersistenceMatchingEventConsumerConfiguration.class)
         .withPropertyValues(
             "simplematch.persistence.matching-events.enabled=true",
-            "simplematch.matching.topology-profile=STANDARD_15_150",
+            "simplematch.matching.topology-profile=LOCAL_5_400",
             "spring.kafka.bootstrap-servers=localhost:65535",
             "spring.kafka.consumer.group-id=persistence-matching-events")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)

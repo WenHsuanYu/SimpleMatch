@@ -21,10 +21,10 @@ public final class QueryMarketReferenceArtifactLoader {
   /** Creates an artifact loader with shared canonical market-reference validation. */
   public QueryMarketReferenceArtifactLoader(
       ResourceLoader resourceLoader, ObjectMapper objectMapper, QueryServiceProperties properties) {
-    this(resourceLoader, objectMapper, properties, MatchingTopologyProfile.STANDARD_15_150);
+    this(resourceLoader, objectMapper, properties, MatchingTopologyProfile.LOCAL_5_400);
   }
 
-  /** Requires the explicitly selected Matching topology while preserving the Standard default. */
+  /** Requires the explicitly selected current Matching topology. */
   public QueryMarketReferenceArtifactLoader(ResourceLoader resourceLoader,
       ObjectMapper objectMapper, QueryServiceProperties properties,
       MatchingTopologyProfile topologyProfile) {

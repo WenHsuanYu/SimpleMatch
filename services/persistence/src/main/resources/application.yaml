@@ -36,7 +36,7 @@ spring:
 
 simplematch:
   matching:
-    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:STANDARD_15_150}
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:LOCAL_5_400}
   persistence:
     matching-events:
       enabled: false

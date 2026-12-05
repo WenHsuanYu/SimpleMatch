@@ -73,7 +73,7 @@ management:
 simplematch:
   environment: local
   matching:
-    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:STANDARD_15_150}
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:LOCAL_5_400}
   quickfix-gateway:
     data-plane-enabled: true
     replay-enabled: true

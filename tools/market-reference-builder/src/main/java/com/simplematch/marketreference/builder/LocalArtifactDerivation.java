@@ -177,8 +177,13 @@ final class LocalArtifactDerivation {
           "first Local artifact must derive from the pinned approved 2026-08-17 Standard source");
     }
     final ApprovedArtifact standard = readApproved(standardArtifact, trustedParentChecksum);
-    MatchingTopologyProfile.STANDARD_15_150.requireRoutingPolicy(
-        standard.artifact().routingPolicy());
+    // The approved Standard artifact is immutable historical input, not a runtime profile.
+    final var parentPolicy = standard.artifact().routingPolicy();
+    if (parentPolicy.partitionCount() != 15
+        || parentPolicy.maximumInstrumentsPerPartition() != 150) {
+      throw new MarketReferenceBuildException(
+          "approved historical Standard parent has an unexpected routing policy");
+    }
     if (!standard.artifact().metadata().tradingDay().equals(tradingDay)) {
       throw new MarketReferenceBuildException(
           "Standard source trading day does not match request");

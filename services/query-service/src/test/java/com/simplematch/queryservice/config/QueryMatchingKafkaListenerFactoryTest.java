@@ -32,7 +32,7 @@ class QueryMatchingKafkaListenerFactoryTest {
         .withBean(Clock.class, Clock::systemUTC)
         .withPropertyValues(
             "spring.kafka.listener.ack-mode=manual_immediate",
-            "simplematch.matching.topology-profile=STANDARD_15_150")
+            "simplematch.matching.topology-profile=LOCAL_5_400")
         .run(
             context -> {
               assertThat(context).hasNotFailed();

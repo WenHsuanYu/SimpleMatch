@@ -366,7 +366,7 @@ class FinalMatchingEventFixConsumerTest {
             realHandler(),
             controller(new RecordingQuarantineStore(), 2),
             new QuickFixFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
 
     finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
     finalEventConsumer.onMatchingEvent(
@@ -392,7 +392,7 @@ class FinalMatchingEventFixConsumerTest {
             realHandler(),
             controller(new RecordingQuarantineStore(), 2),
             new QuickFixFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
 
     final byte[] original = nativeTradePayload();
     final MatchingEvent event = MatchingEvent.parseFrom(original);
@@ -430,7 +430,7 @@ class FinalMatchingEventFixConsumerTest {
     final Consumer<?, ?> kafkaConsumer = mockConsumer();
     final FinalMatchingEventFixConsumer finalEventConsumer =
         new FinalMatchingEventFixConsumer(
-            handler, controller, status, MatchingTopologyProfile.STANDARD_15_150);
+            handler, controller, status, MatchingTopologyProfile.LOCAL_5_400);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 
     finalEventConsumer.onMatchingEvent(record(EVENT_ID), acknowledgment, kafkaConsumer);
@@ -453,7 +453,7 @@ class FinalMatchingEventFixConsumerTest {
             handler,
             controller(quarantines, 2),
             new QuickFixFinalMatchingEventStatus(),
-            MatchingTopologyProfile.STANDARD_15_150);
+            MatchingTopologyProfile.LOCAL_5_400);
     final ConsumerRecord<byte[], byte[]> record = record(new byte[32]);
     final TopicPartition topicPartition = new TopicPartition("matching.events", 0);
 

@@ -46,7 +46,7 @@ class TradingSessionOperationsGrpcServiceTest {
     assertThat(first.error()).isNull();
     assertThat(repeated.completed()).isTrue();
     assertThat(repeated.error()).isNull();
-    assertThat(outbox.eventIds()).hasSize(15);
+    assertThat(outbox.eventIds()).hasSize(5);
   }
 
   @Test
@@ -119,9 +119,9 @@ class TradingSessionOperationsGrpcServiceTest {
     try {
       return new MarketReferenceArtifactStartupValidator(new ObjectMapper())
           .validate(
-              resource("/market-reference/market_reference.json"),
+              resource("/market-reference/market_reference_local.json"),
               new String(
-                      resource("/market-reference/market_reference.sha256"),
+                      resource("/market-reference/market_reference_local.sha256"),
                       StandardCharsets.US_ASCII)
                   .trim(),
               LocalDate.of(2026, 8, 11));

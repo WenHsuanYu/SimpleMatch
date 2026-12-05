@@ -18,8 +18,9 @@ import org.springframework.core.io.DefaultResourceLoader;
  * Tests the single startup read that turns mounted artifact files into the Risk routing authority.
  */
 class DailyMarketReferenceArtifactLoaderTest {
-  private static final String ARTIFACT = "classpath:/market-reference/market_reference.json";
-  private static final String CHECKSUM = "classpath:/market-reference/market_reference.sha256";
+  private static final String ARTIFACT = "classpath:/market-reference/market_reference_local.json";
+  private static final String CHECKSUM =
+      "classpath:/market-reference/market_reference_local.sha256";
   private static final String MATCHING_IMAGE =
       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -35,7 +36,7 @@ class DailyMarketReferenceArtifactLoaderTest {
                 ARTIFACT, CHECKSUM, LocalDate.of(2026, 8, 11), MATCHING_IMAGE));
 
     assertThat(verified.identity().tradingDay()).isEqualTo(LocalDate.of(2026, 8, 11));
-    assertThat(verified.artifact().routingPolicy().partitionCount()).isEqualTo(15);
+    assertThat(verified.artifact().routingPolicy().partitionCount()).isEqualTo(5);
   }
 
   @DisplayName("does not start when a mounted artifact location is missing")
@@ -82,9 +83,7 @@ class DailyMarketReferenceArtifactLoaderTest {
                 .routingPolicy()
                 .partitionCount())
         .isEqualTo(5);
-    assertThatThrownBy(() -> loader.load(properties, MatchingTopologyProfile.STANDARD_15_150))
-        .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("incompatible topology");
+    assertThat(loader.load(properties).artifact().routingPolicy().partitionCount()).isEqualTo(5);
   }
 
   @DisplayName("tracked Standard fixture rejects selection of the Local topology")
@@ -94,7 +93,9 @@ class DailyMarketReferenceArtifactLoaderTest {
         new DailyMarketReferenceArtifactLoader(new DefaultResourceLoader(), new ObjectMapper());
     final MarketReferenceArtifactProperties properties =
         new MarketReferenceArtifactProperties(
-            ARTIFACT, CHECKSUM, LocalDate.of(2026, 8, 11), MATCHING_IMAGE);
+            "classpath:/market-reference/market_reference.json",
+            "classpath:/market-reference/market_reference.sha256",
+            LocalDate.of(2026, 8, 11), MATCHING_IMAGE);
 
     assertThatThrownBy(() -> loader.load(properties, MatchingTopologyProfile.LOCAL_5_400))
         .isInstanceOf(MarketReferenceValidationException.class)
