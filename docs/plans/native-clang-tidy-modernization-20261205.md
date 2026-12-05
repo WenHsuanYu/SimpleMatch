@@ -7,14 +7,14 @@ Related: [Issue #210](https://github.com/WenHsuanYu/SimpleMatch/issues/210),
 ## Scope and acceptance
 
 The approved work is a behavior-preserving C++20 modernization under the
-new clang-tidy policy, not a new policy or a deployment. Retain the existing
-CI advisory entry point, all enabled checks and independent test oracles.
+approved clang-tidy policy, not a deployment. Retain the existing CI
+advisory entry point, approved check scope and independent test oracles.
 Use the current master worktree only; preserve unrelated WIP. Do not
 change wire formats, public signatures, aggregate/enum layouts, Kafka
 ACK-before-commit, deterministic replay, Lease fencing, SPSC ordering,
 allocation budgets, or exception/fail-closed behavior to silence diagnostics.
 
-Each accepted batch must:
+For source remediation, each accepted batch must:
 
 1. Capture the same enabled checks, LLVM version, compilation database
    identity, owned source hashes and exact 33-TU coverage. Generated and
@@ -22,7 +22,7 @@ Each accepted batch must:
 2. Export fix-its before source edits. Review complete replacement groups,
    including header destinations, exact offsets and overlap; apply only
    proven equivalent changes. No global `-fix`, `-fix-errors`, reformat,
-   blanket suppressions or disabling checks.
+   blanket suppressions or unilateral policy exclusions.
 3. Verify a failing diagnostic or relevant behavioral test before the
    edit; use a new regression test for a confirmed behavioral defect, not
    a redundant test that reproduces an already covered invariant.
@@ -30,11 +30,34 @@ Each accepted batch must:
    CTest suites; do not connect tests to canonical/shared Kafka. Confirm
    public signatures/layout, ownership and hot-path costs where affected.
 5. Re-run the current analyzer and distinguish deleted, unchanged, moved
-   and introduced diagnostic identities. No new diagnostic is acceptable
-   merely because the aggregate warning count fell.
+   and introduced diagnostic identities. Reject new actionable findings
+   or unexplained diagnostic regressions; review justified differences in
+   locations, wording or duplicate emissions rather than requiring exact
+   emission equality as a quality gate.
 6. Review the final diff separately for specification/behavior and for
    coding standards/security. Record unresolved findings and evidence
    limitations. Do not claim full Local or hosted acceptance.
+
+Issue #210 is a risk-based advisory disposition, not a zero-warning
+requirement. Review confirmed or plausible high-risk findings individually;
+group equivalent, lower-risk findings by rule and contract, with
+representative source locations, rationale and explicit unresolved status.
+Keep behavior, correctness and safety gates intact. A justified retained
+advisory finding does not require a source change. The approved test-only
+complexity exclusion is a policy decision, not a claim that those tests
+are mechanically simpler; production keeps its threshold of 25.
+
+For this policy change, compare the effective check sets in both scopes
+and prove the scoped complexity behavior with a positive and negative
+fixture. Retain correctness diagnostics and compiler-error failure in
+strict and advisory modes. Re-run the exact 33 first-party TUs with the
+same LLVM and compilation database, verify source/config fingerprints,
+and distinguish the approved exclusion from other diagnostic changes.
+Close #210 only after individual disposition of confirmed or plausible
+high-impact residual risks, with source, rationale, evidence, severity
+and responsible follow-up for deferred work. Grouped dispositions must
+not hide high-risk outliers; no unresolved unaccepted high-impact risk
+or unaddressed confirmed material defect qualifies for closure.
 
 ## Risk-ranked rule classification
 
@@ -904,19 +927,91 @@ not exits 3/4. These are not direct permanent regression coverage.
   exit code, preceding argument errors and trailing-argument precedence
   are preserved. Existing regression gates remain; no migration tests.
 
-Disposition of the other 38 non-complexity/non-malloc sites:
+## Residual risk disposition (#210)
 
-| Sites | Contract | Treatment |
-| ---: | --- | --- |
-| 13 | Public API and aggregate construction (3 initialization, 3 swappable arguments, 5 value parameters, 2 static candidates) | Retain signatures/default-state semantics; require separate API/ABI review before redesign. |
-| 2 | Runtime-sized atomic availability array | Owned fixed-size storage via unique_ptr; do not replace with compile-time storage or change concurrent storage/layout solely for lint. |
-| 3 | Mutable atomic globals | Lock-free signal flag and allocation-hook counting state have deliberate shared lifetime; no new locks or recursive allocation. |
-| 10 | Environment reads | One startup snapshot and nine test admission reads; no environment writes in owned native sources. Preserve missing/empty distinctions and explicit high-resource/isolated-broker gates. Third-party concurrent environment mutation is not verified. |
-| 3 | Bounded string-view integer parsing | from_chars receives the exact exclusive end pointer; no null-termination precondition. Keep bounded parsing rather than changing spelling to evade the check. |
-| 3 | POSIX resource usage | ru_maxrss is a platform-owned union field; preserve getrusage and Linux units. |
-| 2 | SHA256 and librdkafka FFI casts | Preserve exact byte view and success-only COPY semantics; no allocation or API substitution solely to eliminate casts. |
-| 1 | Fixture producer header release | Successful enqueue transfers ownership; release must not delete the transferred header or affect failure ownership. |
-| 1 | Broker test abort cleanup | Best-effort noexcept cleanup preserves the primary assertion; real-broker fault behavior requires its own verification before change. |
+The disposition applies to the 46 complete diagnostic tuples in the
+policy scan of `618c9582` plus the approved test child configuration.
+Locations below refer to that source baseline, not another task's
+uncommitted topology changes. A retained advisory is not a declaration
+that every conceivable caller or dependency behavior is safe.
+
+### Public construction and API boundaries (13 sites)
+
+The initialization and positional-argument diagnostics describe real
+misuse hazards rather than proven bugs in the owned execution paths.
+The following individual decisions rely on construction, call paths and
+failure checks, not on the absence of a sanitizer report.
+
+| Site (under `matching-engine/`) | Disposition and evidence |
+| --- | --- |
+| `include/simplematch/matching/core/deterministic_matching_core.hpp:120` (context) | Retain with contract follow-up: `create` validates bounded text and nonnegative partition and initializes all four fields; decoder supplies named protocol fields. Plain default initialization may leave `partition_id` indeterminate; no owned read of such a context was found. |
+| Same header `:162` (command) | Retain with contract follow-up: the four factories explicitly initialize context, tag and payload. Decoder failure constructs a value-initialized context and a tagged close placeholder; coordinator checks `accepted()` before use. Runtime slots are disengaged optionals until publication of an initialized command. Do not introduce a default executable tag to silence lint. |
+| `include/simplematch/matching/runtime/partition_replay_coordinator.hpp:61` (offsets) | Retain with contract follow-up: adapter starts low/high at -1, checks query errors and returns all fields; test fake supplies explicit bounds. Recovery checks negative/reversed bounds and committed offset before planning, or returns no replay for absent/nonpositive commit. Plain default construction is not an initialized Kafka watermark. |
+| Same header `:88` (retained batch) | Retain: caller passes first, exclusive end and record capacity in named order from bounded traversal; adapter rejects negative/reversed ranges, zero capacity and out-of-retention ranges. Traversal rejects oversized and noncontiguous results. Public virtual signature remains unchanged. |
+| `src/deterministic_matching_core.cpp:268` (identity factory) | Retain with contract follow-up: decoder passes artifact, session, routing and partition by named field expressions; coordinator compares them to the pinned identity before admission. Same-type operands can be swapped by a future caller; factory alone does not prove their semantics. |
+| `src/market_reference_artifact.cpp:225` (artifact load) | Retain: CLI supplies separately read artifact bytes, checksum, trading day and profile. Lowercase SHA-256 format, raw-byte digest and expected metadata/routing validation reject swapped or invalid inputs. Existing checksum/route rejection tests cover that boundary. |
+| `src/deterministic_matching_core.cpp:365` (instrument vector) | Retain ABI: legacy value-taking overload delegates to the const-reference implementation; constructor validates and owns separate book entries, retaining no borrowed input. A signature change is not an allocation-free hot-path fix. |
+| `include/simplematch/matching/disruptor/disruptor.hpp:595` (stop token) | Retain: run owns a cancellation-token value throughout its wait loop, and waits forward a token to the barrier; callers move local jthread tokens. No change to stop-state lifetime or wait semantics. |
+| `src/matching_runtime_supervisor.cpp:120` (CPU set) | Retain ABI: input is parsed synchronously into owned CPU IDs; range/ID bounds checked, no retained string view. |
+| `src/rdkafka_runtime_adapter.cpp:164` (brokers) | Retain ABI: validates nonempty brokers and passes the value to vendor configuration before constructing the owned consumer. |
+| Same source `:165` (group) | Retain ABI: validates nonempty group; passed under the distinct `group.id` key, with auto-commit/store disabled. No borrowed constructor parameter survives. |
+| `src/market_reference_artifact.cpp:217` (static candidate) | Retain existing const-member overload and ABI; delegates to profile-aware validation, which is already static. |
+| `src/matching_event_encoder.cpp:253` (static candidate) | Retain existing encoder interface and ABI; pure deterministic encoding validates context/offset and returns an owned record. Existing pinned wire and replay tests verify it. |
+
+The Native API owner should revisit the three aggregate construction
+hazards and same-type identity/range arguments when an API redesign or
+new non-factory caller is proposed. Their latent misuse can have high
+impact, but no reachable uninitialized read or swapped production call
+was established in the owned baseline. Require an explicit construction
+contract and ABI review before making them non-aggregates, introducing
+sentinels or changing signatures. This is a bounded P2 design follow-up,
+not permission to read indeterminate data or a claim about external
+callers.
+
+### Concurrency, lifetime and boundary operations (25 sites)
+
+| Sites | Disposition and evidence |
+| --- | --- |
+| `disruptor.hpp:217,279` (2) | Retain runtime-sized atomic availability storage. `make_unique<T[]>` owns a checked, power-of-two fixed extent; all slots initialized before publication; masked indexes stay within extent, release stores and acquire observations preserve publication. Generic multiproducer tests exercise concurrent claims; production dual SPSC is unchanged. |
+| `matching_main.cpp:61` (1) | Retain the process-lifetime signal flag: compile-time always-lock-free check, handler performs only relaxed atomic store, consumers observe only cancellation, not publication of other state. Startup registration/failure tests and SIGTERM loopback parity support the lifecycle contract. |
+| `matching_core_allocation_test.cpp:26,27` (2) | Retain test-only atomic allocation flag/counter; scoped enable/reset/disable and atomic increment avoid recursive allocation. Dedicated executable, non-overlapping counting scopes; not a general profiling or concurrent-session API. |
+| `matching_main.cpp:101` (1) | Retain environment getter: immediately copies the NUL-terminated result, distinguishes absence from empty; configuration, pod/Lease and standalone probe reads precede owned Kafka/runtime worker startup. No native environment mutator was found. Requires immutable process environment during reads; concurrent third-party mutation is not proven safe. |
+| `matching_capacity_envelope_test.cpp:584`; `matching_memory_envelope_test.cpp:917,968,1049` (4) | Retain test admission reads; exact opt-ins precede their workload, and no owned code mutates the process environment. Preserve explicit disabled-test/resource gates; no high-resource verification is implied. |
+| `matching_messaging_adapter_test.cpp:573,574,631,632,636` (5) | Retain isolated broker/topic and required-fixture admission reads; absence/empty checks precede construction, and mandatory fixture absence fails rather than silently passing. No owned environment writes; require externally stable environment. |
+| `matching_runtime_supervisor.cpp:54` (1) | Retain bounded CPU integer parsing: nonempty input, exact exclusive end, complete consumption, range check and no C-string assumption. Existing out-of-range CPU regression remains. |
+| `matching_capacity_benchmark.cpp:183` (1) | Retain bounded positive-size parsing: empty rejection, full consumption and no zero; prior benchmark CLI parity and invalid-argument regression. |
+| `matching_kafka_fixture_publisher.cpp:188` (1) | Retain bounded partition parsing: nonempty, full consumption and range checked against explicit fixture partition count. |
+| `matching_capacity_benchmark.cpp:271`; `matching_capacity_envelope_test.cpp:698`; `matching_memory_envelope_test.cpp:154` (3) | Retain POSIX `rusage` union access: Linux-only, initialized storage, successful `getrusage` before reading platform-owned `ru_maxrss`; preserve KiB/byte conversion and missing-sample behavior. Not portable C++ union type punning. |
+| `partition_replay_coordinator.cpp:111` (1) | Retain byte-view cast to `const unsigned char*` for SHA256, exact input length, owned digest buffer, null result fails before admission; digest-failure regressions verify no publication or commit. |
+| `rdkafka_runtime_adapter.cpp:609` (1) | Retain const cast only at COPY FFI seam. The pinned 2.14.2 header specifies copy before return, explicit byte lengths and no subsequent payload-pointer use; key copied and context retained until completion. Enqueue failure releases context, not ACK. No extra payload allocation. |
+| `matching_kafka_fixture_publisher.cpp:408` (1) | Retain deliberate discarded `unique_ptr::release`: pinned C++ header specifies deletion/ownership on successful produce only, untouched on failure. Error throws while owner is intact; success relinquishes it exactly once. |
+| `matching_messaging_adapter_test.cpp:724` (1) | Retain bounded best-effort abort in noexcept test deleter when the flag indicates a transaction may be pending, including failed begin; returned abort errors are not asserted. The successful path clears the flag after commit; commit assertions and independent offset checks remain mandatory. The isolated fixture owner should verify abort-failure cleanup before reusing a failed fixture; actual broker abort cleanup not tested here. |
+
+### Intentional allocation hooks (8 sites)
+
+`matching_core_allocation_test.cpp:36,66,144,148,152,156,188,193`
+are intentional malloc/free calls implementing replacement global new
+and matching delete overloads. Ordinary and aligned allocations use
+their matching deallocation paths; allocation failure throws or returns
+null according to the overload, and the counter detects ordinary and
+aligned new. Replacing the hooks with allocating containers would recurse
+or change what the independent allocation oracle measures. This test
+counts C++ new, not all direct malloc/custom allocator activity.
+
+No source remedy is warranted solely by these retained diagnostics.
+The explicit P2 follow-ups are Native API construction hardening before
+expanding callers, preserving a stable process environment at startup
+and test admission, and isolated fixture abort-failure cleanup before
+claiming real-broker failure recovery. The runtime/fixture owners must
+reassess environment immutability on dependency or threading changes;
+the broker fixture owner must validate cleanup and resource retirement
+under abort failure and timeout before claiming that coverage.
+ADR-0014 separately requires tracking before publication; existing
+admission ordering has not implemented that accepted design. That
+obligation and the extreme direct Standard-profile capacity/event-index
+observation below remain separate design work, not waived by #210.
+These are not new verified defect fixes or deployment acceptance.
+Existing source-backed regression evidence is scoped to this baseline.
 
 ## Matching Core — New-order execution
 
@@ -1061,7 +1156,7 @@ Disposition of the other 38 non-complexity/non-malloc sites:
   dependency of Kubernetes Open Barrier verification; its existing CLI
   modes are unchanged. One-off CLI parity scripts are not maintained as
   regression fixtures.
-- Clang-tidy: 33/33 first-party TUs, raw exit 0, 86 unique complete
+- Pre-policy Batch O clang-tidy: 33/33 first-party TUs, raw exit 0, 86 unique complete
   diagnostic tuples, 147 emissions, zero new or missing mapped diagnostic
   identities, zero emission mismatches, and zero compiler errors.
   New-order execution, coordinator admission and output draining no longer
@@ -1075,9 +1170,33 @@ Disposition of the other 38 non-complexity/non-malloc sites:
   51 baseline paths are unchanged, seven existing test paths differ and
   one test-only header is added. No production source differs from the
   runtime lifecycle baseline.
-  No policy or suppression changes.
-- Independent Standards and Spec review: no new unresolved P0/P1/P2;
-  the pre-existing observations and coverage limits are recorded above.
+  No policy or suppression changes in that source-remediation batch.
+- Current test-complexity policy: production keeps threshold 25 and all
+  338 checks; tests retain 337 checks, excluding only the approved
+  complexity metric. Scoped positive/negative, strict/advisory and
+  malformed-source fixtures pass. The full source-aligned 33-TU scan
+  exits 0 with zero compiler errors, 46 unique diagnostic tuples
+  (20 production, 26 test), and 107 emissions. Exactly 40 test complexity
+  sites are excluded; no other identity or emission differs. Of 59
+  source/config hashes only the test policy differs from Batch O.
+  This is not a source fix for the excluded sites. All 58 non-child
+  fingerprints match `618c9582`, and the approved child policy matches
+  the live file. Native/ASan/UBSan, capacity, memory and ABI evidence is
+  source-aligned to that baseline; it was not re-executed for the policy
+  and disposition changes.
+- Separate live-worktree scan: the other task's 13 modified Native source
+  and test files were not edited by #210. The same compilation database
+  covers exactly 33/33 TUs with raw exit 0 and zero compiler errors.
+  All 59 source/config fingerprints match before and after the scan.
+  Exact byte-line mapping from `618c9582` finds the same 46 diagnostic
+  tuples and 107 emissions, zero unmapped or missing prior sites, zero
+  unexpected sites and zero emission differences. This confirms no
+  diagnostic regression at that snapshot, not behavior or regression
+  certification of the separate topology work.
+- Independent Standards and Spec disposition reviews: no confirmed P0/P1
+  among the 46 sites; P2 bounded API, environment and broker-cleanup
+  follow-ups have explicit owners/triggers above. Preserve the separate
+  ADR-0014 obligation and other documented coverage limits.
 - Separate dependency-alignment evidence covers Release Matching and
   fixture publisher builds, startup/liveness, loopback HTTPS Lease
   GET/PATCH, conflict/stale rejection, CA/hostname verification, and a
@@ -1089,7 +1208,16 @@ Real broker cases are excluded. Actual Kubernetes API interaction,
 TSan, full high-resource envelopes, production latency/throughput, and
 deployment certification are outside this verification scope.
 
-Current source-aligned verification evidence:
+Current policy-scan evidence:
+`out/verification/native-clang-tidy/test-complexity-policy-181pg9ta/`
+contains effective check lists, positive/negative fixtures, full scanner
+log, source/config fingerprints and exact residual diagnostic comparison.
+The separate live-worktree diagnostic comparison is recorded in
+`out/verification/native-clang-tidy/risk-disposition-at8ec2_f/`
+with command, fingerprints, compilation database digest, scan log and
+full mapped comparison. It is not a substitute for the other task's
+source-aligned functional verification.
+Previous source-aligned regression and pre-policy verification evidence:
 `out/verification/native-clang-tidy/batch-o-test-nfh7cibd/`
 contains the final Native and sanitizer CTest results, diagnostic ledger,
 mapped comparison, source hashes, bounded envelopes, repeated test

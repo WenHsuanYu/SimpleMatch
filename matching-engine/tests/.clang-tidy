@@ -1,12 +1,16 @@
 # SimpleMatch test-only strict analysis policy.
-# Inherit the root check set; only the severity of these diagnostics changes.
+# Inherit the root checks except the cognitive-complexity metric: GTest macro
+# expansion and independent regression oracles can inflate its score.
+# Production TUs retain the root complexity threshold and strict policy.
 # Isolate style/design diagnostics for test expectations, allocation counters
 # and fixture state without dropping those diagnostics or relaxing memory,
 # concurrency, lifetime, correctness or compiler-error checks.
-# This directory also contains benchmark/fixture executables; the advisory
+# This directory also contains benchmark/fixture executables; these scoped
 # exceptions apply to those TUs too. Review production headers in production TUs.
 # Do not pass --config-file=<root> or --config when relying on inheritance.
 ---
 InheritParentConfig: true
+Checks:
+  - '-readability-function-cognitive-complexity'
 WarningsAsErrors: '*,-readability-magic-numbers,-cppcoreguidelines-avoid-non-const-global-variables,-misc-non-private-member-variables-in-classes'
 ...

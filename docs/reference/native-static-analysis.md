@@ -32,10 +32,15 @@ the configured LLVM release; overlapping diagnostics are not independent defects
 See [ADR-0021](../adr/0021-native-clang-tidy-baseline.md).
 
 Direct clang-tidy invocations use `WarningsAsErrors: '*'`.
-`matching-engine/tests/.clang-tidy` inherits the same checks and options
-but keeps magic numbers, non-const globals and mixed member visibility
-diagnostics advisory for test/benchmark translation units. Do not pass a
-root-only `--config-file` when relying on inheritance. The CMake report
+`matching-engine/tests/.clang-tidy` inherits the root policy, except that
+`readability-function-cognitive-complexity` is excluded for test,
+benchmark and fixture translation units. GTest macro expansion and
+independent regression oracles can inflate that metric; reviewers still
+assess test readability and regression value. Production translation
+units retain the root threshold of 25. The existing test-only advisory
+severity for magic numbers, non-const globals and mixed member visibility
+is unchanged, as are all other checks. Do not pass a root-only
+`--config-file` when relying on inheritance. The CMake report
 target explicitly passes `-warnings-as-errors=-*` so local and hosted
 reports remain **advisory-only** without disabling enabled checks. Compiler
 errors and tool failures still fail. Formatting remains separate:
