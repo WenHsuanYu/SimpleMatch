@@ -113,7 +113,8 @@ This repo is primarily a Gradle/Java workspace today.
 - The root CMake project builds the deterministic `matching-engine` core, command/event codecs,
   partition runtime, replay coordinator, and optional Kafka adapters; the active target does not
   include the retired runtime routing-policy ingress.
-- Native dependencies are installed through **vcpkg** using the manifest at `vcpkg.json`.
+- Native dependencies are installed through **vcpkg** using the manifest at `vcpkg.json`
+  and the pinned registries at `vcpkg-configuration.json`.
 - The manifest keeps Protobuf as the native core dependency and groups optional capabilities into
   `tests`, `rpc`, `messaging`, `postgres`, `redis`, `json-config`, and `observability` features.
 - CMake consumes vcpkg-provided package configuration directly: Protobuf uses
@@ -131,8 +132,9 @@ This repo is primarily a Gradle/Java workspace today.
 - Each preset uses its own build tree and default manifest-mode `vcpkg_installed` directory. Binary
   packages may still be shared through the external vcpkg binary cache, so installation isolation
   does not require recompiling an unchanged package ABI.
-- GitHub Actions includes `vcpkg.json`, `CMakePresets.json`, and repository triplet files in the
-  binary-cache key. A triplet policy change therefore creates a new outer cache generation; vcpkg's
+- GitHub Actions includes `vcpkg.json`, `vcpkg-configuration.json`, `CMakePresets.json`,
+  and repository triplet files in the binary-cache key. A triplet policy change therefore
+  creates a new outer cache generation; vcpkg's
   own package ABI checking remains the finer-grained validation inside that restored cache.
 
 ### vcpkg acquisition (pinned network bootstrap)
@@ -151,13 +153,51 @@ Native CI and clang-tidy cache built port packages and source downloads; these c
 do not replace the initial CLI bootstrap. A first build also requires reachable port
 sources unless the corresponding downloads have already been cached.
 
-For a deliberate vcpkg upgrade, review the upstream tag, full Git commit and CLI
+### Native port version policy
+
+The default registry uses the pinned vcpkg baseline
+`9e593bb18ea69cc5095e012465dcd675a822ed0d`. Only curl and OpenSSL are
+resolved from the official Git registry at
+`917aa2532a5b0cbdd369000f884c62a74c41b683`, with both its reference and
+baseline fixed to that commit. This retains the selected dependency closure
+without moving unused capabilities or unrelated ports to a new baseline.
+OpenSSL uses the maintained 3.5 LTS branch; curl uses its supported security
+patch level. Neither requires a local overlay or an application-specific fork.
+
+The active `full-native-dev` Linux dependency closure resolves these direct
+ports (a `#N` suffix identifies the vcpkg packaging revision):
+
+| Port | Resolved version |
+| --- | --- |
+| protobuf | 6.33.4#2 |
+| openssl | 3.5.10 |
+| spdlog | 1.17.0#1 |
+| gtest | 1.17.0#3 |
+| curl | 8.23.0 |
+| librdkafka | 2.14.2 |
+| nlohmann-json | 3.12.0#2 |
+
+Key transitive ports are Abseil `20260107.1#3`, utf8-range `6.33.4`,
+fmt `12.2.0#1`, zlib `1.3.2#1`, and lz4 `1.10.0`. Use the same
+resolved Protobuf compiler, generated C++ sources, and runtime; do not mix
+generated code with a different Protobuf release. The selected curl port
+retains HTTPS with OpenSSL on Linux; its non-HTTP protocols are not needed by
+the Matching Lease adapter.
+
+For a deliberate registry change, review the exact resolved port versions,
+feature closure, public APIs, and wire/runtime contracts. Verify the native
+build, CTest suite, sanitizer configuration, and applicable integration
+gates without updating golden bytes or suppressing failures to accept a
+dependency change. Registry-only changes do not require a CLI bootstrap
+change; native CI and the Matching build context already include
+`vcpkg-configuration.json`.
+
+For a deliberate vcpkg CLI upgrade, review the upstream tag, full Git commit and CLI
 metadata together. Update `VCPKG_VERSION` and `VCPKG_COMMIT_SHA` in both Native
 workflows and `Dockerfile.matching`, and update its `VCPKG_GLIBC_SHA512` when metadata
 changes. Verify the selected compiler, triplet, native build/CTest, and Matching image
-against the new revision. `vcpkg-configuration.json` is not present in this baseline;
-if introduced, review its registry baseline and keep its existing CI trigger and cache
-invalidation coverage.
+against the new revision. Retain registry pinning and CI trigger/cache
+invalidation coverage when changing either the tool or the port policy.
 
 ## Prerequisites
 
@@ -192,12 +232,14 @@ The main configuration policies are:
   in the manifest but are not prerequisites for this verification preset.
 
 All presets inherit the common Ninja and vcpkg toolchain configuration from the hidden
-`vcpkg-base` preset. `VCPKG_ROOT` must point to the vcpkg checkout before configuring locally.
+`vcpkg-base` preset. Before configuring locally, set `VCPKG_ROOT` to a bootstrapped
+checkout of the pinned vcpkg revision above. Keep existing build trees separate
+when evaluating different dependency closures.
 
 ## Notes
 
-- `nlohmann-json` is retained under the optional `json-config` feature for planned native JSON
-  configuration support; the active native ingress target does not currently require that feature.
+- The `json-config` feature supplies `nlohmann-json`, required by the active native
+  ingress target and selected by every current Native preset.
 - The native ingress target uses the shared Protobuf sources from `proto/` and GoogleTest fixtures;
   it must not introduce a second wire contract.
 - Native tests are controlled by `BUILD_TESTING`; presets that enable tests also select the `tests`

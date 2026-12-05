@@ -834,7 +834,7 @@ No new blanket suppressions. Batch H remains uncommitted.
 - The curl list head is adopted only when the owner is empty; append
   failure preserves the existing owner. Kafka copy-before-return and
   success-only headers ownership transfer remain required.
-- Public signatures, dependency versions, admission/verification gates,
+- Public signatures, wire format, admission/verification gates,
   hot-path allocation/copy budgets, dual SPSC rings, ACK-before-commit,
   deterministic replay, Lease fencing and fail-closed contracts remain
   intact. No production injection API or generic FFI abstraction is
@@ -874,6 +874,10 @@ not exits 3/4. These are not direct permanent regression coverage.
 
 ### Current verification status
 
+- Verified against the native port policy in `vcpkg-configuration.json`:
+  Protobuf 6.33.4#2, OpenSSL 3.5.10 LTS, curl 8.23.0, librdkafka 2.14.2,
+  and the remaining pinned dependency closure in
+  [Native dependencies](../development/dependencies.md#native-port-version-policy).
 - Native CTest: 238/238 passed, zero failures or skips.
 - Strict ASan/UBSan CTest: 238/238 passed, zero failures or skips;
   all 33 first-party compile entries are instrumented.
@@ -884,13 +888,19 @@ not exits 3/4. These are not direct permanent regression coverage.
   The compilation database and 58 source/config hashes are verified.
   No policy or suppression changes.
 - Independent Standards and Spec review: no unresolved P0/P1/P2.
+- Release Matching and fixture publisher builds, startup and liveness
+  smoke passed. Loopback HTTPS checks confirm Lease GET/PATCH, rejection
+  of conflict/stale updates, and CA/hostname verification. The librdkafka
+  mock cluster confirms asynchronous ACK, binary copy, explicit next-offset
+  commit, and retained replay. Neither loopback check replaces deployment
+  or real-broker integration verification.
 
 Real broker cases are excluded. Actual Kubernetes API interaction,
 TSan, full high-resource envelopes, production latency/throughput, and
 deployment certification are outside this verification scope.
 
 Verification evidence:
-`out/verification/native-clang-tidy/batch-i-test-review-20261205-R6BDX8/`
-and its `independent-review/` directory contain the CTest results,
-diagnostic ledger, source/config hashes, bounded envelope results,
-and sanitizer compilation database.
+`out/verification/native-dependency-alignment-20261205-fECtp1/`
+contains the CTest results, diagnostic ledger, source and registry hashes,
+bounded envelope results, sanitizer compilation database, Release smoke
+results, and loopback transport evidence.
