@@ -34,7 +34,7 @@ struct DirectKafkaPartitionAssignment {
   std::int32_t partition;
   // Preserve aggregate designated initialization for this pinned Kafka boundary.
   // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
-  MatchingTopologyProfile profile{MatchingTopologyProfile::kStandardFifteenOneFifty};
+  MatchingTopologyProfile profile{MatchingTopologyProfile::kLocalFiveFourHundred};
 
   bool operator==(const DirectKafkaPartitionAssignment &) const = default;
 };

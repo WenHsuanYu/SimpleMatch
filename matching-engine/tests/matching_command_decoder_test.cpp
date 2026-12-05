@@ -97,19 +97,16 @@ TEST(MatchingCommandDecoderTest, LocalProfileAcceptsFiveOwnerOpenBarrier) {
 TEST(MatchingCommandDecoderTest, OpenBarrierCountMustMatchSelectedProfile) {
   const MatchingCommandDecoder local(
       MatchingTopologyProfile::kLocalFiveFourHundred);
-  const MatchingCommandDecoder standard;
 
   EXPECT_EQ(local.decode(open_barrier(kStandardPartitionCount).SerializeAsString()).error,
             MatchingCommandDecodeError::kInvalidCommand);
-  EXPECT_EQ(standard.decode(open_barrier(kLocalPartitionCount).SerializeAsString()).error,
-            MatchingCommandDecodeError::kInvalidCommand);
-  EXPECT_TRUE(standard.decode(open_barrier(kStandardPartitionCount).SerializeAsString()).accepted());
+  EXPECT_TRUE(MatchingCommandDecoder{}.decode(
+      open_barrier(kLocalPartitionCount).SerializeAsString()).accepted());
 }
 
 TEST(MatchingCommandDecoderTest, PartitionHeaderMustFitSelectedProfile) {
   const MatchingCommandDecoder local(
       MatchingTopologyProfile::kLocalFiveFourHundred);
-  const MatchingCommandDecoder standard;
   auto wire = valid_new_order();
 
   wire.mutable_header()->set_partition_id(kLocalFixturePartitionId);
@@ -118,11 +115,10 @@ TEST(MatchingCommandDecoderTest, PartitionHeaderMustFitSelectedProfile) {
   EXPECT_EQ(local.decode(wire.SerializeAsString()).error,
             MatchingCommandDecodeError::kInvalidHeader);
   wire.mutable_header()->set_partition_id(kLastStandardPartitionId);
-  EXPECT_TRUE(standard.decode(wire.SerializeAsString()).accepted());
   EXPECT_EQ(local.decode(wire.SerializeAsString()).error,
             MatchingCommandDecodeError::kInvalidHeader);
   wire.mutable_header()->set_partition_id(kStandardPartitionCount);
-  EXPECT_EQ(standard.decode(wire.SerializeAsString()).error,
+  EXPECT_EQ(MatchingCommandDecoder{}.decode(wire.SerializeAsString()).error,
             MatchingCommandDecodeError::kInvalidHeader);
 }
 

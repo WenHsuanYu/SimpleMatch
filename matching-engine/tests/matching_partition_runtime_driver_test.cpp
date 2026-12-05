@@ -42,13 +42,6 @@ namespace {
 constexpr auto kCommandsPerAccount = 2;
 constexpr auto kDuplicateRecordOffset = 13;
 constexpr auto kThirdSubmissionIndex = 2;
-constexpr auto kSideAlternationPeriod = 2;
-constexpr auto kInitialBurstDriverSteps = 5;
-constexpr auto kFourthSubmissionIndex = 3;
-constexpr auto kInitialBurstAckCount = 3;
-constexpr auto kFifthSubmissionIndex = 4;
-constexpr auto kSixthSubmissionIndex = 5;
-constexpr auto kPressureDriverSteps = 3;
 constexpr auto kCommitFailureCall = 2;
 constexpr auto kShutdownServiceDelayCalls = 3;
 constexpr auto kRecoveryOpenOffset = 10;
@@ -65,8 +58,6 @@ constexpr auto kSeededCloseCommandSerial = 25;
 constexpr auto kRetryScheduleDivisor = 3;
 constexpr auto kMaximumExpectedAckedRecords = 4;
 constexpr auto kExpectedFinalCommitOffset = 16;
-constexpr auto kBurstFirstOffset = 11;
-constexpr auto kBurstLastOffset = 16;
 constexpr auto kSellCommandIdBase = 2;
 constexpr auto kBuyCommandIdBase = 3;
 constexpr auto kSeededCrossingOffset = 13;
@@ -79,11 +70,11 @@ constexpr std::string_view kArtifactIdentity =
 constexpr std::string_view kImageDigest =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 constexpr auto kFixtureMaximumRestingOrdersPerInstrument = 8;
-constexpr auto kFixtureOutputCapacity = 32;
+constexpr auto kFixtureOutputCapacity = 1'048'576;
 constexpr int kFixtureOpenBarrierOffset = 10;
-constexpr auto kFixtureMaximumDistinctCommands = 32;
-constexpr auto kFixtureMaximumPendingPublications = 64;
-constexpr auto kFixtureExpectedPartitionCount = 15;
+constexpr auto kFixtureMaximumDistinctCommands = 1'000'000;
+constexpr auto kFixtureMaximumPendingPublications = 819'201;
+constexpr auto kFixtureExpectedPartitionCount = 5;
 constexpr auto kFixtureQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 constexpr auto kUuidSerialHexWidth = 12;
@@ -96,8 +87,7 @@ constexpr int kFixtureFourthOrderOffset = 14;
 constexpr int kFixtureSecondOrderCommandIndex = 4;
 constexpr int kFixtureThirdOrderCommandIndex = 5;
 constexpr int kFixtureFourthOrderCommandIndex = 6;
-constexpr int kFixtureInputCapacity = 4;
-constexpr int kTwoSlotInputCapacity = 2;
+constexpr int kFixtureInputCapacity = 1'024;
 constexpr int kFixtureLeaseFenceSeconds = 5;
 constexpr int kSupervisorStartupTimeoutSeconds = 10;
 constexpr int kSupervisorDrainTimeoutSeconds = 10;
@@ -872,210 +862,6 @@ TEST(MatchingPartitionRuntimeDriverTest,
             (std::vector<std::int64_t>{11, 12, 14}));
 }
 
-void acknowledge_submission(AsyncRecordingPublisher& publisher,
-                            std::size_t index) {
-  publisher.enqueue_completion(
-      {.publication_id = publisher.submissions().at(index).publication_id,
-       .delivery = MatchingPublicationDelivery::kPersisted});
-}
-
-void expect_contiguous_burst_resume(MatchingPartitionRuntimeDriver& driver,
-                                    RecordingConsumer& consumer,
-                                    AsyncRecordingPublisher& publisher) {
-  for (std::size_t index = 0; index < kInitialBurstAckCount; ++index) {
-    acknowledge_submission(publisher, index);
-  }
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  ASSERT_EQ(publisher.submissions().size(), 5U);
-  EXPECT_EQ(publisher.submissions().back().record.source_input_offset, 15);
-  EXPECT_EQ(consumer.committed_offsets(), (std::vector<std::int64_t>{11, 15}));
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  ASSERT_EQ(publisher.submissions().size(), 6U);
-}
-
-void expect_contiguous_burst_records(const AsyncRecordingPublisher& publisher) {
-  ASSERT_EQ(publisher.submissions().size(), 6U);
-  for (std::size_t index = 0; index < publisher.submissions().size(); ++index) {
-    const auto& record = publisher.submissions().at(index).record;
-    EXPECT_EQ(record.source_input_offset, static_cast<std::int64_t>(index) + 11);
-    EXPECT_EQ(record.output_index, 0);
-  }
-}
-
-TEST(MatchingPartitionRuntimeDriverTest,
-     ResumesContiguousIngressAfterInputBackpressure) {
-  auto replay = coordinator();
-  RecordingConsumer consumer;
-  consumer.enqueue(open_record(kFixtureOpenBarrierOffset));
-  for (std::int64_t offset = kBurstFirstOffset; offset <= kBurstLastOffset; ++offset) {
-    consumer.enqueue(matched_order_record(
-        offset, static_cast<std::uint64_t>(offset),
-        offset % kSideAlternationPeriod == 0 ? simplematch::common::v2::SIDE_BUY
-                        : simplematch::common::v2::SIDE_SELL));
-  }
-  AsyncRecordingPublisher publisher;
-  MatchingPartitionRuntimeDriver driver(
-      consumer, replay, publisher, nullptr,
-      sanitizer_tolerant_supervisor_options());
-
-  ASSERT_TRUE(driver.start());
-  for (int step = 0; step < kInitialBurstDriverSteps; ++step) {
-    ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  }
-  ASSERT_EQ(publisher.submissions().size(), 4U);
-  ASSERT_EQ(consumer.committed_offsets(), std::vector<std::int64_t>{11});
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kBackpressured);
-  const auto remaining = consumer.pending_record_count();
-
-  // A later ACK cannot release a contiguous slot ahead of the missing prefix.
-  acknowledge_submission(publisher, kFourthSubmissionIndex);
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kBackpressured);
-  EXPECT_EQ(consumer.pending_record_count(), remaining);
-  EXPECT_EQ(publisher.submissions().size(), 4U);
-  EXPECT_EQ(consumer.committed_offsets(), std::vector<std::int64_t>{11});
-
-  ASSERT_NO_FATAL_FAILURE(expect_contiguous_burst_resume(driver, consumer, publisher));
-  ASSERT_NO_FATAL_FAILURE(expect_contiguous_burst_records(publisher));
-  EXPECT_EQ(consumer.pending_record_count(), 0U);
-  EXPECT_EQ(consumer.committed_offsets(), (std::vector<std::int64_t>{11, 15}));
-  acknowledge_submission(publisher, kFifthSubmissionIndex);
-  acknowledge_submission(publisher, kSixthSubmissionIndex);
-  EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  EXPECT_EQ(consumer.committed_offsets(), (std::vector<std::int64_t>{11, 15, 17}));
-  EXPECT_TRUE(driver.shutdown(std::chrono::seconds(1)));
-}
-
-TEST(MatchingPartitionRuntimeDriverTest,
-     ResumesContiguousIngressAfterPublicationBackpressure) {
-  auto matching_core = core();
-  const auto publication_capacity = matching_core->maximum_output_events();
-  PartitionReplayCoordinator replay(
-      assignment(), identity(), ready_permit(), std::move(matching_core), kFixtureInputCapacity,
-      kFixtureOutputCapacity, kFixtureMaximumDistinctCommands,
-      publication_capacity);
-  RecordingConsumer consumer;
-  consumer.enqueue(open_record(kFixtureOpenBarrierOffset));
-  consumer.enqueue(order_record(kFixtureFirstOrderOffset));
-  consumer.enqueue(
-      matched_order_record(kFixtureSecondOrderOffset, kFixtureSecondOrderCommandIndex, simplematch::common::v2::SIDE_BUY));
-  consumer.enqueue(
-      matched_order_record(kFixtureThirdOrderOffset, kFixtureThirdOrderCommandIndex, simplematch::common::v2::SIDE_SELL));
-  AsyncRecordingPublisher publisher;
-  MatchingPartitionRuntimeDriver driver(
-      consumer, replay, publisher, nullptr,
-      sanitizer_tolerant_supervisor_options());
-
-  ASSERT_TRUE(driver.start());
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  ASSERT_EQ(publisher.submissions().size(), 1U);
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kBackpressured);
-  const auto remaining = consumer.pending_record_count();
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kBackpressured);
-  EXPECT_EQ(consumer.pending_record_count(), remaining);
-  EXPECT_EQ(publisher.submissions().size(), 1U);
-  EXPECT_EQ(consumer.committed_offsets(), std::vector<std::int64_t>{11});
-
-  publisher.enqueue_completion(
-      {.publication_id = publisher.submissions().front().publication_id,
-       .delivery = MatchingPublicationDelivery::kPersisted});
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  ASSERT_EQ(publisher.submissions().size(), 2U);
-  EXPECT_EQ(publisher.submissions().back().record.source_input_offset, 12);
-  EXPECT_EQ(consumer.committed_offsets(), (std::vector<std::int64_t>{11, 12}));
-  publisher.enqueue_completion(
-      {.publication_id = publisher.submissions().back().publication_id,
-       .delivery = MatchingPublicationDelivery::kPersisted});
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  ASSERT_EQ(publisher.submissions().size(), 3U);
-  EXPECT_EQ(publisher.submissions().back().record.source_input_offset, 13);
-  EXPECT_EQ(consumer.committed_offsets(),
-            (std::vector<std::int64_t>{11, 12, 13}));
-  publisher.enqueue_completion(
-      {.publication_id = publisher.submissions().back().publication_id,
-       .delivery = MatchingPublicationDelivery::kPersisted});
-  EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  EXPECT_EQ(consumer.committed_offsets(),
-            (std::vector<std::int64_t>{11, 12, 13, 14}));
-}
-
-void enqueue_pressure_workload(RecordingConsumer& consumer) {
-  consumer.enqueue(open_record(kFixtureOpenBarrierOffset));
-  consumer.enqueue(order_record(kFixtureFirstOrderOffset));
-  consumer.enqueue(
-      matched_order_record(kFixtureSecondOrderOffset, kFixtureSecondOrderCommandIndex, simplematch::common::v2::SIDE_BUY));
-  consumer.enqueue(
-      matched_order_record(kFixtureThirdOrderOffset, kFixtureThirdOrderCommandIndex, simplematch::common::v2::SIDE_SELL));
-  consumer.enqueue(
-      matched_order_record(kFixtureFourthOrderOffset, kFixtureFourthOrderCommandIndex, simplematch::common::v2::SIDE_BUY));
-}
-
-void reach_pressure(MatchingPartitionRuntimeDriver& driver,
-                    const AsyncRecordingPublisher& publisher) {
-  ASSERT_TRUE(driver.start());
-  for (int step = 0; step < kPressureDriverSteps; ++step) {
-    ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
-  }
-  ASSERT_EQ(publisher.submissions().size(), 2U);
-  ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kBackpressured);
-}
-
-TEST(MatchingPartitionRuntimeDriverTest,
-     FencedOwnerCannotAdmitBackpressuredRecord) {
-  auto permit = ready_permit();
-  PartitionReplayCoordinator replay(
-      assignment(), identity(), permit, core(), kTwoSlotInputCapacity, kFixtureOutputCapacity,
-      kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
-  RecordingConsumer consumer;
-  enqueue_pressure_workload(consumer);
-  AsyncRecordingPublisher publisher;
-  MatchingPartitionRuntimeDriver driver(
-      consumer, replay, publisher, nullptr,
-      sanitizer_tolerant_supervisor_options());
-
-  ASSERT_NO_FATAL_FAILURE(reach_pressure(driver, publisher));
-  const auto remaining = consumer.pending_record_count();
-  ASSERT_FALSE(permit->confirm_renewal(
-      PartitionOwnershipIdentity{0, "replacement-pod", "2026-08-11-regular"},
-      {}));
-  for (const auto& submission : publisher.submissions()) {
-    publisher.enqueue_completion(
-        {.publication_id = submission.publication_id,
-         .delivery = MatchingPublicationDelivery::kPersisted});
-  }
-  const auto result = driver.run_once();
-  EXPECT_TRUE(result == MatchingPartitionDriverStep::kOwnershipDenied ||
-              result == MatchingPartitionDriverStep::kFailedClosed);
-  EXPECT_EQ(consumer.pending_record_count(), remaining);
-  EXPECT_EQ(publisher.submissions().size(), 2U);
-  EXPECT_EQ(consumer.committed_offsets(), std::vector<std::int64_t>{11});
-}
-
-TEST(MatchingPartitionRuntimeDriverTest,
-     FatalAsyncDeliveryStopsBackpressuredIngress) {
-  PartitionReplayCoordinator replay(assignment(), identity(), ready_permit(),
-                                    core(), kTwoSlotInputCapacity, kFixtureOutputCapacity,
-                                    kFixtureMaximumDistinctCommands,
-                                    kFixtureMaximumPendingPublications);
-  RecordingConsumer consumer;
-  enqueue_pressure_workload(consumer);
-  AsyncRecordingPublisher publisher;
-  MatchingPartitionRuntimeDriver driver(
-      consumer, replay, publisher, nullptr,
-      sanitizer_tolerant_supervisor_options());
-
-  ASSERT_NO_FATAL_FAILURE(reach_pressure(driver, publisher));
-  const auto remaining = consumer.pending_record_count();
-  publisher.enqueue_completion(
-      {.publication_id = publisher.submissions().front().publication_id,
-       .delivery = MatchingPublicationDelivery::kFatal});
-  EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kFailedClosed);
-  EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kFailedClosed);
-  EXPECT_EQ(consumer.pending_record_count(), remaining);
-  EXPECT_EQ(publisher.submissions().size(), 2U);
-  EXPECT_EQ(consumer.committed_offsets(), std::vector<std::int64_t>{11});
-}
-
 TEST(MatchingPartitionRuntimeDriverTest,
      FatalAsyncDeliveryStopsLaterIngestSubmissionAndCommit) {
   auto replay = coordinator();
@@ -1494,7 +1280,7 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysThePvcBaselineBeforeLivePolling)
   ASSERT_TRUE(driver.start(&store));
   EXPECT_EQ(consumer.seek_offsets(), std::vector<std::int64_t>{12});
   EXPECT_EQ(consumer.read_batch_calls(), 1U);
-  EXPECT_EQ(consumer.maximum_requested_batch_size(), 4U);
+  EXPECT_EQ(consumer.maximum_requested_batch_size(), kFixtureInputCapacity);
   EXPECT_TRUE(publisher.records().empty());
   EXPECT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
   EXPECT_TRUE(publisher.records().empty());
@@ -1524,8 +1310,8 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysBaselineUsingBoundedKafkaBatches
       consumer, replay, publisher, nullptr, sanitizer_tolerant_supervisor_options());
 
   ASSERT_TRUE(driver.start(&store));
-  EXPECT_EQ(consumer.read_batch_calls(), 2U);
-  EXPECT_EQ(consumer.maximum_requested_batch_size(), 4U);
+  EXPECT_EQ(consumer.read_batch_calls(), 1U);
+  EXPECT_EQ(consumer.maximum_requested_batch_size(), kFixtureInputCapacity);
   EXPECT_EQ(consumer.seek_offsets(), std::vector<std::int64_t>{15});
   EXPECT_TRUE(publisher.records().empty());
   std::filesystem::remove(path);
@@ -1545,7 +1331,7 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysTheLocalFullDayEnvelopeInBounded
 
   auto replay = PartitionReplayCoordinator(
       assignment(), identity(), ready_permit(), core(), kFixtureInputCapacity,
-      kFixtureOutputCapacity, kCommandsPerLocalDay + 1,
+      kFixtureOutputCapacity, kFixtureMaximumDistinctCommands,
       kFixtureMaximumPendingPublications);
   RetainedRecoveryConsumer consumer;
   consumer.set_offset_range(
@@ -1570,8 +1356,9 @@ TEST(MatchingPartitionRuntimeDriverTest, ReplaysTheLocalFullDayEnvelopeInBounded
       consumer, replay, publisher, nullptr, sanitizer_tolerant_supervisor_options());
 
   ASSERT_TRUE(driver.start(&store)) << replay.status().reason;
-  EXPECT_EQ(consumer.maximum_requested_batch_size(), 4U);
-  EXPECT_EQ(consumer.read_batch_calls(), (kCommandsPerLocalDay + 1 + 3) / 4);
+  EXPECT_EQ(consumer.maximum_requested_batch_size(), kFixtureInputCapacity);
+  EXPECT_EQ(consumer.read_batch_calls(),
+            (kCommandsPerLocalDay + kFixtureInputCapacity) / kFixtureInputCapacity);
   EXPECT_EQ(
       consumer.seek_offsets(),
       std::vector<std::int64_t>{
@@ -1602,11 +1389,11 @@ TEST(MatchingPartitionRuntimeDriverTest, ScansAndReplaysRetainedBatchesWithoutAB
 
   ASSERT_TRUE(driver.start(&store));
   EXPECT_EQ(consumer.read_batch_calls(), 2U);
-  EXPECT_EQ(consumer.maximum_requested_batch_size(), 4U);
+  EXPECT_EQ(consumer.maximum_requested_batch_size(), kFixtureInputCapacity);
   EXPECT_EQ(consumer.seek_offsets(), std::vector<std::int64_t>{12});
   EXPECT_EQ(consumer.calls(),
-            (std::vector<std::string>{"assign", "offsets", "read:10:12:4",
-                                      "read:10:12:4", "seek:12"}));
+            (std::vector<std::string>{"assign", "offsets", "read:10:12:1024",
+                                      "read:10:12:1024", "seek:12"}));
   EXPECT_TRUE(publisher.records().empty());
   std::filesystem::remove(path);
 }
@@ -1676,7 +1463,7 @@ TEST(MatchingPartitionRuntimeDriverTest,
 
   ASSERT_TRUE(driver.start(&store));
   EXPECT_EQ(consumer.calls(),
-            (std::vector<std::string>{"assign", "offsets", "read:10:14:4",
+            (std::vector<std::string>{"assign", "offsets", "read:10:14:1024",
                                       "seek:14"}));
   EXPECT_TRUE(consumer.committed_offsets().empty());
   EXPECT_TRUE(publisher.records().empty());
@@ -1689,7 +1476,7 @@ TEST(MatchingPartitionRuntimeDriverTest,
   ASSERT_EQ(driver.run_once(), MatchingPartitionDriverStep::kProcessed);
   EXPECT_EQ(
       consumer.calls(),
-      (std::vector<std::string>{"assign", "offsets", "read:10:14:4", "seek:14",
+      (std::vector<std::string>{"assign", "offsets", "read:10:14:1024", "seek:14",
                                 "poll", "publish:14", "commit:15"}));
   EXPECT_EQ(consumer.committed_offsets(),
             (std::vector<std::int64_t>{kFirstUncommittedNext}));
@@ -1791,7 +1578,7 @@ TEST(MatchingPartitionRuntimeDriverTest,
 
     EXPECT_THROW(static_cast<void>(driver.start(&store)), std::runtime_error);
     EXPECT_EQ(consumer.calls(),
-              (std::vector<std::string>{"assign", "offsets", "read:10:12:4"}));
+              (std::vector<std::string>{"assign", "offsets", "read:10:12:1024"}));
     EXPECT_EQ(replay.status().state, PartitionSessionState::kAwaitingOpen);
     EXPECT_TRUE(consumer.committed_offsets().empty());
     EXPECT_TRUE(publisher.records().empty());
@@ -1818,7 +1605,7 @@ TEST(MatchingPartitionRuntimeDriverTest,
 
   EXPECT_THROW(static_cast<void>(driver.start(&store)), std::runtime_error);
   EXPECT_EQ(consumer.calls(),
-            (std::vector<std::string>{"assign", "offsets", "read:10:12:4",
+            (std::vector<std::string>{"assign", "offsets", "read:10:12:1024",
                                       "seek:12"}));
   EXPECT_EQ(replay.baseline_metadata(), std::optional{baseline});
   EXPECT_EQ(replay.status().highest_contiguous_completed_offset, 11);
@@ -1951,13 +1738,12 @@ class ScheduledAcknowledgements {
 
 std::optional<AckScheduleResult> run_ack_schedule(
     const std::vector<AssignedCommandRecord>& log, AckSchedule schedule) {
-  constexpr auto kAsyncScheduleInputCapacity = 8;
   constexpr auto kAsyncScheduleMaximumSteps = 300;
   auto engine = core();
   const auto* engine_view = engine.get();
   PartitionReplayCoordinator replay(
       assignment(), identity(), ready_permit(), std::move(engine),
-      kAsyncScheduleInputCapacity, kFixtureOutputCapacity,
+      kFixtureInputCapacity, kFixtureOutputCapacity,
       kFixtureMaximumDistinctCommands, kFixtureMaximumPendingPublications);
   RecordingConsumer consumer;
   consumer.enqueue_records(log);

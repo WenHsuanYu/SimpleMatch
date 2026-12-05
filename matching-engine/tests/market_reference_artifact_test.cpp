@@ -76,7 +76,7 @@ std::string sha256(const std::string &content) {
   return encoded;
 }
 
-TEST(MarketReferenceArtifactTest, ReadsSharedJavaFinalFixture) {
+TEST(MarketReferenceArtifactTest, DefaultLoaderRejectsArchivedStandardFixture) {
   MarketReferenceArtifactLoader const loader;
   const auto artifact = load_fixture("market_reference.json");
   const auto checksum = load_fixture("market_reference.sha256");
@@ -85,8 +85,8 @@ TEST(MarketReferenceArtifactTest, ReadsSharedJavaFinalFixture) {
   ASSERT_FALSE(checksum.empty());
   EXPECT_EQ(loader.load(artifact, checksum, "2026-08-11"),
             (MarketReferenceArtifactDecision{
-                MarketReferenceArtifactAction::kProceed,
-                "MARKET_REFERENCE_ARTIFACT_READY"}));
+                MarketReferenceArtifactAction::kStop,
+                "MARKET_REFERENCE_ARTIFACT_INVALID"}));
 }
 
 TEST(MarketReferenceArtifactTest, LocalProfileLoadsApprovedFivePartitionArtifact) {
@@ -101,6 +101,10 @@ TEST(MarketReferenceArtifactTest, LocalProfileLoadsApprovedFivePartitionArtifact
   EXPECT_EQ(MarketReferenceArtifactLoader::load(
                 artifact, checksum, "2026-08-17",
                 MatchingTopologyProfile::kLocalFiveFourHundred),
+            (MarketReferenceArtifactDecision{
+                MarketReferenceArtifactAction::kProceed,
+                "MARKET_REFERENCE_ARTIFACT_READY"}));
+  EXPECT_EQ(MarketReferenceArtifactLoader{}.load(artifact, checksum, "2026-08-17"),
             (MarketReferenceArtifactDecision{
                 MarketReferenceArtifactAction::kProceed,
                 "MARKET_REFERENCE_ARTIFACT_READY"}));
@@ -119,42 +123,6 @@ TEST(MarketReferenceArtifactTest, LocalProfileAcceptsSyntheticFivePartitionArtif
             (MarketReferenceArtifactDecision{
                 MarketReferenceArtifactAction::kProceed,
                 "MARKET_REFERENCE_ARTIFACT_READY"}));
-}
-
-TEST(MarketReferenceArtifactTest, LocalProfileRejectsStandardFixture) {
-  const auto standard_artifact = load_fixture("market_reference.json");
-  const auto standard_checksum = load_fixture("market_reference.sha256");
-  const MarketReferenceArtifactDecision invalid{
-      .action = MarketReferenceArtifactAction::kStop,
-      .reason = "MARKET_REFERENCE_ARTIFACT_INVALID"};
-
-  ASSERT_FALSE(standard_artifact.empty());
-  ASSERT_FALSE(standard_checksum.empty());
-  EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                standard_artifact, standard_checksum, "2026-08-11",
-                MatchingTopologyProfile::kLocalFiveFourHundred),
-            invalid);
-}
-
-TEST(MarketReferenceArtifactTest, StandardProfileRejectsApprovedLocalFixture) {
-  if (!approved_local_fixture_available()) {
-    GTEST_SKIP() << "approved Gate1 Local artifact unavailable in clean checkout";
-  }
-  const MarketReferenceArtifactLoader loader;
-  const auto local_artifact = load_approved_local_fixture("market_reference.json");
-  const auto local_checksum = load_approved_local_fixture("market_reference.sha256");
-  const MarketReferenceArtifactDecision invalid{
-      .action = MarketReferenceArtifactAction::kStop,
-      .reason = "MARKET_REFERENCE_ARTIFACT_INVALID"};
-
-  ASSERT_FALSE(local_artifact.empty());
-  ASSERT_FALSE(local_checksum.empty());
-  EXPECT_EQ(loader.load(local_artifact, local_checksum, "2026-08-17"),
-            invalid);
-  EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                local_artifact, local_checksum, "2026-08-17",
-                MatchingTopologyProfile::kStandardFifteenOneFifty),
-            invalid);
 }
 
 TEST(MarketReferenceArtifactTest, LocalProfilePinsTheApprovedRawByteChecksum) {
@@ -284,10 +252,13 @@ TEST(MarketReferenceArtifactTest, StopsInsteadOfThrowingForOutOfRangePartition) 
 TEST(MarketReferenceArtifactTest, RejectsPartitionIdsThatNarrowToValidValues) {
   MarketReferenceArtifactLoader const loader;
   const std::array partitions = {
-      std::pair{1, 4'294'967'297LL}, std::pair{14, 4'294'967'310LL}};
+      std::pair{1, 4'294'967'297LL}, std::pair{4, 4'294'967'300LL}};
 
   for (const auto &[legal_partition, oversized_partition] : partitions) {
     auto artifact = nlohmann::json::parse(load_fixture("market_reference.json"));
+    artifact["routingPolicy"]["partitionCount"] = kLocalPartitionCount;
+    artifact["routingPolicy"]["maximumInstrumentsPerPartition"] =
+        kLocalMaximumBooksPerOwner;
     auto &assignment = artifact["routingPolicy"]["assignments"][0];
     assignment["partitionId"] = legal_partition;
     const auto legal_artifact = artifact.dump();

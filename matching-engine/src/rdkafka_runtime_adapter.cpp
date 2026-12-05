@@ -477,7 +477,7 @@ RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
     : RdkafkaMatchingEventPublisher(
           bootstrap_servers, std::move(topic), flush_timeout,
           maximum_in_flight,
-          MatchingTopologyProfile::kStandardFifteenOneFifty) {}
+          MatchingTopologyProfile::kLocalFiveFourHundred) {}
 
 RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
     const std::string &bootstrap_servers,

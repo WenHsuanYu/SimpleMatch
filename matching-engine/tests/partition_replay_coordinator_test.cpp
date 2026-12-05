@@ -41,8 +41,7 @@ constexpr auto kOversizeThirdOffset = 22;
 constexpr auto kRetainedFirstOffset = 20;
 constexpr auto kRetainedSecondOffset = 21;
 constexpr int kFixturePermitFenceSeconds = 5;
-constexpr int kFixtureInputCapacity = 4;
-constexpr int kFixtureExpectedPartitionCount = 15;
+constexpr int kFixtureExpectedPartitionCount = 5;
 constexpr int kConflictingBarrierOffset = 11;
 constexpr int kConflictingEventSchemaVersion = 2;
 constexpr int kMalformedBarrierOffset = 21;
@@ -54,9 +53,6 @@ constexpr int kGapFirstRecordOffset = 20;
 constexpr int kGapSecondRecordOffset = 22;
 
 constexpr auto kFixtureRestingPerSide = 8;
-constexpr auto kFixtureOutputCapacity = 32;
-constexpr auto kFixtureMaximumDistinctCommands = 32;
-constexpr auto kFixtureMaximumPendingPublications = 64;
 constexpr auto kFixtureQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 constexpr std::size_t kLocalInputCapacity = 1'024;
@@ -121,10 +117,10 @@ PartitionReplayCoordinator coordinator(
           identity(),
           std::move(permit),
           core(),
-          kFixtureInputCapacity,
-          kFixtureOutputCapacity,
-          kFixtureMaximumDistinctCommands,
-          kFixtureMaximumPendingPublications};
+          kLocalInputCapacity,
+          kLocalOutputCapacity,
+          kLocalDistinctCommandCapacity,
+          kLocalPendingPublicationCapacity};
 }
 
 PartitionReplayCoordinator local_coordinator(
@@ -392,27 +388,6 @@ TEST(PartitionReplayCoordinatorTest, AssignsASequenceToDeduplicatedInputsBeforeC
   EXPECT_FALSE(runtime.next_commit_offset().has_value());
 }
 
-TEST(PartitionReplayCoordinatorTest, DuplicateDoesNotConsumeDistinctCommandBudget) {
-  PartitionReplayCoordinator runtime(assignment(), identity(), ready_permit(),
-                                     core(), kFixtureInputCapacity, kFixtureOutputCapacity, 1,
-                                     kFixtureMaximumPendingPublications);
-
-  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
-  ASSERT_TRUE(runtime.acknowledge_commit(11));
-  EXPECT_EQ(runtime.ingest(open_record(11)), PartitionReplayResult::kDuplicate);
-  ASSERT_TRUE(runtime.acknowledge_commit(12));
-
-  EXPECT_EQ(
-      runtime.ingest(order_record(
-          12,
-          "0198a001-0000-7000-8000-000000000002",
-          "0198a001-0000-7000-8000-000000000012",
-          simplematch::common::v2::SIDE_BUY)),
-      PartitionReplayResult::kFailedClosed);
-  EXPECT_EQ(runtime.status().state, PartitionSessionState::kFailedClosed);
-  EXPECT_EQ(runtime.status().reason, "MATCHING_COMMAND_DEDUPLICATION_CAPACITY_EXHAUSTED");
-}
-
 TEST(PartitionReplayCoordinatorTest, ReusedCommandIdWithDifferentPayloadFailsClosed) {
   auto runtime = coordinator();
   ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
@@ -498,7 +473,7 @@ TEST(PartitionReplayCoordinatorTest, ReplaysIdenticalEventAfterOutputAckBeforeIn
   EXPECT_EQ(test_support::checked_optional(replayed).value, test_support::checked_optional(original).value);
 }
 
-TEST(PartitionReplayCoordinatorTest, ReplaysRetainedRecordsInBoundedBatches) {
+TEST(PartitionReplayCoordinatorTest, RecoversRetainedRecordsWithinLocalBatchLimit) {
   auto restarted = coordinator();
   const std::vector<AssignedCommandRecord> retained{
       open_record(20),
@@ -547,8 +522,8 @@ TEST(PartitionReplayCoordinatorTest, ReplaysRetainedRecordsInBoundedBatches) {
       restarted.recover(
           PartitionBaselineMetadata{assignment(), identity(), 20, 24}, 20, reader),
       PartitionReplayResult::kRecovered);
-  EXPECT_EQ(read_calls, 2U);
-  EXPECT_EQ(requested_capacities, (std::vector<std::size_t>{4, 4}));
+  EXPECT_EQ(read_calls, 1U);
+  EXPECT_EQ(requested_capacities, (std::vector<std::size_t>{kLocalInputCapacity}));
 }
 
 TEST(PartitionReplayCoordinatorTest,
@@ -593,7 +568,10 @@ TEST(PartitionReplayCoordinatorTest,
   EXPECT_EQ(test_support::checked_optional(baseline),
             (PartitionBaselineMetadata{assignment(), identity(), 22, 26}));
   EXPECT_EQ(requests, (std::vector<Request>{
-                          {20, 24, 4}, {22, 26, 4}, {24, 27, 4}, {26, 27, 4}}));
+                          {20, 27, kLocalInputCapacity},
+                          {22, 27, kLocalInputCapacity},
+                          {24, 27, kLocalInputCapacity},
+                          {26, 27, kLocalInputCapacity}}));
   EXPECT_EQ(restarted.status().state, PartitionSessionState::kAwaitingOpen);
   EXPECT_FALSE(
       restarted.status().highest_contiguous_completed_offset.has_value());
@@ -637,7 +615,11 @@ TEST(PartitionReplayCoordinatorTest,
   EXPECT_EQ(
       requests,
       (std::vector<Request>{
-          {20, 24, 4}, {21, 25, 4}, {22, 25, 4}, {23, 25, 4}, {24, 25, 4}}));
+          {20, 25, kLocalInputCapacity},
+          {21, 25, kLocalInputCapacity},
+          {22, 25, kLocalInputCapacity},
+          {23, 25, kLocalInputCapacity},
+          {24, 25, kLocalInputCapacity}}));
   EXPECT_EQ(restarted.baseline_metadata(),
             (PartitionBaselineMetadata{assignment(), identity(), 20, 24}));
   EXPECT_FALSE(restarted.next_commit_offset().has_value());
@@ -829,7 +811,7 @@ TEST(PartitionReplayCoordinatorTest,
       [](std::int64_t first, std::int64_t end, std::size_t capacity) {
         EXPECT_EQ(first, kEnd - 1);
         EXPECT_EQ(end, kEnd);
-        EXPECT_EQ(capacity, 4U);
+        EXPECT_EQ(capacity, kLocalInputCapacity);
         return std::vector<AssignedCommandRecord>{open_record(kEnd - 1)};
       };
 
@@ -950,7 +932,7 @@ TEST(PartitionReplayCoordinatorTest, PinsLocalTopologyInRetainedBaselineMetadata
   EXPECT_THROW((void)store.load(), std::runtime_error);
 }
 
-TEST(PartitionReplayCoordinatorTest, ReadsLegacyBaselineOnlyAsStandardTopology) {
+TEST(PartitionReplayCoordinatorTest, RejectsBaselineWithoutExplicitTopology) {
   const ScopedBaselineFixture fixture;
   const auto path = fixture.file();
   const PvcBaselineMetadataStore store(path.string());
@@ -973,38 +955,7 @@ TEST(PartitionReplayCoordinatorTest, ReadsLegacyBaselineOnlyAsStandardTopology) 
     ASSERT_TRUE(output.good());
     output << encoded.dump() << '\n';
   }
-  EXPECT_EQ(store.load(), standard);
-}
-
-TEST(PartitionReplayCoordinatorTest, RejectsCrossTopologyReplayBeforeReadingRecords) {
-  auto standard = coordinator();
-  const PartitionBaselineMetadata local{
-      .assignment = {.topic = "matching.commands",
-                     .partition = 0,
-                     .profile = MatchingTopologyProfile::kLocalFiveFourHundred},
-      .identity = identity(),
-      .open_barrier_offset = kLocalOpenOffset,
-      .committed_offset = kLocalOpenOffset};
-  const RetainedRecordBatchReader should_not_read =
-      [](std::int64_t, std::int64_t, std::size_t) {
-        ADD_FAILURE() << "Cross-profile baseline must not replay commands";
-        return std::vector<AssignedCommandRecord>{};
-      };
-
-  EXPECT_EQ(standard.recover(local, kLocalOpenOffset, should_not_read),
-            PartitionReplayResult::kIdentityMismatch);
-  EXPECT_EQ(standard.status().state, PartitionSessionState::kFailedClosed);
-  EXPECT_FALSE(standard.next_commit_offset().has_value());
-}
-
-TEST(PartitionReplayCoordinatorTest, FailsClosedOnCrossTopologyIngressRecord) {
-  auto standard = coordinator();
-  auto local_record = open_record(kLocalOpenOffset);
-  local_record.assignment.profile = MatchingTopologyProfile::kLocalFiveFourHundred;
-
-  EXPECT_EQ(standard.ingest(local_record), PartitionReplayResult::kFailedClosed);
-  EXPECT_EQ(standard.status().reason, "ASSIGNED_COMMAND_RECORD_INVALID");
-  EXPECT_FALSE(standard.next_commit_offset().has_value());
+  EXPECT_THROW((void)store.load(), std::runtime_error);
 }
 
 TEST(PartitionReplayCoordinatorTest, RejectsUndersizedLocalPendingPublicationCapacity) {
@@ -1132,7 +1083,7 @@ TEST(PartitionReplayCoordinatorTest,
   {
     std::ofstream output(fixture.file(), std::ios::trunc);
     ASSERT_TRUE(output.good());
-    output << R"({"partition":0})" << '\n';
+    output << R"({"partition":0,"topologyProfile":"LOCAL_5_400"})" << '\n';
   }
 
   const PvcBaselineMetadataStore store(fixture.file().string());

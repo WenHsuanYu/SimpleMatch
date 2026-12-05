@@ -368,7 +368,7 @@ DeterministicMatchingCore::DeterministicMatchingCore(
     : DeterministicMatchingCore(assigned_instruments,
                                 maximum_resting_orders_per_instrument,
                                 owned_partition,
-                                MatchingTopologyProfile::kStandardFifteenOneFifty) {}
+                                MatchingTopologyProfile::kLocalFiveFourHundred) {}
 
 DeterministicMatchingCore::DeterministicMatchingCore(
     const std::vector<CoreInstrument>& assigned_instruments,

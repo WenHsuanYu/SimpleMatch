@@ -7,10 +7,9 @@
 
 namespace simplematch::matching {
 
-/** The two approved, environment-bound Matching topologies. */
+/** The one approved Matching topology for current Local deployments. */
 enum class MatchingTopologyProfile : std::uint8_t {
   kLocalFiveFourHundred,
-  kStandardFifteenOneFifty,
 };
 
 struct MatchingTopologyLimits {
@@ -33,23 +32,11 @@ inline constexpr MatchingTopologyLimits kLocalFiveFourHundredLimits{
     .maximum_resting_orders_per_side = 1024,
 };
 
-inline constexpr MatchingTopologyLimits kStandardFifteenOneFiftyLimits{
-    .partition_count = 15,
-    .maximum_books_per_owner = 150,
-    .input_capacity = 1024,
-    .output_capacity = 524'288,
-    .maximum_pending_publications = 524'288,
-    .maximum_distinct_commands = 500'000,
-    .maximum_resting_orders_per_side = 1024,
-};
-
 [[nodiscard]] constexpr MatchingTopologyLimits matching_topology_limits(
     MatchingTopologyProfile profile) noexcept {
   switch (profile) {
     case MatchingTopologyProfile::kLocalFiveFourHundred:
       return kLocalFiveFourHundredLimits;
-    case MatchingTopologyProfile::kStandardFifteenOneFifty:
-      return kStandardFifteenOneFiftyLimits;
   }
   return {};
 }
@@ -58,9 +45,6 @@ inline constexpr MatchingTopologyLimits kStandardFifteenOneFiftyLimits{
 parse_matching_topology_profile(std::string_view name) noexcept {
   if (name == "LOCAL_5_400") {
     return MatchingTopologyProfile::kLocalFiveFourHundred;
-  }
-  if (name == "STANDARD_15_150") {
-    return MatchingTopologyProfile::kStandardFifteenOneFifty;
   }
   return std::nullopt;
 }

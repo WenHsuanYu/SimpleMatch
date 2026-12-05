@@ -1187,7 +1187,7 @@ TEST(MatchingRuntimeTest, OutputBackpressureLeavesTheInputCommandUnconsumed) {
   EXPECT_EQ(runtime.output_size(), 2U);
 
   ASSERT_TRUE(runtime.submit(CoreCommand::open(
-      context(), uuid("0198a001-0000-7000-8000-000000000004"), 15)));
+      context(), uuid("0198a001-0000-7000-8000-000000000004"), 5)));
 
   EXPECT_EQ(runtime.process_one(), MatchingRuntimeStep::kOutputBackpressured);
   EXPECT_EQ(runtime.input_size(), 1U);

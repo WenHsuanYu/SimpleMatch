@@ -41,7 +41,7 @@ class MatchingCommandDecoder {
 public:
   explicit MatchingCommandDecoder(
       MatchingTopologyProfile profile =
-          MatchingTopologyProfile::kStandardFifteenOneFifty) noexcept
+          MatchingTopologyProfile::kLocalFiveFourHundred) noexcept
       : profile_(profile) {}
 
   [[nodiscard]] MatchingCommandDecodeResult decode(std::string_view payload) const;

@@ -73,8 +73,6 @@ std::string_view topology_profile_name(MatchingTopologyProfile profile) {
   switch (profile) {
     case MatchingTopologyProfile::kLocalFiveFourHundred:
       return "LOCAL_5_400";
-    case MatchingTopologyProfile::kStandardFifteenOneFifty:
-      return "STANDARD_15_150";
   }
   return {};
 }
@@ -138,9 +136,8 @@ nlohmann::json metadata_json(const PartitionBaselineMetadata &metadata) {
 
 PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
   const auto &partition = value.at("partition");
-  // Historical PVC coordinates belong exclusively to the original Standard topology.
-  const auto profile_name =
-      value.value("topologyProfile", std::string("STANDARD_15_150"));
+  // A fresh Local baseline must pin its topology explicitly; never guess a legacy profile.
+  const auto profile_name = value.at("topologyProfile").get<std::string>();
   const auto profile = parse_matching_topology_profile(profile_name);
   if (!profile.has_value()) {
     throw std::runtime_error("PVC baseline specifies an unsupported Matching topology profile");

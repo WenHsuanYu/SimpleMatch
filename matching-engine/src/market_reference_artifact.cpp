@@ -25,7 +25,7 @@ constexpr std::string_view kChecksumMismatch =
     "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH";
 constexpr std::string_view kInvalid = "MARKET_REFERENCE_ARTIFACT_INVALID";
 constexpr std::size_t kMaximumPartitionCount = static_cast<std::size_t>(
-    matching_topology_limits(MatchingTopologyProfile::kStandardFifteenOneFifty)
+    matching_topology_limits(MatchingTopologyProfile::kLocalFiveFourHundred)
         .partition_count);
 constexpr std::size_t kSha256HexLength = 64;
 constexpr unsigned int kSha256DigestLength = 32;
@@ -218,7 +218,7 @@ MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
     std::string_view artifact_json, std::string_view external_checksum,
     std::string_view expected_trading_day) const {
   return load(artifact_json, external_checksum, expected_trading_day,
-              MatchingTopologyProfile::kStandardFifteenOneFifty);
+              MatchingTopologyProfile::kLocalFiveFourHundred);
 }
 
 MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
