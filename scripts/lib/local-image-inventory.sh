@@ -15,8 +15,6 @@ SIMPLEMATCH_LOCAL_IMAGE_INVENTORY=(
   'spring|risk-service|:services:risk-service|simplematch/risk-service'
   'spring|persistence|:services:persistence|simplematch/persistence'
   'java|unified-market-data|deploy/docker/Dockerfile.unified-market-data|simplematch/unified-market-data'
-  'spring|market-data-projection|:services:market-data-projection|simplematch/market-data-projection'
-  'spring|marketdata-streamer|:services:marketdata-streamer|simplematch/marketdata-streamer'
   'spring|query-service|:services:query-service|simplematch/query-service'
   'spring|quickfix-gateway|:services:quickfix-gateway|quickfix-gateway'
   'flyway|flyway-runner|deploy/docker/Dockerfile.flyway-runner|simplematch/flyway-runner'
@@ -143,8 +141,6 @@ simplematch_local_image_inventory_local_overlay_services() {
   for entry in "${SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}"; do
     IFS='|' read -r image_class service build_source repository <<<"$entry"
     [[ "$image_class" == verification ]] && continue
-    # Retired Market Data owners remain buildable but are not deployed in Local Unified.
-    [[ "$service" == market-data-projection || "$service" == marketdata-streamer ]] && continue
     printf '%s\n' "$service"
   done
 }

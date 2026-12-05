@@ -13,9 +13,7 @@ include(
     ":shared-java:simplematch-contracts",
     ":shared-java:market-reference-contract",
     ":services:account-service",
-    ":services:market-data-projection",
     ":services:unified-market-data",
-    ":services:marketdata-streamer",
     ":services:query-service",
     ":services:persistence",
     ":services:quickfix-gateway",
@@ -33,9 +31,7 @@ project(":shared-java:simplematch-config").projectDir = file("shared-java/simple
 project(":shared-java:simplematch-contracts").projectDir = file("shared-java/simplematch-contracts")
 project(":shared-java:market-reference-contract").projectDir = file("shared-java/market-reference-contract")
 project(":services:account-service").projectDir = file("services/account-service")
-project(":services:market-data-projection").projectDir = file("services/market-data-projection")
 project(":services:unified-market-data").projectDir = file("services/unified-market-data")
-project(":services:marketdata-streamer").projectDir = file("services/marketdata-streamer")
 project(":services:query-service").projectDir = file("services/query-service")
 project(":services:persistence").projectDir = file("services/persistence")
 project(":services:quickfix-gateway").projectDir = file("services/quickfix-gateway")

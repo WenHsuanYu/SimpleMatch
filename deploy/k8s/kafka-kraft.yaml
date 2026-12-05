@@ -287,18 +287,6 @@ data:
     ensure_topic simplematch-connect-configs 1 compact
     ensure_topic simplematch-connect-offsets 1 compact
     ensure_topic simplematch-connect-status 1 compact
-    # The approved Local Unified service reads matching.events directly.
-    # Other profiles retain the historical CDC publication inventory.
-    case "${SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA:-false}" in
-      true) ;;
-      false)
-        ensure_topic marketdata.events 5 delete
-        ensure_topic simplematch-market-data-connect-configs 1 compact
-        ensure_topic simplematch-market-data-connect-offsets 1 compact
-        ensure_topic simplematch-market-data-connect-status 1 compact ;;
-      *) fail "SIMPLEMATCH_LOCAL_UNIFIED_MARKET_DATA must be true or false" ;;
-    esac
-
     printf 'Kafka KRaft topic contract provisioned through %s.\n' "$bootstrap"
 ---
 apiVersion: apps/v1

@@ -40,19 +40,6 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: market-data-projection
-  labels:
-    app.kubernetes.io/name: market-data-projection
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: market-data-projection
-      app.kubernetes.io/component: java-service
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
   name: query-service
   labels:
     app.kubernetes.io/name: query-service

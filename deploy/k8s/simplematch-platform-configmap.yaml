@@ -18,10 +18,9 @@ data:
         topics:
           matching-commands: matching.commands
           matching-events: matching.events
-          marketdata-events: marketdata.events
         partitions:
-          matching-commands: 15
-          matching-events: 15
+          matching-commands: 5
+          matching-events: 5
       grpc:
         targets:
           account-service: dns:///account-service:50051

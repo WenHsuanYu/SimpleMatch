@@ -789,16 +789,12 @@ verify_kafka_topic_contracts() {
     check_deadline
     kafka_topic_contract_check "$pod" "$topic" "$partitions" "$cleanup_policy" "$retention_ms"
   done <<'EOF_TOPIC_CONTRACTS'
-matching.commands	15	delete	2592000000
-matching.events	15	delete	2592000000
-account.lifecycle	15	delete	2592000000
-marketdata.events	15	delete	2592000000
+matching.commands	5	delete	2592000000
+matching.events	5	delete	2592000000
+account.lifecycle	5	delete	2592000000
 simplematch-connect-configs	1	compact	2592000000
 simplematch-connect-offsets	25	compact	2592000000
 simplematch-connect-status	3	compact	2592000000
-simplematch-market-data-connect-configs	1	compact	2592000000
-simplematch-market-data-connect-offsets	25	compact	2592000000
-simplematch-market-data-connect-status	3	compact	2592000000
 EOF_TOPIC_CONTRACTS
 }
 

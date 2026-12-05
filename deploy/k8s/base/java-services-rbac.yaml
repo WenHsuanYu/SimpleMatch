@@ -16,17 +16,7 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: market-data-projection
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
   name: query-service
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: marketdata-streamer
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -73,20 +63,6 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: market-data-projection-configuration-reader
-rules:
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["simplematch-platform-config", "market-data-projection-config"]
-    verbs: ["get"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    resourceNames: ["market-data-projection-secrets"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
   name: query-service-configuration-reader
 rules:
   - apiGroups: [""]
@@ -96,20 +72,6 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["query-service-secrets"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: marketdata-streamer-configuration-reader
-rules:
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    resourceNames: ["simplematch-platform-config", "marketdata-streamer-config"]
-    verbs: ["get"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    resourceNames: ["marketdata-streamer-secrets"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -151,18 +113,6 @@ roleRef:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: market-data-projection-configuration-reader
-subjects:
-  - kind: ServiceAccount
-    name: market-data-projection
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: market-data-projection-configuration-reader
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
   name: query-service-configuration-reader
 subjects:
   - kind: ServiceAccount
@@ -171,15 +121,3 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: query-service-configuration-reader
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: marketdata-streamer-configuration-reader
-subjects:
-  - kind: ServiceAccount
-    name: marketdata-streamer
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: marketdata-streamer-configuration-reader

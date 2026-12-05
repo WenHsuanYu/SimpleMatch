@@ -83,56 +83,6 @@ SELECT pg_temp.expect_rejected(
     'UPDATE query_service.active_market_reference SET routing_partition = 5', '23514');
 UPDATE query_service.active_market_reference SET routing_partition = 4;
 
--- SQL's UNKNOWN value must not admit a half-present trade.
-INSERT INTO market_data_projection.instrument_market_data (
-    venue_mic, symbol, instrument_sequence, redis_snapshot_pending, updated_at_unix_ms
-) VALUES ('XTAI', 'ABCDEFGHIJKL', 1, false, 1);
-SELECT pg_temp.expect_rejected(
-    'UPDATE market_data_projection.instrument_market_data SET last_trade_quantity_shares = 1', '23514');
-UPDATE market_data_projection.instrument_market_data
-SET last_trade_price_units = 10000, last_trade_quantity_shares = 1;
-SELECT pg_temp.expect_rejected(
-    'UPDATE market_data_projection.instrument_market_data SET last_trade_quantity_shares = NULL', '23514');
-
-INSERT INTO market_data_projection.order_book_entries VALUES (
-    '00000000-0000-0000-0000-000000000001', 'XTAI', 'ABCDEFGHIJKL', 'B',
-    10000, 1, decode(repeat('ab', 32), 'hex')
-);
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.order_book_entries
-        SET last_event_id = decode(repeat('ab', 31), 'hex')$sql$, '23514');
-INSERT INTO market_data_projection.market_data_events_outbox
-    (event_id, source_matching_event_id, message_key, topic, payload, created_at_unix_ms,
-     source_payload_sha256) VALUES (
-    decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'),
-    'XTAI:ABCDEFGHIJKL', 'marketdata.events', decode('01', 'hex'), 1,
-    decode(repeat('ef', 32), 'hex')
-);
-
--- Streamer owns a separate positive-version, nonempty snapshot floor per instrument.
-INSERT INTO marketdata_streamer.accepted_market_data_snapshot
-    (venue_mic, symbol, instrument_sequence, snapshot_payload)
-VALUES ('XTAI', '2330', 1, decode('01', 'hex'));
-SELECT pg_temp.expect_rejected(
-    'UPDATE marketdata_streamer.accepted_market_data_snapshot SET instrument_sequence = 0', '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE marketdata_streamer.accepted_market_data_snapshot
-        SET snapshot_payload = decode('', 'hex')$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$INSERT INTO marketdata_streamer.accepted_market_data_snapshot VALUES
-        ('XTAI', '2330', 2, decode('02', 'hex'))$sql$, '23505');
-INSERT INTO marketdata_streamer.snapshot_identity_fingerprint VALUES
-    (decode(repeat('ab', 32), 'hex'), decode(repeat('cd', 32), 'hex'));
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE marketdata_streamer.snapshot_identity_fingerprint
-        SET event_id = decode('01', 'hex')$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE marketdata_streamer.snapshot_identity_fingerprint
-        SET business_sha256 = decode('01', 'hex')$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$INSERT INTO marketdata_streamer.snapshot_identity_fingerprint VALUES
-        (decode(repeat('ab', 32), 'hex'), decode(repeat('ef', 32), 'hex'))$sql$, '23505');
-
 -- The legacy projection model is retired, while current facts remain queryable.
 DO $$ BEGIN
     IF to_regclass('persistence.orders') IS NOT NULL
@@ -239,20 +189,6 @@ DO $$ BEGIN
         RAISE EXCEPTION 'Complete FIX session identity did not round-trip';
     END IF;
 END $$;
-
--- The same canonical symbol rules apply at the projection SQL seam.
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.order_book_entries SET symbol = 'abc'$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.order_book_entries SET symbol = 'a-b'$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.order_book_entries SET symbol = ' '$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.instrument_market_data SET symbol = 'abc'$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.instrument_market_data SET symbol = 'a-b'$sql$, '23514');
-SELECT pg_temp.expect_rejected(
-    $sql$UPDATE market_data_projection.instrument_market_data SET symbol = ' '$sql$, '23514');
 
 -- The database guards state/code shape; applications own nonblank detail validation.
 SELECT pg_temp.expect_rejected(

@@ -19,7 +19,6 @@ resources:
   - ../quickfix-gateway-pod-disruption-budget.yaml
   - ../kafka-connect-pod-disruption-budget.yaml
   - java-services-pod-disruption-budgets.yaml
-  - ../marketdata-streamer.yaml
   - java-services.yaml
   - java-services-configmaps.yaml
   - java-services-rbac.yaml
