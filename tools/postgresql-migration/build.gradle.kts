@@ -8,6 +8,10 @@ application {
     mainClass.set("com.simplematch.tools.postgresql.PostgresOwnerMigrationMain")
 }
 
+tasks.named<JavaExec>("run") {
+    workingDir = rootProject.projectDir
+}
+
 dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(project(":tools:postgresql-bootstrap"))
