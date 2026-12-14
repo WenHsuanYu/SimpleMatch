@@ -585,7 +585,7 @@ TEST(MatchingCapacityEnvelopeTest, DISABLED_Staged400Books1024PerSide) {
   const char* approval = std::getenv("SIMPLEMATCH_HIGH_ENVELOPE_APPROVAL");
   if (approval == nullptr ||
       std::string_view(approval) != "RUN_2457600_CORE_COMMANDS") {
-    GTEST_SKIP()
+    FAIL()
         << "Set SIMPLEMATCH_HIGH_ENVELOPE_APPROVAL=RUN_2457600_CORE_COMMANDS "
            "and --gtest_also_run_disabled_tests with an exact test filter";
   }

@@ -20,6 +20,11 @@ These instructions apply to the whole repository.
   Verify the cleanup with the requested change. If a file has no suitable cleanup, continue with the requested change.
 - Follow the [test lifecycle rules](docs/development/development-workflow.md#test-lifecycle)
   for temporary verification tools and when you add, keep, or retire a regression test.
+- Test SimpleMatch's behavior and integration at the highest decisive public seam.
+  Trust mature infrastructure's normal supported contracts; do not build
+  mandatory tests for its internal mechanics or hypothetical faults outside
+  the current Local failure model. Preserve independent domain correctness,
+  security and intentional fault/recovery oracles.
 - For local resource cleanup, follow the [resource lifecycle rules](docs/operations/local-registry-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
   Verify ownership and authorization before cleanup. Use exact identities for manual removal.
   Use `scripts/simplematch-clean-local-disk.sh` for routine cluster-wide CRI pruning under the documented ownership and namespace/PV checks.
@@ -100,8 +105,12 @@ Follow the development workflow if no applicable skill is available or permitted
 - Refresh the graph after material changes to code structure or cross-file dependencies when the tool and task scope permit it.
   If a required refresh cannot run, report that the graph may be stale.
 
-## Kubernetes / kind image runtime integrity
+## Kubernetes / kind image transport
 
-- Before deploying or certifying workloads that depend on pinned node-local helper images, verify execution on each eligible kind worker.
-  Follow [kind worker image execution and recovery](docs/operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
+- For disposable Local verification, select AMD64 at native build/pull/export and use
+  the fixed verification-local tag without an OS lease. Operators must serialize
+  verification runs sharing a Docker daemon. Trust native import and actual workload
+  readiness, Job completion and domain assertions. Do not add image execution
+  probe Pods or repeat OCI, runtime platform or image-ID verification.
+  Follow [kind image execution and recovery](docs/operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
 - Obtain explicit authorization from the workstation owner before you delete or rebuild the canonical kind cluster.

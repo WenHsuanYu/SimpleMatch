@@ -40,7 +40,6 @@ class SingleDailyArtifactTest {
     final String calculated = ArtifactChecksum.sha256(bytes);
     assertThat(Files.readString(day.resolve("market_reference.sha256")).trim())
         .isEqualTo(calculated);
-    assertThat(day.resolve("delivery/manifest.yaml")).exists();
     final var artifact =
         new MarketReferenceArtifactCodec(new ObjectMapper())
             .readVerified(bytes, calculated, java.time.LocalDate.of(2026, 8, 11));

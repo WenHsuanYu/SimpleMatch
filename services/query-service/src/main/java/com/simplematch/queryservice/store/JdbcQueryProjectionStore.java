@@ -18,7 +18,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcOperations;
 
-/** JDBC adapter that keeps PostgreSQL durable state ahead of the optional Redis read cache. */
+/** JDBC adapter for durable Query projections. */
 public final class JdbcQueryProjectionStore implements QueryProjectionStore {
   private final JdbcOperations jdbcTemplate;
 

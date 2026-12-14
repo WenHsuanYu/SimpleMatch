@@ -22,7 +22,22 @@ class VerificationRunTest {
   @TempDir Path temporary;
 
   @Test
-  void replacedEvidenceRootDeniesDiagnosticsAndUnsafeCleanup() throws Exception {
+  void refusesExistingEvidenceWithoutStartingResources() throws Exception {
+    final var resources = new ResourceFixture(temporary.resolve("external"));
+    final Path existing = Files.createDirectory(temporary.resolve("existing"));
+    final Path sentinel = Files.writeString(existing.resolve("foreign.txt"), "preserve");
+    assertThrows(java.nio.file.FileAlreadyExistsException.class,
+        () -> VerificationRun.verify(request(existing), resources,
+            run -> {
+              throw new AssertionError("scenario must not start");
+            }));
+    assertEquals("preserve", Files.readString(sentinel));
+    assertEquals(0, resources.cleanupCount);
+    assertEquals(null, resources.owned);
+  }
+
+  @Test
+  void unavailableEvidenceNeverPreventsOwnedCleanup() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("root-replaced-external"));
     final Path foreign = Files.createDirectory(temporary.resolve("foreign-evidence-root"));
     final Path diagnostic = foreign.resolve("diagnostic.txt");
@@ -37,9 +52,9 @@ class VerificationRunTest {
         }));
     assertSame(primary, failure);
     assertEquals("foreign diagnostic", Files.readString(diagnostic));
-    assertEquals(0, resources.cleanupCount,
-        "Ownership uncertainty requires manual cleanup, not a redirected cleanup");
-    assertTrue(Files.exists(resources.owned));
+    assertEquals(1, resources.cleanupCount,
+        "Evidence availability must not control cleanup of independently owned resources");
+    assertFalse(Files.exists(resources.owned));
   }
 
   @Test
@@ -168,7 +183,7 @@ class VerificationRunTest {
   }
 
   @Test
-  void everyRunCleansUpAndReleasesTheEnvironmentLease() throws Exception {
+  void everyRunCleansUpAndAllowsTheNextFreshRun() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     final Path evidence = temporary.resolve("first-run");
     VerificationRun.verify(
@@ -240,7 +255,7 @@ class VerificationRunTest {
   }
 
   private VerificationRequest request(Path evidence) {
-    return new VerificationRequest(evidence, temporary.resolve("leases"));
+    return new VerificationRequest(evidence);
   }
 
   private static final class ResourceFixture implements VerificationResources {
@@ -258,9 +273,7 @@ class VerificationRunTest {
     }
 
     @Override
-    public String preflight() {
-      return "observed-fixture-daemon";
-    }
+    public void preflight() {}
 
     @Override
     public void create(VerificationContext run) throws IOException {

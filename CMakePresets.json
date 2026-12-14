@@ -112,6 +112,11 @@
     {
       "name": "dev-debug",
       "configurePreset": "dev-debug",
+      "filter": {
+        "exclude": {
+          "label": "approved-local-artifact"
+        }
+      },
       "output": {
         "verbosity": "verbose",
         "outputOnFailure": true
@@ -120,6 +125,11 @@
     {
       "name": "ci-fast",
       "configurePreset": "ci-fast",
+      "filter": {
+        "exclude": {
+          "label": "approved-local-artifact"
+        }
+      },
       "output": {
         "verbosity": "verbose",
         "outputOnFailure": true
@@ -128,6 +138,11 @@
     {
       "name": "ci-sanitize",
       "configurePreset": "ci-sanitize",
+      "filter": {
+        "exclude": {
+          "label": "approved-local-artifact"
+        }
+      },
       "output": {
         "verbosity": "verbose",
         "outputOnFailure": true

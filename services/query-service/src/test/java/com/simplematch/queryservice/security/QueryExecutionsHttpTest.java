@@ -44,7 +44,6 @@ class QueryExecutionsHttpTest {
   @Autowired private QueryProjectionApplicationService projections;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private QueryReadTestDataSource dataSource;
-  @Autowired private QueryReadCacheProbe cache;
   private MockMvc http;
 
   @DynamicPropertySource
@@ -56,7 +55,6 @@ class QueryExecutionsHttpTest {
   void prepareOwnedFixtures() {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     dataSource.resetControls();
-    cache.reset();
     store.resetForReplay();
     QueryAccountHttpFixtures.projectAccounts(projections);
     QueryOrderHttpFixtures.seed(jdbc);
@@ -114,20 +112,16 @@ class QueryExecutionsHttpTest {
     } else {
       result.andExpect(content().string(""));
     }
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
-  void missingParentCannotBeAnAuthorizedEmptyCollectionOrCachedSuccess() throws Exception {
-    cache.seedLegacyExecutions(QueryOrderHttpFixtures.MISSING_PARENT.toString(),
-        QueryOrderHttpFixtures.MISSING_PARENT.toString(), QueryAccountHttpFixtures.X);
+  void missingParentCannotBeAnAuthorizedEmptyCollection() throws Exception {
     http.perform(get("/api/v1/orders/{id}/executions", QueryOrderHttpFixtures.MISSING_PARENT)
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isNotFound()).andExpect(content().string(""));
     http.perform(get("/api/v1/orders/{id}/executions", QueryOrderHttpFixtures.Y_EMPTY.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isNotFound()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @ParameterizedTest
@@ -145,7 +139,6 @@ class QueryExecutionsHttpTest {
     http.perform(get("/api/v1/orders/{id}/executions", supplied)
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isBadRequest()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -159,42 +152,12 @@ class QueryExecutionsHttpTest {
   }
 
   @Test
-  void ignoresStaleForeignFullEnvelopesWithoutCacheReadsFillsOrClears() throws Exception {
-    final var selected = QueryOrderHttpFixtures.X_EXECUTED;
-    final var foreign = QueryOrderHttpFixtures.Y_EXECUTED;
-    cache.seedLegacyExecutions(selected.orderId().toString(), foreign.orderId().toString(),
-        foreign.accountId().toString());
-    http.perform(
-            get("/api/v1/orders/{id}/executions", selected.orderId())
-                .header(
-                    "Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data[0].orderId").value(selected.orderId().toString()))
-        .andExpect(jsonPath("$.data[0].accountId").value(selected.accountId().toString()))
-        .andExpect(jsonPath("$.data[0].fillQuantityShares").value(5))
-        .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-        .andExpect(
-            content()
-                .string(Matchers.not(Matchers.containsString(foreign.accountId().toString()))));
-    cache.seedLegacyExecutions(selected.orderId().toString(), selected.orderId().toString(),
-        selected.accountId().toString());
-    http.perform(get("/api/v1/orders/{id}/executions", selected.orderId())
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
-        .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].fillQuantityShares").value(5));
-    assertThat(cache.untouched()).isTrue();
-    assertThat(cache.entries()).isEqualTo(1);
-  }
-
-  @Test
-  void unavailableOwnershipCannotFallBackToWarmCollection() throws Exception {
+  void unavailableOwnershipFailsClosed() throws Exception {
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    cache.seedLegacyExecutions(
-        order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
     dataSource.unavailable(true);
     http.perform(get("/api/v1/orders/{id}/executions", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -205,7 +168,6 @@ class QueryExecutionsHttpTest {
     http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -215,7 +177,6 @@ class QueryExecutionsHttpTest {
     http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -228,7 +189,6 @@ class QueryExecutionsHttpTest {
     http.perform(get("/api/v1/orders/{id}/executions", parent.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-c")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test

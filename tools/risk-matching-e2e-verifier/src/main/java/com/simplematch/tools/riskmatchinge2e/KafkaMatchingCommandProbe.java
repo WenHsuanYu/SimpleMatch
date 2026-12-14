@@ -59,7 +59,13 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
   public ProbeResult awaitCommand(
       String commandId, int expectedPartition, Map<Integer, Long> offsetsBefore, Duration timeout) {
 
-    final List<ObservedRecord> matches = observer.collectMatches(commandId, offsetsBefore, timeout);
+    if (commandId == null || commandId.isBlank()) {
+      throw new IllegalArgumentException("command id is required");
+    }
+    final List<ObservedRecord> matches = observer.collectMatches(
+        record -> commandId.equals(record.key())
+            || commandId.equals(decodeCommand(record.value()).getHeader().getCommandId()),
+        offsetsBefore, timeout);
 
     validateMatches(matches, commandId, expectedPartition);
 
@@ -148,6 +154,10 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     final ObservedRecord first = matches.getFirst();
 
     for (ObservedRecord match : matches) {
+      if (!commandId.equals(match.key())
+          || !commandId.equals(decodeCommand(match.value()).getHeader().getCommandId())) {
+        throw new IllegalStateException("Kafka record key does not match the command ID");
+      }
       if (match.partition() != expectedPartition) {
         throw new IllegalStateException("command_id=" + commandId + " appeared on partition "
                 + match.partition() + " instead of persisted artifact partition "

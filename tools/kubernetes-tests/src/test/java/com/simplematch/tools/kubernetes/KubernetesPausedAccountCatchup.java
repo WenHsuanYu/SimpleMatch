@@ -6,22 +6,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.InputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** Proves that Kafka events published with zero Query tasks reached durable Query projections. */
+/** Proves that Kafka events published with zero Query Pods reached durable Query projections. */
 final class KubernetesPausedAccountCatchup {
   private static final String TOPIC = "account.lifecycle";
   private final String jobName;
@@ -46,7 +42,7 @@ final class KubernetesPausedAccountCatchup {
       SELECT json_build_object(
         'inbox', (SELECT COALESCE(json_agg(json_build_object(
           'eventId', event_id::text, 'topic', source_topic, 'partition', partition_id,
-          'offset', offset_value, 'payloadSha256', encode(payload_sha256, 'hex'))), '[]'::json)
+          'offset', offset_value)), '[]'::json)
           FROM query_service.projection_inbox
           WHERE event_id IN (:'first', :'second')),
         'accounts', (SELECT COALESCE(json_agg(json_build_object(
@@ -57,7 +53,6 @@ final class KubernetesPausedAccountCatchup {
       )::text;
       """;
 
-  private final KubernetesBusinessEnvironment.PublicOrder context;
   private final MatchingTopologyProfile profile;
   private final KubernetesScenarioTarget target;
   private final KubernetesPostgres postgres;
@@ -76,7 +71,6 @@ final class KubernetesPausedAccountCatchup {
       throw new IllegalArgumentException("paused Account publication requires Query V2 or V3");
     }
     jobName = "query-paused-account-events-v" + generation;
-    this.context = context;
     profile = KubernetesExpectedTopology.from(context);
     target = context.target();
     postgres = new KubernetesPostgres(target);
@@ -108,10 +102,8 @@ final class KubernetesPausedAccountCatchup {
             seeds.get(1).accountId());
   }
 
-  void publishWhileStopped(
-      KubernetesQueryStopFence fence, List<KubernetesQueryStopFence.Task> oldTasks)
-      throws Exception {
-    fence.awaitStopped(oldTasks, Duration.ofSeconds(20));
+  void publishWhileStopped() throws Exception {
+    target.awaitNoPods("query-service");
     stoppedCheckpoints = checkpoints();
     assertTrue(
         emptyProjections(projections()),
@@ -135,16 +127,6 @@ final class KubernetesPausedAccountCatchup {
                 Map.of("seeds.json", seedJson),
                 "binaryData",
                 Map.of(CLASS_KEY, publisherBytes, SEED_CLASS_KEY, seedBytes))));
-    final var input = target.client().read("get", "configmap", jobName, "-o", "json");
-    assertEquals(
-        target.run().runId(),
-        input.path("metadata").path("labels").path(OwnedNamespace.OWNER_LABEL).asText());
-    assertTrue(input.path("immutable").asBoolean());
-    final String inputUid = input.path("metadata").path("uid").asText();
-    assertFalse(inputUid.isBlank());
-    assertEquals(seedJson, input.path("data").path("seeds.json").asText());
-    assertEquals(publisherBytes, input.path("binaryData").path(CLASS_KEY).asText());
-    assertEquals(seedBytes, input.path("binaryData").path(SEED_CLASS_KEY).asText());
     target.create(job());
     target
         .client()
@@ -156,31 +138,11 @@ final class KubernetesPausedAccountCatchup {
             "job/" + jobName,
             "--timeout=90s")
         .checked();
-    final var actual = target.client().read("get", "job", jobName, "-o", "json");
-    assertEquals(
-        target.run().runId(),
-        actual.path("metadata").path("labels").path(OwnedNamespace.OWNER_LABEL).asText());
-    assertFalse(actual.path("metadata").path("uid").asText().isBlank());
-    assertTrue(
-        KubernetesJobs.condition(actual, "Complete"), "Account publisher Job did not finish");
-    assertEquals(
-        inputUid,
-        target
-            .client()
-            .read("get", "configmap", jobName, "-o", "json")
-            .path("metadata")
-            .path("uid")
-            .asText(),
-        "Account input changed during publication");
-    context
-        .workloadImages()
-        .verifySelected(
-            target.client(), target.run(), "query-account-publisher-" + jobName, jobName, 1);
-    fence.awaitStopped(oldTasks, Duration.ofSeconds(20));
+    target.awaitNoPods("query-service");
     assertEquals(
         stoppedCheckpoints,
         checkpoints(),
-        "a Query Account checkpoint advanced while both old Query tasks were stopped");
+        "a Query Account checkpoint advanced while Query was scaled to zero Pods");
     assertTrue(
         emptyProjections(projections()),
         "Query consumed paused Account input before its replacement generation started");
@@ -205,31 +167,15 @@ final class KubernetesPausedAccountCatchup {
   }
 
   private JsonNode job() {
-    return publisherJob(jobName, image);
-  }
-
-  /** Uses the same bounded Job skeleton as the rendered Local budget's dynamic helper. */
-  static JsonNode publisherJob(String jobName, String image) {
     final String classpath = "/workspace/BOOT-INF/classes:/workspace/BOOT-INF/lib/*:/fixture";
-    final ObjectNode job = KubernetesPrerequisites.pausedAccountPublisherJob(jobName);
-    final ObjectNode container = (ObjectNode) job.at("/spec/template/spec/containers/0");
-    container.put("image", image).put("imagePullPolicy", "Never");
-    final var json = new ObjectMapper();
-    container.set(
-        "command",
-        json.valueToTree(
-            List.of(
-                "/cnb/lifecycle/launcher",
-                "--",
-                "java",
-                "-cp",
-                classpath,
-                KubernetesPausedAccountPublisher.class.getName(),
-                "/fixture/seeds.json")));
-    container.set(
-        "volumeMounts",
-        json.valueToTree(
-            List.of(Map.of("name", "fixture", "mountPath", "/fixture", "readOnly", true))));
+    final var container = Map.of(
+        "name", jobName, "image", image, "imagePullPolicy", "IfNotPresent",
+        "resources", Map.of("requests", Map.of("memory", "128Mi"),
+            "limits", Map.of("memory", "512Mi")),
+        "command", List.of("/cnb/lifecycle/launcher", "--", "java", "-cp", classpath,
+            KubernetesPausedAccountPublisher.class.getName(), "/fixture/seeds.json"),
+        "volumeMounts", List.of(Map.of("name", "fixture", "mountPath", "/fixture",
+            "readOnly", true)));
     final var mount =
         Map.of(
             "name",
@@ -243,8 +189,15 @@ final class KubernetesPausedAccountCatchup {
                     Map.of("key", "seeds.json", "path", "seeds.json"),
                     Map.of("key", CLASS_KEY, "path", CLASS_PATH),
                     Map.of("key", SEED_CLASS_KEY, "path", SEED_CLASS_PATH))));
-    ((ObjectNode) job.at("/spec/template/spec")).set("volumes", json.valueToTree(List.of(mount)));
-    return job;
+    final var pod = Map.of("metadata", Map.of("labels", Map.of(
+        "app.kubernetes.io/name", jobName, "app.kubernetes.io/part-of", "simplematch")),
+        "spec", Map.of("restartPolicy", "Never", "automountServiceAccountToken", false,
+            "activeDeadlineSeconds", 90,
+            "nodeSelector", Map.of("simplematch.io/node-pool", "local-resilience"),
+            "containers", List.of(container), "volumes", List.of(mount)));
+    return json.valueToTree(Map.of("apiVersion", "batch/v1", "kind", "Job",
+        "metadata", Map.of("name", jobName),
+        "spec", Map.of("backoffLimit", 0, "activeDeadlineSeconds", 90, "template", pod)));
   }
 
   private Map<Integer, Long> kafkaEndOffsets() throws Exception {
@@ -386,8 +339,7 @@ final class KubernetesPausedAccountCatchup {
         if (seed.eventId().equals(record.path("eventId").asText())
             && TOPIC.equals(record.path("topic").asText())
             && seed.partition() == record.path("partition").asInt(-1)
-            && offset == beforeOffset
-            && payloadHash(seed).equals(record.path("payloadSha256").asText())) {
+            && offset == beforeOffset) {
           inboxCount++;
         }
       }
@@ -406,14 +358,4 @@ final class KubernetesPausedAccountCatchup {
     return true;
   }
 
-  static String payloadHash(KubernetesPausedAccountPublisher.Seed seed) {
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256")
-                  .digest(KubernetesPausedAccountPublisher.payload(seed)));
-    } catch (NoSuchAlgorithmException impossible) {
-      throw new IllegalStateException("SHA-256 is unavailable", impossible);
-    }
-  }
 }

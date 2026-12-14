@@ -43,9 +43,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
     try (var credentials =
         KubernetesFixCredentials.create(privateFiles.resolve("fix"), buyer, seller)) {
       final var environment = new KubernetesBusinessEnvironment(credentials, buyer, seller);
-      VerificationRun.verify(
-          environment.request(),
-          environment,
+      environment.verify(
           run -> {
             final var context = environment.publicOrder();
             assertEquals(
@@ -58,7 +56,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
             final var postgres = new KubernetesPostgres(context.target());
             provisionSeller(context, postgres, order, seller);
             verify(context, credentials, order, seller, evidence);
-            environment.verifyRuntime(run);
+            environment.verifyBusinessTopics();
           });
     }
   }
@@ -95,7 +93,6 @@ class UnifiedMarketDataIsolationKubernetesTest {
     observeIoc(fixture, "critical-reopened");
     assertOpen(context, evidence.resolve("gateway-critical-reopened.log"));
     writeObservation(evidence.resolve("gateway-audit-reopened.json"), admissionHistory.snapshot());
-    new LocalMemoryEvidence(context.settings(), target).sample("critical-reopened");
     try (var events = new KubernetesMatchingEvents(context, "critical-observer-umd-source")) {
       verifyUnifiedSource(context, events, postgres, evidence);
     }
@@ -120,8 +117,6 @@ class UnifiedMarketDataIsolationKubernetesTest {
     assertEquals(1, deployment.at("/spec/replicas").asInt());
     assertOpen(context, evidence.resolve("gateway-baseline.log"));
     observeIoc(fixture, "unified-baseline");
-    final var memory = new LocalMemoryEvidence(context.settings(), target);
-    memory.sample("unified-baseline");
     final var observedMatching = new AtomicReference<JsonNode>();
     final var impaired = Files.createDirectory(evidence.resolve("unified-impaired"));
     try {
@@ -138,7 +133,6 @@ class UnifiedMarketDataIsolationKubernetesTest {
           assertOpen(context, evidence.resolve("gateway-protected.log"));
         });
       }
-      memory.sample("unified-protected");
     } finally {
       scale(target, WORKLOAD, 1);
     }
@@ -148,7 +142,6 @@ class UnifiedMarketDataIsolationKubernetesTest {
     assertOpen(context, evidence.resolve("gateway-restored.log"));
     observeIoc(fixture, "unified-recovered");
     assertOpen(context, evidence.resolve("gateway-recovered.log"));
-    memory.sample("unified-recovered");
   }
 
   private static void observeIoc(IsolationFixture fixture, String phase) throws Exception {

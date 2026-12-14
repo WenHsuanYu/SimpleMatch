@@ -32,7 +32,6 @@ class QueryProjectionRebuildControllerTest {
                     null,
                     null,
                     null,
-                    null,
                     new QueryServiceProperties.Rebuild(true, " ")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("operatorToken is required");
@@ -41,24 +40,22 @@ class QueryProjectionRebuildControllerTest {
   @Test
   void rejectsUnauthenticatedResetWithoutStoppingConsumers() {
     final QueryProjectionStore store = mock(QueryProjectionStore.class);
-    final QueryReadCache cache = mock(QueryReadCache.class);
     final QueryProjectionConsumerControl consumerControl =
         mock(QueryProjectionConsumerControl.class);
     final QueryProjectionRebuildController controller =
-        controller(store, cache, consumerControl, new RecordingTransactionManager());
+        controller(store, consumerControl, new RecordingTransactionManager());
 
     assertThatThrownBy(() -> controller.reset(null))
         .isInstanceOf(ResponseStatusException.class)
         .extracting(error -> ((ResponseStatusException) error).getStatusCode())
         .isEqualTo(HttpStatus.UNAUTHORIZED);
-    verifyNoInteractions(store, cache, consumerControl);
+    verifyNoInteractions(store, consumerControl);
   }
 
   @Test
   void stopsBothConsumersBeforeResettingOwnedState() {
     final AtomicBoolean consumersStopped = new AtomicBoolean();
     final QueryProjectionStore store = mock(QueryProjectionStore.class);
-    final QueryReadCache cache = mock(QueryReadCache.class);
     final QueryProjectionConsumerControl consumerControl =
         mock(QueryProjectionConsumerControl.class);
     doAnswer(
@@ -78,39 +75,18 @@ class QueryProjectionRebuildControllerTest {
     final RecordingTransactionManager transactionManager =
         new RecordingTransactionManager();
     final QueryProjectionRebuildController controller =
-        controller(store, cache, consumerControl, transactionManager);
+        controller(store, consumerControl, transactionManager);
 
     assertThat(controller.reset(TOKEN).status()).isEqualTo("RESET_COMPLETE");
     verify(consumerControl).stop();
     verify(store).resetForReplay();
-    verify(cache).clear();
     assertThat(transactionManager.commits).isEqualTo(1);
     assertThat(transactionManager.rollbacks).isZero();
   }
 
   @Test
-  void reportsCacheFailureAfterDurableResetCommits() {
+  void rollsBackWhenDurableResetFails() {
     final QueryProjectionStore store = mock(QueryProjectionStore.class);
-    final QueryReadCache cache = mock(QueryReadCache.class);
-    final QueryProjectionConsumerControl consumerControl =
-        mock(QueryProjectionConsumerControl.class);
-    doThrow(new IllegalStateException("Redis is unavailable")).when(cache).clear();
-    final RecordingTransactionManager transactionManager =
-        new RecordingTransactionManager();
-    final QueryProjectionRebuildController controller =
-        controller(store, cache, consumerControl, transactionManager);
-
-    assertThatThrownBy(() -> controller.reset(TOKEN))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("Redis is unavailable");
-    assertThat(transactionManager.commits).isEqualTo(1);
-    assertThat(transactionManager.rollbacks).isZero();
-  }
-
-  @Test
-  void doesNotClearCacheWhenDurableResetFails() {
-    final QueryProjectionStore store = mock(QueryProjectionStore.class);
-    final QueryReadCache cache = mock(QueryReadCache.class);
     final QueryProjectionConsumerControl consumerControl =
         mock(QueryProjectionConsumerControl.class);
     doThrow(new IllegalStateException("PostgreSQL is unavailable"))
@@ -119,19 +95,17 @@ class QueryProjectionRebuildControllerTest {
     final RecordingTransactionManager transactionManager =
         new RecordingTransactionManager();
     final QueryProjectionRebuildController controller =
-        controller(store, cache, consumerControl, transactionManager);
+        controller(store, consumerControl, transactionManager);
 
     assertThatThrownBy(() -> controller.reset(TOKEN))
         .isInstanceOf(IllegalStateException.class)
         .hasMessage("PostgreSQL is unavailable");
-    verifyNoInteractions(cache);
     assertThat(transactionManager.commits).isZero();
     assertThat(transactionManager.rollbacks).isEqualTo(1);
   }
 
   private QueryProjectionRebuildController controller(
       QueryProjectionStore store,
-      QueryReadCache cache,
       QueryProjectionConsumerControl consumerControl,
       PlatformTransactionManager transactionManager) {
     final QueryServiceProperties properties =
@@ -139,11 +113,10 @@ class QueryProjectionRebuildControllerTest {
             null,
             null,
             null,
-            null,
             new QueryServiceProperties.Rebuild(true, TOKEN));
     return new QueryProjectionRebuildController(
         new QueryProjectionRebuildService(
-            store, new TransactionTemplate(transactionManager), cache),
+            store, new TransactionTemplate(transactionManager)),
         properties,
         consumerControl);
   }

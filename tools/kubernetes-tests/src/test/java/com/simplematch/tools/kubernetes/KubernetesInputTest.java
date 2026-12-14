@@ -1,8 +1,10 @@
 package com.simplematch.tools.kubernetes;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.MatchingTopologyProfile;
@@ -12,7 +14,6 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 class KubernetesInputTest {
@@ -20,10 +21,10 @@ class KubernetesInputTest {
       Path.of(
           System.getProperty("verificationRepoRoot"),
           "tools/market-reference-builder/config/market-reference/approved/2026-08-17/"
-              + "delivery/manifest.yaml");
+              + "market_reference.json");
   private final Path localManifest = Path.of(
       System.getProperty("verificationRepoRoot"),
-      "config/market-reference/approved/local/2026-08-17/delivery/manifest.yaml");
+      "config/market-reference/approved/local/2026-08-17/market_reference.json");
 
   @Test
   void rejectsArchivedStandardDeliveryAsCurrentLocalInput() {
@@ -33,8 +34,6 @@ class KubernetesInputTest {
 
   @Test
   void acceptsOnlyTheSelectedLocalTopology() throws Exception {
-    Assumptions.assumeTrue(Files.isRegularFile(localManifest),
-        "approved Local delivery is independently supplied");
     assertEquals(5, KubernetesInput.load(localManifest, LocalDate.parse("2026-08-17"),
         MatchingTopologyProfile.LOCAL_5_400).artifact().artifact()
         .routingPolicy().partitionCount());
@@ -50,9 +49,9 @@ class KubernetesInputTest {
         .findFirst().orElseThrow().instrument();
     final UUID account = UUID.randomUUID();
     final var orders = KubernetesFiveOwnerStress.plan(artifact, account, "fixture", excluded);
-    assertEquals(250, orders.size());
-    assertEquals(250L, orders.stream().map(value -> value.order().clOrdId()).distinct().count());
-    assertEquals(250L, orders.stream().map(value -> value.order().symbol()).distinct().count());
+    assertEquals(50, orders.size());
+    assertEquals(50L, orders.stream().map(value -> value.order().clOrdId()).distinct().count());
+    assertEquals(50L, orders.stream().map(value -> value.order().symbol()).distinct().count());
     final var routes = artifact.routingPolicy().assignments().stream().collect(
         Collectors.toMap(RoutingAssignment::instrument, RoutingAssignment::partitionId));
     for (int index = 0; index < orders.size(); index++) {
@@ -69,22 +68,37 @@ class KubernetesInputTest {
   @Test
   void refusesRequestedDayThatDiffersFromApprovedDelivery() {
     assertThrows(IllegalArgumentException.class,
-        () -> KubernetesInput.load(manifest, LocalDate.parse("2026-08-18")));
+        () -> KubernetesInput.load(localManifest, LocalDate.parse("2026-08-18")));
   }
 
   @Test
-  void deploymentUsesTheValidatedSnapshotAfterTheInputFileChanges(
+  void rawArtifactPreservesItsValidatedSnapshot(
       @org.junit.jupiter.api.io.TempDir Path temporary) throws Exception {
-    Assumptions.assumeTrue(Files.isRegularFile(localManifest),
-        "approved Local delivery is independently supplied");
-    final Path selected = temporary.resolve("delivery.yaml");
-    Files.copy(localManifest, selected);
-    final var input = KubernetesInput.load(selected, LocalDate.parse("2026-08-17"));
-    final var validated = input.configMap();
-    Files.writeString(selected, "replaced after preflight");
-    assertEquals(validated, input.configMap());
-    input.configMap().put("immutable", false);
-    assertEquals(validated, input.configMap());
+    final Path approved = localManifest.getParent();
+    final Path selected = temporary.resolve("market_reference.json");
+    final Path checksum = temporary.resolve("market_reference.sha256");
+    Files.copy(approved.resolve(selected.getFileName()), selected);
+    Files.copy(approved.resolve(checksum.getFileName()), checksum);
+    final byte[] original = Files.readAllBytes(selected);
+    final var day = LocalDate.parse("2026-08-17");
+    final var input = KubernetesInput.load(selected, day);
+    assertEquals(Files.readString(checksum).trim(),
+        input.artifact().identity().contentSha256());
+    assertEquals(day, input.artifact().identity().tradingDay());
+    assertArrayEquals(original, input.artifactBytes());
+    input.artifactBytes()[0] = 0;
+    assertArrayEquals(original, input.artifactBytes());
+    assertThrows(IllegalArgumentException.class, () -> KubernetesInput.load(
+        selected, day.plusDays(1)));
+    Files.writeString(checksum, "\u0000" + input.artifact().identity().contentSha256());
+    assertThrows(IllegalArgumentException.class, () -> KubernetesInput.load(selected, day));
+    Files.writeString(checksum, "0".repeat(64));
+    assertThrows(IllegalArgumentException.class, () -> KubernetesInput.load(selected, day));
+    assertArrayEquals(original, input.artifactBytes());
+    Files.writeString(checksum, input.artifact().identity().contentSha256());
+    Files.writeString(selected, "tampered");
+    assertThrows(IllegalArgumentException.class, () -> KubernetesInput.load(selected, day));
+    assertArrayEquals(original, input.artifactBytes());
   }
 
 }

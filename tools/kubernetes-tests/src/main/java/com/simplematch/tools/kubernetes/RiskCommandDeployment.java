@@ -3,7 +3,7 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -16,27 +16,19 @@ import java.util.regex.Pattern;
 
 /** Deploys canonical business dependencies in their explicit migration/topic/barrier order. */
 final class RiskCommandDeployment {
-  @FunctionalInterface
-  interface MemoryPhaseObserver {
-    void sample(String phase) throws Exception;
-  }
-
   private final KubernetesSettings settings;
   private final KubernetesPrerequisites inputs;
   private final KubernetesImages images;
   private final KubernetesScenarioTarget target;
   private final String controlPlaneIp;
-  private final MemoryPhaseObserver memory;
 
   RiskCommandDeployment(KubernetesSettings settings, KubernetesPrerequisites inputs,
-      KubernetesImages images, KubernetesScenarioTarget target, String controlPlaneIp,
-      MemoryPhaseObserver memory) {
+      KubernetesImages images, KubernetesScenarioTarget target, String controlPlaneIp) {
     this.settings = settings;
     this.inputs = inputs;
     this.images = images;
     this.target = target;
     this.controlPlaneIp = controlPlaneIp;
-    this.memory = Objects.requireNonNull(memory, "Local memory observer selection is required");
   }
 
   void start() throws Exception {
@@ -46,7 +38,6 @@ final class RiskCommandDeployment {
   void start(KubernetesFixCredentials credentials, KubernetesGatewayAdmission admission,
       KubernetesQueryCredentials queryCredentials)
       throws Exception {
-    requireSourceIdentityAndCredentials(inputs.profile());
     if (inputs.profile().runsMatching()
         && (credentials == null || admission == null || queryCredentials == null)) {
       throw new IllegalArgumentException("public FIX deployment requires run-owned access");
@@ -58,7 +49,6 @@ final class RiskCommandDeployment {
     }
     target.client().waitFor("jsonpath={.status.readyReplicas}=3", "statefulset/kafka");
     target.client().waitFor("jsonpath={.status.readyReplicas}=1", "statefulset/postgres");
-    memory.sample("platform-ready");
     final var postgres = new KubernetesPostgres(target);
     final String database = LocalPostgresIdentity.database(target.run().runId());
     final String identifier = postgres.execute(
@@ -75,7 +65,8 @@ final class RiskCommandDeployment {
         "SIMPLEMATCH_BOOTSTRAP_RUN_ID", target.run().runId(),
         "SIMPLEMATCH_BOOTSTRAP_DATABASE", database,
         "SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER", identifier,
-        "SIMPLEMATCH_POSTGRES_JDBC_URL", "jdbc:postgresql://postgres:5432/" + database)));
+        "FLYWAY_PLACEHOLDERS_DATABASE", database,
+        "FLYWAY_PLACEHOLDERS_SYSTEMIDENTIFIER", identifier)));
     completeJob("postgres-bootstrap");
     final var jobs = new ArrayList<>(inputs.profile().migrationJobs());
     for (String name : jobs) {
@@ -86,15 +77,10 @@ final class RiskCommandDeployment {
     completeJob("kafka-topic-provisioning");
     recordFreshBusinessTopics();
     publishOpenBarriers();
-    memory.sample("open-barriers-published");
     configureUnifiedSource();
-    KindHealth.requireStable(target.client(), target.run().evidence(), "after-bootstrap");
     startBusinessServices();
     if (inputs.profile().runsMatching()) {
       new KubernetesRiskCredentialDenial(target).verifyAndRestore(riskSecret);
-      memory.sample("risk-credential-recovered");
-      KindHealth.requireStable(target.client(), target.run().evidence(),
-          "after-risk-credential-recovery");
     }
   }
 
@@ -115,7 +101,6 @@ final class RiskCommandDeployment {
   private void completeJob(String name) throws Exception {
     createNamed(name);
     KubernetesJobs.awaitComplete(target.client(), name, target.run());
-    memory.sample("completed-" + name);
   }
 
   /** Retains native Broker identity and physical offsets before any journal writer starts. */
@@ -268,7 +253,6 @@ final class RiskCommandDeployment {
     createNamed(name);
     target.client().execute("", Duration.ofMinutes(11), "rollout", "status",
         kind + "/" + name, "--timeout=600s").checked();
-    memory.sample("ready-" + name);
   }
 
   private ObjectNode configureInputs(KubernetesFixCredentials credentials,
@@ -277,36 +261,36 @@ final class RiskCommandDeployment {
     final String database = LocalPostgresIdentity.database(target.run().runId());
     target.create(KubernetesDocuments.data("ConfigMap", "postgres-run-config",
         Map.of("database", database)));
-    final ObjectNode artifact = inputs.input().configMap();
-    artifact.withObject("metadata").put("name", "matching-daily-artifact");
-    target.create(artifact);
-    final String matching = images.identities().get("simplematch-matching:" + settings.tag());
+    final String matching = images.matchingDigest();
     target.create(KubernetesDocuments.data("ConfigMap", "matching-session-config", Map.of(
         "trading_session_id", settings.day() + "-regular", "trading_day", settings.day().toString(),
+        "market_reference_sha256", inputs.input().artifact().identity().contentSha256(),
         "matching_image_digest", matching)));
     final var access = new KubernetesPostgresCredentials(database);
     access.createSecrets(target);
     ObjectNode riskSecret = null;
-    for (Owner owner : Owner.values()) {
-      if (!inputs.profile().javaServices().contains(owner.serviceId())) {
+    for (Principal runtime : Principal.values()) {
+      final String service = KubernetesPostgresCredentials.serviceId(runtime);
+      if (!runtime.name().endsWith("_RUNTIME")
+          || !inputs.profile().javaServices().contains(service)) {
         continue;
       }
-      final String dsn = access.runtimeDsn(owner);
-      if (owner == Owner.QUICKFIX) {
+      final String dsn = access.runtimeDsn(runtime);
+      if (runtime == Principal.QUICKFIX_RUNTIME) {
         final var secret = credentials.gatewaySecret(dsn);
         final var data = secret.withObject("stringData");
         data.put("quickfix-gateway.properties",
             data.path("quickfix-gateway.properties").asText() + admission.properties());
         target.create(secret);
         target.create(credentials.tlsSecret());
-      } else if (owner == Owner.QUERY) {
+      } else if (runtime == Principal.QUERY_RUNTIME) {
         target.create(KubernetesDocuments.data("Secret", "query-service-secrets",
             queryCredentials.secret(dsn)));
       } else {
         final var secret = KubernetesDocuments.data(
-            "Secret", owner.serviceId() + "-secrets", Map.of("postgres_dsn", dsn));
+            "Secret", service + "-secrets", Map.of("postgres_dsn", dsn));
         target.create(secret);
-        if (owner == Owner.RISK) {
+        if (runtime == Principal.RISK_RUNTIME) {
           riskSecret = secret;
         }
       }
@@ -322,7 +306,7 @@ final class RiskCommandDeployment {
         "PARTITION_COUNT", Integer.toString(settings.topologyProfile().partitionCount()),
         "ROUTING_VERSION", artifact.artifact().routingPolicy().algorithmVersion(),
         "MATCHING_IMAGE_DIGEST",
-        images.identities().get("simplematch-matching:" + settings.tag()))));
+        images.matchingDigest())));
     target.create(new ObjectMapper(new YAMLFactory()).readTree(settings.root().resolve(
         "deploy/k8s/verification/matching-open-barrier-job.yaml").toFile()));
     KubernetesJobs.awaitComplete(target.client(), "matching-open-barrier-fixture", target.run());

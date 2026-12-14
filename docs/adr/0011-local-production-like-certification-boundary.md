@@ -19,7 +19,7 @@ At adoption, the repository-owned local production-like gate was the completion
 boundary. Its required runtime images, production-shaped Kafka, PostgreSQL,
 Redis, Debezium, Kubernetes, restart, replay and end-to-end cases describe the
 original test scope. The current complete Local gate uses the maintained
-`verifyAllScope` and `verifyAll` contract. It must exercise the current
+`verifyAll` contract. It must exercise the current
 source-owned topology and required checks without restoring retired legacy
 Market Data resources solely because this historical list included Redis.
 

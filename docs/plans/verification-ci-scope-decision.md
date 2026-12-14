@@ -21,8 +21,8 @@ coverage or retry a deterministic failure solely to obtain a PASS.
 Developers and agents run `git diff --cached --check` on staged changes
 before committing and `git diff --check` on unstaged changes. The installed
 pre-commit hook enforces its own staged checks; it is not a substitute for
-reviewing the intended patch. GitHub checkout SHA verification remains
-independent from whitespace policy and from service/domain correctness.
+reviewing the intended patch. GitHub's checkout metadata identifies the hosted source; no separate SHA
+comparison is required.
 No whole-Git-history whitespace scan is required for focused hosted CI.
 
 ## Dependency and execution identity
@@ -33,7 +33,7 @@ No whole-Git-history whitespace scan is required for focused hosted CI.
 | External Actions | Reviewed upstream commit SHA with a release reference; update proposal requires maintainer review |
 | Native toolchain | Verified vcpkg checkout, manifest/config/triplets and matching cache inputs |
 | Downloaded tools | Trusted checksum and applicable source/version review |
-| Container image | Actual image ID or platform-specific registry manifest digest, with source-bound build receipt where required |
+| Container image | Actual Matching session image ID or platform-specific registry manifest digest; native build dependencies |
 | Java libraries | Gradle catalog/BOM and dependency locks, updated with the owning tests |
 
 External Actions must remain pinned and ordinary verification tokens

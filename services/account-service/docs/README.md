@@ -81,7 +81,7 @@ durable checkpoint，資料庫提交先於來源 Kafka ACK。
 直接建立最終 UUID、交易日、Limits、Positions、Reservations、Outbox、
 Execution Inbox、Matching Event Inbox、Progress 及 Quarantine 約束；
 沒有歷史資料回填或 cluster-role DDL。
-`AccountRuntimeGrants.current()` 定義非 owner Runtime 所需的 table-level
+`db/authorization/account-service/afterMigrate.sql` 定義非 owner Runtime 所需的 table-level
 權限，Outbox 僅有 `SELECT, INSERT`；不得 UPDATE/DELETE/TRUNCATE。
 disposable PostgreSQL 18.4 測試驗證正式應用服務 Reservation、冪等重送、
 持久化 Outbox、權限拒絕、交易回滾與 Matching Event Inbox／Checkpoint。

@@ -43,13 +43,11 @@ class RestingBuyKubernetesTest {
         KubernetesFixCredentials.create(privateFiles.resolve("fix"), account, seller,
             stressAccount)) {
       final var environment = new KubernetesBusinessEnvironment(credentials, account, seller);
-      VerificationRun.verify(
-          environment.request(),
-          environment,
+      environment.verify(
           run -> {
             try (credentials) {
               verify(environment.publicOrder(), credentials, account, seller, stressAccount);
-              environment.verifyRuntime(run);
+              environment.verifyBusinessTopics();
             }
           });
     }
@@ -89,6 +87,7 @@ class RestingBuyKubernetesTest {
     final KubernetesQueryActiveProcessing active;
     try (var events = new KubernetesMatchingEvents(context)) {
       context.admission().open(target, "gateway-initial");
+      RiskCommandKubernetesTest.verifyRejectedAdmission(context, events);
       try (var forward =
               target
                   .client()
@@ -212,18 +211,10 @@ class RestingBuyKubernetesTest {
       business.settledBaseline();
       execution.settledBaseline();
       new KubernetesQueryReplay(context, events).verify(business, execution);
-      final var policyFixture =
-          new KubernetesQueryPolicyReplacement.Fixture(
-              new KubernetesQueryPolicyReplacement.Accounts(account, seller),
-              new KubernetesQueryPolicyReplacement.Orders(
-                  java.util.Objects.requireNonNull(sourceOrderId),
-                  UUID.fromString(execution.buyOrderId()),
-                  UUID.fromString(execution.sellOrderId()),
-                  UUID.fromString(active.cancelledOrderId())),
-              new KubernetesQueryPolicyReplacement.MarketKey(
-                  order.instrument().instrument().venueMic(),
-                  order.instrument().instrument().symbol()));
-      new KubernetesQueryPolicyReplacement(context).verify(policyFixture);
+      new KubernetesQueryPolicyReplacement(context).verify(account, seller,
+          java.util.Objects.requireNonNull(sourceOrderId),
+          order.instrument().instrument().venueMic(),
+          order.instrument().instrument().symbol());
     }
   }
 

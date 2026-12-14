@@ -43,11 +43,6 @@ std::filesystem::path approved_local_fixture_path(std::string_view name) {
          name;
 }
 
-bool approved_local_fixture_available() {
-  return std::filesystem::exists(approved_local_fixture_path("market_reference.json")) &&
-         std::filesystem::exists(approved_local_fixture_path("market_reference.sha256"));
-}
-
 std::string load_approved_local_fixture(const std::string &name) {
   std::ifstream fixture(approved_local_fixture_path(name));
   return {std::istreambuf_iterator<char>(fixture), {}};
@@ -89,10 +84,7 @@ TEST(MarketReferenceArtifactTest, DefaultLoaderRejectsArchivedStandardFixture) {
                 "MARKET_REFERENCE_ARTIFACT_INVALID"}));
 }
 
-TEST(MarketReferenceArtifactTest, LocalProfileLoadsApprovedFivePartitionArtifact) {
-  if (!approved_local_fixture_available()) {
-    GTEST_SKIP() << "approved Gate1 Local artifact unavailable in clean checkout";
-  }
+TEST(ApprovedLocalArtifactTest, LocalProfileLoadsApprovedFivePartitionArtifact) {
   const auto artifact = load_approved_local_fixture("market_reference.json");
   const auto checksum = load_approved_local_fixture("market_reference.sha256");
 
@@ -125,10 +117,7 @@ TEST(MarketReferenceArtifactTest, LocalProfileAcceptsSyntheticFivePartitionArtif
                 "MARKET_REFERENCE_ARTIFACT_READY"}));
 }
 
-TEST(MarketReferenceArtifactTest, LocalProfilePinsTheApprovedRawByteChecksum) {
-  if (!approved_local_fixture_available()) {
-    GTEST_SKIP() << "approved Gate1 Local artifact unavailable in clean checkout";
-  }
+TEST(ApprovedLocalArtifactTest, LocalProfilePinsTheApprovedRawByteChecksum) {
   auto artifact = load_approved_local_fixture("market_reference.json");
   const auto checksum = load_approved_local_fixture("market_reference.sha256");
   ASSERT_FALSE(artifact.empty());
@@ -145,10 +134,7 @@ TEST(MarketReferenceArtifactTest, LocalProfilePinsTheApprovedRawByteChecksum) {
                 "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH"}));
 }
 
-TEST(MarketReferenceArtifactTest, LocalProfileRejectsMalformedRoutesAtItsBoundary) {
-  if (!approved_local_fixture_available()) {
-    GTEST_SKIP() << "approved Gate1 Local artifact unavailable in clean checkout";
-  }
+TEST(ApprovedLocalArtifactTest, LocalProfileRejectsMalformedRoutesAtItsBoundary) {
   const MarketReferenceArtifactDecision invalid{
       .action = MarketReferenceArtifactAction::kStop,
       .reason = "MARKET_REFERENCE_ARTIFACT_INVALID"};
@@ -168,10 +154,7 @@ TEST(MarketReferenceArtifactTest, LocalProfileRejectsMalformedRoutesAtItsBoundar
   }
 }
 
-TEST(MarketReferenceArtifactTest, LocalProfileRejectsAnOwnerWithMoreThanFourHundredBooks) {
-  if (!approved_local_fixture_available()) {
-    GTEST_SKIP() << "approved Gate1 Local artifact unavailable in clean checkout";
-  }
+TEST(ApprovedLocalArtifactTest, LocalProfileRejectsAnOwnerWithMoreThanFourHundredBooks) {
   const auto approved_artifact = load_approved_local_fixture("market_reference.json");
   ASSERT_FALSE(approved_artifact.empty());
   auto artifact = nlohmann::json::parse(approved_artifact);
@@ -204,10 +187,7 @@ TEST(MarketReferenceArtifactTest, LocalProfileRejectsAnOwnerWithMoreThanFourHund
                 "MARKET_REFERENCE_ARTIFACT_INVALID"}));
 }
 
-TEST(MarketReferenceArtifactTest, LocalProfileRejectsIncorrectDeclaredTopology) {
-  if (!approved_local_fixture_available()) {
-    GTEST_SKIP() << "approved Gate1 Local artifact unavailable in clean checkout";
-  }
+TEST(ApprovedLocalArtifactTest, LocalProfileRejectsIncorrectDeclaredTopology) {
   const auto approved_artifact = load_approved_local_fixture("market_reference.json");
   ASSERT_FALSE(approved_artifact.empty());
 

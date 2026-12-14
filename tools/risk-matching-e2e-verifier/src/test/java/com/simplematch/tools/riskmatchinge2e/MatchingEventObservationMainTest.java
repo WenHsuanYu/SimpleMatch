@@ -82,7 +82,7 @@ class MatchingEventObservationMainTest {
   void mainObservesFivePartitionCommandBoundaryAndExactMatchingEventKey(
       EmbeddedKafkaBroker broker, @TempDir Path temporaryDirectory) throws Exception {
     final var json = new ObjectMapper().findAndRegisterModules();
-    final Path boundary = writeCommandBoundary(json, temporaryDirectory, 5);
+    final String boundary = commandBoundary(json, 5);
     final var command = MatchingCommand.newBuilder()
         .setHeader(CommandHeader.newBuilder().setCommandId(COMMAND_ID).setPartitionId(4))
         .setCancelOrder(CancelOrder.newBuilder()
@@ -127,10 +127,6 @@ class MatchingEventObservationMainTest {
     assertThat(observedEvent.required("offset").asLong()).isZero();
     assertThat(observedEvent.required("eventId").asText()).isEqualTo(eventIdHex);
     assertThat(observedEvent.required("recordKeyHex").asText()).isEqualTo(eventIdHex);
-    final var verdict = json.readTree(
-        evidence.resolve("matching-event-observer-verdict.json").toFile());
-    assertThat(verdict.required("status").asText()).isEqualTo("PASS");
-    assertThat(verdict.required("recordKeyHex").asText()).isEqualTo(eventIdHex);
   }
 
   @Test
@@ -138,15 +134,13 @@ class MatchingEventObservationMainTest {
   void mainRejectsFifteenPartitionBoundaryForExplicitLocalProfile(
       EmbeddedKafkaBroker broker, @TempDir Path temporaryDirectory) throws Exception {
     final var json = new ObjectMapper().findAndRegisterModules();
-    final Path boundary = writeCommandBoundary(json, temporaryDirectory, 15);
+    final String boundary = commandBoundary(json, 15);
     final Path evidence = temporaryDirectory.resolve("invalid-local-boundary");
 
     assertThatThrownBy(() -> MatchingEventObservationMain.main(mainOptions(
         broker.getBrokersAsString(), boundary, evidence, "LOCAL_5_400")))
         .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class)
         .hasMessageContaining("partition must be between 0 and 4");
-    assertThat(json.readTree(evidence.resolve("matching-event-observer-verdict.json").toFile())
-        .required("status").asText()).isEqualTo("FAIL");
     assertThat(Files.exists(evidence.resolve("matching-command-observation.json"))).isFalse();
   }
 
@@ -155,7 +149,7 @@ class MatchingEventObservationMainTest {
   void mainRejectsRetiredStandardProfileBeforeUsingTheBroker(
       EmbeddedKafkaBroker broker, @TempDir Path temporaryDirectory) throws Exception {
     final var json = new ObjectMapper().findAndRegisterModules();
-    final Path boundary = writeCommandBoundary(json, temporaryDirectory, 15);
+    final String boundary = commandBoundary(json, 15);
     final Path evidence = temporaryDirectory.resolve("invalid-standard-broker");
 
     assertThatThrownBy(() ->
@@ -163,28 +157,25 @@ class MatchingEventObservationMainTest {
                 mainOptions(broker.getBrokersAsString(), boundary, evidence, "STANDARD_15_150")))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("unsupported Kafka observation topology profile");
-    assertThat(Files.exists(evidence.resolve("matching-event-observer-verdict.json"))).isFalse();
     assertThat(Files.exists(evidence.resolve("matching-command-observation.json"))).isFalse();
   }
 
-  private static Path writeCommandBoundary(ObjectMapper json, Path directory, int partitions)
+  private static String commandBoundary(ObjectMapper json, int partitions)
       throws Exception {
-    final Path boundary = directory.resolve("commands-before.json");
-    json.writeValue(boundary.toFile(), java.util.Map.of(
+    return json.writeValueAsString(java.util.Map.of(
         "topic", "matching.commands",
         "partitions", IntStream.range(0, partitions)
             .mapToObj(partition -> java.util.Map.of("partition", partition, "offset", 0))
             .toList()));
-    return boundary;
   }
 
-  private static String[] mainOptions(String bootstrap, Path boundary, Path evidence,
+  private static String[] mainOptions(String bootstrap, String boundary, Path evidence,
       String profile) {
     return new String[] {
         "--bootstrap", bootstrap, "--topic", "matching.events", "--partition", "4",
         "--start-offset", "0", "--command-id", COMMAND_ID, "--order-id", ORDER_ID,
         "--timeout-seconds", "15", "--evidence-dir", evidence.toString(),
-        "--commands-before", boundary.toString(), "--topology-profile", profile
+        "--commands-before", boundary, "--topology-profile", profile
     };
   }
 
@@ -193,7 +184,7 @@ class MatchingEventObservationMainTest {
     final var local = MatchingEventObservationMain.ObservationArguments.parse(
         observationOptions("LOCAL_5_400", "4"));
     assertThat(local.topologyProfile()).isEqualTo(MatchingTopologyProfile.LOCAL_5_400);
-    assertThat(local.commandsBefore()).isEqualTo(Path.of("build/commands-before.json"));
+    assertThat(local.commandsBefore()).isEqualTo("{}");
 
     assertThatThrownBy(() -> MatchingEventObservationMain.ObservationArguments.parse(
         observationOptions("LOCAL_5_400", "5")))
@@ -235,7 +226,7 @@ class MatchingEventObservationMainTest {
         "--start-offset", "0", "--command-id", "0198a000-0000-7000-8000-000000000003",
         "--order-id", "0198a000-0000-7000-8000-000000000004",
         "--timeout-seconds", "5", "--evidence-dir", "build/evidence",
-        "--commands-before", "build/commands-before.json", "--topology-profile", profile
+        "--commands-before", "{}", "--topology-profile", profile
     };
   }
 

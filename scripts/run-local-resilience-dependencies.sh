@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 IFS=$'\n\t'
 
-# Focused lifecycle diagnostics for the local PostgreSQL, Redis, and Kafka
+# Focused lifecycle diagnostics for the local PostgreSQL and Kafka
 # dependencies. The command deliberately consumes an existing, disposable
 # namespace; it never applies manifests, changes offsets, or deletes a cluster.
 
@@ -32,7 +32,6 @@ deadline_seconds=300
 preflight_timeout_seconds=60
 control_plane_stability_window_seconds=5
 cleanup_timeout_seconds=30
-redis_reschedule_timeout_seconds=150
 evidence_dir="${SIMPLEMATCH_RESILIENCE_DEPENDENCY_EVIDENCE_DIR:-}"
 dry_run=false
 
@@ -61,7 +60,7 @@ usage() {
   cat <<'EOF_USAGE'
 Usage:
   scripts/run-local-resilience-dependencies.sh \
-    --component postgresql|redis|kafka --namespace NAME [options]
+    --component postgresql|kafka --namespace NAME [options]
 
 Options:
   --component NAME       Dependency to exercise (required).
@@ -398,42 +397,6 @@ wait_for_postgres_pod_ready() {
   done
 }
 
-wait_for_redis_pod_ready() {
-  local previous_uid="$1" pods_json pod_json ready uid
-  while true; do
-    check_deadline
-    pods_json="$(kns get pods -l app.kubernetes.io/name=redis -o json 2>/dev/null || true)"
-    pod_json="$(jq -c '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | if length == 1 then .[0] else {} end' <<<"$pods_json" 2>/dev/null || true)"
-    ready="$(jq -r 'any(.status.conditions[]?; .type == "Ready" and .status == "True")' <<<"$pod_json" 2>/dev/null || true)"
-    uid="$(jq -r '.metadata.uid // empty' <<<"$pod_json" 2>/dev/null || true)"
-    if [[ "$ready" == true && -n "$uid" && ( -z "$previous_uid" || "$uid" != "$previous_uid" ) ]]; then
-      return 0
-    fi
-    bounded_sleep 2
-  done
-}
-
-wait_for_redis_reschedule() {
-  local previous_uid="$1" previous_node="$2"
-  local reschedule_deadline=$((SECONDS + redis_reschedule_timeout_seconds))
-  local pods_json candidate
-
-  while (( SECONDS < reschedule_deadline )); do
-    check_deadline
-    pods_json="$(kns get pods -l app.kubernetes.io/name=redis -o json 2>/dev/null || true)"
-    candidate="$(jq -c --arg previous_uid "$previous_uid" --arg previous_node "$previous_node" '
-      [.items[]
-       | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
-       | select((.metadata.uid // "") != $previous_uid)
-       | select((.spec.nodeName // "") != $previous_node)]
-      | if length == 1 then .[0] else empty end
-    ' <<<"$pods_json" 2>/dev/null || true)"
-    [[ -n "$candidate" ]] && return 0
-    bounded_sleep 2
-  done
-  die "Redis did not reschedule to a different worker within ${redis_reschedule_timeout_seconds}s"
-}
-
 wait_for_kafka_set_ready() {
   local previous_uid="$1" pods_json ready_count target_uid
   while true; do
@@ -601,88 +564,6 @@ WHERE run_id = '$postgres_marker_run_id' AND marker_value = '$marker_value';"
         owner_worker_replacement_absent:$owner_worker_replacement_absent},failure_reason:null}')"
   cleanup_postgres_marker || die 'could not clean up PostgreSQL durable marker'
   write_validated_report postgresql "$report_json"
-}
-
-redis_command() {
-  local pod="$1"
-  shift
-  kns exec "$pod" -c redis -- "$@"
-}
-
-capture_redis_identity() {
-  local destination_name="$1"
-  local pods_json pod_json pod node uid slot volumes pvc ready deployment_json
-  pods_json="$(kns get pods -l app.kubernetes.io/name=redis -o json)" || die 'could not read Redis Pods'
-  pod_json="$(jq -e '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | if length == 1 then .[0] else empty end' <<<"$pods_json")" ||
-    die 'Redis must have exactly one Ready Pod'
-  pod="$(jq -r '.metadata.name' <<<"$pod_json")"
-  node="$(jq -r '.spec.nodeName // empty' <<<"$pod_json")"
-  uid="$(jq -r '.metadata.uid // empty' <<<"$pod_json")"
-  slot="$(node_slot "$node")" || die "Redis node has no worker slot: $node"
-  volumes="$(jq -c '.spec.volumes // []' <<<"$pod_json")"
-  jq -e 'any(.[]; .name == "redis-data" and .emptyDir == {}) and all(.[]; .persistentVolumeClaim == null)' <<<"$volumes" >/dev/null ||
-    die 'Redis state is not an emptyDir without a PVC'
-  deployment_json="$(kns get deployment redis -o json)" || die 'could not read Redis Deployment'
-  jq -e '
-    .spec.replicas == 1 and .spec.strategy.type == "Recreate" and
-    (.spec.template.spec.nodeSelector["simplematch.io/node-pool"] == "local-resilience") and
-    (.spec.template.spec.nodeSelector["simplematch.io/worker-slot"] == null)
-  ' <<<"$deployment_json" >/dev/null || die 'Redis Deployment is not portable'
-  ready="$(jq -r 'any(.status.conditions[]?; .type == "Ready" and .status == "True")' <<<"$pod_json")"
-  [[ "$ready" == true && -n "$uid" && -n "$node" ]] || die 'Redis identity is incomplete'
-  printf -v "$destination_name" '%s' "$(jq -n \
-    --arg pod "$pod" --arg pod_uid "$uid" --arg node "$node" --arg worker_slot "$slot" \
-    '{pod:$pod,pod_uid:$pod_uid,node:$node,worker_slot:$worker_slot,pvc:null}')"
-  redis_pod="$pod"
-}
-
-run_redis() {
-  local before after target_pod target_node marker_before marker_after
-  local marker_after_bool=false marker_state rescheduled_after_worker_loss=false
-  local worker_json report_json previous_uid
-
-  wait_for_redis_pod_ready ""
-  capture_redis_identity before
-  target_pod="$(jq -r '.pod' <<<"$before")"
-  target_node="$(jq -r '.node' <<<"$before")"
-  previous_uid="$(jq -r '.pod_uid' <<<"$before")"
-  marker_before="$(redis_command "$target_pod" redis-cli SET "$marker_key" "$marker_value" EX 600 2>/dev/null | tr -d '[:space:]')" ||
-    die 'could not write Redis disposable marker'
-  [[ "$marker_before" == OK ]] || die 'Redis disposable marker was not accepted'
-  inject_fault "$target_pod" "$target_node"
-  if [[ "$fault_mode" == worker-stop ]]; then
-    wait_for_redis_reschedule "$previous_uid" "$target_node"
-    rescheduled_after_worker_loss=true
-  fi
-  restore_worker
-  wait_for_redis_pod_ready "$previous_uid"
-  capture_redis_identity after
-  if ! marker_after="$(redis_command "$redis_pod" redis-cli GET "$marker_key" 2>/dev/null | tr -d '\r')"; then
-    die 'could not read Redis marker after recovery'
-  fi
-  marker_state="$(resilience_dependency_redis_marker_state "$marker_after" "$marker_value")" ||
-    die 'Redis marker returned an unexpected value after recovery'
-  [[ "$marker_state" == present ]] && marker_after_bool=true
-  if [[ "$fault_mode" == worker-stop ]]; then
-    worker_json="$(worker_stop_evidence_json)"
-  else
-    worker_json='null'
-  fi
-  report_json="$(jq -n \
-    --argjson schema_version "$RESILIENCE_DEPENDENCY_REPORT_SCHEMA_VERSION" \
-    --argjson before "$before" --argjson after "$after" --argjson worker_stop "$worker_json" \
-    --argjson rescheduled_after_worker_loss "$rescheduled_after_worker_loss" \
-    --argjson marker_before true --argjson marker_after "$marker_after_bool" \
-    --arg cluster "$cluster_name" --arg context "$context" --arg namespace "$namespace" \
-    --arg run_id "$run_id" --arg fault_mode "$fault_mode" \
-    --argjson deadline "$deadline_seconds" \
-    '{schema_version:$schema_version,profile:"dependency-recovery",component:"redis",status:"PASSED",
-      cluster:$cluster,context:$context,namespace:$namespace,run_id:$run_id,fault_mode:$fault_mode,
-      deadline_seconds:$deadline,target:{before:$before,after:$after},worker_stop:$worker_stop,
-      recovery:{ready:true,portable:true,rescheduled_after_worker_loss:$rescheduled_after_worker_loss,
-        disposable_state:true,marker_before:$marker_before,
-        marker_after:$marker_after,marker_required_after:false},failure_reason:null}')"
-  write_validated_report redis "$report_json"
 }
 
 kafka_command() {
@@ -982,7 +863,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-resilience_dependency_valid_component "$component" || { usage >&2; die 'component must be postgresql, redis, or kafka'; }
+resilience_dependency_valid_component "$component" || { usage >&2; die 'component must be postgresql or kafka'; }
 case "$fault_mode" in
   worker-stop|pod-restart) ;;
   *) die 'fault mode must be worker-stop or pod-restart' ;;
@@ -1019,7 +900,6 @@ deadline_at_seconds=$((started_at_seconds + deadline_seconds))
 
 case "$component" in
   postgresql) run_postgresql ;;
-  redis) run_redis ;;
   kafka) run_kafka ;;
 esac
 

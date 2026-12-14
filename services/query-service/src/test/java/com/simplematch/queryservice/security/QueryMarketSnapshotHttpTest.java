@@ -47,7 +47,6 @@ class QueryMarketSnapshotHttpTest {
   @Autowired private QueryProjectionRebuildService rebuild;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private QueryReadTestDataSource dataSource;
-  @Autowired private QueryReadCacheProbe cache;
   @Autowired private PlatformTransactionManager transactionManager;
   private MockMvc http;
   private String artifactId;
@@ -61,7 +60,6 @@ class QueryMarketSnapshotHttpTest {
   void prepareVerifiedArtifactAndRecordedDiagnostics() throws Exception {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     dataSource.resetControls();
-    cache.reset();
     store.resetForReplay();
     QueryAccountHttpFixtures.projectAccounts(projections);
     artifactId = QueryMarketHttpFixtures.install(rebuild).identity().value();
@@ -132,7 +130,6 @@ class QueryMarketSnapshotHttpTest {
           .andExpect(jsonPath("$.data.referencePriceUnits").value(2_000_000))
           .andExpect(jsonPath("$.freshness.projectionState").value("RECOVERY_REQUIRED"));
     }
-    assertThat(cache.untouched()).isTrue();
   }
 
   private static void awaitWriter(CountDownLatch committed) {

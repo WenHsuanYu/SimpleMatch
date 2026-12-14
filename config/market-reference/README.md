@@ -25,7 +25,7 @@ twse-trading-calendar.json
 
 From the repository root, provide absolute paths for the source directory and Local
 output root. The latter must correspond to the Kubernetes delivery setting
-`config/market-reference/approved/local/YYYY-MM-DD/delivery/manifest.yaml`:
+`config/market-reference/approved/local/YYYY-MM-DD/market_reference.json`:
 
 ```bash
 ./gradlew :tools:market-reference-builder:run \
@@ -43,9 +43,7 @@ Output is immutable within that day:
 ```text
 config/market-reference/approved/local/YYYY-MM-DD/
 ├── market_reference.json
-├── market_reference.sha256
-└── delivery/
-    └── manifest.yaml
+└── market_reference.sha256
 ```
 
 The checksum is **computed automatically**, solely to identify exact bytes across
@@ -54,6 +52,12 @@ source-authority claim. The builder refuses to overwrite an existing day, includ
 when the official inputs have changed. The deployment must use the same artifact for
 every service in that trading session.
 
+Local verification selects the JSON and its sibling checksum, validates both files,
+and builds the OCI data image from the captured bytes using
+`deploy/docker/market-reference-data.Dockerfile`. This is the only delivery path,
+regardless of artifact size. Historical delivery manifests remain archival inputs,
+not supported deployment inputs.
+
 The builder prepares all files in a hidden `.YYYY-MM-DD.staging` directory under the
 same output root, then atomically publishes the complete day directory. An interrupted
 process can leave staging behind but never a partially published FINAL directory.
@@ -61,10 +65,8 @@ If staging already exists, the next build fails closed: verify that no builder i
 still active, inspect the incomplete files, and only then remove that staging
 directory before retrying. Never remove or replace the published day directory.
 
-If the final canonical JSON exceeds 900 KiB, also provide
-`--oci-data-image registry.example.com/reference@sha256:...` with a digest-pinned OCI
-data image. The builder creates a deployment fragment and payload files but does not
-apply Kubernetes resources or open a trading session.
+The builder does not generate deployment manifests, build images, apply Kubernetes
+resources, or open a trading session. Deployment owns the OCI image and init container.
 
 ## Verify
 

@@ -93,7 +93,7 @@ rebuildable, source-backed, and non-critical for trading admission.
 | `matching-engine` | Native C++; five fixed owners | Partition-owned deterministic order books, replay, and Matching Event publication |
 | `persistence` | Java, Spring | Permanent immutable trades, order-fill legs, order projections, and critical inbox |
 | Unified Market Data | Java, Spring; one target replica | Source-backed snapshots in its own PostgreSQL schema and bounded gRPC publication |
-| `query-service` | Java, Spring | Required read-only PostgreSQL projection API for order, execution, account-summary, and active-market-reference views; the optional legacy Redis cache is disabled for current Local business reads |
+| `query-service` | Java, Spring | Required read-only PostgreSQL projection API for order, execution, account-summary, and active-market-reference views; no Redis response cache |
 
 Market Reference is not a target runtime service. The offline
 `tools/market-reference-builder` owns normalization and validation; Risk and Matching consume the

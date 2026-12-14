@@ -672,7 +672,7 @@ TEST(RdkafkaCppApiBrokerTest,
   const char* topic = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
   if (bootstrap == nullptr || topic == nullptr || *bootstrap == '\0' ||
       *topic == '\0') {
-    GTEST_SKIP() << "No isolated Kafka C++ API broker fixture is configured";
+    FAIL() << "Isolated Native Kafka broker fixture is required";
   }
 
   constexpr auto kTimeout = std::chrono::milliseconds(5000);
@@ -737,13 +737,7 @@ TEST(RdkafkaCppApiBrokerTest,
   const char* topic = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
   if (bootstrap == nullptr || topic == nullptr || *bootstrap == '\0' ||
       *topic == '\0') {
-    const char* required =
-        std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
-    if (required != nullptr && std::string_view(required) == "1") {
-      FAIL() << "Isolated Native transactional Broker fixture is required";
-    }
-    GTEST_SKIP()
-        << "No isolated Native transactional offset fixture is configured";
+    FAIL() << "Isolated Native transactional Broker fixture is required";
   }
 
   constexpr int kTransactionTimeoutMs = 15000;
@@ -1069,11 +1063,7 @@ TEST(RdkafkaCppApiBrokerTest,
   const char* commands = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
   const char* events = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC");
   if (!bootstrap || !commands || !events || !*bootstrap || !*commands || !*events) {
-    const char* required = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
-    if ((required && std::string_view(required) == "1") || bootstrap || commands || events) {
-      FAIL() << "Two run-owned Kafka topics are required for this witness";
-    }
-    GTEST_SKIP() << "No isolated Native transactional Broker fixture configured";
+    FAIL() << "Two run-owned Kafka topics are required for this witness";
   }
   ASSERT_NE(std::string_view(commands), std::string_view(events));
   std::cout << "Native Kafka client: " << RdKafka::version_str() << '\n';
@@ -1187,11 +1177,7 @@ TEST(RdkafkaCppApiBrokerTest, AtomicPublisherInitializesOnlyWithPermissionAndFen
   const char* commands = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
   const char* events = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC");
   if (!bootstrap || !commands || !events || !*bootstrap || !*commands || !*events) {
-    const char* required = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
-    if ((required && std::string_view(required) == "1") || bootstrap || commands || events) {
-      FAIL() << "Two run-owned Kafka topics are required for this witness";
-    }
-    GTEST_SKIP() << "No isolated Native transactional Broker fixture configured";
+    FAIL() << "Two run-owned Kafka topics are required for this witness";
   }
   ASSERT_NE(std::string_view(commands), std::string_view(events));
   const std::string group = "simplematch-atomic-init-" + std::to_string(
@@ -1262,11 +1248,7 @@ TEST(RdkafkaCppApiBrokerTest, AtomicPublisherCommitsCompleteBoundedCommandsAndRe
   const char* commands = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
   const char* events = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC");
   if (!bootstrap || !commands || !events || !*bootstrap || !*commands || !*events) {
-    const char* required = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
-    if ((required && std::string_view(required) == "1") || bootstrap || commands || events) {
-      FAIL() << "Two run-owned Kafka topics are required for this witness";
-    }
-    GTEST_SKIP() << "No isolated Native transactional Broker fixture configured";
+    FAIL() << "Two run-owned Kafka topics are required for this witness";
   }
   ASSERT_NE(std::string_view(commands), std::string_view(events));
   const std::string group = "simplematch-atomic-output-" + std::to_string(
@@ -1345,11 +1327,7 @@ TEST(RdkafkaCppApiBrokerTest, ResolvesTransactionAfterNativePredecessorSigkill) 
   const char* commands = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC");
   const char* events = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC");
   if (!bootstrap || !commands || !events || !*bootstrap || !*commands || !*events) {
-    const char* required = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
-    if ((required && std::string_view(required) == "1") || bootstrap || commands || events) {
-      FAIL() << "Two run-owned Kafka topics are required for this witness";
-    }
-    GTEST_SKIP() << "No isolated Native transactional Broker fixture configured";
+    FAIL() << "Two run-owned Kafka topics are required for this witness";
   }
   ASSERT_NE(std::string_view(commands), std::string_view(events));
   const std::string identity = "native-killed-partition-0-" + std::string(commands);

@@ -20,24 +20,22 @@ class KubernetesConsumerRestartTest {
   private final ObjectMapper json = new ObjectMapper();
 
   @Test
-  void rejectsWrongRunOrImageAndDoesNotTreatUnreadyPodAsRecovered() throws Exception {
+  void rejectsWrongRunAndDoesNotTreatUnreadyPodAsRecovered() throws Exception {
     final var pod = pod();
-    final var owner = KubernetesConsumerRestart.requireOwner(pod, "run-1", "image:locked");
+    final var owner = KubernetesConsumerRestart.requireOwner(pod, "run-1");
     assertEquals("persistence-a", owner.name());
     assertEquals("rs-1", owner.replicaSetUid());
     assertTrue(owner.ready());
     assertThrows(AssertionError.class, () ->
-        KubernetesConsumerRestart.requireOwner(pod, "another-run", "image:locked"));
-    assertThrows(AssertionError.class, () ->
-        KubernetesConsumerRestart.requireOwner(pod, "run-1", "image:other"));
+        KubernetesConsumerRestart.requireOwner(pod, "another-run"));
     final var unready = pod.deepCopy();
     ((ObjectNode) unready.at("/status/containerStatuses/0")).put("ready", false);
-    assertFalse(KubernetesConsumerRestart.requireOwner(unready, "run-1", "image:locked").ready());
+    assertFalse(KubernetesConsumerRestart.requireOwner(unready, "run-1").ready());
   }
 
   @Test
   void replicaSetMustBeOwnedByTheCurrentDeployment() throws Exception {
-    final var owner = KubernetesConsumerRestart.requireOwner(pod(), "run-1", "image:locked");
+    final var owner = KubernetesConsumerRestart.requireOwner(pod(), "run-1");
     final var replicaSet =
         json.readTree(
             """
@@ -48,19 +46,19 @@ class KubernetesConsumerRestartTest {
                "template":{"spec":{"containers":[{"image":"image:locked"}]}}}}
             """);
     KubernetesConsumerRestart.requireReplicaSetOwner(replicaSet, owner, "run-1",
-        "deployment-1", "image:locked");
+        "deployment-1");
     final var wrong = replicaSet.deepCopy();
     ((ObjectNode) wrong.at("/metadata/ownerReferences/0")).put("uid", "foreign-deployment");
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplicaSetOwner(
-        wrong, owner, "run-1", "deployment-1", "image:locked"));
+        wrong, owner, "run-1", "deployment-1"));
   }
 
   @Test
   void singlePersistenceReplicaReplacementRequiresNewUidAndSameReplicaSet() {
     final var removed = new KubernetesConsumerRestart.Owner("old", "uid-1", "rs-1", "rs-name",
-        "node-1", "image-id", true);
+        "node-1", true);
     final var replacement = new KubernetesConsumerRestart.Owner("new", "uid-3", "rs-1", "rs-name",
-        "node-1", "image-id", true);
+        "node-1", true);
     assertEquals(replacement, KubernetesConsumerRestart.requireReplacement(removed,
         List.of(replacement)));
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
@@ -71,11 +69,11 @@ class KubernetesConsumerRestartTest {
         removed, List.of()));
     final var otherReplicaSet = new KubernetesConsumerRestart.Owner("new", "uid-3", "rs-2",
         "rs-other",
-        "node-1", "image-id", true);
+        "node-1", true);
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
         removed, List.of(otherReplicaSet)));
     final var notReady = new KubernetesConsumerRestart.Owner("new", "uid-3", "rs-1", "rs-name",
-        "node-1", "image-id", false);
+        "node-1", false);
     assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireReplacement(
         removed, List.of(notReady)));
   }

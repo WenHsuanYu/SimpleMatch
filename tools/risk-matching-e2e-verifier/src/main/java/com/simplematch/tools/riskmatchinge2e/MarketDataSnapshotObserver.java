@@ -4,7 +4,6 @@ import com.simplematch.contracts.marketdata.runtime.v1.MarketDataServiceGrpc;
 import com.simplematch.contracts.marketdata.runtime.v1.MarketDataSnapshot;
 import com.simplematch.contracts.marketdata.runtime.v1.SubscribeMarketDataRequest;
 import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import java.io.IOException;
@@ -18,38 +17,6 @@ import java.util.concurrent.TimeUnit;
 public final class MarketDataSnapshotObserver {
   private MarketDataSnapshotObserver() {}
 
-  /**
-   * Waits for the requested instrument's next complete snapshot.
-   *
-   * @param host gRPC server host
-   * @param port gRPC server port
-   * @param venueMic ISO 10383 venue MIC
-   * @param symbol venue-local instrument symbol
-   * @param timeout maximum observation duration
-   * @return the observed complete snapshot
-   */
-  public static Observation observe(
-      String host, int port, String venueMic, String symbol, Duration timeout) {
-    return observe(host, port, venueMic, symbol, timeout, () -> {});
-  }
-
-  static Observation observe(
-      String host,
-      int port,
-      String venueMic,
-      String symbol,
-      Duration timeout,
-      Runnable readySignal) {
-    final String requiredHost = requireText(host, "host");
-    final String requiredVenueMic = requireText(venueMic, "venue MIC");
-    final String requiredSymbol = requireText(symbol, "symbol");
-    validateCall(port, timeout, readySignal);
-
-    final ManagedChannel channel =
-        ManagedChannelBuilder.forAddress(requiredHost, port).usePlaintext().build();
-    return observeChannel(channel, requiredVenueMic, requiredSymbol, timeout, readySignal);
-  }
-
   /** Authenticated transport for the Unified Market Data server; never falls back to plaintext. */
   public static Observation observeTls(String host, int port, String venueMic, String symbol,
       Duration timeout, Path serverTrust, Path clientCertificate, Path clientPrivateKey)
@@ -57,7 +24,7 @@ public final class MarketDataSnapshotObserver {
     final String requiredHost = requireText(host, "host");
     final String requiredVenueMic = requireText(venueMic, "venue MIC");
     final String requiredSymbol = requireText(symbol, "symbol");
-    validateCall(port, timeout, () -> {});
+    validateCall(port, timeout);
     final var ssl = GrpcSslContexts.forClient()
         .trustManager(Objects.requireNonNull(serverTrust, "server trust").toFile())
         .keyManager(Objects.requireNonNull(clientCertificate, "client certificate").toFile(),
@@ -65,11 +32,11 @@ public final class MarketDataSnapshotObserver {
         .build();
     final ManagedChannel channel = NettyChannelBuilder.forAddress(requiredHost, port)
         .sslContext(ssl).build();
-    return observeChannel(channel, requiredVenueMic, requiredSymbol, timeout, () -> {});
+    return observeChannel(channel, requiredVenueMic, requiredSymbol, timeout);
   }
 
   private static Observation observeChannel(ManagedChannel channel, String venueMic,
-      String symbol, Duration timeout, Runnable readySignal) {
+      String symbol, Duration timeout) {
     try {
       final SubscribeMarketDataRequest request =
           SubscribeMarketDataRequest.newBuilder()
@@ -79,7 +46,6 @@ public final class MarketDataSnapshotObserver {
           MarketDataServiceGrpc.newBlockingStub(channel)
               .withDeadlineAfter(timeout.toMillis(), TimeUnit.MILLISECONDS)
               .subscribeMarketDataSnapshots(request);
-      readySignal.run();
       while (snapshots.hasNext()) {
         final MarketDataSnapshot snapshot = snapshots.next();
         if (matches(snapshot, venueMic, symbol)) {
@@ -100,9 +66,8 @@ public final class MarketDataSnapshotObserver {
     return value;
   }
 
-  private static void validateCall(int port, Duration timeout, Runnable readySignal) {
+  private static void validateCall(int port, Duration timeout) {
     Objects.requireNonNull(timeout, "timeout");
-    Objects.requireNonNull(readySignal, "readySignal");
     if (port < 1 || port > 65_535) {
       throw new IllegalArgumentException("port must be between 1 and 65535");
     }

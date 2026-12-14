@@ -28,24 +28,24 @@ bounded failure diagnostics**. Native tool-generated JUnit XML is permitted.
 
 ## Current verification ownership
 
-- `verifyAll` selects required, nonempty and unskipped Java owners,
-  `staticAnalysis`, `manifestCheck`, `nativeTest`, `verifyDependencies`
-  and `verifyKubernetes`. A worktree may contain WIP; complete Local PASS
-  requires all assertions and successful run-owned cleanup for the actual
-  tested source, not merely the HEAD commit. Commit-specific acceptance
-  remains source-aligned. See the
+- `verifyAll` selects required Java owners, including approved Local artifact
+  tests, `staticAnalysis`, `manifestCheck`, `nativeTest`, `verifyDependencies`
+  and `verifyKubernetes` through native task dependencies. Formal acceptance
+  requires clean committed and stable source, all required assertions and
+  successful run-owned cleanup. Operators enforce source stability and
+  serialize fixed-tag runs on a shared Docker daemon without an OS lease. See the
   [Local runbook](../verification/local-production-like-certification.md).
-- `nativeTest` invokes the configured CMake/CTest suite, rejects empty,
-  failed, skipped or disabled results, and writes native JUnit evidence.
-  The two Kafka C++ broker tests share an isolated one-partition topic and
-  therefore a CTest `RESOURCE_LOCK`; unrelated tests may execute in parallel.
-  A disposable Kafka fixture is mandatory for the messaging-enabled preset.
+- `nativeTest` invokes native CMake/CTest with no-tests failure and writes
+  native JUnit evidence. Native labels select the approved artifact and Kafka
+  scopes; selected tests fail when required fixtures are missing. Kafka
+  integration tests use CTest `RESOURCE_LOCK` for their shared fixture;
+  unrelated tests may execute in parallel. No custom skip-count monitor.
 - Hosted GitHub Actions retains its independent, focused test owners rather
   than claiming complete-Local certification. Workflow failure propagates
   from actual verification tasks. See [Focused CI](../verification/focused-ci-contract.md).
 - CDC test owners assert outbox/Kafka/Connect results directly; final success
   and failure report JSON files are not mandatory secondary verdicts.
-  The retained pre-send progress record remains a real audit artifact.
+  Unconsumed pre-send progress writers and their exclusive tests are retired.
   See [CDC verification](../verification/cdc-publication-verification.md).
 - Kubernetes Risk, critical consumer, Query, Unified and FIX scenarios retain
   their actual JDBC/Kafka/gRPC/HTTP/FIX/domain assertions in the selected

@@ -8,6 +8,20 @@ remain unimplemented or unverified.
 Scope: Fresh run-owned Local PostgreSQL; configuration and contracts
 for all active services. No historical data or Flyway checksum migration,
 external environment configuration or deployment acceptance (2026-12-02).
+Implementation amendment (2026-12-10): the owner approved native PostgreSQL
+`psql`, official Flyway CLI/API and declarative SQL grants in place of the
+custom bootstrap, migration and publication Java executors. Their implementation
+tests are retired; retain real business authorization, transaction and CDC
+checks. The SQL callback reapplies declared grants on migration reentry instead
+of the retired Java catalog-equivalence verifier. This does not certify live
+Local or deferred external deployments.
+
+Native bootstrap and publication readiness reject unsafe database/schema
+authority, non-SCRAM logins, unintended default grants, wrong publication
+ownership and non-owner CDC access beyond the named Outbox SELECT boundary.
+The deployment's Flyway callbacks validate migrator and Local target identity
+before schema history creation; validation on migrate remains enabled.
+
 Successor specification:
 [PostgreSQL and Flyway Baseline Consolidation](../plans/postgresql-flyway-baseline-consolidation-spec.md).
 

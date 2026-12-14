@@ -2,6 +2,13 @@
 
 Status: **Specification / ready for ticket decomposition; not implemented**. Date: 2026-12-05. Scope: Local verification and focused CI tooling. This specification builds on the existing research and ordered implementation plan; it does **not** approve a push, merge, extra branch/worktree, modification of unrelated WIP, or manipulation of canonical resources.
 
+**2026-12-09 controlling amendment:** #310 mandatory memory measurements and
+static estimates are retired. #329 uses the selected Docker context, unique
+run cluster name, private kubeconfig and native Kind lifecycle rather than
+daemon/cluster/Node/volume identity inventories. These decisions supersede
+the corresponding historical retention requirements below, not the business
+oracles or CI wiring. See #326 for the current implementation receipts.
+
 ## Problem Statement
 
 SimpleMatch's test and verification infrastructure uses a substantial volume of custom Java, Python and shell code alongside mature tools that already provide related functionality. Its CDC source guard compares the entire Git HEAD even though its separately computed fingerprint covers only selected effective inputs, so a concurrent commit unrelated to CDC can invalidate a lengthy otherwise-successful Local verification. Separate source fingerprint inventories, post-Kustomize resource selection, CLI-output parsing, evidence formats, auxiliary observation transports and diagnostic collectors raise the ongoing cost of dependency upgrades, debugging and onboarding.

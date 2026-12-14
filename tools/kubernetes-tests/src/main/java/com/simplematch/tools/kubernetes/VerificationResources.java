@@ -2,8 +2,8 @@ package com.simplematch.tools.kubernetes;
 
 /** Defines the bounded external-resource operations owned by one verification run. */
 public interface VerificationResources {
-  /** Checks prerequisites without mutation and returns the observed coordination identity. */
-  String preflight() throws Exception;
+  /** Checks prerequisites without mutation. */
+  void preflight() throws Exception;
 
   /** Creates only resources identified by this invocation, journaling ownership before use. */
   void create(VerificationContext run) throws Exception;

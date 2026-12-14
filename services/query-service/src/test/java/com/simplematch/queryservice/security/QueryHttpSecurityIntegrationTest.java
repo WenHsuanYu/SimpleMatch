@@ -91,6 +91,8 @@ class QueryHttpSecurityIntegrationTest {
         .andExpect(status().isUnauthorized())
         .andExpect(header().string("WWW-Authenticate", "Bearer realm=\"query\""))
         .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
+    http.perform(get("/api/v1/freshness").param("access_token", FIXTURES.token("operations")))
+        .andExpect(status().isUnauthorized());
   }
 
   @Test

@@ -37,10 +37,6 @@ final class KubernetesUnifiedMarketData {
     assertEquals(1, deployment.at("/spec/replicas").asInt());
     assertEquals(1, deployment.at("/status/readyReplicas").asInt());
     assertEquals("Recreate", deployment.at("/spec/strategy/type").asText());
-    final String expectedImage =
-        target.replacements().get("simplematch/unified-market-data:local");
-    assertFalse(expectedImage == null || expectedImage.isBlank());
-    assertEquals(expectedImage, deployment.at("/spec/template/spec/containers/0/image").asText());
 
     final var evidence =
         Files.createDirectory(target.run().evidence().resolve("unified-market-data"));
@@ -100,10 +96,6 @@ final class KubernetesUnifiedMarketData {
         }
       }
     }
-    context
-        .workloadImages()
-        .verifySelected(
-            target.client(), target.run(), "unified-market-data", "unified-market-data", 1);
   }
 
   private static void assertMatches(

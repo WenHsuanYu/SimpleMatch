@@ -18,11 +18,9 @@ import com.simplematch.accountservice.reservation.ReservationRequestIdentity;
 import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.reservation.ReserveOperation;
 import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.tools.postgresql.AccountRuntimeGrants;
-import com.simplematch.tools.postgresql.PostgresBootstrap;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -36,6 +34,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -49,16 +48,15 @@ class AccountFreshSchemaAuthorizationTest {
   void freshAccountRuntimeCommitsReservationAndOutboxButCannotRewriteUnobservedEvent()
       throws Exception {
     try (var database = new IsolatedAccountDatabase();
-        var administrator = database.loginAdministrator();
         var runtime = database.login(Principal.ACCOUNT_RUNTIME)) {
-      assertThat(PostgresMigration.install(administrator, database.ownership(),
-          database.dataSource(Principal.ACCOUNT_MIGRATOR), runtime,
-          PostgresMigration.Owner.ACCOUNT, "classpath:db/migration/account-service",
-          AccountRuntimeGrants.current())).isEqualTo(2);
-      assertThat(PostgresMigration.install(administrator, database.ownership(),
-          database.dataSource(Principal.ACCOUNT_MIGRATOR), runtime,
-          PostgresMigration.Owner.ACCOUNT, "classpath:db/migration/account-service",
-          AccountRuntimeGrants.current())).isZero();
+      final var flyway = Flyway.configure()
+          .dataSource(database.dataSource(Principal.ACCOUNT_MIGRATOR))
+          .schemas("account_service").createSchemas(false)
+          .locations("classpath:db/migration/account-service")
+          .callbackLocations("classpath:db/authorization/account-service").load();
+      assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
+      flyway.validate();
+      assertThat(flyway.migrate().migrationsExecuted).isZero();
 
       final var source = database.dataSource(Principal.ACCOUNT_RUNTIME);
       final var writer = new JdbcTemplate(source);
@@ -226,18 +224,18 @@ class AccountFreshSchemaAuthorizationTest {
 
     private IsolatedAccountDatabase() throws Exception {
       try {
-        postgres.start();
         for (var principal : Principal.values()) {
           passwords.put(principal, ("account-test-" + UUID.randomUUID()).toCharArray());
         }
+        NativePostgresFixture.prepare(postgres, passwords);
+        postgres.start();
         try (var administrator = loginAdministrator();
             var query = administrator.createStatement();
             var result = query.executeQuery(
                 "SELECT system_identifier::text FROM pg_control_system()")) {
           assertThat(result.next()).isTrue();
           systemIdentifier = result.getString(1);
-          PostgresBootstrap.provision(administrator, ownership(),
-              principal -> passwords.get(principal).clone());
+          NativePostgresFixture.run(postgres, ownership(), "bootstrap.sql");
         }
       } catch (Exception | Error failure) {
         try {

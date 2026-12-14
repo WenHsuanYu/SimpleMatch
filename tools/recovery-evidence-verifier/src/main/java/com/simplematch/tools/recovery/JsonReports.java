@@ -25,19 +25,8 @@ final class JsonReports {
     return value;
   }
 
-  static JsonNode parse(String text) throws IOException {
-    final JsonNode value = MAPPER.readTree(text);
-    if (value == null || !value.isObject()) {
-      throw new IllegalArgumentException("Expected one JSON object.");
-    }
-    return value;
-  }
-
   static ObjectNode object() {
     return MAPPER.createObjectNode();
   }
 
-  static void write(Path path, JsonNode value) throws IOException {
-    MAPPER.writerWithDefaultPrettyPrinter().writeValue(path.toFile(), value);
-  }
 }

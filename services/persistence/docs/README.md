@@ -47,7 +47,7 @@ checkpoint，已確認同 EventID/相同 payload 的重播不得倒退 checkpoin
 Offset 0 是 fail-closed 的起始條件，不單獨證明 retained source 或 topic identity。
 
 **CURRENT — isolated authorization and consumer verification:** PostgreSQL migration
-工具提供 `PersistenceRuntimeGrants.current()`，由獨立 migrator 安裝 fresh V1
+使用官方 Flyway 與 `db/authorization/persistence/afterMigrate.sql`，由獨立 migrator 安裝 fresh schema
 及精確 Runtime grants。受限 Runtime 整合測試使用真正 PostgreSQL、Kafka broker、
 Spring listener 與 application transaction proxy，驗證後段 SQL 失敗時五張
 業務／進度表原子 rollback、Kafka offset 不推進、同 group 重播、duplicate

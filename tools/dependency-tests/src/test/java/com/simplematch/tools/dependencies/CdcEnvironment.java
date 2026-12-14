@@ -16,12 +16,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.kafka.clients.admin.Admin;
@@ -38,9 +37,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 /** Owns only one disposable PostgreSQL, Kafka and Connect environment and its fault targets. */
 final class CdcEnvironment implements AutoCloseable {
   private static final String KAFKA_OPTS = "KAFKA_OPTS";
-  private static final String NMT_SUMMARY = "-XX:NativeMemoryTracking=summary";
-  private static final Pattern NMT_OPTION =
-      Pattern.compile("(?<!\\S)-XX:NativeMemoryTracking=(?:off|summary|detail)(?:\\s+|$)");
+  private static final int MAX_PORT_BIND_ATTEMPTS = 3;
 
   final String runId = UUID.randomUUID().toString();
   final int replication;
@@ -50,7 +47,6 @@ final class CdcEnvironment implements AutoCloseable {
   final GenericContainer<?> worker;
   final List<GenericContainer<?>> workers;
   private final Map<String, Integer> initialPorts = new HashMap<>();
-  private CdcRunEvidence.SourceIdentity sourceIdentity;
   CdcConnect connect;
   DriverManagerDataSource database;
 
@@ -59,15 +55,9 @@ final class CdcEnvironment implements AutoCloseable {
   }
 
   CdcEnvironment(int replication) throws IOException {
-    this(replication, System.getenv(KAFKA_OPTS));
-  }
-
-  /** Prepares the selected fixture with an explicit caller JVM option string. */
-  CdcEnvironment(int replication, String inheritedKafkaOptions)
-      throws IOException {
     this.replication = replication;
     network = Network.newNetwork();
-    final String kafkaOptions = summaryOptions(inheritedKafkaOptions);
+    final String kafkaOptions = System.getenv(KAFKA_OPTS);
     postgres = new PostgreSQLContainer("postgres:18.4")
             .withNetwork(network)
             .withNetworkAliases("postgres")
@@ -83,10 +73,9 @@ final class CdcEnvironment implements AutoCloseable {
             .collect(Collectors.joining(","));
     for (int index = 0; index < replication; index++) {
       final String hostname = "kafka-" + index;
-      final int hostPort = availablePort();
-      brokers.add(
-          new KafkaContainer("apache/kafka:4.4.0")
+      final var broker = new KafkaContainer("apache/kafka:4.4.0")
               .withNetwork(network)
+              .withStartupAttempts(MAX_PORT_BIND_ATTEMPTS)
               .withCreateContainerCmdModifier(
                   command -> {
                     command.withHostName(hostname);
@@ -94,7 +83,7 @@ final class CdcEnvironment implements AutoCloseable {
                         .getHostConfig()
                         .withPortBindings(
                             new PortBinding(
-                                Ports.Binding.bindIpAndPort("127.0.0.1", hostPort),
+                                Ports.Binding.bindIpAndPort("127.0.0.1", availablePort()),
                                 ExposedPort.tcp(9092)));
                   })
               .withListener(hostname + ":19092")
@@ -103,14 +92,17 @@ final class CdcEnvironment implements AutoCloseable {
               .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
               .withEnv("KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE", "false")
               .withEnv("KAFKA_HEAP_OPTS", "-Xms256m -Xmx512m")
-              .withEnv(KAFKA_OPTS, kafkaOptions)
               .withEnv("KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR", Integer.toString(replication))
               .withEnv(
                   "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR", Integer.toString(replication))
               .withEnv("KAFKA_TRANSACTION_STATE_LOG_MIN_ISR", replication == 3 ? "2" : "1")
               .withLabel("simplematch.test", "s2-cdc")
               .withLabel("simplematch.run", runId)
-              .withStartupTimeout(Duration.ofMinutes(2)));
+              .withStartupTimeout(Duration.ofMinutes(2));
+      if (kafkaOptions != null) {
+        broker.withEnv(KAFKA_OPTS, kafkaOptions);
+      }
+      brokers.add(broker);
     }
     final String internalBootstrap =
         IntStream.range(0, replication)
@@ -120,19 +112,13 @@ final class CdcEnvironment implements AutoCloseable {
     workers = List.of(worker);
   }
 
-  private static String summaryOptions(String inherited) {
-    final String otherOptions =
-        inherited == null ? "" : NMT_OPTION.matcher(inherited).replaceAll("").strip();
-    return otherOptions.isEmpty() ? NMT_SUMMARY : otherOptions + " " + NMT_SUMMARY;
-  }
-
   private GenericContainer<?> newWorker(String internalBootstrap, String kafkaOptions)
       throws IOException {
-    final int workerPort = availablePort();
     final String prefix = "s2";
     final var container =
         new GenericContainer<>("quay.io/debezium/connect:3.6.0.Final")
             .withNetwork(network)
+            .withStartupAttempts(MAX_PORT_BIND_ATTEMPTS)
             .withEnv("BOOTSTRAP_SERVERS", internalBootstrap)
             .withEnv("GROUP_ID", prefix + "-" + runId)
             // This single-worker fixture has no absent peer to await after a broker outage.
@@ -147,7 +133,6 @@ final class CdcEnvironment implements AutoCloseable {
             .withEnv("CONNECT_STATUS_STORAGE_REPLICATION_FACTOR", Integer.toString(replication))
             .withEnv("OFFSET_FLUSH_INTERVAL_MS", "60000")
             .withEnv("HEAP_OPTS", "-Xms256m -Xmx512m")
-            .withEnv(KAFKA_OPTS, kafkaOptions)
             .withEnv("KEY_CONVERTER", "org.apache.kafka.connect.storage.StringConverter")
             .withEnv("VALUE_CONVERTER", "org.apache.kafka.connect.converters.ByteArrayConverter")
             .withEnv("ADVERTISED_HOST_NAME", "connect")
@@ -158,20 +143,25 @@ final class CdcEnvironment implements AutoCloseable {
                     .getHostConfig()
                     .withPortBindings(
                         new PortBinding(
-                            Ports.Binding.bindIpAndPort("127.0.0.1", workerPort),
+                            Ports.Binding.bindIpAndPort("127.0.0.1", availablePort()),
                             ExposedPort.tcp(8083)))
                     .withRestartPolicy(RestartPolicy.onFailureRestart(0)))
             .waitingFor(Wait.forHttp("/connectors").forStatusCode(200))
             .withStartupTimeout(Duration.ofMinutes(2))
             .withLabel("simplematch.test", "s2-cdc")
             .withLabel("simplematch.run", runId);
+    if (kafkaOptions != null) {
+      container.withEnv(KAFKA_OPTS, kafkaOptions);
+    }
     return container;
   }
 
   /** Selects a private ephemeral port; a competing bind makes container startup fail closed. */
-  private static int availablePort() throws IOException {
+  private static int availablePort() {
     try (ServerSocket socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
       return socket.getLocalPort();
+    } catch (IOException failure) {
+      throw new IllegalStateException("CDC could not allocate a private loopback port", failure);
     }
   }
 
@@ -185,13 +175,13 @@ final class CdcEnvironment implements AutoCloseable {
     if (provisioner == null) {
       throw new IllegalArgumentException("Critical CDC startup needs its provisioning gate");
     }
-    sourceIdentity = CdcRunEvidence.captureSource();
+    provisioner.prepare(postgres);
     postgres.start();
     database =
         new DriverManagerDataSource(
             postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
     provisioner.install(postgres, runId);
-    Startables.deepStart(brokers.stream()).join();
+    startAll(brokers);
     for (var broker : brokers) {
       initialPorts.put(broker.getContainerId(), broker.getMappedPort(9092));
     }
@@ -204,7 +194,7 @@ final class CdcEnvironment implements AutoCloseable {
           new NewTopic("account.lifecycle", 5, (short) replication)));
       admin.createTopics(topics).all().get(30, TimeUnit.SECONDS);
     }
-    Startables.deepStart(allWorkers().stream()).join();
+    startAll(allWorkers());
     for (var connectWorker : allWorkers()) {
       initialPorts.put(connectWorker.getContainerId(), connectWorker.getMappedPort(8083));
     }
@@ -214,8 +204,10 @@ final class CdcEnvironment implements AutoCloseable {
     }
   }
 
-  CdcRunEvidence.SourceIdentity sourceIdentity() {
-    return Objects.requireNonNull(sourceIdentity, "CDC startup has not begun");
+  private static void startAll(List<? extends GenericContainer<?>> containers) {
+    // Wait for every startup attempt before allowing teardown, even if one fails.
+    CompletableFuture.allOf(containers.stream().map(Startables::deepStart)
+        .toArray(CompletableFuture<?>[]::new)).join();
   }
 
   /** Returns the sole run-owned Connect worker. */

@@ -13,6 +13,10 @@ Run the shared local and CI check before deployment:
 
 The task renders `local` with the pinned Kustomize binary.
 It also validates every YAML workload in `deploy/k8s/verification/`.
+Risk Command and Resting Buy select their resources through dedicated Kustomize
+overlays, not Java resource-name filtering. Manifest tests verify the complete
+Risk Command resource set and unchanged Local object policies, and verify
+Resting Buy renders the whole Local topology without modifications.
 It uses no Docker daemon or Kubernetes API.
 JUnit reports appear in `tools/kubernetes-tests/build/reports/tests/manifestTest/`.
 

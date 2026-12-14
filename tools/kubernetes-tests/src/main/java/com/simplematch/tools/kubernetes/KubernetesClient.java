@@ -65,21 +65,6 @@ final class KubernetesClient {
     return output.isBlank() ? Optional.empty() : Optional.of(json.readTree(output));
   }
 
-  void requireControlPlane(Path evidence) throws Exception {
-    commands
-        .run(
-            List.of(
-                "bash",
-                "scripts/lib/local-kind.sh",
-                "control-plane-stability",
-                config.toString(),
-                context,
-                evidence.toString()),
-            "",
-            Duration.ofSeconds(75))
-        .checked();
-  }
-
   /** Runs the retained fleet acceptance only against this client's explicitly pinned API. */
   void requireMatchingFleet(String namespace, String image, Path evidence) throws Exception {
     final var result = commands.run(List.of("bash", "scripts/verify-matching-fleet-live.sh",

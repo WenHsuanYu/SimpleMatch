@@ -1,5 +1,6 @@
 package com.simplematch.tools.riskmatchinge2e;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
@@ -14,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -34,42 +34,13 @@ public final class MatchingEventObservationMain {
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
     Files.createDirectories(arguments.evidenceDir());
 
-    try {
-      final long deadline = System.nanoTime() + arguments.timeout().toNanos();
-      observeCommandIfRequested(arguments, json, deadline);
-      final Observation observation = observe(arguments, ObservationArguments.remaining(deadline));
-      ObservationArguments.remaining(deadline);
-      json.writerWithDefaultPrettyPrinter()
-          .writeValue(
-              arguments.evidenceDir().resolve("matching-event-observation.json").toFile(),
-              observation);
-      json.writerWithDefaultPrettyPrinter()
-          .writeValue(
-              arguments.evidenceDir().resolve("matching-event-observer-verdict.json").toFile(),
-              Map.of(
-                  "status", "PASS",
-                  "commandId", arguments.commandId(),
-                  "orderId", arguments.orderId(),
-                  "partition", arguments.partition(),
-                  "offset", observation.offset(),
-                  "eventId", observation.eventId(),
-                  "recordKeyHex", observation.recordKeyHex(),
-                  "eventType", observation.eventType()));
-    } catch (Exception failure) {
-      final Map<String, Object> verdict = new LinkedHashMap<>();
-      verdict.put("status", "FAIL");
-      verdict.put("commandId", arguments.commandId());
-      verdict.put("orderId", arguments.orderId());
-      verdict.put("partition", arguments.partition());
-      verdict.put(
-          "reason",
-          failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());
-      json.writerWithDefaultPrettyPrinter()
-          .writeValue(
-              arguments.evidenceDir().resolve("matching-event-observer-verdict.json").toFile(),
-              verdict);
-      throw failure;
-    }
+    final long deadline = System.nanoTime() + arguments.timeout().toNanos();
+    observeCommandIfRequested(arguments, json, deadline);
+    final Observation observation = observe(arguments, ObservationArguments.remaining(deadline));
+    ObservationArguments.remaining(deadline);
+    json.writerWithDefaultPrettyPrinter()
+        .writeValue(arguments.evidenceDir().resolve("matching-event-observation.json").toFile(),
+            observation);
   }
 
   private static void observeCommandIfRequested(
@@ -77,17 +48,16 @@ public final class MatchingEventObservationMain {
     if (arguments.commandsBefore() == null) {
       return;
     }
-    final var positions = json.readValue(arguments.commandsBefore().toFile(),
-        KafkaObservationSession.TopicEndPositions.class);
+    final KafkaObservationSession.TopicEndPositions positions =
+        json.readerFor(KafkaObservationSession.TopicEndPositions.class)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .readValue(arguments.commandsBefore());
     ObservationArguments.requireCommandBoundary(positions, arguments.topologyProfile());
-    final Map<Integer, Long> offsets = positions.partitions().stream().collect(Collectors.toMap(
-        KafkaObservationSession.PartitionEndOffset::partition,
-        KafkaObservationSession.PartitionEndOffset::offset));
     try (var probe = new KafkaMatchingCommandProbe(
         arguments.bootstrap(), positions.topic(), "resting-buy-" + UUID.randomUUID(),
         arguments.topologyProfile(), deadline)) {
       final var command = probe.awaitCommand(
-          arguments.commandId(), arguments.partition(), offsets,
+          arguments.commandId(), arguments.partition(), positions.offsetMap(),
           ObservationArguments.remaining(deadline));
       json.writerWithDefaultPrettyPrinter().writeValue(
           arguments.evidenceDir().resolve("matching-command-observation.json").toFile(),
@@ -337,7 +307,7 @@ public final class MatchingEventObservationMain {
       String orderId,
       Duration timeout,
       Path evidenceDir,
-      Path commandsBefore,
+      String commandsBefore,
       MatchingTopologyProfile topologyProfile) {
     static Duration remaining(long deadline) {
       final long nanos = deadline - System.nanoTime();
@@ -350,7 +320,7 @@ public final class MatchingEventObservationMain {
 
     static void requireCommandBoundary(KafkaObservationSession.TopicEndPositions positions,
         MatchingTopologyProfile profile) {
-      if (!"matching.commands".equals(positions.topic())) {
+      if (positions == null || !"matching.commands".equals(positions.topic())) {
         throw new IllegalArgumentException("command boundary must describe matching.commands");
       }
       if (positions.partitions().size() != profile.partitionCount()) {
@@ -361,7 +331,7 @@ public final class MatchingEventObservationMain {
 
     ObservationArguments(String bootstrap, String topic, int partition, long startOffset,
         String commandId, String orderId, Duration timeout, Path evidenceDir,
-        Path commandsBefore) {
+        String commandsBefore) {
       this(bootstrap, topic, partition, startOffset, commandId, orderId, timeout,
           evidenceDir, commandsBefore, MatchingTopologyProfile.LOCAL_5_400);
     }
@@ -391,7 +361,7 @@ public final class MatchingEventObservationMain {
           Duration.ofSeconds(timeoutSeconds),
           Path.of(required(values, "--evidence-dir")).toAbsolutePath().normalize(),
           values.containsKey("--commands-before")
-              ? Path.of(required(values, "--commands-before")) : null,
+              ? required(values, "--commands-before") : null,
           profile);
     }
 

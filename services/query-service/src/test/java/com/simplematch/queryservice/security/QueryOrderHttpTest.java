@@ -49,7 +49,6 @@ class QueryOrderHttpTest {
   @Autowired private QueryProjectionApplicationService projections;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private QueryReadTestDataSource dataSource;
-  @Autowired private QueryReadCacheProbe cache;
   @Autowired private PlatformTransactionManager transactionManager;
   private MockMvc http;
 
@@ -62,7 +61,6 @@ class QueryOrderHttpTest {
   void prepareOwnedFixtures() {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     dataSource.resetControls();
-    cache.reset();
     store.resetForReplay();
     QueryAccountHttpFixtures.projectAccounts(projections);
     QueryOrderHttpFixtures.seed(jdbc);
@@ -148,53 +146,12 @@ class QueryOrderHttpTest {
   }
 
   @Test
-  void ignoresForeignAndStaleFullEnvelopesWithoutAnyCacheReadFillOrClear() throws Exception {
-    final var selected = QueryOrderHttpFixtures.X_EXECUTED;
-    final var foreign = QueryOrderHttpFixtures.Y_EXECUTED;
-    cache.seedLegacyOrder(selected.orderId().toString(), foreign.orderId().toString(),
-        foreign.accountId().toString());
-    http.perform(
-            get("/api/v1/orders/{id}", selected.orderId())
-                .header(
-                    "Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.orderId").value(selected.orderId().toString()))
-        .andExpect(jsonPath("$.data.accountId").value(selected.accountId().toString()))
-        .andExpect(jsonPath("$.data.state").value("PARTIALLY_FILLED"))
-        .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-        .andExpect(
-            content()
-                .string(Matchers.not(Matchers.containsString(foreign.accountId().toString()))));
-    cache.seedLegacyOrder(selected.orderId().toString(), selected.orderId().toString(),
-        selected.accountId().toString());
-    http.perform(get("/api/v1/orders/{id}", selected.orderId())
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.state").value("PARTIALLY_FILLED"));
-    assertThat(cache.untouched()).isTrue();
-    assertThat(cache.entries()).isEqualTo(1);
-  }
-
-  @Test
-  void cachedOrderCannotReplaceMissingOwnership() throws Exception {
-    cache.seedLegacyOrder(QueryOrderHttpFixtures.MISSING_PARENT.toString(),
-        QueryOrderHttpFixtures.MISSING_PARENT.toString(), QueryAccountHttpFixtures.X);
-    http.perform(get("/api/v1/orders/{id}", QueryOrderHttpFixtures.MISSING_PARENT)
-        .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
-        .andExpect(status().isNotFound()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
-  }
-
-  @Test
-  void cachedOrderCannotReplaceUnavailableDurableOwnership() throws Exception {
+  void unavailableDurableOwnershipFailsClosed() throws Exception {
     final var order = QueryOrderHttpFixtures.X_EXECUTED;
-    cache.seedLegacyOrder(
-        order.orderId().toString(), order.orderId().toString(), order.accountId().toString());
     dataSource.unavailable(true);
     http.perform(get("/api/v1/orders/{id}", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -205,7 +162,6 @@ class QueryOrderHttpTest {
     http.perform(get("/api/v1/orders/{id}", order.orderId())
         .header("Authorization", "Bearer " + QueryOrderHttpFixtures.POLICY.token("client-a")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -334,7 +290,6 @@ class QueryOrderHttpTest {
         .andExpect(jsonPath("$.data.accountId").value(newOwner.toString()))
         .andExpect(jsonPath("$.data.state").value("CANCELED"))
         .andExpect(jsonPath("$.freshness.projectionState").value("RECOVERY_REQUIRED"));
-    assertThat(cache.untouched()).isTrue();
   }
 
   private static void awaitWriter(CountDownLatch committed) {

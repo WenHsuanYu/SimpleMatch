@@ -100,7 +100,7 @@ class KubernetesGatewayAdmissionTest {
   }
 
   @Test
-  void interwaveOpenRequiresHealthyStatusAfterIndependentDrain() throws Exception {
+  void interwaveObservationNeverReopensEvenAfterIndependentDrain() throws Exception {
     final var admission = new KubernetesGatewayAdmission();
     final var properties = new Properties();
     properties.load(new StringReader(admission.properties()));
@@ -115,14 +115,13 @@ class KubernetesGatewayAdmissionTest {
           exchange.getRequestHeaders().getFirst("X-SimpleMatch-Operator-Token"))) {
         reply(exchange, 401, "{}");
       } else if ("/operations/status".equals(exchange.getRequestURI().getPath())) {
-        final boolean lagging = observations.incrementAndGet() == 1;
+        final var state = observations.incrementAndGet() == 1 ? "OPEN" : "NEW_ORDERS_PAUSED";
         reply(exchange, 200,
             """
-            {"gateState":"NEW_ORDERS_PAUSED",
-             "tradingSystemStatus":{"readiness":"%s","openEligible":%s,
-             "reasons":%s}}
-            """.formatted(lagging ? "PAUSE_REQUIRED" : "OPEN_ELIGIBLE",
-                !lagging, lagging ? "[\"MATCHING_PARTITION_0_LAGGING\"]" : "[]"));
+            {"gateState":"%s",
+             "tradingSystemStatus":{"readiness":"OPEN_ELIGIBLE","openEligible":true,
+             "reasons":[]}}
+            """.formatted(state));
       } else if ("/operations/open".equals(exchange.getRequestURI().getPath())) {
         posts.incrementAndGet();
         reply(exchange, 200,
@@ -136,18 +135,19 @@ class KubernetesGatewayAdmissionTest {
     });
     server.start();
     try {
-      final var result = admission.reopenAfterDrained(server.getAddress().getPort(),
-          Duration.ofSeconds(5));
-      assertEquals("OPEN", result.path("gateState").asText());
+      assertEquals("OPEN", admission.requireUninterrupted(
+          server.getAddress().getPort(), Duration.ofSeconds(5)).path("gateState").asText());
+      assertThrows(IllegalStateException.class, () -> admission.requireUninterrupted(
+          server.getAddress().getPort(), Duration.ofSeconds(5)));
       assertEquals(2, observations.get());
-      assertEquals(1, posts.get());
+      assertEquals(0, posts.get());
     } finally {
       server.stop(0);
     }
   }
 
   @Test
-  void interwaveOpenRejectsMarketInterruptWithoutSendingOperatorOpen() throws Exception {
+  void interwaveObservationRejectsMarketInterruptWithoutSendingOperatorOpen() throws Exception {
     final var admission = new KubernetesGatewayAdmission();
     final var posts = new AtomicInteger();
     final var server = HttpServer.create(new InetSocketAddress(
@@ -165,7 +165,7 @@ class KubernetesGatewayAdmissionTest {
     });
     server.start();
     try {
-      assertThrows(IllegalStateException.class, () -> admission.reopenAfterDrained(
+      assertThrows(IllegalStateException.class, () -> admission.requireUninterrupted(
           server.getAddress().getPort(), Duration.ofSeconds(2)));
       assertEquals(0, posts.get());
     } finally {
@@ -174,7 +174,7 @@ class KubernetesGatewayAdmissionTest {
   }
 
   @Test
-  void interwaveOpenCannotTreatAnUnexpectedGatewayRestartAsAnOrdinaryPause()
+  void interwaveObservationCannotTreatAnUnexpectedGatewayRestartAsHealthy()
       throws Exception {
     final var admission = new KubernetesGatewayAdmission();
     final var posts = new AtomicInteger();
@@ -192,7 +192,7 @@ class KubernetesGatewayAdmissionTest {
     });
     server.start();
     try {
-      assertThrows(IllegalStateException.class, () -> admission.reopenAfterDrained(
+      assertThrows(IllegalStateException.class, () -> admission.requireUninterrupted(
           server.getAddress().getPort(), Duration.ofSeconds(2)));
       assertEquals(0, posts.get());
     } finally {

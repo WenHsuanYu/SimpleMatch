@@ -30,8 +30,6 @@ data:
       market:
         currency: TWD
         time-zone: Asia/Taipei
-      redis:
-        endpoints: redis.production.example.invalid:6379
       observability:
         otel:
           exporter-otlp-endpoint: https://otel.production.example.invalid:4318

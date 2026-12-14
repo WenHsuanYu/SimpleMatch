@@ -71,7 +71,7 @@ class QueryMarketReferenceArtifactLoaderTest {
     final Path digest = workspace.resolve("market_reference.sha256");
     Files.write(artifact, bytes);
     Files.writeString(digest, checksum);
-    return new QueryServiceProperties(null, null, null,
+    return new QueryServiceProperties(null, null,
         new QueryServiceProperties.MarketReference(
             artifact.toUri().toString(), digest.toUri().toString(), DAY.toString(), true), null);
   }

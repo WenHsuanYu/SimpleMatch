@@ -3,7 +3,6 @@ package com.simplematch.queryservice;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.simplematch.config.SimpleMatchDataSourceSettings;
-import com.simplematch.queryservice.runtime.NoopQueryReadCache;
 import com.simplematch.queryservice.runtime.QueryProjectionConsumerControl;
 import com.simplematch.queryservice.store.QueryProjectionTestDatabase;
 import com.zaxxer.hikari.HikariDataSource;
@@ -37,19 +36,16 @@ class QueryServiceApplicationTest {
 
   @Autowired private SimpleMatchDataSourceSettings dataSourceSettings;
 
-  @Autowired private NoopQueryReadCache queryReadCache;
-
   @Autowired private QueryProjectionConsumerControl queryProjectionConsumerControl;
 
   @Autowired private KafkaListenerEndpointRegistry listenerRegistry;
 
   @DisplayName("query-service uses the canonical DSN and shared pool policy")
   @Test
-  void usesTypedDataSourceAdapterAndLocalCacheFallback() {
+  void usesTypedDataSourceAdapter() {
     assertThat(dataSourceSettings.schema()).isEqualTo("query_service");
     assertThat(dataSourceSettings.maximumPoolSize()).isEqualTo(4);
     assertThat(dataSourceSettings.poolName()).isEqualTo("query-service-hikari");
-    assertThat(queryReadCache).isNotNull();
 
     final HikariDataSource hikariDataSource = (HikariDataSource) dataSource;
     assertThat(hikariDataSource.getJdbcUrl()).startsWith("jdbc:postgresql://");

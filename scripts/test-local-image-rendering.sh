@@ -27,6 +27,8 @@ fake_bin="$temp_dir/fake-bin"
 digest='sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 namespace='simplematch-render-contract'
 registry_endpoint="$(simplematch_registry_endpoint)"
+artifact_registry_image="${registry_endpoint}/simplematch-market-reference-data@${digest}"
+artifact_local_image='simplematch-market-reference-data:local'
 
 command -v kubectl >/dev/null 2>&1 || {
   printf '%s\n' 'kubectl is required for local image rendering contract' >&2
@@ -76,11 +78,13 @@ fi
 # the exact digest reference from the lock.
 bash "$renderer" \
   --transport registry \
+  --artifact-image "$artifact_registry_image" \
   --image-lock "$full_lock" \
   --namespace "$namespace" \
   --output "$full_manifest" >/dev/null
 
 grep -Fq "namespace: ${namespace}" "$full_manifest"
+grep -Fq "image: ${artifact_registry_image}" "$full_manifest"
 while IFS= read -r service; do
   repository="$(simplematch_local_image_inventory_repository "$service")"
   digest_reference="${registry_endpoint}/${repository}@${digest}"
@@ -101,6 +105,7 @@ fi
 
 bash "$renderer" \
   --transport registry \
+  --artifact-image "$artifact_registry_image" \
   --image-lock "$matching_lock" \
   --namespace "$namespace" \
   --output "$matching_manifest" >/dev/null
@@ -116,6 +121,7 @@ grep -Fq 'image: simplematch/risk-service:local' "$matching_manifest"
 
 if bash "$renderer" \
     --transport registry \
+    --artifact-image "$artifact_registry_image" \
     --image-lock "$partial_lock" \
     --namespace "$namespace" \
     --output "$temp_dir/unsupported.yaml" >/dev/null 2>&1; then
@@ -127,8 +133,10 @@ fi
 # local image references and must not require an image lock.
 bash "$renderer" \
   --transport kind-load \
+  --artifact-image "$artifact_local_image" \
   --namespace "$namespace" \
   --output "$kind_load_manifest" >/dev/null
+grep -Fq "image: ${artifact_local_image}" "$kind_load_manifest"
 while IFS= read -r service; do
   repository="$(simplematch_local_image_inventory_repository "$service")"
   grep -Fq "image: ${repository}:local" "$kind_load_manifest" || {
@@ -140,6 +148,7 @@ done < <(simplematch_local_image_inventory_local_overlay_services)
 # Default rendering remains registry-backed.
 bash "$renderer" \
   --image-lock "$matching_lock" --namespace "$namespace" \
+  --artifact-image "$artifact_registry_image" \
   --output "$temp_dir/default.yaml" >/dev/null
 grep -Fq "image: ${registry_endpoint}/${matching_repository}@${digest}" "$temp_dir/default.yaml"
 
@@ -151,6 +160,12 @@ fi
 
 # A renderer failure must not destroy a previously valid output file.
 printf '%s\n' 'previous-valid-manifest' >"$atomic_target"
+if bash "$renderer" --transport kind-load --namespace "$namespace" \
+    --output "$atomic_target" >/dev/null 2>&1; then
+  printf '%s\n' 'renderer accepted a missing daily artifact image' >&2
+  exit 1
+fi
+[[ "$(cat "$atomic_target")" == 'previous-valid-manifest' ]]
 mkdir -p "$fake_bin"
 cat >"$fake_bin/kubectl" <<'EOF_KUBECTL'
 #!/usr/bin/env bash
@@ -160,6 +175,7 @@ EOF_KUBECTL
 chmod +x "$fake_bin/kubectl"
 if PATH="$fake_bin:$PATH" bash "$renderer" \
     --transport kind-load \
+    --artifact-image "$artifact_local_image" \
     --namespace "$namespace" \
     --output "$atomic_target" >/dev/null 2>&1; then
   printf '%s\n' 'renderer unexpectedly succeeded with failing kubectl' >&2

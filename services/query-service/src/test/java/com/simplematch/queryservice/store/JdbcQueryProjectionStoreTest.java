@@ -28,10 +28,9 @@ import com.simplematch.marketreference.ArtifactChecksum;
 import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import com.simplematch.queryservice.model.QueryFreshness;
-import com.simplematch.queryservice.runtime.NoopQueryReadCache;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.io.InputStream;
 import java.time.LocalDate;
 import java.util.List;
@@ -494,8 +493,8 @@ class JdbcQueryProjectionStoreTest {
           .containsExactlyInAnyOrder(first.eventIdHex(), second.eventIdHex());
       assertThat(application.pinMatching(topicId, Set.of(0))).isEqualTo(Map.of(0, 5L));
 
-      new QueryProjectionRebuildService(store, new TransactionTemplate(transactionManager),
-          new NoopQueryReadCache()).resetForReplay();
+      new QueryProjectionRebuildService(store, new TransactionTemplate(transactionManager))
+          .resetForReplay();
       assertThat(store.findOrder(ORDER_ID)).isEmpty();
       assertThat(store.freshness().partitions()).isEmpty();
       assertThatThrownBy(() -> application.pinMatching("another-topic-id", Set.of(4)))

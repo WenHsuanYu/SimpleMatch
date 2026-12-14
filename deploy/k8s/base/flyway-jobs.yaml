@@ -24,21 +24,28 @@ spec:
         - name: flyway
           image: simplematch/flyway-runner:base
           imagePullPolicy: IfNotPresent
-          command: ["/app/run-flyway"]
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
           env:
-            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
-              value: account-service
-            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+            - name: FLYWAY_USER
+              value: account_service_migrator
+            - name: FLYWAY_SCHEMAS
               value: account_service
-            - name: GRADLE_USER_HOME
-              value: /tmp/gradle
-            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
-              value: /tmp/gradle-project
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: simplematch-flyway-secrets
-                  key: postgres_dsn
+            - name: FLYWAY_DEFAULT_SCHEMA
+              value: account_service
+            - name: FLYWAY_LOCATIONS
+              value: filesystem:/flyway/sql/account-service/migration/account-service,filesystem:/flyway/sql/account-service/authorization/account-service,filesystem:/flyway/common
+            - name: FLYWAY_CREATE_SCHEMAS
+              value: "false"
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: "false"
+            - name: FLYWAY_CLEAN_DISABLED
+              value: "true"
+            - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: account-service-owner-migration-secrets
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -48,12 +55,8 @@ spec:
           volumeMounts:
             - name: runtime-tmp
               mountPath: /tmp
-            - name: build-output
-              mountPath: /workspace/build
       volumes:
         - name: runtime-tmp
-          emptyDir: {}
-        - name: build-output
           emptyDir: {}
 ---
 apiVersion: batch/v1
@@ -82,21 +85,28 @@ spec:
         - name: flyway
           image: simplematch/flyway-runner:base
           imagePullPolicy: IfNotPresent
-          command: ["/app/run-flyway"]
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
           env:
-            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
-              value: risk-service
-            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+            - name: FLYWAY_USER
+              value: risk_service_migrator
+            - name: FLYWAY_SCHEMAS
               value: risk_service
-            - name: GRADLE_USER_HOME
-              value: /tmp/gradle
-            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
-              value: /tmp/gradle-project
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: simplematch-flyway-secrets
-                  key: postgres_dsn
+            - name: FLYWAY_DEFAULT_SCHEMA
+              value: risk_service
+            - name: FLYWAY_LOCATIONS
+              value: filesystem:/flyway/sql/risk-service/migration/risk-service,filesystem:/flyway/sql/risk-service/authorization/risk-service,filesystem:/flyway/common
+            - name: FLYWAY_CREATE_SCHEMAS
+              value: "false"
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: "false"
+            - name: FLYWAY_CLEAN_DISABLED
+              value: "true"
+            - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: risk-service-owner-migration-secrets
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -106,12 +116,8 @@ spec:
           volumeMounts:
             - name: runtime-tmp
               mountPath: /tmp
-            - name: build-output
-              mountPath: /workspace/build
       volumes:
         - name: runtime-tmp
-          emptyDir: {}
-        - name: build-output
           emptyDir: {}
 ---
 apiVersion: batch/v1
@@ -140,21 +146,28 @@ spec:
         - name: flyway
           image: simplematch/flyway-runner:base
           imagePullPolicy: IfNotPresent
-          command: ["/app/run-flyway"]
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
           env:
-            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
+            - name: FLYWAY_USER
+              value: persistence_migrator
+            - name: FLYWAY_SCHEMAS
               value: persistence
-            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+            - name: FLYWAY_DEFAULT_SCHEMA
               value: persistence
-            - name: GRADLE_USER_HOME
-              value: /tmp/gradle
-            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
-              value: /tmp/gradle-project
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: simplematch-flyway-secrets
-                  key: postgres_dsn
+            - name: FLYWAY_LOCATIONS
+              value: filesystem:/flyway/sql/persistence/migration/persistence,filesystem:/flyway/sql/persistence/authorization/persistence,filesystem:/flyway/common
+            - name: FLYWAY_CREATE_SCHEMAS
+              value: "false"
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: "false"
+            - name: FLYWAY_CLEAN_DISABLED
+              value: "true"
+            - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: persistence-owner-migration-secrets
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -164,12 +177,8 @@ spec:
           volumeMounts:
             - name: runtime-tmp
               mountPath: /tmp
-            - name: build-output
-              mountPath: /workspace/build
       volumes:
         - name: runtime-tmp
-          emptyDir: {}
-        - name: build-output
           emptyDir: {}
 ---
 apiVersion: batch/v1
@@ -198,21 +207,28 @@ spec:
         - name: flyway
           image: simplematch/flyway-runner:base
           imagePullPolicy: IfNotPresent
-          command: ["/app/run-flyway"]
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
           env:
-            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
-              value: query-service
-            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+            - name: FLYWAY_USER
+              value: query_service_migrator
+            - name: FLYWAY_SCHEMAS
               value: query_service
-            - name: GRADLE_USER_HOME
-              value: /tmp/gradle
-            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
-              value: /tmp/gradle-project
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: simplematch-flyway-secrets
-                  key: postgres_dsn
+            - name: FLYWAY_DEFAULT_SCHEMA
+              value: query_service
+            - name: FLYWAY_LOCATIONS
+              value: filesystem:/flyway/sql/query-service/migration/query-service,filesystem:/flyway/sql/query-service/authorization/query-service,filesystem:/flyway/common
+            - name: FLYWAY_CREATE_SCHEMAS
+              value: "false"
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: "false"
+            - name: FLYWAY_CLEAN_DISABLED
+              value: "true"
+            - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: query-service-owner-migration-secrets
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -222,12 +238,8 @@ spec:
           volumeMounts:
             - name: runtime-tmp
               mountPath: /tmp
-            - name: build-output
-              mountPath: /workspace/build
       volumes:
         - name: runtime-tmp
-          emptyDir: {}
-        - name: build-output
           emptyDir: {}
 ---
 apiVersion: batch/v1
@@ -256,21 +268,28 @@ spec:
         - name: flyway
           image: simplematch/flyway-runner:base
           imagePullPolicy: IfNotPresent
-          command: ["/app/run-flyway"]
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
           env:
-            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
-              value: quickfix-gateway
-            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+            - name: FLYWAY_USER
+              value: quickfix_gateway_migrator
+            - name: FLYWAY_SCHEMAS
               value: quickfix_gateway
-            - name: GRADLE_USER_HOME
-              value: /tmp/gradle
-            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
-              value: /tmp/gradle-project
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: simplematch-flyway-secrets
-                  key: postgres_dsn
+            - name: FLYWAY_DEFAULT_SCHEMA
+              value: quickfix_gateway
+            - name: FLYWAY_LOCATIONS
+              value: filesystem:/flyway/sql/quickfix-gateway/migration/quickfix-gateway,filesystem:/flyway/sql/quickfix-gateway/authorization/quickfix-gateway,filesystem:/flyway/common
+            - name: FLYWAY_CREATE_SCHEMAS
+              value: "false"
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: "false"
+            - name: FLYWAY_CLEAN_DISABLED
+              value: "true"
+            - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: quickfix-gateway-owner-migration-secrets
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -280,10 +299,6 @@ spec:
           volumeMounts:
             - name: runtime-tmp
               mountPath: /tmp
-            - name: build-output
-              mountPath: /workspace/build
       volumes:
         - name: runtime-tmp
-          emptyDir: {}
-        - name: build-output
           emptyDir: {}

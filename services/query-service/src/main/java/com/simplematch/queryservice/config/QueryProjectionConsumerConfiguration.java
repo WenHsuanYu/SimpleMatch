@@ -7,6 +7,7 @@ import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.runtime.QueryProjectionConsumerControl;
 import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
@@ -29,13 +30,13 @@ public class QueryProjectionConsumerConfiguration {
       QueryProjectionStore projectionStore,
       Clock queryServiceClock,
       @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile,
-      KafkaMatchingReadCursor cursor) {
+      @Qualifier("queryMatchingReadCursor") KafkaMatchingReadCursor cursor) {
     return new QueryProjectionKafkaConsumer(
         projectionService, projectionStore, queryServiceClock, topologyProfile, cursor);
   }
 
-  /** Creates the required ordered read authority for Query's canonical Matching source. */
-  @Bean
+  /** Keeps Matching read authority out of Boot's default Account listener configuration. */
+  @Bean(defaultCandidate = false)
   KafkaMatchingReadCursor queryMatchingReadCursor(
       KafkaProperties kafkaProperties, QueryProjectionApplicationService projectionService,
       @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
@@ -48,7 +49,7 @@ public class QueryProjectionConsumerConfiguration {
   ConcurrentKafkaListenerContainerFactory<Object, Object> matchingListenerContainerFactory(
       ConcurrentKafkaListenerContainerFactoryConfigurer configurer,
       ConsumerFactory<Object, Object> consumerFactory,
-      KafkaMatchingReadCursor cursor) {
+      @Qualifier("queryMatchingReadCursor") KafkaMatchingReadCursor cursor) {
     final ConcurrentKafkaListenerContainerFactory<Object, Object> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
     configurer.configure(factory, consumerFactory);

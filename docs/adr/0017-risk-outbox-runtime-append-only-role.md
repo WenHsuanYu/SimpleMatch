@@ -50,8 +50,8 @@ ALTER the table, disable triggers or grant itself more privileges.
 The following records the earlier #271 implementation and its transition
 configuration; it is **not** the approved installation procedure for new Local
 databases. [ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md)
-and the [PostgreSQL bootstrap](../../tools/postgresql-bootstrap/README.md) /
-[migration](../../tools/postgresql-migration/README.md) contracts govern the
+and the [native PostgreSQL and Flyway](../../tools/postgresql-bootstrap/README.md)
+contracts govern the
 fresh bootstrap → per-owner Flyway V1 → grants/publications → runtime start
 target. Retained V17 SQL and older Kubernetes credential-job references
 do not establish that final target or its Local verification passed.

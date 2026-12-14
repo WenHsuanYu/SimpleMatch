@@ -108,6 +108,20 @@ constitute evidence that this narrower failure-path contract has been verified.
 - Write smoke or certification tests when a service has an external entry point.
 - Keep each test focused on one behavior.
 - Use descriptive test names that state the scenario and outcome.
+- **Test the SimpleMatch boundary (owner decision, 2026-12-09).** Prefer the
+  smallest representative positive and consequential negative at the highest
+  existing behavior seam that can falsify the application's contract. Trust
+  native tools for normal supported infrastructure operations. Do not
+  independently certify Docker/CRI/Linux/CNI internals, repeat equivalent
+  fault matrices, or retain temporary parity harnesses. Lower-level evidence
+  is justified only when an explicitly selected application invariant or
+  fault cannot be observed at a higher seam. For normal Query scale-down,
+  use Kubernetes Pod deletion and zero replicas/no Pods; test FIX, replay
+  and authorization at their actual application seams. This assumes a
+  healthy isolated cluster without forced deletion or node partitions.
+  Matching's independent writer fencing and intentional crash recovery,
+  Kafka transaction visibility, database privilege and business data
+  correctness remain necessary application contracts.
 
 ### Test lifecycle
 
@@ -264,9 +278,12 @@ For cleanup, follow the [resource lifecycle rules](../operations/local-registry-
 For certification, follow the selected runbook for source and image identity, topology, evidence, and cleanup.
 Reuse an environment only for a documented focused diagnostic after you verify current ownership and inputs.
 Apply scenario-specific prerequisites only when the scenario depends on them.
-These can include trading day, delivery manifest, barrier, or control-plane stability.
-When a scenario depends on node-local kind helper images, follow the
-[worker image execution checks](../operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
+These can include trading day, approved artifact or session barrier.
+For normal disposable Kind, use native readiness; collect control-plane
+details on failure rather than adding repeated stability gates.
+For disposable Local scenarios, use native AMD64 image acquisition and import,
+then actual workload readiness and business assertions. Follow the
+[kind image transport and recovery guidance](../operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
 When creating kind on Docker Desktop, share only `/tmp/simplematch-kubernetes-coordination` for this operation.
 Verify its private permissions and ownership before sharing it with the VM.
 The Kubernetes Jupiter preflight verifies required inputs, identities, and runtime prerequisites.

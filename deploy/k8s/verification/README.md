@@ -38,13 +38,16 @@ The Job consumes that ConfigMap through `envFrom`, and its argument list referen
 This keeps deployment policy reviewable while preserving a strict boundary between static Kubernetes
 configuration and per-run test data.
 
-Before creating the Job, the environment binds source and image identities to the selected Docker
-daemon, validates the exact four-node topology, and executes each selected runtime image on all
-three workers. It checks actual deployed image identities before and after the business assertion.
-Each run has a new namespace, account UUID, evidence directory and ownership receipt. The
+For formal acceptance, the operator records the clean committed revision
+and keeps source and approved inputs unchanged. Gradle builds the selected
+images in the selected Docker context. Native AMD64 image import, workload readiness
+and Job completion establish infrastructure operation. Render the Job using
+`deploy/k8s/overlays/risk-verifier-oci-artifact` and select the same daily data image
+as the other consumers; its init container checks the expected session SHA.
+Each run has a new namespace, account UUID and evidence directory. The
 `matching-open-barrier-job.yaml` resource publishes native Open Barriers for the same approved
 artifact before Risk is started. See the [RM-1 runbook](../../../docs/verification/risk-matching-command-e2e.md)
-for supported cluster modes and exact retained-run cleanup.
+for disposable cluster operation and native cleanup.
 
 **Local RM-1 certification boundary:** the verifier's Kafka probe now defaults
 to `LOCAL_5_400` (five partitions), matching the native Open Barrier fixture.

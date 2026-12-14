@@ -25,11 +25,6 @@ spec:
                   key: matching_image_digest
             - name: SIMPLEMATCH_RISK_SERVICE_CDC_DELIVERY_FIXTURE_RECORDS_ALLOWED
               value: "true"
-      volumes:
-        - name: market-reference
-          configMap:
-            name: matching-daily-artifact
-            optional: false
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -53,11 +48,6 @@ spec:
                   key: trading_day
             - name: SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE
               value: LOCAL_5_400
-      volumes:
-        - name: market-reference
-          configMap:
-            name: matching-daily-artifact
-            optional: false
 ---
 apiVersion: apps/v1
 kind: StatefulSet

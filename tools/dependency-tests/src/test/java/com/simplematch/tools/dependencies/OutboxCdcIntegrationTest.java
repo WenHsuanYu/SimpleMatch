@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.tools.recovery.CdcPublicationVerifier;
 import java.time.Duration;
 import java.time.Instant;
@@ -46,13 +45,9 @@ class OutboxCdcIntegrationTest {
   @Timeout(value = 6, unit = TimeUnit.MINUTES)
   void riskRuntimeAppendOnlyRolePreservesRealDebeziumPublication() throws Exception {
     final var environment = CdcEnvironment.criticalCdc();
-    final CdcRunEvidence evidence;
     final KafkaPublication kafka;
     try (environment; var credentials = new CriticalCdcProvisioner()) {
       environment.start(credentials);
-      evidence = new CdcRunEvidence(environment);
-      evidence.capture(new ObjectMapper().createObjectNode()
-          .put("scenario", "risk-runtime-append-only"));
       final var runtime = credentials.runtimeSource(environment.postgres, CdcOwner.RISK);
       assertEquals("risk_service_runtime",
           new JdbcTemplate(runtime).queryForObject("SELECT current_user", String.class));
@@ -72,7 +67,6 @@ class OutboxCdcIntegrationTest {
         kafka.verify(original, baseline);
       }
     }
-    evidence.complete(environment);
   }
 
   @ParameterizedTest(name = "real outbox recovery with RF{0}")
@@ -81,11 +75,9 @@ class OutboxCdcIntegrationTest {
   void exactDurableEventsSurviveConnectorBrokerAndProcessFailures(int replication)
       throws Exception {
     final CdcEnvironment environment = new CdcEnvironment(replication);
-    CdcRunEvidence evidence;
     KafkaPublication observations;
     try (environment) {
       environment.start();
-      evidence = new CdcRunEvidence(environment);
       final CdcOutbox outbox = new CdcOutbox(environment.database);
       observations = new KafkaPublication(environment.bootstrap());
       try (KafkaPublication kafka = observations) {
@@ -131,7 +123,6 @@ class OutboxCdcIntegrationTest {
         redelivery(environment, outbox, kafka);
       }
     }
-    evidence.complete(environment);
   }
 
   private void redelivery(CdcEnvironment environment, CdcOutbox outbox, KafkaPublication kafka)

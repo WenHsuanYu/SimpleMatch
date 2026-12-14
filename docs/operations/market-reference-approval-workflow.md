@@ -20,9 +20,9 @@ day from official endpoints. There is no predecessor input, operator approval,
 independent expected SHA-256, or separate preliminary derivation step.
 
 The selected output root matches the Kubernetes default
-`config/market-reference/approved/local/YYYY-MM-DD/delivery/manifest.yaml`.
+`config/market-reference/approved/local/YYYY-MM-DD/market_reference.json`.
 Output for a day consists of `market_reference.json`, its **automatically computed**
-`market_reference.sha256` runtime fingerprint, and `delivery/manifest.yaml`.
+`market_reference.sha256` runtime fingerprint.
 An existing daily directory must not be overwritten; an attempted second build fails.
 The builder writes to `.YYYY-MM-DD.staging` in the same output root before atomically
 publishing `YYYY-MM-DD`. If an interrupted run leaves staging behind, verify no build
@@ -37,10 +37,10 @@ mismatched command and replay identities.
 
 ## Deployment and recovery boundary
 
-The delivery manifest represents the builder's output, not evidence of a ready
-Kubernetes environment. Apply the selected immutable ConfigMap or digest-pinned OCI
-data image to all relevant services and prove their startup identity checks. Do not
-change the Artifact within a live session.
+The selected raw files are the builder's output, not evidence of a ready
+Kubernetes environment. Build the OCI data image using the repository Dockerfile,
+then deploy the same image to all consumers and prove their startup identity checks.
+There is no Local ConfigMap artifact fallback. Do not change the Artifact within a live session.
 
 The existing Kafka recovery implementation pins one session to the retained opening
 baseline. A different trading day requires its own safe journal/recovery and downstream

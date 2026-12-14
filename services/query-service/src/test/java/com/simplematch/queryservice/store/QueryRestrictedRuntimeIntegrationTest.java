@@ -3,10 +3,8 @@ package com.simplematch.queryservice.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.queryservice.runtime.NoopQueryReadCache;
 import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
@@ -18,7 +16,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Tests the real fresh Query schema as non-owner migrator and restricted Runtime. */
 class QueryRestrictedRuntimeIntegrationTest {
-  private static final Owner OWNER = Owner.QUERY;
 
   @Test
   @Timeout(120)
@@ -28,8 +25,6 @@ class QueryRestrictedRuntimeIntegrationTest {
         var runtime = fixture.login(Principal.QUERY_RUNTIME)) {
       assertThat(fixture.install()).isEqualTo(2);
       assertThat(fixture.install()).isZero();
-      assertThat(OWNER.schema()).isEqualTo("query_service");
-      assertThat(OWNER.runtimeRole()).isEqualTo("query_service_runtime");
 
       try (var accountOwner = fixture.login(Principal.ACCOUNT_MIGRATOR);
           var statement = accountOwner.createStatement()) {
@@ -88,8 +83,7 @@ class QueryRestrictedRuntimeIntegrationTest {
       final var dataSource = fixture.source(Principal.QUERY_RUNTIME);
       final var jdbc = new JdbcTemplate(dataSource);
       new QueryProjectionRebuildService(new JdbcQueryProjectionStore(jdbc),
-          new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
-          new NoopQueryReadCache()).resetForReplay();
+          new TransactionTemplate(new DataSourceTransactionManager(dataSource))).resetForReplay();
       for (String table : List.of("projection_inbox", "projection_checkpoint",
           "order_read_model", "execution_read_model", "account_summary_read_model",
           "active_market_reference")) {

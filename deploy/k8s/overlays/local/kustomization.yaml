@@ -11,34 +11,27 @@ resources:
   - postgres-owned-initialization.yaml
   - unified-market-data.yaml
   - unified-market-data-flyway.yaml
+components:
+  - ../../components/market-reference-oci
 configMapGenerator:
+  - name: postgres-native-sql
+    files:
+      - postgresql/owned-database.sql
+      - postgresql/verify-identity.sql
+      - postgresql/verify-authority.sql
+      - postgresql/bootstrap.sql
+      - postgresql/publications.sql
+      - postgresql/publication-readiness.sql
+      - postgresql/cdc-login.sql
+    options:
+      disableNameSuffixHash: true
   - name: quickfix-gateway-fix-spec
     files:
       - FIX44.xml=../../../../config/quickfix/fix-spec/FIX44.xml
     options:
       disableNameSuffixHash: true
 patches:
-  - target:
-      kind: ConfigMap
-      name: query-service-config
-    patch: |-
-      - op: replace
-        path: /data/application.yaml
-        value: |
-          simplematch:
-            query-service:
-              matching-events:
-                enabled: true
-              account-lifecycle:
-                enabled: true
-              redis:
-                enabled: false
-              market-reference:
-                artifact-location: file:/etc/simplematch/market-reference/market_reference.json
-                checksum-location: file:/etc/simplematch/market-reference/market_reference.sha256
-                install-on-startup: true
   - path: local-singleton-recreate-patch.yaml
-  - path: kafka-topic-provisioning-unified-patch.yaml
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml
   - path: matching-lease-rbac-patch.yaml

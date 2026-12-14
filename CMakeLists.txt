@@ -156,16 +156,6 @@ if(BUILD_TESTING)
   simplematch_enable_warnings(simplematch_matching_capacity_envelope_test)
   simplematch_enable_sanitizers(simplematch_matching_capacity_envelope_test)
 
-  # Offline memory profiles are opt-in and may allocate large rings.
-  add_executable(simplematch_matching_memory_envelope_test EXCLUDE_FROM_ALL
-      matching-engine/tests/matching_memory_envelope_test.cpp)
-  target_include_directories(simplematch_matching_memory_envelope_test
-      PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
-  target_link_libraries(simplematch_matching_memory_envelope_test
-      PRIVATE simplematch_matching_ingress GTest::gtest GTest::gtest_main Threads::Threads)
-  simplematch_enable_warnings(simplematch_matching_memory_envelope_test)
-  simplematch_enable_sanitizers(simplematch_matching_memory_envelope_test)
-
   add_executable(simplematch_matching_ingress_tests
       matching-engine/tests/market_reference_artifact_test.cpp
       matching-engine/tests/deterministic_matching_core_test.cpp
@@ -212,16 +202,19 @@ if(BUILD_TESTING)
   simplematch_enable_sanitizers(simplematch_matching_core_allocation_tests)
 
   include(GoogleTest)
+  # Separate tests that need the approved Local delivery or a real Broker.
+  # Selected fixture tests fail when their inputs are absent.
+  gtest_discover_tests(simplematch_matching_ingress_tests
+      TEST_FILTER "-ApprovedLocalArtifactTest.*:RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*")
+  gtest_discover_tests(simplematch_matching_ingress_tests
+      TEST_FILTER "ApprovedLocalArtifactTest.*"
+      PROPERTIES LABELS "approved-local-artifact")
   if(SIMPLEMATCH_ENABLE_MESSAGING)
     # Broker tests share the fixture topics and must not race on their offsets.
-    # Discover them separately so unrelated native tests remain parallelizable.
-    gtest_discover_tests(simplematch_matching_ingress_tests
-        TEST_FILTER "-RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*")
     gtest_discover_tests(simplematch_matching_ingress_tests
         TEST_FILTER "RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*"
-        PROPERTIES RESOURCE_LOCK "simplematch_kafka_cpp_api")
-  else()
-    gtest_discover_tests(simplematch_matching_ingress_tests)
+        PROPERTIES LABELS "kafka-integration"
+                   RESOURCE_LOCK "simplematch_kafka_cpp_api")
   endif()
   gtest_discover_tests(simplematch_matching_core_allocation_tests)
   add_test(
@@ -251,6 +244,8 @@ if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
       "Required clang-tidy version for reproducible analyzer runs")
   set(SIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256 "" CACHE STRING
       "Required SHA-256 of the run-clang-tidy script")
+  set(SIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON "" CACHE FILEPATH
+      "Python interpreter for the optional CI diagnostic report")
   foreach(tool_path IN ITEMS
       "${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}"
       "${SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE}")
@@ -282,15 +277,22 @@ if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
     endif()
   endif()
 
+  set(tidy_source_filter "^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(src|tests)/.*[.]cpp$")
+  set(tidy_command "${SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE}"
+      "-p=${CMAKE_CURRENT_BINARY_DIR}"
+      "-clang-tidy-binary=${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}"
+      "-j=2"
+      # Preserve the report-only interface even when the project config is strict.
+      "-warnings-as-errors=-*"
+      "-source-filter=${tidy_source_filter}"
+      "-header-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(include|src|tests)/")
+  if(SIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON)
+    list(PREPEND tidy_command "${SIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native/clang_tidy_ci.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json" "${tidy_source_filter}")
+  endif()
   add_custom_target(simplematch_clang_tidy_report
-      COMMAND "${SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE}"
-              "-p=${CMAKE_CURRENT_BINARY_DIR}"
-              "-clang-tidy-binary=${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}"
-              "-j=2"
-              # Preserve the report-only interface even when the project config is strict.
-              "-warnings-as-errors=-*"
-              "-source-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(src|tests)/.*[.]cpp$"
-              "-header-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(include|src|tests)/"
+      COMMAND ${tidy_command}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       COMMENT "Run report-only clang-tidy on handwritten Native C++ sources"
       VERBATIM)

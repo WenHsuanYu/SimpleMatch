@@ -6,9 +6,9 @@ GitHub Actions verifies focused changed-code contracts on push and pull
 requests; it does not run `verifyAll` or claim complete Local certification.
 The authoritative scope decision is
 [CI scope](../plans/verification-ci-scope-decision.md). Complete Local
-verification remains `./gradlew --no-daemon verifyAll` on the current worktree
-(WIP is allowed), under the full-native, disposable-Kubernetes, source
-identity, evidence and cleanup prerequisites of
+verification remains `./gradlew --no-daemon verifyAll` on clean, committed,
+unchanged source under the full-native, disposable-Kubernetes, required
+fixture and cleanup prerequisites of
 the [runbook](local-production-like-certification.md).
 
 All selected tests and their native failure propagation remain required.
@@ -19,13 +19,13 @@ replace real integration behavior with a manifest-only assertion.
 
 | Workflow | Required proof |
 | --- | --- |
-| `ci-java.yml` | `manifestCheck`, `staticAnalysis`, Java tests, Gateway certification, Query Redis security |
+| `ci-java.yml` | `manifestCheck`, `staticAnalysis`, Java tests, Gateway certification |
 | `ci-native.yml` | SHA-verified vcpkg, `ci-fast` build and CTest; **not** full Native Kafka messaging |
 | `ci-native-clang-tidy.yml` | Pinned LLVM 21 advisory analysis; warnings are not a blocking style gate |
 | `ci-flyway.yml` | Flyway, disposable PostgreSQL, JDBC and bootstrap/migration integration via `verifyPostgres` |
-| `ci-cdc.yml` | GitHub checkout SHA identity, manifest validation and real `verifyCdc` |
+| `ci-cdc.yml` | Manifest validation and real `verifyCdc` |
 | `ci-business-kind.yml` | Disposable focused `risk-command` Kubernetes; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
-| `ci-local-resource-lifecycle.yml` | Four existing lifecycle shell contracts plus CI tooling unit tests |
+| `ci-local-resource-lifecycle.yml` | Four existing lifecycle shell contracts |
 | `dependency-submission.yml` | Dependency graph publication; `contents: write` belongs only to its publication job |
 
 Push/PR source filters deliberately cover `services/**`, `proto/**`, shared configuration,
@@ -43,41 +43,37 @@ External actions use commit SHA pins, and standard verification tokens are read-
 including against job-level permission overrides. Dependency submission has a
 read-only workflow token and grants `contents: write` only to the job running
 the pinned Gradle dependency-publication action.
-The CDC workflow uses a shallow checkout (`fetch-depth: 1`) and compares
-`git rev-parse --verify HEAD` with the GitHub event's `GITHUB_SHA`. On PRs,
-this identifies the checked-out synthetic merge commit; on push or manual
-dispatch, it identifies the selected event commit. An identity mismatch fails
-the job. CDC evidence independently records `HEAD`, source-input digests,
-runtime image identities and cleanup. No CDC step requires an event-history
-whitespace range. Developers use `git diff --cached --check` for staged changes
+The workflows rely on native GitHub checkout and its run/commit metadata.
+They do not compare the checkout SHA again or publish a build-input receipt.
+Dependency pins and business artifact/session identities remain required.
+No CDC step requires an event-history whitespace range. Developers use `git diff --cached --check` for staged changes
 (also enforced by the installed existing pre-commit hook) and `git diff --check`
 for unstaged changes.
 
 ## Hosted capacity and verification boundaries
 
-`tools/ci/host_capacity.py` collects 15-second Linux host samples for CPU
-jiffies, MemAvailable, workspace/Docker free bytes and network counters.
-`stage.json` records SHA, attempt, build stage, and sample count/continuity.
-A missing, stale or corrupt sample is `MISSING` or `INVALID`, never invented.
-Host measurements are advisory: they are **not** container memory, image
-transfer bytes, Kafka durability, or business success. The Kubernetes JUnit
-test task is the required Hosted gate, including run-owned cleanup: a failed
-assertion or cleanup fails Gradle and therefore the CI job without an additional
-JSON verdict parser.
-
-After CI changes run:
-
-```text
-python3 -m unittest discover -s tools/ci -p 'test_*.py'
-```
+The runner's standard Docker, disk, memory and load commands emit advisory
+diagnostics in an `if: always()` step after the focused run.
+The post-run output is visible in the job log and uploaded as a plain text
+artifact labeled with GitHub's source SHA, run ID and attempt. Commands that
+cannot run on a failed Docker host report their native errors; no sampler,
+CSV continuity parser or secondary JSON success verdict is maintained.
+The post-run native commands have bounded timeouts, and the filesystem
+containing Docker RootDir is measured separately from the workspace.
+These host snapshots are **not** time-correlated container memory peaks,
+image transfer bytes, Kafka durability, or business success. The 2026-12-09
+owner decision retires separate mandatory cgroup/RSS/OOM observations and
+custom infrastructure identity checks. Business fault and durability
+assertions remain. The actual Gradle `verifyKubernetes` exit status and cleanup
+remain the required Hosted gate; the advisory diagnostics never override it.
 
 ## Verification authority
 
 The GitHub workflow files and actual hosted job outcomes are the authorities
 for effective triggers, permissions, selected tests and completion. Local
 Gradle plugin application and real project tasks verify build conventions;
-`tools/ci` Python tests exercise CI tooling logic;
-they do not parse arbitrary GitHub Actions YAML or prove remote dispatch.
+the lifecycle shell contracts exercise resource ownership; neither these
+tests nor a local YAML check can prove remote Hosted dispatch.
 Keep assertions and cleanup in the owning domain/integration tests, without
 a second workflow-verdict parser.
 

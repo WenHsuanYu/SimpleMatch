@@ -12,7 +12,6 @@ on:
       - 'tools/kubernetes-tests/**'
       - 'tools/recovery-evidence-verifier/**'
       - 'tools/postgresql-bootstrap/**'
-      - 'tools/postgresql-migration/**'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'build-logic/**'
@@ -40,22 +39,12 @@ jobs:
     name: Outbox CDC / Kafka Connect
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      KAFKA_OPTS: -XX:NativeMemoryTracking=summary
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Verify GitHub source revision
-        run: |
-          checkout_sha="$(git rev-parse --verify HEAD)"
-          echo "CDC checkout HEAD: ${checkout_sha}"
-          if [[ "$checkout_sha" != "$GITHUB_SHA" ]]; then
-            echo "::error::Checkout HEAD does not match the GitHub source SHA"
-            exit 1
-          fi
       - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Validate supported manifests

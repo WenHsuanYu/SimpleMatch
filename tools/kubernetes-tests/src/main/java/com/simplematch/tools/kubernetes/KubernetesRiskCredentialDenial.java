@@ -19,7 +19,6 @@ final class KubernetesRiskCredentialDenial {
   String verify() throws Exception {
     final JsonNode original = requireSingleReadyRiskPod();
     final String oldUid = original.required("metadata").required("uid").asText();
-    final String oldName = original.required("metadata").required("name").asText();
     if (oldUid.isBlank() || !referencesRuntimeSecret(original)) {
       throw new IllegalStateException("Risk Pod lacks its mandatory runtime Secret reference");
     }
@@ -28,10 +27,16 @@ final class KubernetesRiskCredentialDenial {
             + "{.metadata.labels.simplematch\\.io/verification-run}");
     final var preconditions = secretDeletionPreconditions(observed, target.run().runId());
 
-    // Deliberately remove only this disposable run's Secret, after the normal
-    // authenticated business proof and before the replacement Pod is created.
+    // Immutable Secrets can remain cached on a node while an old Pod references them.
+    // End the old Pod's lifetime before removing the Secret or admitting a replacement.
+    final String deploymentUid = scale(1, 0, null);
+    target.awaitNoPods(SERVICE);
     delete("secrets", SECRET, preconditions);
-    delete("pods", oldName, Map.of("uid", oldUid));
+    if (!target.client().run("", "get", "secret", SECRET, "--ignore-not-found",
+        "-o", "name").isBlank()) {
+      throw new IllegalStateException("Risk runtime Secret still exists");
+    }
+    scale(0, 1, deploymentUid);
     final long deadline = System.nanoTime() + Duration.ofSeconds(75).toNanos();
     while (System.nanoTime() < deadline) {
       final JsonNode pods = riskPods().path("items");
@@ -91,6 +96,22 @@ final class KubernetesRiskCredentialDenial {
       throw new IllegalStateException("Risk runtime credential ownership is not established");
     }
     return Map.of("uid", fields[0], "resourceVersion", fields[1]);
+  }
+
+  private String scale(int current, int next, String expectedUid) throws Exception {
+    final var deployment = target.client().read("get", "deployment", SERVICE, "-o", "json");
+    final String uid = deployment.at("/metadata/uid").asText();
+    final String version = deployment.at("/metadata/resourceVersion").asText();
+    if (uid.isBlank() || version.isBlank()
+        || !target.run().runId().equals(deployment.path("metadata").path("labels")
+            .path(OwnedNamespace.OWNER_LABEL).asText())
+        || (expectedUid != null && !expectedUid.equals(uid))) {
+      throw new IllegalStateException("Risk deployment ownership changed");
+    }
+    target.client().run("", "scale", "deployment/" + SERVICE,
+        "--current-replicas=" + current, "--replicas=" + next,
+        "--resource-version=" + version);
+    return uid;
   }
 
   private void delete(String resource, String name, Map<String, String> preconditions)

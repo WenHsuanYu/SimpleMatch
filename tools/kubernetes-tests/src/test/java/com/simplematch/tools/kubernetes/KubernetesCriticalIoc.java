@@ -167,6 +167,11 @@ final class KubernetesCriticalIoc {
   static void requireCommandObservation(JsonNode admission, JsonNode command, JsonNode before,
       UUID account, IocCommandExpectation expected, JsonNode matchingEvent) {
     requireCommandObservation(admission, command, before, account);
+    final String outboxHash = admission.path("outboxPayloadSha256").asText();
+    assertTrue(outboxHash.matches("[0-9a-f]{64}"),
+        "The durable Risk Outbox must contain a raw command payload");
+    assertEquals(outboxHash, command.path("payloadSha256").asText(),
+        "The physical Kafka command must match the durable Risk Outbox bytes");
     assertEquals("ORDER_TYPE_LIMIT", command.path("orderType").asText());
     assertEquals("TIME_IN_FORCE_IOC", command.path("timeInForce").asText());
     requireSourceField(admission, command, "venueMic", expected.venueMic());

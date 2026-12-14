@@ -89,7 +89,7 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 
 ### 目前的驗證與驗收入口
 
-[Complete Local 驗證 runbook](verification/local-production-like-certification.md) 定義 `./gradlew verifyAll` 的唯一完整驗收入口。部署前須通過對應[預檢](development/development-workflow.md#deployment-tests)；`verifyAllScope` 檢查必要執行前提，允許含 WIP 的工作樹先行驗證，結果僅適用於實際測試來源。[Matching Local 安全、功能、驗收與進度](plans/matching-local-safety-and-verification.md) 是該主題唯一現行需求文件：最新正常 Pod 接手已驗證，但 SIGKILL 後 `NOT_READY`，不可宣稱完整 Local PASS。[ADR-0020](adr/0020-native-verification-gates-not-custom-verdicts.md) 定義原生 Gate、證據與資源清理權威；歷史實驗與驗收紀錄統一由[封存索引](archive/README.md)查找。
+[Complete Local 驗證 runbook](verification/local-production-like-certification.md) 定義 `./gradlew verifyAll` 的唯一完整驗收入口。部署前須通過對應[預檢](development/development-workflow.md#deployment-tests)；正式驗收須使用乾淨且穩定的已提交來源，同一 Docker daemon 上的固定標籤驗證須序列執行；WIP 僅作聚焦驗證。[Matching Local 安全、功能、驗收與進度](plans/matching-local-safety-and-verification.md) 是該主題唯一現行需求文件：最新正常 Pod 接手已驗證，但 SIGKILL 後 `NOT_READY`，不可宣稱完整 Local PASS。[ADR-0020](adr/0020-native-verification-gates-not-custom-verdicts.md) 定義原生 Gate、證據與資源清理權威；歷史實驗與驗收紀錄統一由[封存索引](archive/README.md)查找。
 
 | 要驗證或查核的範圍 | 文件及角色 |
 | --- | --- |
@@ -101,7 +101,7 @@ PASS／FAIL／SKIP、適用邊界及原始證據位置；歷史結果不代表�
 | CDC publication | [Risk／Account CDC verification](verification/cdc-publication-verification.md)：應用交易與 Connect／Kafka 觀察的證據分層、retained evidence 與共用觀察介面。 |
 | Critical Matching Event consumers | [Critical consumer verification](verification/critical-matching-event-consumer-verification.md)：查閱 Persistence、Account、Gateway 的 durable consumption/restart 契約；對應實際測試與 Local 部署前提查核。 |
 | Gateway admission 與 FIX 整合 | [Gateway admission](verification/gateway-admission-verification.md)：目前的 admission/FIX 契約與驗證；測試以當前服務來源與 JUnit owner 為準。 |
-| Query 與 Unified Market Data | [Unified Market Data Local 契約](../services/docs/platform/unified-market-data-local.md)：五分區資料來源、PostgreSQL、gRPC；[Query service 契約](../services/docs/query-service/README.md)：現行查詢與授權邊界。既有 Streamer／Redis 測試仍依 `verifyAll` owner matrix 執行。 |
+| Query 與 Unified Market Data | [Unified Market Data Local 契約](../services/docs/platform/unified-market-data-local.md)：五分區資料來源、PostgreSQL、gRPC；[Query service 契約](../services/docs/query-service/README.md)：現行查詢與授權邊界。Local 不執行已退役的 Streamer／Redis 測試。 |
 
 ### 能力狀態與演進計畫
 

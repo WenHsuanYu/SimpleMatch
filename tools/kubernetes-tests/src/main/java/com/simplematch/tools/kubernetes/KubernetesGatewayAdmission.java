@@ -38,23 +38,10 @@ final class KubernetesGatewayAdmission {
   }
 
   JsonNode open(int port, Duration budget) throws Exception {
-    return open(port, budget, false);
-  }
-
-  private JsonNode open(int port, Duration budget, boolean recoveringLoad) throws Exception {
     final long deadline = deadline(budget);
     try (var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
       do {
         final var status = request(client, port, "status", deadline);
-        final String gate = status.path("gateState").asText();
-        if (recoveringLoad
-            && !"OPEN".equals(gate) && !"NEW_ORDERS_PAUSED".equals(gate)) {
-          throw new IllegalStateException("Unexpected Gateway lifecycle during bounded FIX load");
-        }
-        if (recoveringLoad && !status.path("tradingSystemStatus")
-            .path("openEligible").asBoolean() && !onlyMatchingLag(status)) {
-          throw new IllegalStateException("Unexpected Gateway readiness during bounded FIX load");
-        }
         if (isOpen(status)) {
           return status;
         }
@@ -71,24 +58,13 @@ final class KubernetesGatewayAdmission {
     throw new TimeoutException("Gateway did not accept OPEN from its live observations");
   }
 
-  /** Reopens only after independent Kafka durable-drain proof and normal operator admission. */
-  JsonNode reopenAfterDrained(int port, Duration budget) throws Exception {
-    return open(port, budget, true);
-  }
-
-  private static boolean onlyMatchingLag(JsonNode status) {
-    final JsonNode readiness = status.path("tradingSystemStatus");
-    final var reasons = readiness.path("reasons");
-    if (!"PAUSE_REQUIRED".equals(readiness.path("readiness").asText())
-        || !reasons.isArray() || reasons.isEmpty()) {
-      return false;
+  /** Normal load is an observation, never authorization to reopen a paused Gateway. */
+  JsonNode requireUninterrupted(int port, Duration budget) throws Exception {
+    final var observed = status(port, budget);
+    if (!isOpen(observed)) {
+      throw new IllegalStateException("Gateway admission changed during bounded FIX load");
     }
-    for (JsonNode reason : reasons) {
-      if (!reason.asText().matches("MATCHING_PARTITION_[0-4]_LAGGING")) {
-        return false;
-      }
-    }
-    return true;
+    return observed;
   }
 
   /** Reads status without invoking an operator transition or creating an observation. */

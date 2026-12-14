@@ -43,7 +43,6 @@ public final class DependencyRecoveryVerifier {
         "Unknown fault mode.");
     switch (component) {
       case "postgresql" -> verifyPostgres(root, fault);
-      case "redis" -> verifyRedis(root, fault);
       case "kafka" -> verifyKafka(root, fault);
       default -> throw new IllegalArgumentException("Unknown dependency component.");
     }
@@ -64,31 +63,6 @@ public final class DependencyRecoveryVerifier {
     if (fault.equals("worker-stop")) {
       ReportFields.flag(recovery, "owner_worker_replacement_absent", true);
     }
-  }
-
-  private static void verifyRedis(JsonNode root, String fault) {
-    final JsonNode target = ReportFields.object(root, "target");
-    final JsonNode before = ReportFields.object(target, "before");
-    final JsonNode after = ReportFields.object(target, "after");
-    verifyFault(root, before, after, fault);
-    ReportFields.require(
-        !ReportFields.text(before, "pod_uid").equals(ReportFields.text(after, "pod_uid")),
-        "The Redis Pod identity did not change.");
-    ReportFields.text(before, "pod");
-    ReportFields.text(after, "pod");
-    ReportFields.require(before.path("pvc").isNull() && after.path("pvc").isNull(),
-        "Portable Redis must not use a PVC.");
-    if (fault.equals("worker-stop")) {
-      ReportFields.require(
-          !ReportFields.text(before, "node").equals(ReportFields.text(after, "node")),
-          "Redis did not move away from the stopped worker.");
-    }
-    final JsonNode recovery = ReportFields.object(root, "recovery");
-    for (String field : List.of("ready", "portable", "disposable_state", "marker_before")) {
-      ReportFields.flag(recovery, field, true);
-    }
-    ReportFields.flag(recovery, "rescheduled_after_worker_loss", fault.equals("worker-stop"));
-    ReportFields.flag(recovery, "marker_required_after", false);
   }
 
   /** Compares broker facts once, then checks the observed quorum and durable marker. */

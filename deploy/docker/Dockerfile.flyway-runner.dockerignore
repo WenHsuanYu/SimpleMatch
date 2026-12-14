@@ -1,27 +1,15 @@
-# Flyway evaluates the Gradle projects; unrelated repository inputs stay out.
+# Only versioned migration SQL and native SQL callbacks enter the Flyway image.
 **
-!build.gradle.kts
-!settings.gradle.kts
-!gradle.lockfile
-!gradlew
-!gradlew.bat
-!gradle
-!gradle/**
-!build-logic
-!build-logic/**
-!config
-!config/**
-!proto
-!proto/**
-!services
-!services/**
-!shared-java
-!shared-java/**
-!tools
-!tools/**
-!deploy/docker/run-flyway
-**/build
-**/.gradle
-
-# Kubernetes orchestration runs on the host; images need only its Gradle project metadata.
-tools/kubernetes-tests/src
+!services/
+!services/*/
+!services/*/src/
+!services/*/src/main/
+!services/*/src/main/resources/
+!services/*/src/main/resources/db/
+!services/*/src/main/resources/db/**
+!deploy/
+!deploy/docker/
+!deploy/docker/flyway-common/
+!deploy/docker/flyway-common/**
+!deploy/docker/flyway-local/
+!deploy/docker/flyway-local/**

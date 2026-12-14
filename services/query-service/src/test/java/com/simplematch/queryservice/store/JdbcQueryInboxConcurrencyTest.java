@@ -3,7 +3,7 @@ package com.simplematch.queryservice.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.sql.Connection;
 import java.time.Duration;
 import java.util.List;

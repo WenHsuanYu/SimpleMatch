@@ -15,11 +15,11 @@ dependencies {
     implementation(libs.grpc.stub)
 
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
-    testImplementation(project(":tools:postgresql-bootstrap"))
-    testImplementation(project(":tools:postgresql-migration"))
+    testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.kafka)
     testImplementation(libs.flyway.core)
+    testRuntimeOnly(libs.flyway.database.postgresql)
     testImplementation("org.springframework:spring-jdbc")
 }
 

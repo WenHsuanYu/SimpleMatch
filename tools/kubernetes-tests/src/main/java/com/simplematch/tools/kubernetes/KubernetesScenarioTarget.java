@@ -1,17 +1,31 @@
 package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
 import java.util.Map;
 
 /** Carries the validated scenario endpoint without coupling its probes to cluster creation. */
 record KubernetesScenarioTarget(KubernetesClient client, String namespace,
-    VerificationContext run, KubernetesOwnership ownership, Map<String, String> replacements) {
+    VerificationContext run, String namespaceUid, Map<String, String> replacements) {
   KubernetesScenarioTarget {
     replacements = Map.copyOf(replacements);
   }
 
   void create(JsonNode document) throws Exception {
     client.create(KubernetesDocuments.relocate(document, namespace, run.runId(), replacements));
+  }
+
+  /** Waits for normal graceful scale-down in the private Kubernetes namespace. */
+  void awaitNoPods(String workload) throws Exception {
+    final String selector = "app.kubernetes.io/name=" + workload;
+    client.execute("", Duration.ofSeconds(65), "wait", "--for=delete", "pods",
+        "-l", selector, "--timeout=60s").checked();
+    final var deployment = client.read("get", "deployment", workload, "-o", "json");
+    final var pods = client.read("get", "pods", "-l", selector, "-o", "json").required("items");
+    if (deployment.path("spec").path("replicas").asInt(-1) != 0
+        || !pods.isArray() || !pods.isEmpty()) {
+      throw new IllegalStateException("Workload has not reached zero Pods: " + workload);
+    }
   }
 
   String gatewayPod() throws Exception {

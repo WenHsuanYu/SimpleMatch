@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservation;
 import com.simplematch.riskservice.cdc.CdcDeliveryObservationResult;
 import com.simplematch.riskservice.cdc.CdcDeliveryProgressStore;
@@ -62,12 +61,8 @@ final class RiskCdcObserverTransport {
 
   void verify(ConflictKind conflict) throws Exception {
     final var environment = new CdcEnvironment(1);
-    final CdcRunEvidence evidence;
     try (environment; var credentials = new CriticalCdcProvisioner()) {
       environment.start(credentials);
-      evidence = new CdcRunEvidence(environment);
-      evidence.capture(new ObjectMapper().createObjectNode()
-          .put("scenario", "risk-observer-transport").put("conflict_kind", conflict.name()));
       final var runtime = credentials.runtimeSource(environment.postgres, CdcOwner.RISK);
       final JdbcTemplate jdbc = new JdbcTemplate(runtime);
       assertEquals(
@@ -116,7 +111,6 @@ final class RiskCdcObserverTransport {
             committed, jdbc, first, conflict);
       }
     }
-    evidence.complete(environment);
   }
 
   private static ApplicationContextRunner observerContext(

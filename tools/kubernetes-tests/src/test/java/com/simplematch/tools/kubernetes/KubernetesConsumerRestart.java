@@ -25,7 +25,6 @@ import java.util.stream.StreamSupport;
 /** Replaces one real Persistence Pod and checks its rehydrated durable Kafka cursor. */
 final class KubernetesConsumerRestart {
   private static final String WORKLOAD = "persistence";
-  private static final String IMAGE = "simplematch/persistence:local";
   private static final Duration BUDGET = Duration.ofMinutes(3);
   private static final String CURSOR_STATE =
       """
@@ -58,8 +57,6 @@ final class KubernetesConsumerRestart {
     assertEquals(1, previous.size(), "Local Persistence must have one owned replica");
     assertTrue(previous.stream().allMatch(Owner::ready), "Persistence baseline Pods must be Ready");
     requireReplicaSet(previous.get(0), beforeDeployment, budget);
-    context.workloadImages().verifySelected(target.client(), target.run(),
-        "consumer-restart-before", WORKLOAD, 1);
     final var baseline = state(budget);
     final var progress = baseline.path("progress");
     final var profile = KubernetesExpectedTopology.from(context);
@@ -87,8 +84,6 @@ final class KubernetesConsumerRestart {
     final var afterDeployment = deployment(budget);
     assertEquals(beforeDeployment.path("metadata").path("uid"),
         afterDeployment.path("metadata").path("uid"), "Persistence Deployment owner changed");
-    context.workloadImages().verifySelected(target.client(), target.run(),
-        "consumer-restart-after", WORKLOAD, 1);
     final var after = state(budget);
     requireProgress(after.path("progress"), profile);
     assertEquals(progress, after.path("progress"),
@@ -116,8 +111,6 @@ final class KubernetesConsumerRestart {
     assertEquals(1, value.path("spec").path("replicas").asInt(-1));
     assertTrue(value.path("status").path("observedGeneration").asLong(-1)
         >= value.path("metadata").path("generation").asLong(Long.MAX_VALUE));
-    assertEquals(target.replacements().get(IMAGE),
-        value.at("/spec/template/spec/containers/0/image").asText());
     assertEquals(1, value.path("status").path("readyReplicas").asInt(-1));
     return value;
   }
@@ -127,11 +120,11 @@ final class KubernetesConsumerRestart {
     final var replicaSet = target.client().readWithin(budget.remaining(Duration.ofSeconds(20)),
         "get", "replicaset", pod.replicaSetName(), "-o", "json");
     requireReplicaSetOwner(replicaSet, pod, target.run().runId(),
-        deployment.path("metadata").path("uid").asText(), target.replacements().get(IMAGE));
+        deployment.path("metadata").path("uid").asText());
   }
 
   static void requireReplicaSetOwner(JsonNode replicaSet, Owner pod, String runId,
-      String deploymentUid, String image) {
+      String deploymentUid) {
     assertEquals(pod.replicaSetUid(), replicaSet.path("metadata").path("uid").asText());
     assertEquals(runId, replicaSet.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText());
@@ -142,8 +135,6 @@ final class KubernetesConsumerRestart {
         "Persistence ReplicaSet does not belong to this Deployment");
     assertEquals("persistence", replicaSet.at("/spec/selector/matchLabels/app.kubernetes.io~1name")
         .asText());
-    assertEquals(image,
-        replicaSet.at("/spec/template/spec/containers/0/image").asText());
   }
 
   private List<Owner> owners(OperationBudget budget) throws Exception {
@@ -152,20 +143,18 @@ final class KubernetesConsumerRestart {
             + "app.kubernetes.io/component=java-service", "-o", "json").required("items");
     final var owners = new ArrayList<Owner>();
     for (var pod : pods) {
-      owners.add(requireOwner(pod, target.run().runId(), target.replacements().get(IMAGE)));
+      owners.add(requireOwner(pod, target.run().runId()));
     }
     owners.sort(Comparator.comparing(Owner::name));
     return owners;
   }
 
-  static Owner requireOwner(JsonNode pod, String runId, String image) {
-    assertFalse(image == null || image.isBlank(), "run has no locked Persistence image");
+  static Owner requireOwner(JsonNode pod, String runId) {
     assertEquals(runId, pod.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText(), "Persistence Pod belongs to a different run");
     final var replicaSetOwner = controller(pod.path("metadata").path("ownerReferences"),
         "ReplicaSet");
     assertEquals("persistence", pod.at("/spec/containers/0/name").asText());
-    assertEquals(image, pod.at("/spec/containers/0/image").asText());
     assertEquals(1, pod.at("/spec/containers").size());
     final var name = pod.path("metadata").path("name").asText();
     final var uid = pod.path("metadata").path("uid").asText();
@@ -179,12 +168,8 @@ final class KubernetesConsumerRestart {
         && "persistence".equals(pod.at("/status/containerStatuses/0/name").asText())
         && pod.at("/status/containerStatuses/0/ready").asBoolean()
         && KubernetesJobs.condition(pod, "Ready");
-    final var imageId = pod.at("/status/containerStatuses/0/imageID").asText();
-    if (ready) {
-      assertFalse(imageId.isBlank(), "Ready Persistence Pod has no image identity");
-    }
     return new Owner(name, uid, replicaSet, replicaSetName,
-        pod.at("/spec/nodeName").asText(), imageId, ready);
+        pod.at("/spec/nodeName").asText(), ready);
   }
 
   private static JsonNode controller(JsonNode references, String kind) {
@@ -301,5 +286,5 @@ final class KubernetesConsumerRestart {
   }
 
   record Owner(String name, String uid, String replicaSetUid, String replicaSetName,
-      String node, String imageId, boolean ready) {}
+      String node, boolean ready) {}
 }

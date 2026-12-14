@@ -50,9 +50,7 @@ final class KubernetesDiagnostics {
         if (run.runId().equals(pod.path("metadata").path("labels")
             .path(OwnedNamespace.OWNER_LABEL).asText())
             && pod.path("metadata").path("ownerReferences").findValuesAsText("kind")
-                .stream().noneMatch("Job"::equals)
-            && !(pod.path("metadata").path("name").asText().startsWith("image-probe-")
-                && "Succeeded".equals(pod.path("status").path("phase").asText()))) {
+                .stream().noneMatch("Job"::equals)) {
           attempt(() -> log(pod, "diagnostics-" + pod.path("metadata").path("name").asText()));
           if (pod.path("metadata").path("name").asText().startsWith("matching-")
               && java.util.stream.StreamSupport.stream(

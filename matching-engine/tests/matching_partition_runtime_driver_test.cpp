@@ -855,11 +855,7 @@ struct LeasedBrokerDriver {
 TEST(RdkafkaDriverBrokerTest, AtomicRuntimeCommitsCompleteCommandsOnRealBroker) {
   const char* bootstrap = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS");
   if (bootstrap == nullptr || *bootstrap == '\0') {
-    if (const char* required = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE");
-        required != nullptr && std::string_view(required) == "1") {
-      FAIL() << "The production Driver requires a run-owned Kafka Broker";
-    }
-    GTEST_SKIP() << "No isolated native Kafka Broker configured";
+    FAIL() << "The production Driver requires a run-owned Kafka Broker";
   }
   const char* isolated = std::getenv("SIMPLEMATCH_NATIVE_DRIVER_ISOLATED");
   ASSERT_TRUE(isolated != nullptr && std::string_view(isolated) == "1")

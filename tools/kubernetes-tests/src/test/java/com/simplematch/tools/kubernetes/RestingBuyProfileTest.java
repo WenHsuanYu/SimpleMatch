@@ -14,10 +14,26 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Protects the deployed public-order scenario from omitting its durable business owners. */
 class RestingBuyProfileTest {
+  @Test
+  @Tag("manifest")
+  void restingBuyScenarioUsesTheWholeLocalPolicyUnchanged() throws Exception {
+    final Path root = Path.of(System.getProperty("verificationRepoRoot"));
+    final var schemas = ManifestSchemas.prepare(root);
+    final String local = schemas.render("local");
+    final String resting = schemas.renderRestingBuy();
+    schemas.validate(resting);
+    final var source = KubernetesProfile.parse(local);
+    final var rendered = KubernetesProfile.parse(resting);
+    assertEquals(source, rendered);
+    assertEquals(rendered, KubernetesProfile.restingBuy(root,
+        new BoundedCommand(root, Map.of())).documents());
+  }
+
   @Test
   void requiresBootstrapAndPublicationReadinessBeforeDeployingUnified() throws Exception {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));
@@ -42,8 +58,6 @@ class RestingBuyProfileTest {
     assertEquals(Set.of("account-service", "risk-service", "persistence", "quickfix-gateway",
         "unified-market-data", "query-service"),
         profile.javaServices());
-    assertEquals(Set.of("account-service", "risk-service", "persistence", "quickfix-gateway",
-        "unified-market-data", "query-service"), profile.javaImageServices());
     assertTrue(profile.runsMatching());
     assertTrue(profile.platformImages().stream()
         .noneMatch(image -> image.startsWith("quickfix-gateway:")));
@@ -63,6 +77,7 @@ class RestingBuyProfileTest {
         "Job/unified-market-data-flyway", "ServiceAccount/unified-market-data",
         "Job/quickfix-gateway-flyway", "ConfigMap/account-service-outbox-connector",
         "ConfigMap/quickfix-gateway-quickfix-config", "ConfigMap/quickfix-gateway-fix-spec",
+        "ConfigMap/postgres-native-sql",
         "Role/matching-partition-lease-holder", "RoleBinding/matching-partition-lease-holder",
         "Service/matching-headless", "Service/quickfix-gateway-owner-0",
         "NetworkPolicy/simplematch-fix-ingress")));
@@ -157,10 +172,10 @@ class RestingBuyProfileTest {
     final var values = StreamSupport.stream(
         pod.path("containers").get(0).path("env").spliterator(), false)
         .collect(Collectors.toMap(node -> node.path("name").asText(), node -> node));
-    assertEquals("unified-market-data",
-        values.get("SIMPLEMATCH_FLYWAY_SERVICE_ID").path("value").asText());
+    assertEquals("unified_market_data_migrator",
+        values.get("FLYWAY_USER").path("value").asText());
     assertEquals("unified_market_data",
-        values.get("SIMPLEMATCH_FLYWAY_SCHEMA").path("value").asText());
+        values.get("FLYWAY_SCHEMAS").path("value").asText());
     assertFalse(values.containsKey("SIMPLEMATCH_POSTGRES_DSN"));
     final var sources = StreamSupport.stream(
         pod.at("/containers/0/envFrom").spliterator(), false)

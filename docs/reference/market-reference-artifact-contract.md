@@ -67,24 +67,18 @@ A daily build writes one non-overwritable directory below:
 ```text
 config/market-reference/approved/local/YYYY-MM-DD/
 ├── market_reference.json
-├── market_reference.sha256
-└── delivery/
-    └── manifest.yaml
+└── market_reference.sha256
 ```
 
 Risk and Matching load identical immutable daily bytes at startup; neither derives
 routes at runtime. Prior-day artifacts and human approval reports are not required
 by the current builder, although historical files remain preserved.
 
-The builder chooses delivery only after re-verifying the exact bytes and external checksum:
-
-- at or below 900 KiB, it emits an immutable Kubernetes ConfigMap with binary artifact and checksum
-  entries;
-- above 900 KiB, it requires a digest-pinned OCI data image and writes its payload/Containerfile
-  contract beside the delivery manifest.
-
-Both forms expose `/etc/simplematch/market-reference/market_reference.json` and its sibling
-checksum file. The generated manifest is an artifact-delivery fragment for the Risk and Matching
-workloads. Applying the complete workload, dependency, and readiness configuration belongs to the
+The builder publishes only the canonical bytes and checksum. The sole active Local
+deployment form is an OCI data image, built from the selected, validated daily files.
+The init container
+checks the independent session fingerprint and populates the read-only application mount
+`/etc/simplematch/market-reference/market_reference.json` and its sibling checksum.
+Applying the complete workload, dependency, and readiness configuration belongs to the
 [local certification workflow](../verification/local-production-like-certification.md) and the
 [deployment specifications](../../services/docs/platform/deployment.md), rather than the builder.

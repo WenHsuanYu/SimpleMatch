@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.simplematch.quickfixgateway.fix.CredentialRedactingFixLogFactory;
 import com.simplematch.quickfixgateway.support.QuickFixGatewayTestDatabase;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;

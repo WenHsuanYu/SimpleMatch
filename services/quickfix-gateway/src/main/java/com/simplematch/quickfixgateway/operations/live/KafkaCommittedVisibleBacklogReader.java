@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.consumer.CloseOptions;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -115,13 +116,13 @@ public final class KafkaCommittedVisibleBacklogReader {
       result = Map.copyOf(visible);
     } catch (RuntimeException | Error failure) {
       try {
-        consumer.close(closeBudget(deadline));
+        consumer.close(CloseOptions.timeout(closeBudget(deadline)));
       } catch (RuntimeException closeFailure) {
         failure.addSuppressed(closeFailure);
       }
       throw failure;
     }
-    consumer.close(closeBudget(deadline));
+    consumer.close(CloseOptions.timeout(closeBudget(deadline)));
     return result;
   }
 

@@ -2,7 +2,6 @@ package com.simplematch.tools.riskmatchinge2e;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -12,6 +11,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import org.apache.kafka.clients.consumer.CloseOptions;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -69,7 +69,8 @@ final class KafkaRecordObserver implements AutoCloseable {
         ConsumerConfig.GROUP_ID_CONFIG,
         "simplematch-rm1-e2e-" + requireText(runId, "run id"));
     properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false");
-    properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+    // Every observation explicitly seeks. A reset would hide lost source history.
+    properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none");
     properties.put(
         ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
         StringDeserializer.class.getName());
@@ -138,67 +139,66 @@ final class KafkaRecordObserver implements AutoCloseable {
    * to that boundary. This captures duplicates already published in the same delivery window
    * without turning the probe into an unbounded Kafka consumer.
    *
-   * @param commandId the Kafka record key to match
+   * @param matchesCommand the physical or logical command identity predicate
    * @param offsetsBefore the partition offsets captured before Risk submission
    * @param timeout the maximum observation duration
    * @return immutable matching records in poll order
    */
   List<ObservedRecord> collectMatches(
-      String commandId,
+      Predicate<ObservedRecord> matchesCommand,
       Map<Integer, Long> offsetsBefore,
       Duration timeout) {
-    final String requiredCommandId = requireText(commandId, "command id");
-
+    Objects.requireNonNull(matchesCommand, "command predicate is required");
     Objects.requireNonNull(offsetsBefore, "offset boundary is required");
     Objects.requireNonNull(timeout, "timeout is required");
 
-    seekToBoundary(offsetsBefore);
-
-    final long deadline = System.nanoTime() + timeout.toNanos();
+    if (timeout.isZero() || timeout.isNegative()) {
+      throw new IllegalArgumentException("observation timeout must be positive");
+    }
+    final long now = System.nanoTime();
+    final long budgetNanos = commandDeadline == null ? timeout.toNanos()
+        : commandDeadline.requireRemaining(timeout).toNanos();
+    final var deadline = new CommandDeadline(now + budgetNanos, System::nanoTime);
+    seekToBoundary(offsetsBefore, deadline);
     final List<ObservedRecord> matches = new ArrayList<>();
     Map<TopicPartition, Long> terminalEndOffsets = null;
 
-    while (System.nanoTime() < deadline) {
-      pollMatches(requiredCommandId, matches);
+    while (true) {
+      pollMatches(matchesCommand, matches, terminalEndOffsets, deadline);
 
       if (terminalEndOffsets == null && !matches.isEmpty()) {
         terminalEndOffsets =
             consumer.endOffsets(partitions,
-                CommandDeadline.bounded(commandDeadline, METADATA_TIMEOUT));
+                deadline.requireRemaining(METADATA_TIMEOUT));
       }
 
-      if (terminalEndOffsets != null && reachedAll(terminalEndOffsets)) {
-        break;
+      if (terminalEndOffsets != null && reachedAll(terminalEndOffsets, deadline)) {
+        final var terminal = terminalEndOffsets;
+        final var observed = matches.stream()
+            .filter(record -> record.offset()
+                < terminal.get(new TopicPartition(topic, record.partition())))
+            .toList();
+        if (observed.isEmpty()) {
+          throw new IllegalStateException("Matching command is outside its frozen range");
+        }
+        deadline.requireRemaining(Duration.ofNanos(1));
+        return observed;
       }
     }
-
-    if (matches.isEmpty()) {
-      throw new IllegalStateException(
-          "timed out waiting for command_id="
-              + requiredCommandId
-              + " on "
-              + topic);
-    }
-
-    if (commandDeadline != null) {
-      commandDeadline.requireRemaining(Duration.ofNanos(1));
-    }
-
-    return List.copyOf(matches);
   }
 
   /** Collects every physical record inside one caller-frozen offset range. */
   List<ObservedRecord> collectRange(
       Map<Integer, Long> offsetsBefore,
       Map<Integer, Long> offsetsAfter,
-      Duration timeout) {
+      CommandDeadline deadline) {
     Objects.requireNonNull(offsetsBefore, "baseline offset boundary is required");
     Objects.requireNonNull(offsetsAfter, "terminal offset boundary is required");
-    Objects.requireNonNull(timeout, "timeout is required");
+    Objects.requireNonNull(deadline, "deadline is required");
     requireCompleteBoundary(offsetsBefore, "baseline");
     requireCompleteBoundary(offsetsAfter, "terminal");
 
-    seekToBoundary(offsetsBefore);
+    seekToBoundary(offsetsBefore, deadline);
     final Map<TopicPartition, Long> terminalOffsets = new LinkedHashMap<>();
     for (TopicPartition partition : partitions) {
       final long before = offsetsBefore.get(partition.partition());
@@ -209,29 +209,33 @@ final class KafkaRecordObserver implements AutoCloseable {
       terminalOffsets.put(partition, after);
     }
 
-    final Instant deadline = Instant.now().plus(timeout);
     final List<ObservedRecord> records = new ArrayList<>();
-    while (Instant.now().isBefore(deadline)) {
-      if (reachedAll(terminalOffsets)) {
+    while (true) {
+      if (reachedAll(terminalOffsets, deadline)) {
         return List.copyOf(records);
       }
-      for (ConsumerRecord<String, byte[]> record : consumer.poll(POLL_INTERVAL)) {
+      for (ConsumerRecord<String, byte[]> record :
+          consumer.poll(deadline.requireRemaining(POLL_INTERVAL))) {
         final long terminal = offsetsAfter.get(record.partition());
         if (record.offset() < terminal) {
           records.add(toObservedRecord(record));
         }
       }
     }
-    throw new IllegalStateException("timed out draining requested record range on " + topic);
   }
 
-  /** Polls once and appends records whose key matches the expected command identity. */
-  private void pollMatches(String commandId, List<ObservedRecord> matches) {
-    final Duration poll = commandDeadline == null
-        ? POLL_INTERVAL : commandDeadline.requireRemaining(POLL_INTERVAL);
-    for (ConsumerRecord<String, byte[]> record : consumer.poll(poll)) {
-      if (commandId.equals(record.key())) {
-        matches.add(toObservedRecord(record));
+  /** Polls once and appends matching records within the current observation range. */
+  private void pollMatches(Predicate<ObservedRecord> matchesCommand, List<ObservedRecord> matches,
+      Map<TopicPartition, Long> terminalEndOffsets, CommandDeadline deadline) {
+    for (ConsumerRecord<String, byte[]> record :
+        consumer.poll(deadline.requireRemaining(POLL_INTERVAL))) {
+      if (terminalEndOffsets != null && record.offset()
+          >= terminalEndOffsets.get(new TopicPartition(topic, record.partition()))) {
+        continue;
+      }
+      final var observed = toObservedRecord(record);
+      if (matchesCommand.test(observed)) {
+        matches.add(observed);
       }
     }
   }
@@ -253,18 +257,19 @@ final class KafkaRecordObserver implements AutoCloseable {
   }
 
   /** Assigns all expected partitions and seeks to the supplied observation boundary. */
-  private void seekToBoundary(Map<Integer, Long> offsetsBefore) {
+  private void seekToBoundary(Map<Integer, Long> offsetsBefore, CommandDeadline deadline) {
     requireCompleteBoundary(offsetsBefore, "offset");
+    final var beginnings = consumer.beginningOffsets(partitions,
+        deadline.requireRemaining(METADATA_TIMEOUT));
 
     consumer.assign(partitions);
 
     for (TopicPartition partition : partitions) {
       final Long offset = offsetsBefore.get(partition.partition());
 
-      if (offset == null || offset < 0) {
-        throw new IllegalArgumentException(
-            "missing or invalid baseline offset for partition "
-                + partition.partition());
+      if (offset < beginnings.get(partition)) {
+        throw new IllegalStateException("Kafka observation history was lost for partition "
+            + partition.partition());
       }
 
       consumer.seek(partition, offset);
@@ -286,12 +291,11 @@ final class KafkaRecordObserver implements AutoCloseable {
   }
 
   /** Returns whether every assigned partition reached its frozen terminal end offset. */
-  private boolean reachedAll(Map<TopicPartition, Long> terminalEndOffsets) {
+  private boolean reachedAll(
+      Map<TopicPartition, Long> terminalEndOffsets, CommandDeadline deadline) {
     for (TopicPartition partition : partitions) {
-      final long offset = commandDeadline == null
-          ? consumer.position(partition)
-          : consumer.position(partition,
-              CommandDeadline.bounded(commandDeadline, METADATA_TIMEOUT));
+      final long offset = consumer.position(partition,
+          deadline.requireRemaining(METADATA_TIMEOUT));
       if (offset < terminalEndOffsets.get(partition)) {
         return false;
       }

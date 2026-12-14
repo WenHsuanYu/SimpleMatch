@@ -23,7 +23,6 @@ include(
     ":tools:recovery-evidence-verifier",
     ":tools:dependency-tests",
     ":tools:postgresql-bootstrap",
-    ":tools:postgresql-migration",
     ":tools:kubernetes-tests",
 )
 
@@ -42,6 +41,5 @@ project(":tools:recovery-evidence-verifier").projectDir = file("tools/recovery-e
 
 project(":tools:dependency-tests").projectDir = file("tools/dependency-tests")
 project(":tools:postgresql-bootstrap").projectDir = file("tools/postgresql-bootstrap")
-project(":tools:postgresql-migration").projectDir = file("tools/postgresql-migration")
 
 project(":tools:kubernetes-tests").projectDir = file("tools/kubernetes-tests")

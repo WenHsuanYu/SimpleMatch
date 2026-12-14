@@ -7,28 +7,23 @@ complete-Local PASS. This workflow does not certify Staging or Production.
 
 ## Prerequisites and scope
 
-Run against the current worktree, including tracked edits and untracked
-inputs. No commit or stash is needed to start verification. Keep the tested
-source stable throughout the run; existing source and image identity checks
-remain mandatory. `verifyAllScope` rejects Gradle test exclusions or `--tests`
-filters, non-`full-native-dev` Native selection, a non-`resting-buy` scenario,
-Kubernetes retention/reuse, and unsupported Docker context or Shell inventory.
-It requires an absolute, bootstrapped `VCPKG_ROOT`, `kind` on `PATH`, and a
-working local Unix-socket Docker `default` context. See
-[`gradle/complete-verification.gradle.kts`](../../gradle/complete-verification.gradle.kts)
-for the executable prerequisite contract.
+Run formal verification from a clean, committed worktree. The operator
+records its Git revision and keeps source and approved inputs unchanged.
+Do not use task exclusions or test filters for complete acceptance.
+Use the `full-native-dev` preset, `resting-buy` scenario, disposable Kind,
+and Native Docker `default` context. Set up the native toolchains normally;
+their actual build and execution failures propagate directly. Focused tests
+may run on candidate source. No separate source or toolchain attestation
+is required. The approved artifact SHA and Matching session digest remain
+mandatory business inputs.
 
-For Kafka-involving verification, preserve existing host JVM options while
-enabling Native Memory Tracking:
-
-```sh
-export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
-```
-
-This host setting is not propagated to Pods. The Local memory gate requires
-run-owned cgroup limits, current/peak/OOM readings, process RSS and consistent
-resource-limit evidence. It does not require NMT or `jcmd` inside Kafka/Connect
-verification containers.
+The owner decision of 2026-12-09 retires mandatory memory measurements,
+including cgroup/RSS/OOM history, static memory estimates and JVM diagnostics.
+Required workloads and business/recovery tests must still complete normally.
+Kubernetes resource declarations remain deployment configuration, not a
+separate evidence gate. The subsequent #326 owner decision also retires
+the opt-in Native memory-measurement test target and redundant Hosted
+source and build-receipt checks.
 
 The messaging-enabled Native CTest suite requires a **separately created,
 disposable Kafka broker** and two private single-partition topics. Provision and
@@ -43,39 +38,49 @@ export SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC="REPLACE_WITH_RUN_OWNED_EVEN
 
 These placeholders must be replaced with the verified fixture before running
 any tests; do not use them literally. Never use the shared/canonical Kafka
-cluster. Gradle/CTest does **not** create this fixture: missing values cause
-skipped broker tests, and `nativeTest`
-rejects skipped results. Keep the fixture alive through the test, then verify
-its exact identity and clean up only resources owned by that run.
+cluster. Gradle/CTest does **not** create this fixture. Full Native includes
+the real Broker/Lease integration and approved artifact tests; selected
+tests fail if their necessary inputs are absent. Follow the Native runbook
+for the additional fresh five-partition pair and isolated Lease API fixture.
+Keep these fixtures alive through the test and clean up only run-owned resources.
 
 ## Execute and accept
 
 ```sh
-./gradlew --no-daemon verifyAllScope
 ./gradlew --no-daemon verifyAll
 ```
 
 `verifyAll` selects the existing Java owner tests, `staticAnalysis`,
 `manifestCheck`, Native CMake/CTest, Flyway and dependency integration,
 QuickFIX certification, plus the `resting-buy` disposable Kubernetes scenario.
-The source-selected task matrix is in
-[`gradle/complete-verification.gradle.kts`](../../gradle/complete-verification.gradle.kts).
-It includes the current Query Redis security tests and other listed active
-owners. Retired Market Data Streamer/Projection coverage must not be silently
-restored as a new acceptance dependency; only the reviewed current task graph
-establishes mandatory suites. An existing required owner cannot be skipped
-merely because a new runtime topology is preferred.
-
-Required JUnit owners must execute nonempty, unskipped tests. The Kubernetes
-safety classes must actually run; all domain, source, manifest, static-analysis,
-native and cleanup failures propagate through native Gradle/JUnit/CTest task
-results. There is no second JSON PASS/FAIL authority.
+The native dependency graph in
+[`gradle/complete-verification.gradle.kts`](../../gradle/complete-verification.gradle.kts)
+also selects Risk's approved Local artifact tests. Retired Market Data
+Streamer/Projection coverage must not be restored as an acceptance dependency.
+Gradle/JUnit/CTest own selection, caching and failure propagation.
+Missing required behavior, filtered-out suites, or incomplete cleanup do not
+qualify for complete acceptance. There is no second result monitor or JSON verdict.
 
 Local Kubernetes verification creates a new run-owned disposable kind cluster,
-uses a fresh evidence directory, binds images to the source and Docker daemon,
-and enforces exact identity and teardown checks. It does not adopt a previous
+uses a fresh evidence directory and builds the selected images in that
+invocation, and delegates teardown to `kind delete cluster` with the run-specific name and
+private kubeconfig. It does not adopt a previous
 cluster, retain nodes as a PASS, touch the canonical cluster or use a
 manually-managed development cluster as its certification target.
+
+Local image builds and platform-image pulls select `linux/amd64`; the build
+uses native no-cache options for image layers and CNB build caches; existing
+dependency-download caches remain. Docker and
+kind own image export and import. The ordinary Kubernetes `IfNotPresent` policy
+and actual workload readiness, Job completion and business assertions establish
+execution. There are no synthetic image execution Pods, independent OCI
+parsers, or repeated CRI image-ID checks. Native task dependencies connect
+image preparation, builds and live tests; no build-input receipt is written.
+Matching's session image digest remains a business protocol input.
+The fixed `verification-local` tag is separate from the canonical `:local`
+tag. There is no OS lease. The operator must run these invocations serially
+across worktrees sharing the Docker engine, without retagging or rebuilding
+the verification images concurrently.
 
 Only report **complete Local PASS for the tested source** after
 `verifyAll` succeeds, all mandatory assertions execute, and cleanup is
@@ -99,8 +104,8 @@ bounded failure diagnostics, and direct CLI observations over bulk log capture.
 For every completed or failed Gate, post a **redacted, self-contained receipt**
 directly to its owning GitHub Issue: source and image identity, exact command,
 run-owned resource identity, assertions executed, counts, PASS/FAIL/UNVERIFIED,
-failure cause or uncertainty, resource measurements where required, and verified
-cleanup. Keep raw diagnostics only while investigating; after the Issue receipt
+failure cause or uncertainty, and the native cleanup result.
+Keep raw diagnostics only while investigating; after the Issue receipt
 is confirmed, remove the run-owned `out/` artifacts, including generated builds
 and cached evidence. Do not preserve a second local copy, archive, or
 `out/records` bundle. Record a failure before clearing its diagnostic state;
@@ -112,7 +117,7 @@ test success or cleanup of Docker/Kubernetes resources.
 
 Plan #285 fresh bootstrap, #267 five-owner stress, #268 controlled replacement,
 SIGKILL and public FIX/downstream convergence, then #269 unfiltered `verifyAll`
-as **one** source/image-locked campaign with **one newly created run-owned kind
+as **one** unchanged-source/image campaign with **one newly created run-owned kind
 cluster**. Reuse its nodes across Gates; verify each Gate's own fresh starting
 state through exact topic IDs/offsets, PostgreSQL/Flyway, PVC/Pod UIDs, routing,
 Open Barrier and image fingerprints. Reset only individually owned, isolated

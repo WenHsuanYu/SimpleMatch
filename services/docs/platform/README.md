@@ -22,8 +22,7 @@ operator recovery procedures merely because they share PostgreSQL or Kafka.
 - [Gateway admission operations](gateway-admission-operations.md) — five-state admission control,
   operator commands, audit records, and operational-status boundaries.
 - [Query-service projection replay](query-service-rebuild.md) — authenticated reset, dual consumer
-  group replay and convergence; Redis repair applies only where that optional adapter is enabled,
-  not to the current Redis-disabled Local overlay.
+  group replay and convergence; Query uses PostgreSQL directly.
 - [Unified Market Data Local recovery](unified-market-data-local.md) — five-partition
   source-completeness proof, PostgreSQL-before-ACK, bounded gRPC streams and
   one-shot generation rebuild. It prohibits applying the retired CDC/Streamer

@@ -13,7 +13,6 @@ on:
       - 'build-logic/**'
       - 'tools/dependency-tests/**'
       - 'tools/postgresql-bootstrap/**'
-      - 'tools/postgresql-migration/**'
       - 'scripts/**'
       - 'shared-java/**'
       - 'proto/**'
@@ -64,7 +63,6 @@ jobs:
           path: |
             tools/dependency-tests/build/test-results/**
             tools/postgresql-bootstrap/build/test-results/**
-            tools/postgresql-migration/build/test-results/**
             services/query-service/build/test-results/**
             **/build/reports/tests/**
             **/build/reports/problems/**

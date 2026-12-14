@@ -7,6 +7,8 @@ import static com.simplematch.tools.recovery.ReportFields.text;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -224,7 +226,11 @@ public final class CdcPublicationVerifier {
   }
 
   static String hash(byte[] value) {
-    return EvidenceFiles.bytesSha256(value);
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+    } catch (NoSuchAlgorithmException failure) {
+      throw new IllegalStateException("SHA-256 is unavailable.", failure);
+    }
   }
 
   static boolean uuid(String value) {

@@ -33,7 +33,7 @@ Secret keys.
 
 ## Typed Ownership
 
-`EnvironmentProperties`, `KafkaProperties`, `PostgresProperties`, `RedisProperties`,
+`EnvironmentProperties`, `KafkaProperties`, `PostgresProperties`,
 `GrpcProperties`, `ObservabilityProperties`, and `MarketProperties` are the
 independently bindable capability owners under the existing `simplematch.*` namespace. The former
 shared root facade has been removed; these modules preserve the existing property keys and
@@ -43,9 +43,7 @@ identity and feature flags, and `QuickFixGatewayRiskClientProperties` owns risk-
 the unchanged `simplematch.quickfix-gateway.*` namespace.
 Query Service owns the read-side PostgreSQL schema and consumes final Matching and Account lifecycle
 facts asynchronously. Its four current Local HTTP business reads use short, authorized PostgreSQL
-snapshots directly; they do not use Redis response-cache reads or writes. The optional Redis
-adapter remains wired for selected cache/rebuild operations, but it is not an HTTP fallback
-authority and is disabled by the Local no-op configuration.
+snapshots directly. Query has no Redis cache, configuration, or rebuild dependency.
 Account Authority consumes `GrpcProperties` for its account-service target and `PostgresProperties`
 for its datasource, so its runtime and persistence wiring depends only on the required capabilities.
 Account's datasource is created by the shared Boot auto-configuration from the canonical
@@ -144,27 +142,6 @@ Useful canonical keys include:
   authenticated operator reset seam)
 - `simplematch.query-service.rebuild.operator-token` (required when the reset seam is enabled;
   never commit or persist the token)
-- `simplematch.query-service.redis.command-timeout` (defaults to `2s`; maximum `10s`; bounds one
-  optional Redis-adapter command; the four current HTTP business reads do not run it)
-- `simplematch.query-service.redis.connect-timeout` (defaults to `500ms`; maximum `10s`; bounds
-  establishing a Redis connection)
-- `simplematch.query-service.redis.endpoint` (one `host:port`; absent locally, preserving the first
-  shared `simplematch.redis.endpoints` entry; managed overlays use a separate Query TLS endpoint)
-- `simplematch.query-service.redis.security.tls-enabled` (required in staging and production when
-  the cache is enabled; local/test defaults preserve the disposable plaintext lab)
-- `simplematch.query-service.redis.security.trust-certificate-path` (required mounted PEM CA bundle
-  when TLS is enabled; the client always verifies both the certificate chain and hostname)
-- `simplematch.query-service.redis.security.username` and `.password` (required dedicated,
-  non-`default` ACL credentials when TLS is enabled; supplied by `query-service-secrets` in managed
-  overlays; credentials are rejected with plaintext transport)
-
-Query checks the effective Redis security settings at its connection factory, so an environment or
-command-line override cannot disable TLS in staging or production. Local HTTP business reads remain
-PostgreSQL-only regardless of an optional Redis adapter's presence; Redis is not the fallback for
-these reads. See the [Query Redis provisioning and rollout
-contract](../../deploy/k8s/README.md#query-redis-transport-and-acl-contract) for ACL limits and the new
-managed cache namespace.
-
 The query-service rebuild adapter is disabled by default. A bounded local or CI certification run
 may enable it with `SIMPLEMATCH_QUERY_SERVICE_REBUILD_HTTP_ENABLED=true` and supply the transient
 `SIMPLEMATCH_QUERY_SERVICE_REBUILD_OPERATOR_TOKEN`; both variables are Spring `Environment`
@@ -173,10 +150,12 @@ overrides, and the token must be generated and removed by the run rather than st
 The operator replay reset owns an eight-second PostgreSQL transaction timeout; a timeout rolls
 back the durable reset and the HTTP operation fails closed.
 
-The current `KubernetesQueryActiveProcessing` instead captures the owned
-Query Pod/CRI-task identities, scales the singleton Query Deployment to zero,
-uses a fixed bounded stop fence (`Duration.ofSeconds(20)`), and releases one
-public FIX IOC while Query remains absent. It requires correlated matching,
+The current `KubernetesQueryActiveProcessing` scales the singleton Query
+Deployment to zero, waits for normal Pod deletion through kubectl and
+confirms zero desired replicas and no Query Pods before and after releasing
+one public FIX IOC. The 2026-12-09 owner decision retires the separate
+CRI-task and process fence for normal healthy-cluster scale-down.
+It requires correlated matching,
 critical-consumer and independently live Unified Market Data observations
 before restoring the original Query deployment. This is an executable-source
 contract, **not** evidence that the latest Local `verifyAll` ran successfully.
@@ -365,7 +344,7 @@ evidence. The present Java/Testcontainers CDC tests have their own time budgets.
 
 ## Local dependency resilience harness
 
-These variables belong only to the focused PostgreSQL, Redis, and Kafka recovery diagnostic. They
+These variables belong only to the focused PostgreSQL and Kafka recovery diagnostic. They
 are command-line harness inputs, not Spring properties or workload configuration:
 
 - `SIMPLEMATCH_RESILIENCE_NAMESPACE` optionally selects an existing disposable namespace owned by

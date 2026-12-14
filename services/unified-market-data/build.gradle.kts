@@ -23,9 +23,10 @@ dependencies {
     compileOnly(libs.checker.qual)
 
     testCompileOnly(libs.checker.qual)
+    // Resolve HikariCP's optional health-check types during test analysis.
+    testCompileOnly(libs.metrics.healthchecks)
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
-    testImplementation(project(":tools:postgresql-bootstrap"))
-    testImplementation(project(":tools:postgresql-migration"))
+    testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework:spring-jdbc")
     testImplementation(libs.testcontainers.postgresql)

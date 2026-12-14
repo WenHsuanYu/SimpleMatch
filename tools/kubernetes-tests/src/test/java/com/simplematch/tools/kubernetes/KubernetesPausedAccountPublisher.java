@@ -13,8 +13,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 
 /**
  * Publishes two selected synthetic Account events using the Query image's actual Kafka client. This
@@ -37,39 +41,26 @@ public final class KubernetesPausedAccountPublisher {
     final var seeds = seeds(mapper.readTree(Path.of(arguments[0]).toFile()));
     final Map<String, Object> options =
         Map.of(
-            "bootstrap.servers",
+            ProducerConfig.BOOTSTRAP_SERVERS_CONFIG,
             "kafka:9092",
-            "key.serializer",
-            "org.apache.kafka.common.serialization.StringSerializer",
-            "value.serializer",
-            "org.apache.kafka.common.serialization.ByteArraySerializer",
-            "acks",
+            ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG,
+            StringSerializer.class,
+            ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
+            ByteArraySerializer.class,
+            ProducerConfig.ACKS_CONFIG,
             "all",
-            "enable.idempotence",
+            ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG,
             true,
-            "request.timeout.ms",
+            ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG,
             10000,
-            "delivery.timeout.ms",
+            ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG,
             30000);
-    // Kafka clients are owned by the selected Query Boot image; test compilation adds no
-    // separate client library or alternate runtime image to the Kubernetes test module.
-    final Class<?> producerClass = Class.forName("org.apache.kafka.clients.producer.KafkaProducer");
-    final Class<?> recordClass = Class.forName("org.apache.kafka.clients.producer.ProducerRecord");
-    final var recordConstructor =
-        recordClass.getConstructor(String.class, Integer.class, Object.class, Object.class);
-    final var send = producerClass.getMethod("send", recordClass);
-    try (var producer =
-        (AutoCloseable) producerClass.getConstructor(Map.class).newInstance(options)) {
+    try (var producer = new KafkaProducer<String, byte[]>(options)) {
       for (var seed : seeds) {
-        final byte[] payload = payload(seed);
-        final Object record =
-            recordConstructor.newInstance(
-                "account.lifecycle", Integer.valueOf(seed.partition()), seed.accountId(), payload);
-        final Object metadata =
-            ((Future<?>) send.invoke(producer, record)).get(35, TimeUnit.SECONDS);
-        final int partition = (int) metadata.getClass().getMethod("partition").invoke(metadata);
-        final long offset = (long) metadata.getClass().getMethod("offset").invoke(metadata);
-        if (partition != seed.partition() || offset < 0) {
+        final var record = new ProducerRecord<>(
+            "account.lifecycle", seed.partition(), seed.accountId(), payload(seed));
+        final var metadata = producer.send(record).get(35, TimeUnit.SECONDS);
+        if (metadata.partition() != seed.partition() || metadata.offset() < 0) {
           throw new IllegalStateException("Kafka did not acknowledge the selected Account input");
         }
       }

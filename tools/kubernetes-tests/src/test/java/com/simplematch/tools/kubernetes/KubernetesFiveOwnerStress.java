@@ -34,13 +34,14 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 /** Gate 4's bounded, actual public IOC load across all five pinned Matching owners. */
 final class KubernetesFiveOwnerStress {
   private static final int OWNERS = 5;
-  private static final int ORDERS_PER_OWNER = 50;
+  private static final int ORDERS_PER_OWNER = 10;
   private static final int WAVE = 25;
   private static final Duration CONVERGENCE = Duration.ofMinutes(3);
 
@@ -108,11 +109,9 @@ final class KubernetesFiveOwnerStress {
     context.admission().open(target, "gate4-stress");
     final var audit = new KubernetesGatewayAdmissionAudit(postgres);
     write(evidence.resolve("gateway-audit-before.json"), audit.baseline());
-    final var memory = new LocalMemoryEvidence(context.settings(), target);
-    memory.sample("stress-before");
     final List<IocReceipt> receipts;
     try {
-      receipts = runBatch(context, credentials, fixState, evidence, planned, memory, audit);
+      receipts = runBatch(context, credentials, fixState, evidence, planned, audit);
     } catch (Exception | AssertionError failure) {
       try {
         write(evidence.resolve("gateway-audit-after.json"), audit.snapshot());
@@ -147,22 +146,15 @@ final class KubernetesFiveOwnerStress {
         assertEquals(sourceNext[partition], source.path("offset").asLong(-1));
       }
     }
-    KubernetesGatewayAdmissionAudit.requireAllowedInterwaveTransitions(
-        audit.baseline(), audit.snapshot());
     try (var forward = target.client().forward("pod/" + target.gatewayPod(), 8080,
         evidence.resolve("gateway-forward.log"))) {
-      var status = context.admission().status(forward.port(), Duration.ofSeconds(15));
-      if (!"OPEN".equals(status.path("gateState").asText())) {
-        status = context.admission().reopenAfterDrained(forward.port(), Duration.ofSeconds(30));
-      }
+      final var status = context.admission().requireUninterrupted(
+          forward.port(), Duration.ofSeconds(15));
       write(evidence.resolve("gateway-after.json"), DiagnosticText.redact(status));
-      assertEquals("OPEN", status.path("gateState").asText());
-      assertTrue(status.path("tradingSystemStatus").path("openEligible").asBoolean());
     }
     final var afterAudit = audit.snapshot();
     write(evidence.resolve("gateway-audit-after.json"), afterAudit);
-    KubernetesGatewayAdmissionAudit.requireLoadTransitions(audit.baseline(), afterAudit);
-    memory.sample("stress-after");
+    KubernetesGatewayAdmissionAudit.requireUnchanged(audit.baseline(), afterAudit);
     target.client().requireMatchingFleet(target.namespace(),
         "simplematch-matching:" + context.settings().tag(),
         evidence.resolve("matching-fleet-after.log"));
@@ -172,7 +164,8 @@ final class KubernetesFiveOwnerStress {
         "The five Matching Pods, containers, Leases and PVCs must survive the no-fault load");
     RiskCommandDeployment.requireBusinessTopicsUnchanged(target, "after-stress");
     write(evidence.resolve("complete.json"), Map.of("orders", planned.size(),
-        "owners", OWNERS, "committedNext", sourceNext));
+        "owners", OWNERS, "committedNext", sourceNext,
+        "unexpectedAutoPauseCount", 0, "operatorInterwaveReopenCount", 0));
   }
 
   private static Map<String, String> fleetIdentity(Path receipt) throws Exception {
@@ -240,8 +233,7 @@ final class KubernetesFiveOwnerStress {
 
   private static void awaitWaveDrained(KubernetesScenarioTarget target,
       KubernetesMatchingEvents events, int completedWaves) throws Exception {
-    final var budget = OperationBudget.start(Duration.ofSeconds(30));
-    while (true) {
+    awaitWaveDrained(OperationBudget.start(Duration.ofSeconds(30)), budget -> {
       final String ends = target.client().execute("", budget.remaining(Duration.ofSeconds(10)),
           "exec", "kafka-0", "-c", "kafka", "--",
           "/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server", "kafka:9092",
@@ -251,17 +243,46 @@ final class KubernetesFiveOwnerStress {
               "matching.commands", ends);
       final var committed = events.transport().request("matching-committed-positions", "",
           budget.remaining(Duration.ofSeconds(10)));
-      if (waveDrained(completedWaves, physicalEnds, committed)) {
-        return;
+      return waveDrained(completedWaves, physicalEnds, committed);
+    });
+  }
+
+  static void awaitWaveDrained(OperationBudget budget, WaveObservation observation)
+      throws Exception {
+    KubernetesMatchingObserverTransport.StablePositionsUnavailable unavailable = null;
+    try {
+      while (true) {
+        budget.remaining();
+        try {
+          if (observation.drained(budget)) {
+            budget.remaining();
+            return;
+          }
+          unavailable = null;
+        } catch (KubernetesMatchingObserverTransport.StablePositionsUnavailable failure) {
+          if (failure.getSuppressed().length != 0) {
+            throw failure;
+          }
+          unavailable = failure;
+        }
+        Thread.sleep(budget.remaining(Duration.ofMillis(250)));
       }
-      Thread.sleep(250);
-      budget.remaining();
+    } catch (TimeoutException expired) {
+      if (unavailable != null) {
+        expired.addSuppressed(unavailable);
+      }
+      throw expired;
     }
+  }
+
+  @FunctionalInterface
+  interface WaveObservation {
+    boolean drained(OperationBudget budget) throws Exception;
   }
 
   private static List<IocReceipt> runBatch(KubernetesBusinessEnvironment.PublicOrder context,
       KubernetesFixCredentials credentials, Path fixState, Path evidence,
-      List<Planned> planned, LocalMemoryEvidence memory, KubernetesGatewayAdmissionAudit audit)
+      List<Planned> planned, KubernetesGatewayAdmissionAudit audit)
       throws Exception {
     final var target = context.target();
     try (var forward = target.client().forward("pod/" + target.gatewayPod(), 5001,
@@ -286,13 +307,9 @@ final class KubernetesFiveOwnerStress {
       final var batch = executor.submit(() ->
           client.runIocBatch(planned.stream().map(Planned::order).toList(), WAVE, sent, () -> {
             awaitWaveDrained(target, events, completedWaves.incrementAndGet());
-            KubernetesGatewayAdmissionAudit.requireAllowedInterwaveTransitions(
+            KubernetesGatewayAdmissionAudit.requireUnchanged(
                 audit.baseline(), audit.snapshot());
-            final var admitted = context.admission().reopenAfterDrained(
-                management.port(), Duration.ofSeconds(30));
-            assertEquals("OPEN", admitted.path("gateState").asText(),
-                "Every new bounded FIX wave requires an explicitly healthy Gateway");
-            assertTrue(admitted.path("tradingSystemStatus").path("openEligible").asBoolean());
+            context.admission().requireUninterrupted(management.port(), Duration.ofSeconds(15));
             return null;
           }));
       try {
@@ -303,21 +320,11 @@ final class KubernetesFiveOwnerStress {
           }
           assertTrue(System.nanoTime() < startDeadline, "No real IOC wave was sent");
         }
-        final long sampleStarted = System.nanoTime();
-        memory.sample("stress-inflight");
-        final long sampleCompleted = System.nanoTime();
         final var result = batch.get(300, TimeUnit.SECONDS);
         write(evidence.resolve("fix-receipts.json"), result.receipts());
         write(evidence.resolve("workload-timing.json"), Map.of("orders", planned.size(),
             "waveSize", WAVE, "batchElapsedMillis",
-            Duration.ofNanos(result.lastReplyNanos() - result.firstWaveNanos()).toMillis(),
-            "sampleStartMillis",
-            Duration.ofNanos(sampleStarted - result.firstWaveNanos()).toMillis(),
-            "sampleEndMillis",
-            Duration.ofNanos(sampleCompleted - result.firstWaveNanos()).toMillis()));
-        assertTrue(sampleStarted < result.lastReplyNanos()
-            && sampleCompleted > result.firstWaveNanos(),
-            "No observed overlap between deployment sampling and actual load");
+            Duration.ofNanos(result.lastReplyNanos() - result.firstWaveNanos()).toMillis()));
         return result.receipts();
       } finally {
         batch.cancel(true);

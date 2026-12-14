@@ -1,7 +1,7 @@
 # Query-service projection replay
 
-`query-service` owns rebuildable PostgreSQL read models and an optional disposable Redis adapter.
-The four business reads currently bypass response caching; neither store is trading authority.
+`query-service` owns rebuildable PostgreSQL read models. Business reads use PostgreSQL directly;
+Query is not trading authority.
 A replay resets only query-owned reconstructible state and its Account consumer group; it
 must not modify Matching, Persistence, Account, QuickFIX, or admission state.
 
@@ -11,7 +11,7 @@ The reset HTTP adapter is disabled by default. Enable it only for a controlled o
 `X-SimpleMatch-Query-Token` header protects the adapter.
 
 The durable reset transaction has an explicit eight-second timeout; timeout or database failure
-rolls back the PostgreSQL reset and fails the operation before Redis cleanup.
+rolls back the PostgreSQL reset and fails the operation.
 
 Use this bounded procedure:
 
@@ -20,9 +20,6 @@ Use this bounded procedure:
    Account listeners before one local transaction clears the query-owned PostgreSQL inbox,
    read models, Account checkpoints, and active Market Reference rows. Matching checkpoint
    offsets and event identities reset, but the retained Kafka topic identity stays pinned.
-   After that commit it clears the
-   disposable Redis namespace; a Redis failure is an operator retry/reconciliation outcome and
-   does not roll back the durable reset.
 2. Verify both listeners are stopped and the original Matching topic retains its history
    beginning at zero. Its listener seeks from the reset PostgreSQL checkpoint regardless of
    Kafka group offsets; a changed topic identity or missing retained prefix fails closed.
@@ -35,7 +32,7 @@ Use this bounded procedure:
 4. Restore the original replica count and disable the reset adapter.
 
 The endpoint response proves only that the service-owned reset transaction completed. Kafka offset
-reset, source retention, replay boundaries, deterministic responses, Redis convergence, and final
+reset, source retention, replay boundaries, deterministic responses, and final
 lag remain operator-owned evidence. Use the repository production-like certification workflow to
 retain that evidence; never treat the HTTP response alone as a completed replay.
 

@@ -31,7 +31,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -58,7 +57,6 @@ class QueryAccountSummaryHttpTest {
   @Autowired private QueryProjectionStore store;
   @Autowired private QueryProjectionApplicationService projections;
   @Autowired private QueryReadTestDataSource dataSource;
-  @Autowired private QueryReadCacheProbe cache;
   @Autowired private PlatformTransactionManager transactionManager;
   private MockMvc http;
 
@@ -71,7 +69,6 @@ class QueryAccountSummaryHttpTest {
   void prepareOwnedFixture() {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     store.resetForReplay();
-    cache.reset();
     QueryAccountHttpFixtures.projectAccounts(projections);
   }
 
@@ -177,26 +174,7 @@ class QueryAccountSummaryHttpTest {
   }
 
   @Test
-  void bypassesLegacyAndForeignCacheResponsesWithoutReadingWritingOrDeletingThem()
-      throws Exception {
-    cache.seedLegacyAccount(ACCOUNT_X, ACCOUNT_Y);
-    cache.seedLegacyAccount(ACCOUNT_Y, ACCOUNT_X);
-
-    http.perform(get("/api/v1/accounts/{id}/summary", ACCOUNT_X)
-        .header("Authorization", "Bearer " + FIXTURES.token("client-a")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.data.accountId").value(ACCOUNT_X))
-        .andExpect(jsonPath("$.data.reservedNotionalUnits").value(1000))
-        .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-        .andExpect(content().string(Matchers.not(Matchers.containsString(ACCOUNT_Y))));
-
-    assertThat(cache.untouched()).isTrue();
-    assertThat(cache.entries()).isEqualTo(2);
-  }
-
-  @Test
-  void warmCacheCannotReplaceAnUnavailableRequiredDatabaseRead() throws Exception {
-    cache.seedLegacyAccount(ACCOUNT_X, ACCOUNT_X);
+  void unavailableRequiredDatabaseReadFailsClosed() throws Exception {
     dataSource.unavailable(true);
 
     http.perform(get("/api/v1/accounts/{id}/summary", ACCOUNT_X)
@@ -204,7 +182,6 @@ class QueryAccountSummaryHttpTest {
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""))
         .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
 
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -229,7 +206,6 @@ class QueryAccountSummaryHttpTest {
     http.perform(get("/api/v1/accounts/{id}/summary", ACCOUNT_X)
         .header("Authorization", "Bearer " + FIXTURES.token("client-a")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -288,10 +264,5 @@ class QueryAccountSummaryHttpTest {
       return new QueryReadTestDataSource(QueryProjectionTestDatabase.open());
     }
 
-    @Bean
-    @Primary
-    QueryReadCacheProbe queryAccountTestCache() {
-      return new QueryReadCacheProbe();
-    }
   }
 }

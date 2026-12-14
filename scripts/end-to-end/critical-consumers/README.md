@@ -1,7 +1,7 @@
 # Critical consumer end-to-end certification
 
-This directory retains shared SQL inputs, a Matching runtime parser, and
-historical acceptance contracts for the three critical `matching.events`
+This directory retains shared SQL inputs and historical acceptance
+contracts for the three critical `matching.events`
 consumers: Persistence, Account, and QuickFIX Gateway.
 
 The current S5 Java/Jupiter `resting-buy` scenario passed its deployed
@@ -17,8 +17,9 @@ adapters were retired after their final deployed consumers moved to Jupiter.
 
 The **retired** scripts exercised real Kubernetes workloads, Kafka, PostgreSQL,
 Kafka Connect, and an external FIX session; they were not unit-test helpers.
-The directory now retains `lib/`, `sql/`, `tests/` and this historical
-contract, **not** a runnable Shell certification entry point. Use the
+The directory now retains `sql/`, historical observation baselines under
+`tests/baselines/system-observation/`, and this contract, **not** a runnable
+Shell certification entry point. Use the
 Java/Jupiter `resting-buy` owner for current deployed verification.
 
 ## Normal resting-buy acceptance contract (#162)
@@ -217,6 +218,9 @@ GitHub owns the current remote-delivery status.
 - The former collector, Gateway/FIX/Kafka transport, recovery, and observation
   helpers had no remaining executable callers after the Query/Market cutover.
   Their associated Shell contracts were retired together.
+  Their orphaned live-Gateway response, verifier image identity and rollback
+  fixtures are also retired; the historical observation baselines remain
+  archival records, not executable tests.
 - The former independent observation-timing and all-partition snapshot
   predicates are no longer S5 execution requirements. Existing Gateway
   policy tests and selected Jupiter scenarios retain the required behavior.

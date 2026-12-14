@@ -90,9 +90,9 @@ offset 提交取代。程式存在不等於目前部署或 `verifyCdc` 已 PASS�
 **CURRENT — fresh Schema 與授權原始碼：**`risk_service` 由單一 V1 建立 Outbox、
 Admission Journal、CDC Observation、lag 與 Local diagnostics，保留首次觀察
 SHA-256、不可變 Trigger 及原有消費語義；不再執行歷史資料回填或 V17
-cluster role DDL。`PostgresBootstrap` 建立非 owner 的 Runtime／CDC Login，
-`PostgresMigration` 以 `RiskRuntimeGrants.current()` 在獨立 Migrator 身分下
-執行 V1 和物件授權。Runtime 對 Outbox 僅有 `SELECT, INSERT`，不得
+cluster role DDL。原生 PostgreSQL `psql` 建立非 owner 的 Runtime／CDC Login，
+官方 Flyway 在獨立 Migrator 身分下執行 V1，並使用
+`db/authorization/risk-service/afterMigrate.sql` 授權。Runtime 對 Outbox 僅有 `SELECT, INSERT`，不得
 `UPDATE, DELETE, TRUNCATE`，而且正常 Journal／Outbox 交易仍可完成。
 
 **TARGET — #276/#277/#271/#285 驗收整合：**重播與 CDC 觀察仍須證明
@@ -104,4 +104,4 @@ ADR-0019 已取代 ADR-0017 的 V17 角色建立程序。
 **TARGET — ADR-0018：**完成全專案五分區/每 owner 400 books 的
 Matching 路由收斂；不能把 Local `LOCAL_5_400` 等同舊 Standard 清退完成。
 權威來源：`services/risk-service/src/main/`、ADR-0016–0019、
-`tools/postgresql-bootstrap/`、`tools/postgresql-migration/`。
+`deploy/k8s/overlays/local/postgresql/`、`services/risk-service/src/main/resources/db/`。

@@ -43,7 +43,6 @@ class QueryExecutionsSnapshotHttpTest {
   @Autowired private QueryProjectionApplicationService projections;
   @Autowired private JdbcTemplate jdbc;
   @Autowired private QueryReadTestDataSource dataSource;
-  @Autowired private QueryReadCacheProbe cache;
   @Autowired private PlatformTransactionManager transactionManager;
   private MockMvc http;
 
@@ -56,7 +55,6 @@ class QueryExecutionsSnapshotHttpTest {
   void prepareOwnedFixtures() {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     dataSource.resetControls();
-    cache.reset();
     store.resetForReplay();
     QueryAccountHttpFixtures.projectAccounts(projections);
     QueryOrderHttpFixtures.seed(jdbc);
@@ -145,7 +143,6 @@ class QueryExecutionsSnapshotHttpTest {
       assertThat(json.at("/freshness/projectionState").asText()).isEqualTo("NO_GAP_RECORDED");
       assertThat(json.at("/freshness").size()).isEqualTo(1);
     }
-    assertThat(cache.untouched()).isTrue();
   }
 
   private static void awaitWriter(CountDownLatch committed) {

@@ -1,5 +1,10 @@
 # Query Security and Cache Implementation Plan
 
+> 2026-12-10 owner decision (#326): Query Redis Cache is fully retired. Earlier cache
+> non-use, TLS/ACL, optional cache and cache-reintroduction provisions below are historical
+> and no longer current acceptance requirements. Preserve PostgreSQL reads, authorization,
+> source identity, and replay contracts.
+
 Status: **Approved design with historical Phase 1 publication/start records. Later phases remain separately gated**.
 Original baseline: `9e68995233f49319974b76f826a59f88f14538cb`.
 Phase 0 source refresh: `8362a165e9ce05dc91247b55c9587866840a32ce` (2026-10-23),
@@ -317,6 +322,38 @@ any overlap, including credentials for operations principals. Keep fresh plainte
 Secret imports and other workloads; Query receives verifiers only. Reject stale collector
 material over direct Pod, keep-alive and port-forward paths after replacement.
 
+**2026-12-09 owner amendment (current Local acceptance):** For ordinary Query
+policy replacement in the healthy isolated cluster, use normal Kubernetes
+scale-to-zero, bounded native Pod deletion wait and zero desired replicas/no
+Query Pods. Retire mandatory Docker Node, CRI, containerd task and Linux
+process identity/termination proof. Keep old HTTP connection blocking
+(superseded for Local R19 by the later A amendment below),
+retired-credential rejection, new-policy authorization and durable catch-up.
+The earlier Lab timing and physical-fence design below remains historical
+where superseded; the selected normal lifecycle test does not certify
+partition, forced deletion, emergency cutoff or an independent drain SLA.
+Matching writer fencing remains outside this retirement.
+
+**Later owner-approved A/B revision (2026-12-09):** Retire direct Pod CNI
+route/interface proof and repeated deployed 70-cell authorization matrices.
+Keep actual old HTTP connection blocking (superseded below for Local R19),
+V1/V2 grant change, V2/V3 identity
+disablement, old credentials rejected, valid new credentials, and source-backed
+data/catch-up. Complete route and ownership authorization remains a Query
+service integration responsibility. Earlier Lab-specific network proof and
+full deployed matrix requirements below are superseded.
+
+**Controlling Local A amendment (2026-12-10):** Trust the normal Kubernetes
+Pod lifecycle under the healthy isolated-cluster assumption above. Retire
+the entire old HTTP transport verifier, including same-socket and fresh
+old-endpoint probes and their exclusive tests. Native scale-to-zero, bounded
+deletion wait, zero desired replicas/no Pods and successful rollout remain.
+Require the actual new policy version, V1/V2 grant transition, V2/V3
+principal disablement, retired-token rejection, authorized reads and
+durable Account catch-up. This supersedes the old-connection acceptance
+requirement for normal Local R19 only, not production transport design,
+emergency cutoff or drain certification. Earlier evidence remains historical.
+
 Record Tsubmit → Tblock → Tdrained → Trevoked → Tresume. Tsubmit is change submission;
 Tblock acknowledges refusal of new protected work on old processes; Tdrained records completed
 drain or verified termination/isolation. Trevoked independently confirms that no old-policy
@@ -485,7 +522,7 @@ and does not prove their application authorization. Neither completed issue is r
 
 Separate approval is required to run this workload. First read deployment preflight and record
 the exact source revision, input fingerprints, run ownership and selected benchmark profile.
-The former Shell certification planner is retired; use current `verifyAllScope`/`verifyAll`
+The former Shell certification planner is retired; use current `verifyAll`
 preconditions for complete Local certification, without treating a performance benchmark as that
 certification. Use isolated synthetic accounts and approved resources; do not create another
 general-purpose benchmark/orchestration framework.
@@ -625,7 +662,7 @@ that depends on the normal `test` task; its PostgreSQL tests provision a private
 Testcontainers instance when Docker is available. Reuse the existing Redis security runner only
 for approved Redis changes. Deployment tests require
 [preflight](../development/development-workflow.md#deployment-tests) and source-aligned inputs.
-Use the current `verifyAllScope`/`verifyAll` contract for complete Local acceptance, not the
+Use the current `verifyAll` contract for complete Local acceptance, not the
 retired Shell [phase planner](../verification/archive/local-certification-phase-dag.md).
 Align executable acceptance definitions and input fingerprints when semantics change,
 including sensitive key removal.

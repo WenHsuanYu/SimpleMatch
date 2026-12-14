@@ -29,7 +29,7 @@ class KubernetesSettingsProfileTest {
       assertEquals(KindMode.DISPOSABLE, actual.mode());
       assertEquals(MatchingTopologyProfile.LOCAL_5_400, actual.topologyProfile());
       assertEquals(Path.of(System.getProperty("verificationRepoRoot"))
-          .resolve("config/market-reference/approved/local/2026-08-17/delivery/manifest.yaml")
+          .resolve("config/market-reference/approved/local/2026-08-17/market_reference.json")
           .toAbsolutePath(), actual.delivery());
 
       System.setProperty("kubernetesTopologyProfile", "STANDARD_15_150");

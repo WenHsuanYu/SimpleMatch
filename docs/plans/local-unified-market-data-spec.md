@@ -162,17 +162,15 @@ no duplicated effects and **only operator-controlled** safe reopen.
 Envelope (B) is not evidence that (A) passed. Preserve Query-zero-Pod R18
 and retained R19 security/replacement tests.
 
-**UMD-09 — real resource/throughput acceptance without a total GB cap.**
+**UMD-09 — real workload completion (2026-12-09 owner amendment).**
 The approved five-owner/400-book stress workload and all applicable
-functional/recovery tests must **finish normally**. No unexpected
-OOMKilled/cgroup OOM, node MemoryPressure, unschedulable required Pod,
-memory-induced restart or resource-instability failure. Record current-source
-workload, image/profile, Pod UID, node/phase, cgroup current/peak/OOM,
-RSS and concurrent helpers/Jobs/sidecars/rollouts. Keep meaningful **per
-container** Requests/Limits and measured headroom. Do **not** use an
-aggregate fixed declared-Memory-Limits threshold, including the retired
-30,000,000,000-byte condition, as a PASS/FAIL gate. Missing critical
-health evidence is UNVERIFIED, not PASS; real resource failure is NO-GO.
+functional/recovery tests must **finish normally**. Preserve source,
+image/profile and business fault/recovery evidence. Kubernetes Requests/Limits
+remain deployment configuration. Mandatory memory estimates, cgroup/RSS/OOM
+history and measurement attribution are retired; no memory gate or fixed
+aggregate cap remains. This amendment supersedes the memory-measurement and
+infrastructure cleanup-identity portions of the older Gate 4 amendment below,
+without changing historical results or business acceptance.
 
 **UMD-10 — reproducible evidence and unchanged critical gates.**
 Use current-source RED→GREEN tests at existing Kafka/PG/gRPC/application,

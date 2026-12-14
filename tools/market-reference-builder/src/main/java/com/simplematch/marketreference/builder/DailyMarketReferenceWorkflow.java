@@ -17,7 +17,6 @@ public final class DailyMarketReferenceWorkflow {
   private final OfficialMarketDataNormalizer normalizer;
   private final StableRoutingAllocator allocator;
   private final MarketReferenceArtifactCodec codec;
-  private final ArtifactDeliveryPlanner deliveryPlanner;
 
   /** Creates a daily builder with no historical routing or operator-approval input. */
   public DailyMarketReferenceWorkflow(ObjectMapper objectMapper) {
@@ -25,14 +24,12 @@ public final class DailyMarketReferenceWorkflow {
     normalizer = new OfficialMarketDataNormalizer(mapper);
     allocator = new StableRoutingAllocator();
     codec = new MarketReferenceArtifactCodec(mapper);
-    deliveryPlanner = new ArtifactDeliveryPlanner();
   }
 
   /** Generates exactly one day's routes from that day's source facts. */
   public FinalArtifact createFinal(
       OfficialMarketDataSources sources,
-      LocalDate tradingDay,
-      String ociDataImageReference) {
+      LocalDate tradingDay) {
     final var normalized =
         normalizer.normalize(sources, tradingDay);
     final var routing = allocator.allocate(normalized.instruments());
@@ -47,9 +44,6 @@ public final class DailyMarketReferenceWorkflow {
     final String contentSha256 = ArtifactChecksum.sha256(bytes);
     codec.readVerified(bytes, contentSha256, tradingDay);
     final ArtifactIdentity identity = ArtifactIdentity.of(tradingDay, contentSha256);
-    return new FinalArtifact(
-        identity,
-        bytes,
-        deliveryPlanner.plan(identity, bytes, contentSha256, ociDataImageReference));
+    return new FinalArtifact(identity, bytes);
   }
 }

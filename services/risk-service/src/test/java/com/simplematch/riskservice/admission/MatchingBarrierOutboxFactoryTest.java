@@ -24,8 +24,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Verifies that Risk creates deterministic barriers for each selected Matching owner. */
@@ -81,6 +81,7 @@ class MatchingBarrierOutboxFactoryTest {
   }
 
   @DisplayName("approved Local artifact creates exactly five pinned Open and Close Barriers")
+  @Tag("approved-local-artifact")
   @Test
   void createsBarriersForApprovedLocalFleet() throws Exception {
     assertLocalBarriers(approvedLocalArtifact(), "2026-08-17-regular");
@@ -166,12 +167,6 @@ class MatchingBarrierOutboxFactoryTest {
   private static VerifiedMarketReferenceArtifact approvedLocalArtifact() throws IOException {
     final Path approved =
         Path.of("..", "..", "config", "market-reference", "approved", "local", "2026-08-17");
-    Assumptions.assumeTrue(
-        Files.isRegularFile(approved.resolve("market_reference.json"))
-            && Files.isRegularFile(approved.resolve("market_reference.sha256"))
-            && Files.isRegularFile(approved.resolve("approval-report.json"))
-            && Files.isRegularFile(approved.resolve("derivation-review.json")),
-        "approved Local artifact is a separate untracked delivery input");
     final byte[] bytes = Files.readAllBytes(approved.resolve("market_reference.json"));
     final String checksum = Files.readString(approved.resolve("market_reference.sha256")).trim();
     final JsonNode approval =

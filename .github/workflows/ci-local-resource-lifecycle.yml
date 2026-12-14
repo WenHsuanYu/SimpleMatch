@@ -24,7 +24,6 @@ on:
       - 'docs/agents/**'
       - 'tools/recovery-evidence-verifier/**'
       - 'tools/kubernetes-tests/**'
-      - 'tools/ci/**'
       - 'config/manifest-check.json'
   pull_request:
     paths: *resource_paths
@@ -56,5 +55,3 @@ jobs:
           bash scripts/test-local-image-rendering.sh
           bash scripts/test-local-resource-report.sh
           bash scripts/test-local-resilience-dependencies.sh
-      - name: Validate hosted capacity sampling and evidence
-        run: python3 -m unittest discover -s tools/ci -p 'test_*.py'

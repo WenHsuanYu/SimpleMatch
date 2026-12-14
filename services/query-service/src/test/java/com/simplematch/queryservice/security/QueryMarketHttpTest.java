@@ -1,6 +1,5 @@
 package com.simplematch.queryservice.security;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
@@ -44,7 +43,6 @@ class QueryMarketHttpTest {
   @Autowired private QueryProjectionStore store;
   @Autowired private QueryProjectionRebuildService rebuild;
   @Autowired private QueryReadTestDataSource dataSource;
-  @Autowired private QueryReadCacheProbe cache;
   @Autowired private JdbcTemplate jdbc;
   private MockMvc http;
   private String artifactId;
@@ -58,7 +56,6 @@ class QueryMarketHttpTest {
   void prepareVerifiedArtifact() throws Exception {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     dataSource.resetControls();
-    cache.reset();
     store.resetForReplay();
     artifactId = QueryMarketHttpFixtures.install(rebuild).identity().value();
   }
@@ -97,7 +94,6 @@ class QueryMarketHttpTest {
         .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")))
         .andExpect(header().doesNotExist("Set-Cookie"))
         .andExpect(jsonPath("$.freshness.partitions").doesNotExist());
-    assertThat(cache.untouched()).isTrue();
   }
 
   @ParameterizedTest
@@ -114,7 +110,6 @@ class QueryMarketHttpTest {
     http.perform(get("/api/v1/market-reference/{day}/{venue}/{symbol}", day, venue, symbol)
         .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
         .andExpect(status().isBadRequest()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
@@ -127,7 +122,6 @@ class QueryMarketHttpTest {
         .andExpect(content().string(""))
         .andExpect(
             header().string("WWW-Authenticate", "Bearer realm=\"query\", error=\"invalid_token\""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @ParameterizedTest
@@ -150,51 +144,17 @@ class QueryMarketHttpTest {
   @CsvSource({"2026-08-12,XTAI,2330", "2026-08-11,ROCO,2330", "2026-08-11,XTAI,abc"})
   void validButAbsentArtifactResourcesReturnEmptyNotFound(String day, String venue, String symbol)
       throws Exception {
-    final var selected = new InstrumentRef(venue, symbol);
-    cache.seedLegacyMarket(LocalDate.parse(day), selected, selected);
     http.perform(get("/api/v1/market-reference/{day}/{venue}/{symbol}", day, venue, symbol)
         .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
         .andExpect(status().isNotFound()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test
-  void fullForeignOrMalformedCacheBytesCannotReplaceTheArtifactOrRevealCheckpoints()
-      throws Exception {
-    final var selected = new InstrumentRef("XTAI", "2330");
-    for (int variant = 0; variant < 3; variant++) {
-      if (variant == 2) {
-        cache.seedMalformedMarket(QueryMarketHttpFixtures.DAY, selected);
-      } else {
-        cache.seedLegacyMarket(QueryMarketHttpFixtures.DAY, selected,
-            variant == 0 ? selected : new InstrumentRef("ROCO", "9999"));
-      }
-      http.perform(
-              get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
-                  .header(
-                      "Authorization",
-                      "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
-          .andExpect(status().isOk())
-          .andExpect(jsonPath("$.data.artifactId").value(artifactId))
-          .andExpect(jsonPath("$.data.venueMic").value("XTAI"))
-          .andExpect(jsonPath("$.data.referencePriceUnits").value(1_000_000))
-          .andExpect(jsonPath("$.freshness.partitions").doesNotExist())
-          .andExpect(
-              content().string(Matchers.not(Matchers.containsString("legacy.cached.topic"))));
-    }
-    assertThat(cache.untouched()).isTrue();
-    assertThat(cache.entries()).isEqualTo(1);
-  }
-
-  @Test
-  void unavailablePostgresCannotUseWarmArtifactResponse() throws Exception {
-    final var selected = new InstrumentRef("XTAI", "2330");
-    cache.seedLegacyMarket(QueryMarketHttpFixtures.DAY, selected, selected);
+  void unavailablePostgresFailsClosed() throws Exception {
     dataSource.unavailable(true);
     http.perform(get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
         .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))
         .andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
-    assertThat(cache.untouched()).isTrue();
   }
 
   @Test

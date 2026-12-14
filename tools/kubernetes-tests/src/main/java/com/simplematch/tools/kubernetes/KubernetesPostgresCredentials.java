@@ -1,7 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.security.SecureRandom;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -49,21 +48,23 @@ final class KubernetesPostgresCredentials {
             "risk_service_postgres_password", riskCdc,
             "account_service_postgres_user", Principal.ACCOUNT_CDC.role(),
             "account_service_postgres_password", accountCdc)));
-    for (var owner : Owner.values()) {
-      target.create(KubernetesDocuments.data("Secret",
-          owner.serviceId() + "-owner-migration-secrets",
-          Map.of("SIMPLEMATCH_OWNER_MIGRATOR_PASSWORD", principal(owner, "_MIGRATOR"),
-              "SIMPLEMATCH_OWNER_RUNTIME_PASSWORD", principal(owner, "_RUNTIME"))));
+    for (var migrator : Principal.values()) {
+      if (migrator.name().endsWith("_MIGRATOR")) {
+        target.create(KubernetesDocuments.data("Secret",
+            serviceId(migrator) + "-owner-migration-secrets",
+            Map.of("FLYWAY_URL", "jdbc:postgresql://postgres:5432/" + database,
+                "FLYWAY_PASSWORD", principals.get(migrator))));
+      }
     }
   }
 
-  String runtimeDsn(Owner owner) {
-    return "postgres://" + owner.runtimeRole() + ":" + principal(owner, "_RUNTIME")
-        + "@postgres:5432/" + database;
+  static String serviceId(Principal principal) {
+    return principal.schema().replace('_', '-');
   }
 
-  private String principal(Owner owner, String suffix) {
-    return principals.get(Principal.valueOf(owner.name() + suffix));
+  String runtimeDsn(Principal runtime) {
+    return "postgres://" + runtime.role() + ":" + principals.get(runtime)
+        + "@postgres:5432/" + database;
   }
 
   private static String password() {

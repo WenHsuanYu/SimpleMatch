@@ -4,7 +4,9 @@ Status: **accepted** (owner approval: 2026-11-29, Asia/Taipei).
 Scope: **Local 5 Matching owners / 400 books per owner only**.
 Supersession: [ADR-0018](0018-single-five-owner-topology-and-unified-market-data.md)
 replaces this decision's Local-only topology boundary and Standard/legacy retention rules.
-Other correctness and memory acceptance rules remain applicable.
+Other correctness rules remain applicable. The 2026-12-09 owner amendment
+below supersedes mandatory memory measurements and generic infrastructure
+identity attestations, not the actual workload or recovery requirements.
 The original scope below records the decision made on 2026-11-29.
 Implementation and deployment: **not authorized by this ADR**.
 Successor specification: [Local Unified Market Data](../plans/local-unified-market-data-spec.md).
@@ -40,8 +42,8 @@ For **Local only**:
   Streamer (one Pod), its dedicated two-worker Kafka Connect group and
   publication/slot/internal topics, the second `marketdata.events` stream and
   publication Outbox/relay path. Retire the Local Redis Deployment/Service.
-  Query uses the PostgreSQL-backed/no-op Redis-cache option. Retain Redis
-  adapters and other profiles' behavior outside this Local decision.
+  Query uses PostgreSQL directly. The 2026-12-10 owner decision (#326)
+  supersedes the earlier optional Redis adapter and retires it in all profiles.
 
 ## Unified Market Data: durable source, best-effort public delivery
 
@@ -127,6 +129,19 @@ real failures remain NO-GO. Gate 5 is **blocked until Gate 4 actually PASSes**,
 and Gate 6 still requires full current-source certification. No retrospective
 PASS follows from lifting the numeric cap. The old #255/#259 policy is
 preserved as historical accepted design and explicitly superseded here.
+
+### Owner amendment — 2026-12-09
+
+The original resource-acceptance requirements above are historical where
+superseded. [#310](https://github.com/WenHsuanYu/SimpleMatch/issues/310)
+retires mandatory static memory estimates, RSS/cgroup/OOM history and JVM
+measurements; Kubernetes Requests/Limits remain deployment configuration.
+Real five-owner stress, readiness, correctness and recovery must still
+complete. [#329](https://github.com/WenHsuanYu/SimpleMatch/issues/329)
+delegates disposable cleanup to native Kind with an explicit Docker context,
+unique run name and private kubeconfig, preserving business-specific fault
+identities. No historical result is reclassified as PASS. Existing CI and
+mandatory Gate entry points remain unchanged.
 
 ## Alternatives and consequences
 

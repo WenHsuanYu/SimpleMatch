@@ -21,6 +21,13 @@ public interface KafkaObservationSession extends AutoCloseable {
   /** Captures durable matching.commands positions for all Matching consumer groups. */
   MatchingCommittedPositions captureMatchingCommittedPositions();
 
+  /** No authoritative position is currently available; never a successful snapshot. */
+  final class StablePositionsUnavailable extends IllegalStateException {
+    StablePositionsUnavailable(String message) {
+      super(message);
+    }
+  }
+
   /** Verifies the exact Close Barrier payload inside each frozen command offset range. */
   CloseBarrierEvidence verifyCloseBarriers(CloseBarrierExpectation expectation);
 

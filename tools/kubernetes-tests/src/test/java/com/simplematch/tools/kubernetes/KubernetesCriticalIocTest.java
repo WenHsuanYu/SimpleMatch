@@ -144,6 +144,25 @@ class KubernetesCriticalIocTest {
   @Nested
   class PhysicalIocContract {
     @Test
+    void physicalCommandMustMatchDurableOutboxPayload() throws Exception {
+      final var source = iocSource();
+      final var expectation = iocExpectation();
+      assertDoesNotThrow(() -> KubernetesCriticalIoc.requireCommandObservation(
+          source.admission(), source.command(), source.before(), source.account(),
+          expectation, source.event()));
+
+      final var changed = source.command().deepCopy();
+      changed.put("payloadSha256", "c".repeat(64));
+      assertThrows(AssertionError.class, () -> KubernetesCriticalIoc.requireCommandObservation(
+          source.admission(), changed, source.before(), source.account(), expectation,
+          source.event()));
+      changed.remove("payloadSha256");
+      assertThrows(AssertionError.class, () -> KubernetesCriticalIoc.requireCommandObservation(
+          source.admission(), changed, source.before(), source.account(), expectation,
+          source.event()));
+    }
+
+    @Test
     void iocCommandRequiresExactPreparedFixAndDurableAdmissionFields() throws Exception {
       final var source = iocSource();
       final var expectation = iocExpectation();
@@ -225,6 +244,7 @@ class KubernetesCriticalIocTest {
            "artifactContentSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            "routingAlgorithmVersion":"routing-v1"}
           """);
+      admission.put("outboxPayloadSha256", "b".repeat(64));
       final var command = (ObjectNode) json.readTree(
           """
           {"topic":"matching.commands","partition":2,"offset":8,"physicalDeliveryCount":1,
@@ -236,6 +256,7 @@ class KubernetesCriticalIocTest {
            "artifactContentSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
            "routingAlgorithmVersion":"routing-v1"}
           """);
+      command.put("payloadSha256", "b".repeat(64));
       final var before = json.readTree(
           """
           {"matchingCommands":{"partitions":[

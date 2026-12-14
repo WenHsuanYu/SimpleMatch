@@ -15,7 +15,7 @@ import com.simplematch.quickfixgateway.wal.WalMetadata;
 import com.simplematch.quickfixgateway.wal.WalOrderReference;
 import com.simplematch.quickfixgateway.wal.WalOrderTerms;
 import com.simplematch.quickfixgateway.wal.WalRecord;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;

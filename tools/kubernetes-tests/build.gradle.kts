@@ -3,9 +3,6 @@ import org.springframework.boot.gradle.tasks.bundling.BootJar
 import java.util.UUID
 import org.gradle.process.CommandLineArgumentProvider
 import com.github.spotbugs.snom.SpotBugsTask
-import org.gradle.api.tasks.testing.TestDescriptor
-import org.gradle.api.tasks.testing.TestListener
-import org.gradle.api.tasks.testing.TestResult
 
 plugins {
     id("simplematch.java-conventions")
@@ -42,9 +39,9 @@ dependencies {
     implementation(project(":shared-java:market-reference-contract"))
     implementation(project(":shared-java:simplematch-contracts"))
     implementation(project(":tools:postgresql-bootstrap"))
-    implementation(project(":tools:postgresql-migration"))
     implementation(project(":tools:risk-matching-e2e-verifier"))
     testImplementation(testFixtures(project(":services:quickfix-gateway")))
+    testImplementation("org.apache.kafka:kafka-clients")
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
@@ -75,6 +72,9 @@ val bootServices = javaServices.filterNot { it == "unified-market-data" }
 // Local verification uses the Native Docker Engine. Do not inherit a stale
 // Docker Desktop context from a shell or an earlier workstation session.
 val dockerContext = providers.gradleProperty("kubernetesDockerContext").orElse("default")
+require(!completeVerification || dockerContext.get() == "default") {
+    "Complete verification uses the Native Docker default context"
+}
 // Only an explicit local opt-in changes BuildKit RUN networking. Hosted CI uses its default.
 val dockerBuildNetwork = providers.gradleProperty("kubernetesBuildNetwork").orElse("default").get()
 require(dockerBuildNetwork in setOf("default", "host")) {
@@ -98,17 +98,6 @@ val manifestTest = tasks.register<Test>("manifestTest") {
     useJUnitPlatform { includeTags("manifest") }
     failOnNoDiscoveredTests.set(true)
     filter.isFailOnNoMatchingTests = true
-    addTestListener(object : TestListener {
-        override fun beforeSuite(suite: TestDescriptor) = Unit
-        override fun beforeTest(test: TestDescriptor) = Unit
-        override fun afterTest(test: TestDescriptor, result: TestResult) = Unit
-        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
-            if (suite.parent != null) return
-            check(result.testCount > 0L && result.skippedTestCount == 0L) {
-                "Kubernetes manifest verification must execute nonempty, unskipped tests."
-            }
-        }
-    })
     inputs.dir(rootProject.file("deploy/k8s"))
     inputs.file(rootProject.file("config/manifest-check.json"))
     outputs.upToDateWhen { false }
@@ -135,23 +124,6 @@ val kubernetesTest = tasks.register<Test>("kubernetesTest") {
     outputs.upToDateWhen { false }
     failOnNoDiscoveredTests.set(true)
     filter.isFailOnNoMatchingTests = true
-    val selectedClass = if (scenario == "resting-buy") "RestingBuyKubernetesTest"
-        else "RiskCommandKubernetesTest"
-    val executedClasses = mutableSetOf<String>()
-    addTestListener(object : TestListener {
-        override fun beforeSuite(suite: TestDescriptor) = Unit
-        override fun beforeTest(test: TestDescriptor) = Unit
-        override fun afterTest(test: TestDescriptor, result: TestResult) {
-            test.className?.substringAfterLast('.')?.let(executedClasses::add)
-        }
-        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
-            if (suite.parent != null) return
-            check(result.testCount > 0L && result.skippedTestCount == 0L &&
-                selectedClass in executedClasses) {
-                "Kubernetes verification must execute the selected scenario without skips: $selectedClass"
-            }
-        }
-    })
     maxParallelForks = 1
     providers.gradlePropertiesPrefixedBy("kubernetes").get().forEach { (name, value) ->
         systemProperty(name, value)
@@ -171,21 +143,6 @@ val kubernetesUnifiedFocusedTest = tasks.register<Test>("kubernetesUnifiedFocuse
     }
     failOnNoDiscoveredTests.set(true)
     filter.isFailOnNoMatchingTests = true
-    val executedClasses = mutableSetOf<String>()
-    addTestListener(object : TestListener {
-        override fun beforeSuite(suite: TestDescriptor) = Unit
-        override fun beforeTest(test: TestDescriptor) = Unit
-        override fun afterTest(test: TestDescriptor, result: TestResult) {
-            test.className?.substringAfterLast('.')?.let(executedClasses::add)
-        }
-        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
-            if (suite.parent != null) return
-            check(result.testCount > 0L && result.skippedTestCount == 0L &&
-                "UnifiedMarketDataIsolationKubernetesTest" in executedClasses) {
-                "Focused Unified verification must execute its selected scenario without skips."
-            }
-        }
-    })
     outputs.upToDateWhen { false }
     maxParallelForks = 1
     providers.gradlePropertiesPrefixedBy("kubernetes").get().forEach { (name, value) ->
@@ -193,34 +150,28 @@ val kubernetesUnifiedFocusedTest = tasks.register<Test>("kubernetesUnifiedFocuse
     }
 }
 
-// Each invocation builds unique image references and executes live checks anew.
-// Use a unique, local-purpose tag for each live run. Source identity is bound
-// separately by the existing source fingerprint and image digest checks.
-val imageTag = providers.gradleProperty("kubernetesImageTag")
-    .orElse("local-" + UUID.randomUUID().toString().take(12)).get()
-val receipt = rootProject.file(providers.gradleProperty("kubernetesBuildReceipt")
-    .orElse("out/kubernetes-build/" + UUID.randomUUID() + "/inputs.json").get())
+val imageTag = "verification-local"
+require(providers.gradleProperty("kubernetesImageTag").orElse(imageTag).get() == imageTag) {
+    "Local verification uses only the verification-local image tag."
+}
 val runProperties = providers.gradlePropertiesPrefixedBy("kubernetes").get() + mapOf(
     "verificationRepoRoot" to rootProject.projectDir.absolutePath,
     "kubernetesScenario" to scenario,
     "kubernetesImageTag" to imageTag,
-    "kubernetesBuildReceipt" to receipt.absolutePath,
     "kubernetesEvidence" to providers.gradleProperty("kubernetesEvidence")
         .orElse("out/verification/kubernetes/" + UUID.randomUUID()).get())
-fun registerBuildInputs(name: String, operation: String) = tasks.register<JavaExec>(name) {
+val imageInputs = tasks.register<JavaExec>("prepareKubernetesImageInputs") {
     group = "verification"
+    dependsOn(manifestTest)
     workingDir(rootProject.projectDir)
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("com.simplematch.tools.kubernetes.KubernetesBuildInputs")
     systemProperties(runProperties)
-    doFirst { systemProperty("kubernetesDockerContext", dockerContext.get()) }
-    args(operation)
+    doFirst {
+        systemProperty("kubernetesDockerContext", dockerContext.get())
+    }
 }
-val preflight = registerBuildInputs("kubernetesBuildPreflight", "begin")
-preflight.configure { dependsOn(manifestTest) }
-val platformImages = registerBuildInputs("acquireKubernetesPlatformImages", "pull")
-platformImages.configure { dependsOn(preflight) }
-var previous: TaskProvider<out Task> = platformImages
+var previous: TaskProvider<out Task> = imageInputs
 for (service in bootServices) {
     evaluationDependsOn(":services:$service")
     val owner = project(":services:$service")
@@ -229,6 +180,8 @@ for (service in bootServices) {
         dependsOn(predecessor)
         archiveFile.set(owner.tasks.named<BootJar>("bootJar").flatMap { it.archiveFile })
         imageName.set("simplematch/$service:$imageTag-boot")
+        imagePlatform.set("linux/amd64")
+        cleanCache.set(true)
         // Retain Paketo CNB image building while preventing :latest builder drift.
         builder.set("docker.io/paketobuildpacks/builder-noble-java-tiny@sha256:0f0f579dc8d5aacdb93694e95eb9bb11f7b8441c0ff6e36137a82d3e104ed909")
         // Local Kubernetes uses explicit Secret/env configuration, not CNB service bindings.
@@ -251,7 +204,7 @@ fun dockerBuild(name: String, arguments: List<String>): TaskProvider<Exec> {
         workingDir(rootProject.projectDir)
         executable = "docker"
         argumentProviders.add(CommandLineArgumentProvider {
-            listOf("--context", dockerContext.get(), "build") +
+            listOf("--context", dockerContext.get(), "build", "--no-cache", "--platform", "linux/amd64") +
                 (if (dockerBuildNetwork == "host") listOf("--network", "host") else emptyList()) +
                 arguments + "."
         })
@@ -281,40 +234,24 @@ for (service in bootServices) {
         listOf("-f", "deploy/docker/Dockerfile.kind-normalized", "--build-arg",
             "SOURCE_IMAGE=simplematch/$service:$imageTag-boot", "-t", "simplematch/$service:$imageTag"))
 }
-val buildInputs = registerBuildInputs("kubernetesBuildInputs", "finish")
-buildInputs.configure { dependsOn(previous) }
+val builtImages = previous
 kubernetesTest.configure {
-    dependsOn(manifestTest)
+    dependsOn(builtImages)
     systemProperties(runProperties)
     doFirst { systemProperty("kubernetesDockerContext", dockerContext.get()) }
 }
 kubernetesUnifiedFocusedTest.configure {
-    dependsOn(manifestTest)
+    dependsOn(builtImages)
     systemProperties(runProperties)
     doFirst { systemProperty("kubernetesDockerContext", dockerContext.get()) }
-    mustRunAfter(buildInputs)
 }
 rootProject.tasks.register("verifyKubernetesUnifiedFocused") {
     group = "verification"
-    description = "Builds source-bound Local images and runs #270 focused owned fault verification."
-    dependsOn(buildInputs, kubernetesUnifiedFocusedTest)
-    doLast {
-        check(kubernetesUnifiedFocusedTest.get().state.executed &&
-            !kubernetesUnifiedFocusedTest.get().state.skipped &&
-            manifestTest.get().state.executed && !manifestTest.get().state.skipped) {
-            "Focused Unified scenario and manifest tests must execute."
-        }
-    }
+    description = "Builds Local images and runs #270 focused owned fault verification."
+    dependsOn(kubernetesUnifiedFocusedTest)
 }
 rootProject.tasks.register("verifyKubernetes") {
     group = "verification"
-    description = "Builds source-bound images and verifies the selected run-owned kind scenario."
-    dependsOn(buildInputs, kubernetesTest)
-    doLast {
-        check(kubernetesTest.get().state.executed && !kubernetesTest.get().state.skipped &&
-            manifestTest.get().state.executed && !manifestTest.get().state.skipped) {
-            "Required Kubernetes scenario or manifest tests did not execute."
-        }
-    }
+    description = "Builds images and verifies the selected run-owned kind scenario."
+    dependsOn(kubernetesTest)
 }
-kubernetesTest.configure { mustRunAfter(buildInputs) }

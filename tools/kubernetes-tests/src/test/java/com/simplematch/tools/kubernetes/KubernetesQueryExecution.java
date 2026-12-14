@@ -39,7 +39,6 @@ final class KubernetesQueryExecution {
   private JsonNode baseline;
   private BigDecimal utilizedNotional;
   private String buyOrderId;
-  private String sellOrderId;
 
   KubernetesQueryExecution(KubernetesBusinessEnvironment.PublicOrder context,
       KubernetesFixCredentials credentials, KubernetesMatchingEvents events,
@@ -90,7 +89,6 @@ final class KubernetesQueryExecution {
     final var buy = submit("buy", selected.account(), "1", "RESTING");
     buyOrderId = buy.path("orderId").asText();
     final var sell = submit("sell", seller, "2", "FILLED");
-    sellOrderId = sell.path("orderId").asText();
     assertFalse(buyOrderId.equals(sell.path("orderId").asText()));
     final var buyFinal = awaitFinal(buyOrderId, selected.account(), "FILLED");
     final var sellFinal = awaitFinal(sell.path("orderId").asText(), seller, "FILLED");
@@ -152,13 +150,6 @@ final class KubernetesQueryExecution {
       throw new IllegalStateException("R18 execution-backed business evidence was never captured");
     }
     return buyOrderId;
-  }
-
-  String sellOrderId() {
-    if (baseline == null || sellOrderId == null) {
-      throw new IllegalStateException("R18 SELL execution-backed view was not verified");
-    }
-    return sellOrderId;
   }
 
   void replayed() throws Exception {

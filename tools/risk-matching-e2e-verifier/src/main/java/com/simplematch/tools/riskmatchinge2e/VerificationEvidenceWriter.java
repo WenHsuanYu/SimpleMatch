@@ -1,7 +1,6 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.orders.v2.NewOrderCommand;
 import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionObservation;
@@ -116,10 +115,6 @@ final class VerificationEvidenceWriter {
     write("admission-outcome.json", evidence);
   }
 
-  void writeOffsets(String topic, Map<Integer, Long> offsets) throws IOException {
-    write("matching-offsets-before.json", Map.of("topic", topic, "endOffsets", offsets));
-  }
-
   void writeRecord(KafkaMatchingCommandProbe.ProbeResult observed) throws IOException {
     final Map<String, Object> evidence = new LinkedHashMap<>();
     evidence.put("partition", observed.partition());
@@ -130,30 +125,6 @@ final class VerificationEvidenceWriter {
     evidence.put("payloadSha256", observed.payloadSha256());
     evidence.put("payloadBase64", observed.payloadBase64());
     write("matching-command-record.json", evidence);
-  }
-
-  void writeMatchingCommand(MatchingCommand command) throws IOException {
-    final var header = command.getHeader();
-    final var order = command.getNewOrder();
-    final Map<String, Object> evidence = new LinkedHashMap<>();
-    evidence.put("schemaVersion", header.getSchemaVersion());
-    evidence.put("commandId", header.getCommandId());
-    evidence.put("tradingSessionId", header.getTradingSessionId());
-    evidence.put("partitionId", header.getPartitionId());
-    evidence.put("artifactTradingDay", header.getArtifactIdentity().getTradingDay());
-    evidence.put("artifactContentSha256", header.getArtifactIdentity().getContentSha256());
-    evidence.put("routingAlgorithmVersion", header.getRoutingAlgorithmVersion());
-    evidence.put("commandType", "NEW_ORDER");
-    evidence.put("orderId", order.getOrderId());
-    evidence.put("accountId", order.getAccountId());
-    evidence.put("venueMic", order.getInstrument().getVenueMic());
-    evidence.put("symbol", order.getInstrument().getSymbol());
-    evidence.put("side", order.getSide().name());
-    evidence.put("quantityShares", order.getQuantityShares());
-    evidence.put("limitPriceUnits", order.getLimitPriceUnits());
-    evidence.put("orderType", order.getOrderType().name());
-    evidence.put("timeInForce", order.getTimeInForce().name());
-    write("matching-command-decoded.json", evidence);
   }
 
   private void write(String fileName, Object value) throws IOException {

@@ -142,7 +142,6 @@ class CapabilityPropertiesPrecedenceTest {
     EnvironmentProperties.class,
     KafkaProperties.class,
     PostgresProperties.class,
-    RedisProperties.class,
     GrpcProperties.class,
     ObservabilityProperties.class,
     MarketProperties.class

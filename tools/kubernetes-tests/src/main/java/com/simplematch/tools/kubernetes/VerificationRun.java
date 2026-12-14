@@ -1,5 +1,10 @@
 package com.simplematch.tools.kubernetes;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.UUID;
+
 /** Owns setup, Jupiter assertions, failure diagnostics and exact cleanup for one live run. */
 public final class VerificationRun {
   private VerificationRun() {}
@@ -7,11 +12,13 @@ public final class VerificationRun {
   /** Executes a new scenario while preserving primary and cleanup failures. */
   public static void verify(VerificationRequest request, VerificationResources resources,
       Scenario scenario) throws Exception {
-    final var workspace = VerificationWorkspace.open(
-        request.evidence(), request.coordination(), resources.preflight());
-    try (var scope = new Scope(workspace, resources)) {
+    resources.preflight();
+    final var evidence = request.evidence().toAbsolutePath().normalize();
+    Files.createDirectories(evidence.getParent());
+    Files.createDirectory(evidence);
+    final var context = new VerificationContext(UUID.randomUUID().toString(), evidence);
+    try (var scope = new Scope(context, resources)) {
       try {
-        workspace.requireEvidenceIdentity();
         resources.create(scope.context);
         scenario.verify(scope.context);
       } catch (Exception | AssertionError failure) {
@@ -32,17 +39,15 @@ public final class VerificationRun {
   }
 
   private static final class Scope implements AutoCloseable {
-    private final VerificationWorkspace workspace;
     private final VerificationResources resources;
     private final VerificationContext context;
     private boolean cleanupInterrupted;
     private Throwable primaryFailure;
 
     private Scope(
-        VerificationWorkspace workspace, VerificationResources resources) {
-      this.workspace = workspace;
+        VerificationContext context, VerificationResources resources) {
       this.resources = resources;
-      this.context = new VerificationContext(workspace.runId(), workspace.evidence());
+      this.context = context;
     }
 
     @Override
@@ -61,7 +66,9 @@ public final class VerificationRun {
       Throwable failure = null;
       if (primaryFailure != null) {
         try {
-          workspace.requireEvidenceIdentity();
+          if (!Files.isDirectory(context.evidence(), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Verification diagnostic destination is unavailable");
+          }
           resources.diagnose(context);
         } catch (Exception | AssertionError diagnosticError) {
           cleanupInterrupted |= Thread.interrupted()
@@ -72,15 +79,9 @@ public final class VerificationRun {
         }
       }
       try {
-        workspace.requireEvidenceIdentity();
         resources.cleanup(context);
       } catch (Exception | AssertionError cleanupError) {
         failure = recordFailure(failure, cleanupError);
-      }
-      try {
-        workspace.close();
-      } catch (Exception leaseFailure) {
-        failure = recordFailure(failure, leaseFailure);
       }
       if (failure instanceof Exception checked) {
         throw checked;

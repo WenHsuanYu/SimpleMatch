@@ -12,7 +12,6 @@ import org.springframework.core.env.ConfigurableEnvironment;
   EnvironmentProperties.class,
   KafkaProperties.class,
   PostgresProperties.class,
-  RedisProperties.class,
   GrpcProperties.class,
   ObservabilityProperties.class,
   MarketProperties.class

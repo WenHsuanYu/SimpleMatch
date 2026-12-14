@@ -12,11 +12,10 @@ import java.util.stream.StreamSupport;
 /** Signals only a verified run-owned Matching task and checks its current process identity. */
 final class KubernetesMatchingPause implements AutoCloseable {
   private final KubernetesBusinessEnvironment.PublicOrder context;
-  private final KubernetesOwnership owner;
+  private final DockerContext docker;
   private final BoundedCommand commands;
   private final String pod;
   private final String podUid;
-  private final String node;
   private final String nodeId;
   private final String container;
   private final long pid;
@@ -28,24 +27,20 @@ final class KubernetesMatchingPause implements AutoCloseable {
   private KubernetesMatchingPause(KubernetesBusinessEnvironment.PublicOrder context, int partition)
       throws Exception {
     this.context = context;
-    owner = context.target().ownership();
-    if (!owner.runId().equals(context.target().run().runId())
-        || !owner.namespace().equals(context.target().namespace())) {
-      throw new IllegalStateException("Matching fault receipt differs from this run");
-    }
-    commands = owner.docker().context().commands(context.settings().root());
+    docker = context.settings().dockerContext();
+    commands = docker.commands(context.settings().root());
     pod = "matching-" + partition;
     final var observed = context.target().client().read("get", "pod", pod, "-o", "json");
     podUid = observed.path("metadata").path("uid").asText();
-    if (!owner.runId().equals(observed.path("metadata").path("labels")
+    if (!context.target().run().runId().equals(observed.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText()) || podUid.isBlank()) {
       throw new IllegalStateException("Matching fault Pod is not run-owned");
     }
-    node = observed.path("spec").path("nodeName").asText();
-    nodeId = json.readTree(commands.run(owner.docker().context().command("inspect", node), "",
-        Duration.ofSeconds(15)).checked()).get(0).path("Id").asText();
-    if (!owner.cluster().nodeIds().contains(nodeId)) {
-      throw new IllegalStateException("Matching fault node differs from original ownership");
+    final String node = observed.path("spec").path("nodeName").asText();
+    nodeId = commands.run(docker.command("inspect", "--type", "container", "--format",
+        "{{.Id}}", node), "", Duration.ofSeconds(15)).checked().trim();
+    if (!nodeId.matches("[0-9a-f]{64}")) {
+      throw new IllegalStateException("Matching fault node identity is unavailable");
     }
     final String runtime = StreamSupport.stream(
         observed.path("status").path("containerStatuses").spliterator(), false)
@@ -102,7 +97,7 @@ final class KubernetesMatchingPause implements AutoCloseable {
   }
 
   private JsonNode inspect(Duration budget) throws Exception {
-    final var status = json.readTree(commands.run(owner.docker().context().command("exec", node,
+    final var status = json.readTree(commands.run(docker.command("exec", nodeId,
         "crictl", "inspect", container), "", budget).checked());
     final var running = status.path("status");
     final var labels = running.path("labels");
@@ -119,23 +114,19 @@ final class KubernetesMatchingPause implements AutoCloseable {
   }
 
   private void signal(String signal, OperationBudget budget) throws Exception {
-    owner.docker().requireCurrent(commands, budget.remaining());
     final var namespace = context.target().client().read("get", "namespace",
-        owner.namespace(), "-o", "json");
-    if (!owner.namespaceUid().equals(namespace.path("metadata").path("uid").asText())
-        || !owner.runId().equals(namespace.path("metadata").path("labels")
+        context.target().namespace(), "-o", "json");
+    if (!context.target().namespaceUid().equals(namespace.path("metadata").path("uid").asText())
+        || !context.target().run().runId().equals(namespace.path("metadata").path("labels")
             .path(OwnedNamespace.OWNER_LABEL).asText())) {
       throw new IllegalStateException("Matching namespace identity changed before signal");
     }
-    final String currentNode = json.readTree(commands.run(owner.docker().context()
-        .command("inspect", node), "", budget.remaining()).checked()).get(0).path("Id").asText();
-    if (!nodeId.equals(currentNode)
-        || inspect(budget.remaining()).path("info").path("pid").asLong() != pid) {
+    if (inspect(budget.remaining()).path("info").path("pid").asLong() != pid) {
       throw new IllegalStateException(
-          "The Matching node ID or task PID differs from the recorded value. "
+          "The Matching task PID differs from the recorded value. "
               + "Sending a signal is blocked.");
     }
-    commands.run(owner.docker().context().command("exec", node, "ctr", "--namespace", "k8s.io",
+    commands.run(docker.command("exec", nodeId, "ctr", "--namespace", "k8s.io",
         "tasks", "kill", "--signal", signal, container), "", budget.remaining()).checked();
   }
 
@@ -144,7 +135,7 @@ final class KubernetesMatchingPause implements AutoCloseable {
   }
 
   private String processState(Duration budget) throws Exception {
-    final String status = commands.run(owner.docker().context().command("exec", node, "cat",
+    final String status = commands.run(docker.command("exec", nodeId, "cat",
         "/proc/" + pid + "/status"), "", budget).checked();
     final var state = Pattern.compile("(?m)^State:\\s+(\\S)").matcher(status);
     if (!state.find()) {

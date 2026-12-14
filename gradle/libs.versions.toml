@@ -14,6 +14,8 @@ errorprone = "2.50.0"
 checkstyle = "14.1.0"
 pmd = "7.24.0"
 checker-qual = "3.19.0"
+# HikariCP 7.0.2's optional provided health-check API, not managed by the BOM.
+metrics-healthchecks = "3.2.5"
 asm = "9.10.1"
 uuid-creator = "6.1.1"
 quickfixj = "3.0.1"
@@ -21,6 +23,7 @@ grpc = "1.80.0"
 
 [libraries]
 checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checker-qual" }
+metrics-healthchecks = { module = "io.dropwizard.metrics:metrics-healthchecks", version.ref = "metrics-healthchecks" }
 asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
 errorprone-annotations = { module = "com.google.errorprone:error_prone_annotations", version.ref = "errorprone" }
 errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }

@@ -1,25 +1,13 @@
 #!/usr/bin/env bash
 
 # Adapter for the Java dependency recovery verifier.
-# The collector retains live operations and Redis marker interpretation.
+# The collector retains live operations.
 
 set -euo pipefail
 
 resilience_dependency_valid_component() {
   case "$1" in
-    postgresql|redis|kafka) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-resilience_dependency_redis_marker_state() {
-  local marker_response="$1"
-  local expected_value="$2"
-
-  [[ -n "$expected_value" ]] || return 1
-  case "$marker_response" in
-    "$expected_value") printf 'present\n' ;;
-    ''|'(nil)') printf 'absent\n' ;;
+    postgresql|kafka) return 0 ;;
     *) return 1 ;;
   esac
 }

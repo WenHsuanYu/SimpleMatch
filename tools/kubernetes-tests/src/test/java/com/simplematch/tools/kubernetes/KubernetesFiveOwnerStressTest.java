@@ -1,6 +1,8 @@
 package com.simplematch.tools.kubernetes;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,10 +19,14 @@ import com.simplematch.contracts.matching.runtime.v1.MatchingEventIdentityV1;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import com.simplematch.contracts.matching.runtime.v1.OrderTerminal;
 import com.simplematch.quickfixgateway.fix.PreparedFixSubmission.IocOrder;
+import java.io.IOException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class KubernetesFiveOwnerStressTest {
@@ -58,14 +64,50 @@ class KubernetesFiveOwnerStressTest {
     final var commits = new ObjectMapper().readTree(
         """
         {"topic":"matching.commands","partitions":[
-          {"partition":0,"committedOffset":51},{"partition":1,"committedOffset":51},
-          {"partition":2,"committedOffset":51},{"partition":3,"committedOffset":51},
-          {"partition":4,"committedOffset":51}]}
+          {"partition":0,"committedOffset":11},{"partition":1,"committedOffset":11},
+          {"partition":2,"committedOffset":11},{"partition":3,"committedOffset":11},
+          {"partition":4,"committedOffset":11}]}
         """);
-    assertTrue(KubernetesFiveOwnerStress.waveDrained(10,
-        Map.of(0, 51L, 1, 51L, 2, 51L, 3, 51L, 4, 51L), commits));
-    assertThrows(AssertionError.class, () -> KubernetesFiveOwnerStress.waveDrained(10,
-        Map.of(0, 51L, 1, 51L, 2, 52L, 3, 51L, 4, 51L), commits));
+    assertTrue(KubernetesFiveOwnerStress.waveDrained(2,
+        Map.of(0, 11L, 1, 11L, 2, 11L, 3, 11L, 4, 11L), commits));
+    assertThrows(AssertionError.class, () -> KubernetesFiveOwnerStress.waveDrained(2,
+        Map.of(0, 11L, 1, 11L, 2, 12L, 3, 11L, 4, 11L), commits));
+    assertThrows(AssertionError.class, () -> KubernetesFiveOwnerStress.waveDrained(3,
+        Map.of(0, 11L, 1, 11L, 2, 11L, 3, 11L, 4, 11L), commits));
+  }
+
+  @Test
+  void waveWaitsForStablePositionsWithinItsOriginalBudget() throws Exception {
+    final var calls = new AtomicInteger();
+    KubernetesFiveOwnerStress.awaitWaveDrained(OperationBudget.start(Duration.ofSeconds(3)),
+        budget -> {
+          if (calls.incrementAndGet() == 1) {
+            throw new KubernetesMatchingObserverTransport.StablePositionsUnavailable();
+          }
+          return true;
+        });
+    assertEquals(2, calls.get());
+    final var unavailable = new KubernetesMatchingObserverTransport.StablePositionsUnavailable();
+    final var expired = assertThrows(TimeoutException.class, () ->
+        KubernetesFiveOwnerStress.awaitWaveDrained(OperationBudget.start(Duration.ofMillis(100)),
+            budget -> {
+              throw unavailable;
+            }));
+    assertEquals(1, expired.getSuppressed().length);
+    assertSame(unavailable, expired.getSuppressed()[0]);
+    final var fatal = new IOException("Unrelated observation failure");
+    assertSame(fatal, assertThrows(IOException.class, () ->
+        KubernetesFiveOwnerStress.awaitWaveDrained(OperationBudget.start(Duration.ofSeconds(3)),
+            budget -> {
+              throw fatal;
+            })));
+    final var cleanupFailure = new KubernetesMatchingObserverTransport.StablePositionsUnavailable();
+    cleanupFailure.addSuppressed(new IOException("Port-forward cleanup failed"));
+    assertSame(cleanupFailure, assertThrows(IOException.class, () ->
+        KubernetesFiveOwnerStress.awaitWaveDrained(OperationBudget.start(Duration.ofSeconds(3)),
+            budget -> {
+              throw cleanupFailure;
+            })));
   }
 
   @Test

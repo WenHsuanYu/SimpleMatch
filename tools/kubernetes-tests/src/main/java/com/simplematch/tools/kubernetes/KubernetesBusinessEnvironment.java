@@ -2,23 +2,17 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
-import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Files;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
-/** Owns a fresh business environment and its independent namespace/node cleanup boundaries. */
+/** Owns a fresh business environment for one verification run. */
 final class KubernetesBusinessEnvironment implements VerificationResources {
   private final KubernetesSettings settings = KubernetesSettings.selected();
-  private final BoundedCommand commands = settings.dockerContext().commands(settings.root());
   private KubernetesPrerequisites inputs;
   private KubernetesImages images;
-  private KubernetesWorkloadImages workloadImages;
   private KindEnvironment kind;
-  private KubernetesNamespace namespace;
   private KubernetesScenarioTarget target;
-  private Optional<LocalMemoryEvidence> memory = Optional.empty();
 
   private final KubernetesFixCredentials credentials;
   private final KubernetesGatewayAdmission admission;
@@ -42,16 +36,16 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
 
   PublicOrder publicOrder() {
     return new PublicOrder(
-        settings, inputs.input(), target, admission, queryCredentials, workloadImages);
+        settings, inputs.input(), target, admission, queryCredentials);
   }
 
-  VerificationRequest request() {
-    return new VerificationRequest(settings.evidence(), settings.coordination());
+  void verify(VerificationRun.Scenario scenario) throws Exception {
+    VerificationRun.verify(new VerificationRequest(settings.evidence()), this, scenario);
   }
 
-  RiskCommandProbe.Facts submitAndObserve(VerificationContext run) throws Exception {
+  RiskCommandProbe.Facts submitAndObserve() throws Exception {
     final var facts = new RiskCommandProbe(settings, inputs, target).execute();
-    verifyRuntime(run);
+    verifyBusinessTopics();
     return facts;
   }
 
@@ -60,59 +54,42 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
   }
 
   @Override
-  public String preflight() throws Exception {
+  public void preflight() throws Exception {
     final String expected = credentials == null ? "risk-command" : "resting-buy";
     if (!expected.equals(settings.scenario())) {
       throw new IllegalArgumentException(
           "selected Jupiter scenario differs from the build profile");
     }
     inputs = KubernetesPrerequisites.observe(settings);
-    // A Local-only UMD candidate cannot consume the old shared PostgreSQL
-    // superuser fixture. Refuse before image loading or kind creation.
-    RiskCommandDeployment.requireSourceIdentityAndCredentials(inputs.profile());
     images = KubernetesImages.observe(settings, inputs.profile());
-    KubernetesBuildInputs.requireCurrent(inputs, images);
-    return "docker:" + inputs.daemonId();
   }
 
   @Override
   public void create(VerificationContext run) throws Exception {
-    inputs.docker().requireCurrent(commands);
-    requireVerificationSource();
-    kind = new KindEnvironment(settings, run, inputs.docker());
+    kind = new KindEnvironment(settings, run);
     kind.prepare();
-    namespace =
-        new KubernetesNamespace(kind.client(), kind.namespace(), run.runId(), kind.state().uid());
+    final var namespace =
+        new KubernetesNamespace(kind.client(), kind.namespace(), run.runId());
     namespace.create();
-    workloadImages = images.loadAndProbe(kind, run);
+    images.load(kind, run);
     requireStorageClass();
     target =
         new KubernetesScenarioTarget(
             kind.client(),
             kind.namespace(),
             run,
-            kind.ownership(namespace.uid()),
-            images.replacements(settings.tag()));
-    if (settings.topologyProfile() == MatchingTopologyProfile.LOCAL_5_400) {
-      if (inputs.memoryPlan().isEmpty()) {
-        throw new IllegalStateException("Local memory plan was not established during preflight");
-      }
-      memory = Optional.of(new LocalMemoryEvidence(settings, target));
-    }
-    final RiskCommandDeployment.MemoryPhaseObserver phaseObserver =
-        memory.isPresent() ? memory.orElseThrow()::sample : phase -> {};
+            namespace.uid(),
+            images.replacements());
     new RiskCommandDeployment(
             settings,
             inputs,
             images,
             target,
-            KindApiEgress.controlPlaneIp(kind.client(), kind.cluster()),
-            phaseObserver)
+            KindApiEgress.controlPlaneIp(kind.client(), kind.cluster()))
         .start(credentials, admission, queryCredentials);
-    workloadImages.verify(kind.client(), run, "before-admission");
     if (inputs.profile().runsMatching()) {
       kind.client().requireMatchingFleet(kind.namespace(),
-          images.replacements(settings.tag()).get("simplematch-matching:local"),
+          images.replacements().get("simplematch-matching:local"),
           run.evidence().resolve("matching-fleet-initial.log"));
     }
   }
@@ -138,12 +115,11 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
 
   @Override
   public void diagnose(VerificationContext run) throws Exception {
-    inputs.docker().requireCurrent(commands);
     if (kind == null) {
       Files.writeString(
           run.evidence().resolve("diagnostics-setup.txt"),
           "No cluster creation was attempted. See the original JUnit failure.\n");
-    } else if (!kind.state().prepared()) {
+    } else if (!kind.prepared()) {
       kind.diagnoseSetup();
     } else {
       KubernetesDiagnostics.collect(kind.client(), run);
@@ -152,57 +128,13 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
 
   @Override
   public void cleanup(VerificationContext run) throws Exception {
-    inputs.docker().requireCurrent(commands);
-    final var cluster = kind == null ? Optional.<OwnedKindCluster>empty() : kind.cleanupTarget();
-    if (cluster.isPresent() && cluster.orElseThrow().isGone()) {
-      kind.releasePrivateFiles();
-      return;
+    if (kind != null) {
+      kind.cleanup();
     }
-    KubernetesTeardown.clean(
-        () -> {
-          if (namespace != null) {
-            namespace.cleanup(run.evidence());
-          }
-        },
-        () -> {
-          if (cluster.isPresent()) {
-            final var owned = cluster.orElseThrow();
-            deleteAndConfirmGone(owned::delete, owned::isGone, kind::releasePrivateFiles);
-          }
-        });
   }
 
-  static void deleteAndConfirmGone(
-      KubernetesTeardown.Step delete, AbsenceObservation absent, KubernetesTeardown.Step release)
-      throws Exception {
-    delete.clean();
-    if (!absent.isGone()) {
-      throw new IllegalStateException(
-          "Disposable kind cluster still has Docker nodes after cleanup");
-    }
-    release.clean();
-  }
-
-  @FunctionalInterface
-  interface AbsenceObservation {
-    boolean isGone() throws Exception;
-  }
-
-  void verifyRuntime(VerificationContext run) throws Exception {
-    workloadImages.verify(kind.client(), run, "after-business");
+  void verifyBusinessTopics() throws Exception {
     RiskCommandDeployment.requireBusinessTopicsUnchanged(target, "after-business");
-    if (memory.isPresent()) {
-      memory.orElseThrow().sample("after-business");
-    }
-    requireVerificationSource();
-  }
-
-  private void requireVerificationSource() throws Exception {
-    if (!inputs
-        .verificationFingerprint()
-        .equals(KubernetesSource.verificationFingerprint(settings.root(), commands))) {
-      throw new IllegalStateException("verification source changed during the run");
-    }
   }
 
   record PublicOrder(
@@ -210,6 +142,5 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
       KubernetesInput input,
       KubernetesScenarioTarget target,
       KubernetesGatewayAdmission admission,
-      KubernetesQueryCredentials queryCredentials,
-      KubernetesWorkloadImages workloadImages) {}
+      KubernetesQueryCredentials queryCredentials) {}
 }

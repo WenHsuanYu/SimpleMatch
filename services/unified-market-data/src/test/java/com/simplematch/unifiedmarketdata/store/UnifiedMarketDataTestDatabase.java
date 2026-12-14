@@ -2,12 +2,9 @@ package com.simplematch.unifiedmarketdata.store;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
-import com.simplematch.tools.postgresql.UnifiedRuntimeGrants;
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -16,6 +13,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -34,10 +32,11 @@ final class UnifiedMarketDataTestDatabase implements AutoCloseable {
 
   UnifiedMarketDataTestDatabase() throws Exception {
     try {
-      container.start();
       for (Principal principal : Principal.values()) {
         passwords.put(principal, ("test-282-" + UUID.randomUUID()).toCharArray());
       }
+      NativePostgresFixture.prepare(container, passwords);
+      container.start();
       try (var administrator = connectAdministrator();
           var sql = administrator.createStatement();
           var rows = sql.executeQuery("SELECT system_identifier::text FROM pg_control_system()")) {
@@ -45,8 +44,7 @@ final class UnifiedMarketDataTestDatabase implements AutoCloseable {
           throw new AssertionError("Expected a PostgreSQL result row");
         }
         systemIdentifier = rows.getString(1);
-        PostgresBootstrap.provision(administrator, ownership(),
-            principal -> passwords.get(principal).clone());
+        NativePostgresFixture.run(container, ownership(), "bootstrap.sql");
       }
     } catch (Exception | Error failure) {
       try {
@@ -84,17 +82,18 @@ final class UnifiedMarketDataTestDatabase implements AutoCloseable {
   }
 
   HikariDataSource openMigratedRuntimePool(String dsn) throws SQLException {
-    try (var administrator = connectAdministrator();
-        var runtime = connect(Principal.UNIFIED_RUNTIME)) {
-      assertThat(install(administrator, runtime)).isEqualTo(1);
-    }
+    assertThat(install()).isEqualTo(1);
     return UnifiedMarketDataApplication.openRuntimeDatabase(dsn);
   }
 
-  int install(Connection administrator, Connection runtime) throws SQLException {
-    return PostgresMigration.install(administrator, ownership(), migratorSource(),
-        runtime, Owner.UNIFIED, "classpath:db/migration/unified-market-data",
-        UnifiedRuntimeGrants.current());
+  int install() {
+    final var flyway = Flyway.configure().dataSource(migratorSource())
+        .schemas("unified_market_data").createSchemas(false)
+        .locations("classpath:db/migration/unified-market-data")
+        .callbackLocations("classpath:db/authorization/unified-market-data").load();
+    final int count = flyway.migrate().migrationsExecuted;
+    flyway.validate();
+    return count;
   }
 
   PGSimpleDataSource migratorSource() {

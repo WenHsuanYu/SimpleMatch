@@ -74,21 +74,26 @@ certify the final five-owner implementation or its UMD pipeline.
 
 Each live task executes again. A run owns its containers and network by a unique run ID.
 Kafka and Connect keep run-selected loopback port bindings across actual restart faults.
-JUnit tests check the source fingerprint, Kafka publication correctness, and exact owned
-container/network/volume cleanup directly; no additional JSON PASS report is produced.
-Intermediate recovery observations are retained only where they protect pre-send auditability
-or failure diagnosis.
+Formal CDC tests assume exclusive, unchanged committed source; the operator
+records the revision. JUnit checks publication correctness without Git polling.
+Native Testcontainers closes the owned containers and network; the 2026-12-09
+partial-start cleanup probe verified bind collision and readiness failure,
+including retry attempts and anonymous volumes. Reporting-only Docker
+inventories and the extra cleanup audit are retired. Actual fault identities
+and cleanup failure propagation remain; no additional JSON PASS report is produced.
+The unused intermediate JSON progress writer and its helper-only tests
+are retired. Actual recovery and ACK assertions remain.
 JUnit XML remains available in `build/test-results/cdcTest/`.
 
-The `recovery-evidence-verifier cdc` Java CLI retains an interface for evidence verification,
-but this entry does not establish that a current Kubernetes scenario invokes that interface.
-Current Kubernetes collectors and their evidence owners require a separate source-specific audit.
+Live CDC uses the recovery-evidence-verifier Java APIs directly. The unused CDC
+CLI and file-format adapters are retired; the dependency recovery CLI remains
+for its separate operational diagnostic consumer.
 The former shared CDC Shell library was retired under Issue #202; the selected CDC
 verification owner is Java. No migration of a remaining `scripts/lib/cdc-verifier.sh`
 caller is pending because that library no longer exists.
 S2-A removes the five assigned deployment/verification scripts. The old source-text producer grep is
 replaced by a Java Class-File API guard over actual owner classes, with a rejecting producer fixture.
 
-Run `./gradlew verifyDependencies` for the complete S2 PostgreSQL, CDC, and Query Redis acceptance.
+Run `./gradlew verifyDependencies` for the complete S2 PostgreSQL and CDC acceptance.
 These results establish dependency and transport behavior. Application transactions, full-local
 certification, and deployed Kubernetes recovery keep their own acceptance boundaries.

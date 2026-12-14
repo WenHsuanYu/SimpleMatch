@@ -32,12 +32,7 @@ final class KubernetesFixCredentials implements AutoCloseable {
     }
   }
 
-  /** Creates new owner-private material, without adopting an existing directory or store. */
-  static KubernetesFixCredentials create(Path directory, UUID account) throws Exception {
-    return create(directory, List.of(account));
-  }
-
-  /** Grants a second, explicitly chosen test account without broadening the legacy caller. */
+  /** Grants exactly the two accounts selected for the public FIX scenario. */
   static KubernetesFixCredentials create(Path directory, UUID first, UUID second) throws Exception {
     return create(directory, List.of(first, second));
   }

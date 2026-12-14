@@ -33,12 +33,6 @@
         "libpqxx"
       ]
     },
-    "redis": {
-      "description": "Native Redis projection and cache capabilities",
-      "dependencies": [
-        "hiredis"
-      ]
-    },
     "json-config": {
       "description": "Native JSON configuration support",
       "dependencies": [

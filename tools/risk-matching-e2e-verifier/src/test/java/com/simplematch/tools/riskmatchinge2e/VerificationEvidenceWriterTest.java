@@ -15,7 +15,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Protects the normalized Admission evidence contract consumed by the shell harness. */
+/** Protects the normalized Admission evidence and failed-submission diagnostics. */
 class VerificationEvidenceWriterTest {
   private static final String COMMAND_ID = "00000000-0000-0000-0000-000000000001";
   private static final String ORDER_ID = "00000000-0000-0000-0000-000000000002";

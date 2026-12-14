@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../local
+# Keep the existing Local workload policy; omit owners unrelated to Risk Command.
+patches:
+  - target:
+      name: (matching|persistence|query-service|quickfix-gateway|unified-market-data|market-data-projection|marketdata-streamer|market-data-connect|simplematch-market-data-connect)(-.*)?|account-service-outbox-connector|simplematch-fix-ingress
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: excluded
+      $patch: delete
+  - target:
+      kind: PodDisruptionBudget
+      name: account-service|risk-service
+    patch: |-
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: excluded
+      $patch: delete

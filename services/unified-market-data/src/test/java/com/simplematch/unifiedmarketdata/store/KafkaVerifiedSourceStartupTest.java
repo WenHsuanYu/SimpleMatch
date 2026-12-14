@@ -23,7 +23,7 @@ import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
 import com.simplematch.contracts.matching.runtime.v1.OpenBarrier;
 import com.simplematch.contracts.matching.runtime.v1.OrderRested;
 import com.simplematch.contracts.matching.runtime.v1.OrderTerminal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import com.simplematch.unifiedmarketdata.store.JdbcUnifiedSourceLedger.Generation;
 import com.zaxxer.hikari.HikariDataSource;
 import io.grpc.ManagedChannel;

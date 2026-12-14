@@ -31,24 +31,19 @@ class DependencyRecoveryVerifierTest {
         new DependencyRecoveryVerifier().verify("postgresql", fixture("postgresql")));
   }
 
-  @ParameterizedTest
-  @ValueSource(strings = {"redis", "kafka"})
-  void acceptsPortableRedisAndKafkaRecovery(String component) throws IOException {
-    assertEquals(
-        "local/" + component + "/worker-stop",
-        new DependencyRecoveryVerifier().verify(component, fixture(component)));
+  @Test
+  void acceptsKafkaRecovery() throws IOException {
+    assertEquals("local/kafka/worker-stop",
+        new DependencyRecoveryVerifier().verify("kafka", fixture("kafka")));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"postgresql", "redis", "kafka"})
+  @ValueSource(strings = {"postgresql", "kafka"})
   void distinguishesPodRestartFromWorkerLoss(String component) throws IOException {
     final Path report = fixture(component);
     final ObjectNode facts = (ObjectNode) mapper.readTree(report.toFile());
     facts.put("fault_mode", "pod-restart");
     facts.putNull("worker_stop");
-    if (component.equals("redis")) {
-      ((ObjectNode) facts.path("recovery")).put("rescheduled_after_worker_loss", false);
-    }
     mapper.writeValue(report.toFile(), facts);
 
     assertEquals("local/" + component + "/pod-restart",
@@ -76,8 +71,6 @@ class DependencyRecoveryVerifierTest {
             "owner_worker_replacement_absent"),
         new Rejection("postgresql", "/schema_version", "1", "schema"),
         new Rejection("postgresql", "/failure_reason", "\"cleanup failed\"", "failure reason"),
-        new Rejection("redis", "/target/after/node", "\"simplematch-live-worker2\"", "move"),
-        new Rejection("redis", "/recovery/disposable_state", "false", "disposable_state"),
         new Rejection("kafka", "/marker/preserved_after", "false", "preserved_after"),
         new Rejection("kafka", "/quorum/isr_after", "2", "ISR"),
         new Rejection("kafka", "/quorum/available_during", "1", "quorum"),
@@ -126,7 +119,7 @@ class DependencyRecoveryVerifierTest {
   @Test
   void commandLineRejectsMalformedOrUnrelatedEvidence() throws Exception {
     final Path report = fixture("postgresql");
-    final CommandResult unrelated = cli("redis", report.toString());
+    final CommandResult unrelated = cli("kafka", report.toString());
     assertEquals(1, unrelated.exitCode());
     assertTrue(unrelated.output().contains("Wrong report component"));
     Files.writeString(report, "{} {}");

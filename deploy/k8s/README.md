@@ -50,7 +50,7 @@ Kubernetes workloads, not dependencies reached through the retired Compose bridg
 
 `staging` and `production` are deferred historical templates, not current verification environments. They use
 separate registry names and digest placeholders, and retain placeholders for external PostgreSQL,
-Kafka, Redis, OpenTelemetry, CIDR, and Secret values. Filling those values and publishing images is
+Kafka, OpenTelemetry, CIDR, and Secret values. Filling those values and publishing images is
 outside the current Local completion boundary. Their future redesign must not
 require preserving obsolete shared application code today.
 
@@ -99,37 +99,22 @@ The project retired the former `full-local` workload-by-fault scenario matrix.
 A focused report supports only the recovery property that it observes.
 It cannot establish broader resilience or production HA.
 
-### Local memory observations and workload completion
+### Local workload completion
 
-All three kind workers share the Docker daemon's memory pool. The 38 GiB reference in
-`overlays/local/resource-budget.json` is historical planning context, not measured host
-capacity. The Local five-owner profile has **no fixed aggregate declared-memory cap**:
-the planned and observed workload compositions are **diagnostic evidence**, not a
-30 GB pass/fail criterion. The disposable-run `LocalMemoryEvidence` collector records
-the observed concurrent composition, Pod and
-container incarnation, node allocation, cgroup memory and OOM counters, process RSS and
-JVM indicators at bounded lifecycle checkpoints. Missing measurements remain unverified;
-node memory pressure, unschedulable required workloads, OOM/OOMKilled or failed workload
-completion is a failure **for the scenario actually exercised**. The separate
-Gate 4 (#267) five-owner/400-book full-stress acceptance requires that full
-workload to complete with no unexpected OOM, unhealthy node or unaccounted
-container restart, **but is not implicitly exercised by the selected
-`resting-buy` `verifyKubernetes`/`verifyAll` scenario**. The latter proves
-its own FIX/order/recovery and resource observations, not completion of every
-Gate 4 stress obligation. Per-container Kubernetes requests and
-limits remain configured and must be sized with measured demand and appropriate headroom;
-they are not an indirect aggregate memory cap. The project imposes no numeric host-RAM
-precondition, and host swap is not additional Docker guest RAM.
+The former 38 GiB static resource budget was historical planning context and
+its unused inventory file has been retired. The owner decision of
+2026-12-09 retires static memory estimates and mandatory cgroup/RSS/OOM,
+incarnation-attribution and JVM measurements. Kubernetes requests and limits
+remain deployment configuration; no aggregate cap or memory-evidence gate
+is imposed. Historical results are not changed or retroactively passed.
 
-Historical Gate 4 baselines may report a declared maximum above 30 GB; this is not
-an automatic NO-GO. Resource snapshots help explain any failed pressure test or OOM.
-No container limit should be reduced merely to improve a declared total. `./gradlew
-manifestCheck` validates all
-rendered schema and topology contracts, while the selected disposable `verifyKubernetes`
-run owns real placement, its selected business-scenario completion and available
-resource evidence. Full five-owner stress completion requires separate current
-Gate 4 execution evidence. Neither is an external
-production certification.
+`manifestCheck` validates rendered schema and topology contracts. The
+disposable `verifyKubernetes` run must complete actual workload readiness,
+selected FIX/order and recovery assertions, and native Kind cleanup. Gate 4
+(#267) still requires its complete five-owner/400-book load and applicable
+business assertions on current source; no reduced workload substitutes for
+that execution. Neither manifest validation nor a focused run establishes
+complete Local or production certification.
 
 The historical Market Data CDC slice added two dedicated Connect workers with
 1 GiB requests and 2 GiB limits each. They are retired from current Local UMD.
@@ -168,10 +153,7 @@ Neither component turns requests into physical RSS measurements.
 
 ### Local production-like version contract
 
-The executable local profile uses the explicit versions below. The baseline was reviewed on
-2026-08-12; the Redis pin was updated on 2026-10-28 to match the
-[Redis 8.10.3 release](https://github.com/redis/redis/releases/tag/8.10.3) and its
-[official Alpine image](https://github.com/docker-library/official-images/blob/master/library/redis).
+The executable local profile uses the explicit versions below.
 Update version pins together with the upstream compatibility review and the local contract test.
 
 | Component | Version | Repository source |
@@ -181,7 +163,6 @@ Update version pins together with the upstream compatibility review and the loca
 | vcpkg | 2026.07.29 | `ci-native.yml`, `Dockerfile.matching` |
 | Apache Kafka | 4.4.0 | `kafka-kraft.yaml` and local Compose profile |
 | PostgreSQL | 18.4 | `postgresql.yaml` and local Compose/Flyway CI |
-| Redis | 8.10.3-alpine | `redis.yaml` and local Compose profile |
 | Debezium Kafka Connect | 3.6.0.Final | `debezium-kafka-connect-local.yaml` and local Compose profile |
 | Matching build base | Ubuntu 26.04 LTS | `Dockerfile.matching` |
 
@@ -233,7 +214,7 @@ RF3/minimum ISR 2 topic durability, and a two-available PDB. These are local lab
 cross-node storage HA or production certification.
 
 The dependency lifecycle seam is available without rerunning the full local runner:
-`scripts/run-local-resilience-dependencies.sh --component postgresql|redis|kafka --namespace NAME --namespace-run-id ID`
+`scripts/run-local-resilience-dependencies.sh --component postgresql|kafka --namespace NAME --namespace-run-id ID`
 
 **This bare command defaults to `--fault-mode worker-stop`, which stops an
 entire kind worker container and can disrupt workloads in other namespaces.**
@@ -243,10 +224,6 @@ proof of an exclusively owned, isolated worker. For a namespace-owned Pod fault,
 specify `--fault-mode pod-restart` explicitly; its evidence does **not**
 substitute for worker-loss certification. See the
 [operator safety boundary](../../docs/operations/operation-manual.zh-TW.md#133-依賴生命週期-focused-diagnostic).
-
-Its `redis` option remains executable for an isolated legacy environment that
-actually deploys Redis. It is **not** a current Local Unified Market Data
-dependency check: the selected Local overlay has no Redis Deployment.
 
 The dependency diagnostic prepares its Java report verifier before it creates markers or injects a fault.
 Use the project's normal JDK and Gradle environment. Current reports use schema version 2.
@@ -262,12 +239,10 @@ PostgreSQL must return with its original node-local PVC and the Flyway-owned
 `risk_service.cdc_delivery_lag` health row. Kafka must retain its RF3 marker, two-broker availability
 during the fault, and all three ISR after rejoin; during a PostgreSQL worker-stop, the diagnostic also
 checks that no replacement Pod is assigned to another worker before the original worker returns.
-In a retained Redis-enabled legacy environment, Redis is expected
-to be rebuildable because its `emptyDir` state is disposable. Namespace, worker-container, cluster
+Namespace, worker-container, cluster
 identity, or data mismatches fail closed. PostgreSQL's diagnostic marker is deleted after the durable
-row observation is captured; cleanup failure is itself a failed diagnostic. A Redis worker-stop report
-waits for the node-controller
-taint path and allows up to 150 seconds for a new Ready Pod on a different worker; this focused report supports only the Redis recovery behavior it actually observes; it does not
+row observation is captured; cleanup failure is itself a failed diagnostic.
+This focused report supports only the recovery behavior it actually observes; it does not
 establish a broader resilience, production-HA, or cross-node storage claim.
 
 The local overlay also runs two Debezium Kafka Connect workers against the in-cluster Kafka and
@@ -333,62 +308,31 @@ endpoint.
 
 `simplematch-kafka-connect-secrets` supplies the two retained connector user/password pairs plus
 `kafka_sasl_jaas_config` and `kafka_truststore_password`, and is required by the retained Debezium
-worker. `simplematch-flyway-secrets` supplies the TLS-enabled
-`postgres_dsn` consumed by the external
-`simplematch/flyway-runner` image. Staging and production mount the required
+worker. Each `{service}-owner-migration-secrets` supplies `FLYWAY_URL`
+(a JDBC URL) and `FLYWAY_PASSWORD` for the named restricted migrator.
+The image extends official Flyway 12.4.0 with the service SQL only.
+Staging and production mount the required
 `simplematch-postgres-tls` CA Secret into every Flyway Job at
-`/etc/simplematch/postgres-tls`; the DSN's `sslrootcert` must point to its `ca.crt`. Each Job passes
-one service ID and schema to that runner, so Flyway history remains service-local. Jobs are
+`/etc/simplematch/postgres-tls`; the JDBC URL's `sslrootcert` must point to its `ca.crt`.
+The external environment must pre-create the roles and owned schemas.
+Each Job calls Flyway directly with its own schema and migration locations.
+The service's native `afterMigrate.sql` callback grants the runtime permissions.
+Local uses PostgreSQL 18.4 `psql` for role creation, publications and readiness;
+neither provisioning nor migration executes a custom Java runner. Jobs are
 intentionally one-shot: delete and recreate the named Job for a later migration release, and apply
 migrations before rolling the Deployments.
 
 The service accounts can read only their named ConfigMaps and service Secret through the included
 Roles. NetworkPolicy permits same-namespace service traffic and DNS by default; staging and
-production must replace the external IP placeholders with the approved PostgreSQL, Kafka, Redis,
+production must replace the external IP placeholders with the approved PostgreSQL, Kafka,
 and OpenTelemetry endpoint ranges before apply. The Deployment environment carries stable OTEL
 service/resource identity; collector/agent installation remains an environment-owned prerequisite.
 
-### Query Redis transport and ACL contract
+### Query cache retirement
 
-Managed Query caching requires `redis_username` and `redis_password` in `query-service-secrets`
-and a `ca.crt` PEM CA bundle in the required `query-service-redis-tls` Secret. The client verifies
-the certificate chain and the configured DNS hostname; there is no insecure verification mode.
-Query refuses an enabled plaintext cache in staging/production and rejects missing credentials,
-the Redis `default` identity, and credentials on plaintext connections. Local/test lab settings and
-the market-data projection's existing shared Redis endpoint are independent of these Query inputs.
-
-The managed templates select `query-redis.{environment}.example.invalid:6380` and a Query-only
-`203.0.113.14/32` egress placeholder. Replace both with the approved TLS endpoint and its restricted
-network range before promotion. Configure the server's plaintext port off and default user off;
-provision a dedicated Query ACL identity with only this namespace and command allowlist:
-
-```text
-user query-cache on #<externally-provisioned-password-sha256> ~query:v2:tls:* -@all +hello +ping +client|setinfo +get +set +del +scan
-```
-
-Apply that policy through the provider's ACL mechanism and deliver the matching password through
-the Secret; do not commit credentials. `HELLO`, `PING`, and `CLIENT SETINFO` support the Lettuce
-handshake. Administrative commands, `KEYS`, other databases, and another service's values must be
-denied. Clearing uses `SCAN MATCH query:v2:tls:* COUNT 100` and at most 100 keys per `DEL`, checking
-every returned key against the literal namespace. Redis ACL key patterns do **not** restrict
-`SCAN`'s enumeration of key names: use a dedicated Query cache instance with no other service's
-keys, rather than claiming that the key ACL alone hides shared-instance metadata.
-
-Roll out in stages: provision the TLS-only endpoint, ACL, and Secrets first; then roll Query with
-the new `query:v2:tls` prefix. It starts cold and repopulates from its own PostgreSQL projections,
-so old plaintext `query:v1` entries are never trusted by new managed replicas. Keep PostgreSQL
-fallback available throughout; after old replicas drain, allow their 30-second entries to expire
-and retire their endpoint access. Do not dual-read the old unprotected cache. Credential rotation
-may overlap old/new provider-side passwords until the Secret rollout completes, then revoke the
-old password. External ACL enforcement and the promoted endpoint remain operator-owned checks.
-
-Run `./gradlew -q :services:query-service:redisSecurityTest` with Docker, OpenSSL, and the repository JDK/Gradle dependencies available.
-JUnit prepares private certificate and ACL files in a temporary directory. Testcontainers starts three disposable
-`redis:8.10.3-alpine` containers, selects their mapped ports, and waits for startup.
-JUnit closes every container after the suite, including setup failures. It then removes the temporary files.
-Each OpenSSL operation has a 30-second deadline. Fixture errors fail before container startup.
-The six cases check trusted cache operations, certificate rejection, authentication failures, ACL restrictions, and cache namespace isolation.
-Java CI runs this gate explicitly. Docker or fixture failures fail the gate instead of skipping it.
+Query reads and rebuilds PostgreSQL directly. Redis credentials, TLS mounts, endpoint
+configuration and cache-only verification are no longer required. Retiring existing external
+cache infrastructure or credentials is an operator-owned change, not part of manifest apply.
 
 ## Fixed Matching fleet
 
@@ -440,24 +384,33 @@ of 400 books per owner; a session pins one matching topology profile.
 The staging and production entries are offline configuration templates, not supported
 verification profiles. Native Core-only measurements do not establish deployed acceptance.
 
-The daily artifact is delivered through an immutable `matching-daily-artifact` ConfigMap, whose
+The current Local daily artifact is delivered exclusively through an OCI data image, whose
 `market_reference.json` and external `market_reference.sha256` are mounted at
 `/etc/simplematch/market-reference/market_reference.json` and
 `/etc/simplematch/market-reference/market_reference.sha256`. Create the immutable session ConfigMap
-from `matching-session-config.example.yaml` only after replacing its trading-day, session-ID, and
-Matching image-digest placeholders. The daily artifact ConfigMap itself is generated from validated
+from `matching-session-config.example.yaml` only after replacing its trading-day, session-ID,
+Matching image-digest and approved artifact SHA-256 placeholders. The data image is built from validated
 canonical bytes and is never changed during an open session. Risk and Matching must use the same
 artifact checksum, trading day, and image digest before the Gateway can open.
 
-When the final artifact exceeds 900 KiB, use the reviewed
-`matching-artifact-oci-data-image-patch.json` in the deployment renderer instead. It replaces the
-ConfigMap volume with an `emptyDir` populated by a digest-pinned data-image init container, while
-preserving the same runtime artifact path. The init container declares equal 100m CPU and 64Mi
-memory requests and limits. This preserves Guaranteed QoS for staging and production, where both
-regular containers also have equal requests and limits. The local Pod remains Burstable. The
-100m/64Mi values are a bounded configuration candidate, not a measured copy-time or memory
-guarantee for larger artifacts. Replace the placeholder digests in both manifests with approved
-image digests before deployment.
+The offline staging/production templates are outside this migration and
+retain their shared base volume configuration; they are not certified
+deployment paths or Local fallbacks.
+The standard Local overlay and `overlays/risk-verifier-oci-artifact` share a
+single native Kustomize component. The `emptyDir` is populated from `/payload`
+in the same selected data image, independent of artifact size.
+The applications and verifier retain their read-only mounts and startup validators.
+The data image must provide `cp`, `cat` and `sha256sum`. The init container
+requires the independently selected immutable session ConfigMap's artifact SHA,
+compares the sidecar and verifies the copied bytes before the application starts.
+The non-root init container declares equal 100m CPU and 64Mi memory requests
+and limits; the Local Matching Pod remains Burstable. The committed digest is
+a placeholder, not a deployable artifact. Select the approved image digest in
+an operator-owned rendering before deployment. Local verification builds
+`deploy/docker/market-reference-data.Dockerfile` from the validated raw files,
+imports the run-selected image through native Kind, and substitutes the same
+verification tag for all consumers. Mounted-byte acceptance remains part of
+the single Fresh Local campaign.
 
 `./gradlew manifestCheck` validates rendered schemas and basic workload probes
 without a live cluster. See the [validation scope](../../docs/verification/manifest-validation.md). The normal recovery procedure is in

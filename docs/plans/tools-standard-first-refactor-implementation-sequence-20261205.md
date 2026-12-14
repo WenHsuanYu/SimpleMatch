@@ -2,6 +2,11 @@
 
 狀態：**PROPOSED / 尚未實作**。日期：2026-12-05。依據：[SourceIdentity 與 tools/ 業界慣例審查](../research/source-identity-tools-industry-audit-20261205.md)。本計畫以 LIVE repository 的已查核程式為基礎，**不**代表所有替代工具已證明等價。本次僅規劃，不修改 CI、產品、測試、工作樹、Docker 或 Kubernetes。
 
+**2026-12-09 現行修訂：** #310 強制記憶體量測與靜態預算退役；
+#329 採原生 Kind 生命週期，不保留自製 daemon/cluster/Node/volume
+身分清冊。下列歷史方案的對應保留要求被取代，業務斷言與 CI wiring 不變。
+實作及證據見 #326。
+
 ## 決策與目標
 
 採三個先後主階段：**I. 隔離驗證來源 → II. 移除重複的來源與部署描述 → III. 使用成熟標準工具取代自製觀測／診斷／報表工具**。每階段按下方 ticket 單獨交付；專案原本的 Java 25、Kafka ACK-before-commit、PG commit-before-Kafka ACK、deterministic replay、最高連續完成 watermark、run-owned self-fencing 等契約不因「精簡」而放鬆。

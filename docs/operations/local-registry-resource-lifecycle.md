@@ -117,24 +117,26 @@ or:
 
 ```bash
 bash scripts/render-local-kubernetes-manifest.sh \
+  --artifact-image simplematch-market-reference-data:local \
   --transport kind-load --namespace simplematch-local \
   --output out/simplematch-local-kind-load.yaml
 ```
 
 These commands prepare images or render manifests; neither starts a certification run.
+Build and load the daily OCI data image separately from the application images;
+registry rendering requires the selected local registry digest reference instead.
 Build tools retain their ordinary caches. Registry publication still supplies immutable
 runtime image references through the existing image adapters.
 
 ### Kind worker image execution and recovery
 
-Before the dependent workload starts, verify that each pinned node-local helper image runs on every eligible worker.
-Use image inspection to verify identity. Use a successful execution probe to verify that the node can start the image.
-Use the existing probe in the Kubernetes Jupiter verifier for its selected workers and images.
-The verifier imports images, verifies each identity on the node, and starts a probe Pod on that worker.
-The probe uses `imagePullPolicy: Never` to exercise existing node content.
-It uses the CNB launcher for Paketo Java images. Use a supported command when you probe an image manually.
-Use workload verification to establish application readiness and behavior.
-For images pulled on demand, follow the selected workload's registry transport and runtime procedures.
+For disposable Local verification, Docker selects linux/amd64 during build,
+pull and export; kind and containerd own image import and content integrity.
+Use the normal `IfNotPresent` workload policy and actual readiness, Job
+completion and business checks. Do not run per-worker execution probes or
+independent CRI/Pod image-ID comparisons. Keep the Matching session digest
+as a domain input. For canonical registry deployments, follow the selected
+transport's pinned digest and runtime procedures.
 
 If a Pod reports `exec format error`, a missing layer digest, a snapshot error, or an image startup failure:
 
@@ -142,7 +144,7 @@ If a Pod reports `exec format error`, a missing layer digest, a snapshot error, 
 2. Verify that the same image runs on a compatible runtime outside the affected node.
 3. If the evidence identifies stale content on that node, remove only the affected image through supported runtime commands.
    Leave snapshot management to containerd. Pull the exact pinned image again.
-4. After the targeted repair, repeat the execution probe on that worker. Preserve the original and new observations.
+4. After the targeted repair, verify the affected workload. Preserve the original and new observations.
 5. If containerd state remains inconsistent, preserve the diagnostics and propose a canonical cluster rebuild.
    Follow the [hard-reset authorization rules](#7-hard-reset-ownership) before deleting or rebuilding the cluster.
 
@@ -176,7 +178,10 @@ scripts/render-local-kubernetes-manifest.sh
 
 `build-local-images.sh --list` and the publisher consume the same canonical image inventory rather than maintaining duplicate service lists or parsing one another's human-readable output.
 
-Registry preparation never executes `normalize-local-images-for-kind.sh`. The normalizer and `Dockerfile.kind-normalized` exist only for the explicit legacy `kind-load` path.
+Registry preparation never executes `normalize-local-images-for-kind.sh`.
+That script serves the explicit legacy `kind-load` path. Disposable Local
+verification also uses `Dockerfile.kind-normalized` for the CNB layer-import
+workaround. Keep it until native import of the original images is established.
 
 The lockfile format is:
 
@@ -213,9 +218,11 @@ For Matching, registry mode uses the registry OCI manifest digest as runtime/ses
 
 Issue #202 S5 P5b removed the standalone Shell certification and its phase graph.
 `./gradlew --no-daemon verifyAll` is the complete-local verification entry.
-Its `verifyAllScope` gate checks selected profiles, toolchain prerequisites and
-Shell limits. Uncommitted source is allowed; source and image identity
-checks remain mandatory.
+Formal verification requires a clean committed Git revision and stable source
+throughout the run. Operators serialize runs sharing the fixed verification-local
+tag on a Docker daemon; no OS lease is acquired. Native tasks select the
+required profiles and report failures. Artifact and business image identity
+checks remain mandatory. Focused dirty-source tests are not formal acceptance.
 The selected Kubernetes owner prepares its required images and disposable resources.
 See the [retirement contract](../verification/archive/local-certification-phase-dag.md).
 The old aggregate's Compose phases and transport matrix are no longer a completion gate.
@@ -279,19 +286,16 @@ The default hard reset does not remove unrelated project resources, `kindest/nod
 The root `.dockerignore` excludes host-generated `vcpkg_installed/`: the native
 Dockerfile resolves its own dependencies under its container build directory.
 The Flyway-specific `deploy/docker/Dockerfile.flyway-runner.dockerignore` takes
-precedence over that root file. It retains the Gradle projects, wrapper,
-configuration, contracts and runner entry point, excluding generated Gradle
-outputs and unrelated documentation/native sources. Keep complete Gradle project
-inputs together because migration configures the shared build; do not remove
-classpath dependencies from the packaged offline seed merely to reduce size.
+precedence over that root file. It includes only the six service migration
+and authorization SQL directories and the native SQL target guards. The image
+extends the pinned official Flyway image; no Gradle project, cache, or Java
+bootstrap executable belongs in the image.
 
 Validate context changes through a real image build and the existing Flyway
 entry point: every Flyway owner packaged by the current image must migrate
 offline with a read-only root, repeated
 migration must leave schema history unchanged, and packaged SQL must match the
-source. The current legacy build still registers seven Flyway service projects,
-including `marketdata-streamer`; that is distinct from ADR-0019's target
-fresh-schema owner set. Use a separate verification tag; replacing a context or building a smaller
+source. Use a separate verification tag; replacing a context or building a smaller
 image does not retire the previous image or establish aggregate certification.
 
 Use the existing BuildKit GC mechanism with `builder.gc.enabled=true` and an

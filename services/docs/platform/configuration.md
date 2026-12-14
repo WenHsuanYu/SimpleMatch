@@ -21,8 +21,7 @@ The system has three configuration scopes:
 
 Each setting has one documented owner and one clear application point. A shared setting is not a
 licence for a service to mutate another service's policy.
-Redis remains a legacy or explicitly gated Query response-cache adapter, not a mandatory
-ADR-0018 target platform dependency; current Local Query business reads bypass it.
+Query uses PostgreSQL projections directly. The former Redis response-cache adapter is retired.
 
 ## Resolution and safety rules
 

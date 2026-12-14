@@ -17,7 +17,7 @@ import java.util.Set;
 /** Builds one immutable Local 5/400 Market Reference artifact per trading day. */
 public final class MarketReferenceBuilderMain {
   private static final Set<String> VALUE_OPTIONS =
-      Set.of("trading-day", "source-dir", "output-root", "oci-data-image");
+      Set.of("trading-day", "source-dir", "output-root");
 
   private MarketReferenceBuilderMain() {}
 
@@ -46,7 +46,7 @@ public final class MarketReferenceBuilderMain {
     final OfficialMarketDataSources sources = retrieveAll(transport);
     final FinalArtifact artifact =
         new DailyMarketReferenceWorkflow(new ObjectMapper())
-            .createFinal(sources, day, options.get("oci-data-image"));
+            .createFinal(sources, day);
     new DailyArtifactStore().write(root, artifact);
     final var output = System.out;
     output.println("Wrote immutable daily Local artifact for " + day);
@@ -113,6 +113,6 @@ public final class MarketReferenceBuilderMain {
   private static MarketReferenceBuildException usage() {
     return new MarketReferenceBuildException(
         "usage: build --trading-day YYYY-MM-DD (--source-dir DIR|--fetch-live)"
-            + " --output-root DIR [--oci-data-image DIGEST_PINNED_REFERENCE]");
+            + " --output-root DIR");
   }
 }

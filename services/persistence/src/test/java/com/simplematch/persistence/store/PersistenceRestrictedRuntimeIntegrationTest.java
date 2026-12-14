@@ -4,8 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.persistence.support.PersistenceTestDatabase;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.sql.SQLException;
 import java.sql.Statement;
 import org.junit.jupiter.api.Test;
@@ -21,7 +20,6 @@ class PersistenceRestrictedRuntimeIntegrationTest {
         var runtime = fixture.connect(Principal.PERSISTENCE_RUNTIME)) {
       assertThat(fixture.install()).isEqualTo(2);
       assertThat(fixture.install()).isZero();
-      assertThat(Owner.PERSISTENCE.schema()).isEqualTo("persistence");
 
       try (var accountMigrator = fixture.connect(Principal.ACCOUNT_MIGRATOR);
           var statement = accountMigrator.createStatement()) {

@@ -13,7 +13,7 @@ but it is not evidence that the deployed RM-1 scenario has passed.
 
 ## Ownership and design
 
-`tools/kubernetes-tests` owns preflight, image-build receipts, cluster and namespace lifecycle,
+`tools/kubernetes-tests` owns image preparation, cluster and namespace lifecycle,
 fixture provisioning, bounded diagnostics, evidence collection and cross-layer Jupiter assertions.
 The existing `tools/risk-matching-e2e-verifier` owns typed Market Reference validation, scenario
 selection, gRPC submission/reconciliation, Kafka observation, protobuf decoding and semantic checks.
@@ -32,10 +32,11 @@ native Open Barrier still carries the actual built Matching image identity. Remo
 workloads narrows dependencies without changing the selected business assertion. Other scenarios
 retain their own required deployments and interfaces.
 
-Each run receives a fresh UUID, namespace, account and evidence directory. A cross-process lease
-serializes runs using the same Docker daemon. The adapter rejects existing evidence destinations,
-foreign or abandoned resources, invalid topology, changed source/image identities and unsupported
-capacity. It never adopts an older namespace or resumes an interrupted verdict.
+Each run receives a fresh UUID, namespace, account and evidence directory.
+The operator runs fixed-tag builds and live runs serially on the shared Docker
+engine. No OS lease or build receipt is maintained. The adapter rejects existing
+evidence destinations, same-name clusters and invalid topology. The Matching
+digest is a session input. It never adopts an older namespace or resumes an interrupted verdict.
 
 ## Preconditions and local verification
 
@@ -45,8 +46,8 @@ Image builds and initial platform-image pulls need their normal dependency netwo
 
 Use the Native Docker `default` context with a local Unix socket. The
 harness uses its own private kubeconfig, so the current `kubectl` context
-does not select the deployment target. Check context and daemon identity
-without changing the workstation's default context as a side effect.
+does not select the deployment target. Bind native Docker and Kind commands
+to the selected context without changing the workstation default.
 
 The verifier uses a private per-run kubeconfig under
 `/tmp/simplematch-kubernetes-coordination`. It does not write ownership receipts or adopt
@@ -54,13 +55,11 @@ existing clusters. If ownership cannot be proven after interrupted creation, cle
 and the operator must inspect the exact disposable resources manually.
 Native Docker does not require Docker Desktop file sharing.
 
-The selected workload profile supplies a declared resource inventory and, for
-`LOCAL_5_400`, a planned memory budget. Current preflight checks the selected topology,
-owned-resource constraints, required tools and native Docker filesystem, but does **not**
-enforce a fixed eight-CPU, 4 GiB reserve, available-host-memory or worker-disk
-75% capacity gates. The scenario still requires observable scheduling, startup,
-memory and cleanup evidence. Requests describe declared scheduling requirements;
-they are not measurements of peak RSS.
+The verifier checks the selected topology and approved artifact; native tools
+report actual execution failures. The owner decision of 2026-12-09 retires static memory budgets and
+mandatory cgroup/RSS/OOM or JVM observations. The scenario still requires actual
+scheduling, startup, business completion and native cleanup. Requests and
+limits remain ordinary Kubernetes deployment configuration.
 
 Run the offline suite and static analysis before a deployment:
 
@@ -88,15 +87,13 @@ name and isolated namespace. Existing clusters are never adopted. The manually m
 Run without custom Gradle properties:
 
 ```bash
-export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
 ./gradlew verifyKubernetes
 ```
 
 The selected Local FINAL Artifact must
-match the explicitly chosen trading day and topology. The Local preflight inventories
-declared resources but does not enforce a fixed aggregate memory cap. A passing
-verification requires real workload and applicable test completion without OOMKilled,
-node memory pressure or unexplained resource failures. This documented invocation is
+match the explicitly chosen trading day and topology. A passing verification
+requires real workload and applicable test completion. There is no separate
+memory-measurement acceptance gate. This documented invocation is
 a certification target, not a claim that the current source has passed live verification.
 
 **Current RM-1 Local status:** the Java verifier, Kafka observation and Native
@@ -105,55 +102,42 @@ source-level fifteen-partition mismatch. The Local invocation above still
 needs actual run-owned startup, source and Kafka evidence; do not claim an
 RM-1 PASS without that execution.
 
-Normal teardown removes the namespace/PVs and original, exact node container IDs and volumes.
+Normal teardown delegates the run-specific cluster deletion to Kind.
 Disposable mode isolates node-level faults from any shared cluster.
 
-The normal entry acquires platform images, builds the selected application/helper images using
-ordinary deterministic caches, and writes a new build-input receipt. Every invocation executes the
-selected live checks anew. Receipt checks bind source bytes, executed Gradle metadata, daemon and
-immutable image identities. Each selected image is exported as a separate `linux/amd64` archive. Its config digest is checked
-against the actual bytes while the host reference remains unchanged. Worker CRI identities must
-match those exported config digests; the filtered index can differ from the host's multi-platform
-index. Spring probes use the launcher's `--` direct execution strategy, as defined by the
-[CNB platform specification](https://github.com/buildpacks/spec/blob/main/platform.md#launcher),
-so the tiny run image needs no Bash. Worker execution probes establish usability, and actual deployed Pod image IDs are checked
-before and after the command assertion. A tag or image listing alone is
-insufficient proof.
+The normal entry acquires AMD64 platform images and rebuilds the selected
+application/helper images without build cache. Keep the fixed
+`verification-local` tag and run serially; no lock is acquired. Do not
+modify these tags outside the verifier during a run.
 
-The existing Gradle task graph exposes separate failure stages within the same
-run: `kubernetesBuildPreflight` starts a new source/daemon/scenario receipt,
-`acquireKubernetesPlatformImages` pulls the platform prerequisites, the named
-BootBuildImage/Docker tasks compile application and helper images, and
-`kubernetesBuildInputs` binds their observed image identities. Only then does
-`kubernetesTest` executes the selected deployment and business assertions; a failed
-assertion or run-owned teardown fails Gradle directly. The build-input receipt
-begins with an exclusive create operation, so rerunning only the build phase
-against the same receipt is invalid. The Hosted workflow intentionally retains
-a single `verifyKubernetes` invocation and continuous capacity sampling across
-these stages, without transferring images between runners or publishing to GHCR.
+`prepareKubernetesImageInputs` builds the approved artifact image and pulls
+the platform prerequisites. Native BootBuildImage and Docker tasks build
+the application/helper images. Both live test tasks depend on the complete
+build chain. No build receipt or source attestation is maintained.
+Read the Matching image digest once for its session/Open Barrier
+contract. Native Docker selects `linux/amd64` during export; kind imports
+sequentially to bound memory. Actual readiness, Job completion and business
+assertions establish execution, not per-worker probes or Pod image-ID checks.
+The mandatory Hosted `verifyKubernetes` entry point and failure propagation
+remain unchanged, with advisory native host diagnostics.
 
-Source closure for the Matching build includes CMake presets and any future
-tracked `cmake/` helpers admitted by its Docker ignore policy. The Flyway
-container includes PostgreSQL bootstrap/migration project sources, while the
-verifier image uses the root Gradle settings lock. These selected changes now
-invalidate the image input fingerprint. Host-only Jupiter scenario tests remain
-part of the verification fingerprint without forcing a runtime image rebuild.
-The host-side `tools/recovery-evidence-verifier/` dependency is also included
-in the verification fingerprint because the Kubernetes test classpath executes
-its code; changing it does not rebuild application images.
-The fingerprints establish local input identity; only the later image/config,
-worker-execution and Pod-identity checks establish that the selected images
-actually executed.
+Formal verification assumes exclusive, unchanged committed source and
+approved delivery throughout the run. The operator records the Git revision;
+the tests do not poll or compare Git state. Verification images are rebuilt
+on every live invocation. Native image import, actual
+workload readiness, Job completion and business assertions establish execution
+without a separate worker or Pod image identity check.
 
-## Exact cleanup
+## Native cleanup
 
-The verifier always attempts namespace and disposable-cluster teardown, including after a
-failed assertion. It uses the in-process original container IDs, observed Docker daemon,
-kind labels and Kubernetes UID rather than a retained ownership JSON. A failure to prove
-the target identity blocks deletion. If creation was interrupted before complete ownership
-was observed, the verifier reports the remaining cluster for **manual inspection**; it never
-adopts an orphan by its name prefix or runs a broad prune. Unrelated images, volumes and
-the canonical shared cluster are not cleanup targets.
+After successful creation, the verifier calls native `kind delete cluster`
+with the run-specific name, selected Docker context and private kubeconfig,
+including after a failed assertion. It rejects an existing same-name cluster.
+If failed or interrupted creation leaves a cluster, the verifier reports it
+for **manual inspection** without adopting it. Native command failure remains
+a verification failure. There are no separate daemon, Node, volume or cluster
+UID cleanup inventories. Unrelated resources and the canonical cluster are
+not cleanup targets. Business fault-injection identities remain independent.
 
 Connect registration uses REST inside an owned Ready Connect Pod. Its ingress policy permits
 Connect peers on port 8083; the API Service Proxy originates on the control-plane node and is
@@ -204,8 +188,18 @@ run-owned business cross-check inputs and bounded failure diagnostics; these are
 second PASS/FAIL gate.
 
 The `verifier/` subdirectory contains `selected-instrument.json`, `request.json`,
-`admission-submit.json`, `admission-outcome.json`, `matching-offsets-before.json`,
-`matching-command-record.json` and `matching-command-decoded.json`.
+`admission-submit.json`, `admission-outcome.json`,
+`matching-command-record.json`. The original Kafka payload is retained in the record
+evidence; the typed verifier checks its decoded command directly. The partition end
+offsets captured before submission remain the in-memory observation boundary,
+not a separate receipt. Explicit seeks must reject an expired baseline rather
+than reset to a later offset. The observer drains every partition to the
+first-match frozen end offsets before accepting the command; an incomplete
+range or elapsed observation deadline cannot produce a successful receipt.
+The Kubernetes caller supplies its command boundary directly as a JSON argument
+to the observer, without a remote file-transfer adapter.
+Submission diagnostics remain available when terminal
+reconciliation or command observation fails.
 The existing in-Job typed verifier must pass its own domain checks, and its normalized
 outcome must be terminal `ACCEPTED`; outer Jupiter assertions and teardown remain required.
 
@@ -216,9 +210,10 @@ and exits with the verifier status after `.collected`. This bounded hand-off exi
 Before deletion, diagnostics preserve bounded inventory, events, owned Job/Pod termination state
 and available logs, including failed attempts of retryable migration Jobs. A successful retry
 satisfies the canonical Job policy; an earlier failed attempt remains visible in the evidence.
-The verifier itself retains `backoffLimit: 0`. Partial kind creation may leave nodes for
-manual inspection when exact ownership cannot be established. Cleanup failures remain
-visible without replacing the original business/setup failure.
+The verifier itself retains `backoffLimit: 0`. Native `kind delete cluster` is the only
+cluster deletion actuator after successful creation. An uncertain partial creation
+requires manual inspection rather than adopting or deleting a cluster on a name match.
+Cleanup failures remain visible without replacing the original business/setup failure.
 
 ## Certification boundary
 

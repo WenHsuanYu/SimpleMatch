@@ -43,19 +43,3 @@
     limits:
       cpu: "2"
       memory: 2Gi
-- op: add
-  path: /spec/template/spec/containers/0/env/-
-  value:
-    name: SIMPLEMATCH_GRADLE_JVM_ARGS
-    value: >-
-      -Xmx1g -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC
-- op: add
-  path: /spec/template/spec/containers/0/env/-
-  value:
-    name: SIMPLEMATCH_KOTLIN_COMPILER_EXECUTION_STRATEGY
-    value: in-process
-- op: add
-  path: /spec/template/spec/containers/0/env/-
-  value:
-    name: SIMPLEMATCH_GRADLE_MAX_WORKERS
-    value: "1"

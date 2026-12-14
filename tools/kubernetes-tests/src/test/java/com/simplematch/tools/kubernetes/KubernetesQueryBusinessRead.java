@@ -50,7 +50,7 @@ final class KubernetesQueryBusinessRead {
     this.symbol = symbol;
   }
 
-  void baseline() throws Exception {
+  void settledBaseline() throws Exception {
     final String statement =
         """
         SELECT json_build_object(
@@ -70,24 +70,6 @@ final class KubernetesQueryBusinessRead {
             && value.path("accountCount").asInt() == 1
             && value.path("marketCount").asInt() == 1, CONVERGENCE_BUDGET);
     Files.write(evidence.resolve("source-projection.json"), json.writeValueAsBytes(observed));
-    baseline = capture("baseline");
-  }
-
-  void redisUnavailable() throws Exception {
-    requireBaseline();
-    assertEquals(baseline, capture("redis-outage"),
-        "Query's durable business view changed during an unrelated Redis outage");
-  }
-
-  void redisRestored() throws Exception {
-    requireBaseline();
-    assertEquals(baseline, capture("restored"),
-        "Query's durable business view changed after Redis restoration");
-  }
-
-  /** Records post-trading business facts without weakening the earlier Redis-outage baseline. */
-  void settledBaseline() throws Exception {
-    requireBaseline();
     baseline = capture("settled-before-replay");
   }
 
@@ -168,7 +150,7 @@ final class KubernetesQueryBusinessRead {
     assertEquals(account.toString(), orderData.path("accountId").asText());
     assertEquals(venue, orderData.path("venueMic").asText());
     assertEquals(symbol, orderData.path("symbol").asText());
-    // The prior R15 public FIX cancel must reach Query before the Redis baseline.
+    // The prior R15 public FIX cancel must reach Query before the settled baseline.
     assertEquals("CANCELED", orderData.path("state").asText());
     assertFalse(orderData.path("lastEventId").asText().isBlank(),
         "Query Order must retain an actual source Matching event");

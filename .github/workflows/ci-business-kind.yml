@@ -55,8 +55,6 @@ jobs:
     name: Risk admission / durable outbox / Kafka (disposable kind)
     runs-on: ubuntu-24.04
     timeout-minutes: 80
-    env:
-      KAFKA_OPTS: -XX:NativeMemoryTracking=summary
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,39 +85,45 @@ jobs:
           sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
           kind version
           kubectl version --client
-      - name: Check ephemeral Docker host
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(docker context show)" = default
-          docker info --format 'Docker driver={{.Driver}} root={{.DockerRootDir}}'
-          df -h "$GITHUB_WORKSPACE"
-          free -h
       - name: Verify focused risk command in run-owned kind
         shell: bash
         run: |
           set -euo pipefail
-          metrics=out/ci-capacity/ci-${{ github.run_id }}-${{ github.run_attempt }}
-          docker_root=$(docker info --format '{{.DockerRootDir}}')
-          python3 tools/ci/host_capacity.py sample \
-            --directory "$metrics" --workspace "$GITHUB_WORKSPACE" \
-            --docker-root "$docker_root" &
-          sampler_pid=$!
-          trap 'kill "$sampler_pid" 2>/dev/null || true; wait "$sampler_pid" 2>/dev/null || true' EXIT
           timeout --signal=TERM --kill-after=240s 65m \
             ./gradlew verifyKubernetes --no-daemon --console=plain --stacktrace --max-workers=2 \
-              -PkubernetesBuildReceipt=out/kubernetes-build/ci-${{ github.run_id }}-${{ github.run_attempt }}/inputs.json \
               -PkubernetesEvidence=out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Record host capacity and build stage
+      - name: Record advisory host diagnostics
         if: always()
         shell: bash
         run: |
-          set -euo pipefail
-          python3 tools/ci/host_capacity.py finalise \
-            --directory out/ci-capacity/ci-${{ github.run_id }}-${{ github.run_attempt }} \
-            --receipt out/kubernetes-build/ci-${{ github.run_id }}-${{ github.run_attempt }}/inputs.json \
-            --source-sha "$GITHUB_SHA" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --workspace "$GITHUB_WORKSPACE"
+          set -uo pipefail
+          {
+            printf 'source_sha=%s run_id=%s attempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            date -u
+            printf '\nDocker host:\n'
+            if docker_root=$(timeout --signal=TERM --kill-after=5s 15s \
+                docker info --format '{{.DockerRootDir}}'); then
+              printf 'DockerRootDir=%s\n' "$docker_root"
+              timeout --signal=TERM --kill-after=5s 10s df -h "$docker_root" ||
+                printf 'Docker root filesystem unavailable or timed out\n'
+            else
+              printf 'Docker RootDir unavailable or timed out\n'
+            fi
+            timeout --signal=TERM --kill-after=5s 15s docker system df ||
+              printf 'Docker storage summary unavailable or timed out\n'
+            printf '\nWorkspace filesystem:\n'
+            timeout --signal=TERM --kill-after=5s 10s df -h "$GITHUB_WORKSPACE" ||
+              printf 'Workspace filesystem unavailable or timed out\n'
+            timeout --signal=TERM --kill-after=5s 10s df -i "$GITHUB_WORKSPACE" ||
+              printf 'Workspace inode report unavailable or timed out\n'
+            printf '\nHost memory and load:\n'
+            timeout --signal=TERM --kill-after=5s 10s free -h ||
+              printf 'Host memory report unavailable or timed out\n'
+            timeout --signal=TERM --kill-after=5s 10s uptime ||
+              printf 'Host load report unavailable or timed out\n'
+            timeout --signal=TERM --kill-after=5s 10s vmstat 1 2 ||
+              printf 'Host CPU report unavailable or timed out\n'
+          } 2>&1 | tee "$RUNNER_TEMP/host-capacity-${{ github.run_id }}-${{ github.run_attempt }}.txt"
       - name: Upload selected-run reports and redacted diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -128,15 +132,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           path: |
-            out/ci-capacity/ci-${{ github.run_id }}-${{ github.run_attempt }}/host-samples.csv
-            out/ci-capacity/ci-${{ github.run_id }}-${{ github.run_attempt }}/host-samples-start.txt
-            out/ci-capacity/ci-${{ github.run_id }}-${{ github.run_attempt }}/stage.json
-            out/ci-capacity/ci-${{ github.run_id }}-${{ github.run_attempt }}/final-host.txt
-            out/kubernetes-build/ci-${{ github.run_id }}-${{ github.run_attempt }}/inputs.json
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/image-identities.json
+            ${{ runner.temp }}/host-capacity-${{ github.run_id }}-${{ github.run_attempt }}.txt
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/image-import.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/workload-image-identities-before-admission.json
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/workload-image-identities-after-business.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-job.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-pods.json
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-*.log

@@ -87,8 +87,10 @@ removal; broad source refactors should be decomposed into verifiable slices.
 This ADR **supersedes ADR-0015 where it preserved Standard/legacy Market
 Data as an alternative application architecture**. The 2026-12-02 owner
 amendment supersedes the earlier all-overlay configuration acceptance scope.
-ADR-0015's other Local
-correctness and memory acceptance rules remain applicable. ADR-0013 and the
+ADR-0015's other Local correctness rules remain applicable. Its 2026-12-09
+owner amendment retires mandatory memory measurements and generic
+infrastructure identity inventories, while preserving actual workload
+completion and business-specific fault identities. ADR-0013 and the
 old Market Data CDC tickets remain historical records, **not** evidence that
 the final Unified design already passes.
 
@@ -96,4 +98,4 @@ Implementation is not authorized merely by this ADR. No Staging/Production
 deployment, registry push, shared database modification, slot/offset reset
 or canonical cluster operation is authorized. Final live acceptance requires
 current-source disposable Local verification, including the full
-`./gradlew verifyAll` gate and explicit resource/cleanup evidence.
+`./gradlew verifyAll` gate and native run-specific cleanup evidence.

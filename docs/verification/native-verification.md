@@ -9,9 +9,11 @@ This task does not install host tools or start Docker resources.
 CMake and CTest remain the native build and assertion owners.
 Gradle calls them directly without a Shell launcher or a Java copy of their tests.
 Normal dependency and compilation caches remain available.
-CTest executes its discovered tests on every invocation. Gradle `nativeTest`
-rejects empty, failed, skipped or disabled CTest results from the generated
-JUnit XML; CTest alone does not reject every skipped GoogleTest.
+CTest executes the selected tests on every invocation. Gradle calls CTest
+with its native no-tests and failure handling and retains the JUnit XML.
+The ordinary presets exclude the approved Local artifact label; the full
+preset selects all required tests. Selected fixture tests fail directly
+when their necessary inputs are absent.
 
 | Property | Meaning |
 | --- | --- |
@@ -95,7 +97,6 @@ Use these steps for a dedicated integration run:
 SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS=127.0.0.1:39092 \
 SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC=your-disposable-commands-topic \
 SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC=your-disposable-events-topic \
-SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE=1 \
 ctest --test-dir out/build/full-native-dev --output-on-failure \
   -R '^RdkafkaCppApiBrokerTest\.'
 ```
@@ -104,9 +105,11 @@ Use the actual address of your isolated Broker. The example address is not a run
 Keep both test topics private to this run. Dispose of the fixture even if a test
 fails while a transaction is pending. Check container identity and ownership before cleanup.
 
-Without the Broker and topic variables, normal CTest skips the Broker tests.
-With `SIMPLEMATCH_KAFKA_CPP_API_REQUIRE_FIXTURE=1`, the required transactional witnesses fail if the fixture is incomplete.
-The Gradle `nativeTest` task rejects skipped tests. Do not count a skipped Broker test as a passed integration test.
+Broker tests require their fixture variables and fail if they are missing.
+For a focused non-integration run in an already built full Native directory,
+use CTest's `-LE 'approved-local-artifact|kafka-integration'` selector.
+This is not full Native acceptance. The full preset selects the five
+`ApprovedLocalArtifactTest` cases, which require the actual approved delivery.
 For the **entire** Native suite, also create a completely fresh five-partition
 `matching.commands` and `matching.events` pair on that **same disposable Broker**
 before running CTest. The Driver test intentionally uses the production topic
@@ -118,7 +121,7 @@ Without this explicit opt-in, the Driver test refuses to write to the canonical
 topic names even if the generic Broker smoke variables were provided.
 The Driver test commits its four command offsets, so do not rerun it against
 the same source journal. Use a new run-owned Broker rather than resetting or
-deleting source offsets. Full-suite 0-SKIP qualification also requires an
+deleting source offsets. Full-suite execution also requires an
 independently scoped Kubernetes Lease API fixture for the Driver test.
 Create an initially unheld 15-second Lease named `matching-partition-00` in
 a disposable namespace beginning with `l2s-`. Use a short-lived token from a
@@ -192,79 +195,13 @@ check current CPU and memory headroom and apply external resource and elapsed-ti
 The Core-only run exceeds the Local daily distinct-command limit and is not a
 deployment acceptance workload.
 
-## Optional constructor and fingerprint memory profiles
+## Retired offline memory profiles
 
-The following target is separate from default CMake `ALL` and CTest. The default invocation
-prints source-backed object sizes and samples a small Runtime and an 8,192-node map proxy:
-
-```bash
-cmake --build --preset full-native-dev --target simplematch_matching_memory_envelope_test --parallel 2
-out/build/full-native-dev/simplematch_matching_memory_envelope_test \
-  --gtest_filter='MatchingMemoryEnvelopeTest.*'
-```
-
-The high-capacity constructor profile needs `SIMPLEMATCH_RUN_MEMORY_ENVELOPE_FULL=1` and an
-exact GoogleTest filter. It applies a 2 GiB process virtual-memory limit on Linux before
-allocating its 400-book Core, 1,048,576-slot Runtime Ring, and empty Coordinator.
-
-The 1,000,000-node fingerprint *proxy* needs the exact
-`SIMPLEMATCH_MEMORY_PROXY_APPROVAL=RUN_1000000_PROXY_NODES` environment value, an exact filter,
-and `--gtest_also_run_disabled_tests`. It also applies a 2 GiB process virtual-memory limit.
-The proxy has the same key/value shape as the private Coordinator map, but it is not the actual
-Kafka command ingestion path. Both profiles should run under an external elapsed-time bound.
-
-See [`matching-capacity-issue-217.md`](archive/matching-capacity-issue-217.md) for the
-independent memory measurements and their resource bounds. These profiles are
-optional diagnostic tools, not additional staging/production acceptance workloads.
-
-## Opt-in Local 400-book populated memory and deterministic replay
-
-The separate Native memory target also contains a **disabled-by-default** Local
-`LOCAL_5_400` workload. Run it with an exact filter and explicit opt-in, in a
-standalone process (the example uses the lightweight non-messaging preset):
-
-```bash
-cmake --preset dev-debug
-cmake --build --preset dev-debug --target simplematch_matching_memory_envelope_test --parallel 2
-SIMPLEMATCH_RUN_LOCAL_400_ENVELOPE=1 timeout 900s \
-  out/build/dev-debug/simplematch_matching_memory_envelope_test \
-  --gtest_also_run_disabled_tests \
-  --gtest_filter='MatchingMemoryEnvelopeTest.DISABLED_Local400BooksPopulatedFillOnceAndDeterministicReplay'
-```
-
-The test requires Linux `/proc/self/status`, `getrusage`, at least 4 GiB of
-host `MemAvailable`, and a fully visible cgroup v2 ancestry with at least
-4 GiB of effective headroom (or verified unlimited memory across its ancestors).
-Unknown, hidden, or cgroup v1 limits cause the opt-in test to skip. It applies
-a 3 GiB process-wide `RLIMIT_AS` before constructing the Local
-Core, Runtime, and Coordinator. Unmet preflight requirements skip the test;
-resource exhaustion or an incorrect command/output contract fails it. The
-declared limit bounds the opt-in process's virtual address space; it does not
-certify the entire deployed Local Kubernetes workload or establish that all
-Kubernetes stress/recovery tests complete without OOM.
-
-Each of two sequential runs creates 400 actual books and processes a fresh
-five-partition Open Barrier plus **819,200 unique non-crossing new orders**
-(1,024 per side per book). The real Coordinator verifies one published event
-per order in an EOI-sealed atomic batch, simulated atomic commit,
-and final completion with no pending inputs or outputs. The offline
-fixture acknowledges already committed transactions without a Broker; these
-are not Kafka Broker acknowledgments. Results print
-the actual accepted, ACKed and committed counts; the process's cumulative
-`ru_maxrss`/`VmHWM` peak; Runtime input/output ring high-water marks; observed
-Pending peak; and an ordered checksum of published key/value bytes and source
-offsets, which must match between runs. The checksum covers output replay,
-not an inaccessible private Core state checksum.
-
-While the first order's publication is still unacknowledged, the test submits
-offset 2 and requires explicit `kInputBackpressured` without changing input
-or commit progress. After simulated atomic commit of offset 1, it retries the
-same offset-2 record and requires acceptance. Successful complete runs emit
-`LOCAL_400_BACKPRESSURE_RESUMED=PASS`.
-
-The Coordinator conservatively reserves the full theoretical maximum output
-before accepting another distinct command. With Local Pending capacity of
-819,201, each atomic command requires completion before subsequent admission.
-Consequently this sequential fill-once workload does **not** establish the
-resident RSS of 819,201 simultaneously occupied Pending entries; the test
-reports that unmeasured envelope explicitly as **UNVERIFIED**.
+The opt-in memory-measurement target and its constructor, fingerprint proxy
+and combined populated-memory workload are retired by the #326 owner
+decision. Historical measurements remain in
+[the archived capacity record](archive/matching-capacity-issue-217.md).
+The Core capacity workload above, Runtime/Coordinator backpressure and
+replay contracts, and actual deployed five-owner capacity/recovery
+requirements remain. These are not equivalent to the retired memory
+measurements.

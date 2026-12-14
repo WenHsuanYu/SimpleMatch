@@ -67,7 +67,6 @@ public final class RiskMatchingE2eVerifierMain {
         new KafkaMatchingCommandProbe(
             services.kafkaBootstrap(), services.topic(), arguments.run().runId())) {
       final Map<Integer, Long> offsetsBefore = snapshotOffsets(kafka);
-      evidence.writeOffsets(services.topic(), offsetsBefore);
 
       final RiskAdmissionProbe admissionProbe = new RiskAdmissionProbe(channel);
       final SubmissionObservation submission = admissionProbe.submit(scenario, deadline);
@@ -86,7 +85,6 @@ public final class RiskMatchingE2eVerifierMain {
       validateMatchingCommand(scenario, observed);
 
       evidence.writeRecord(observed);
-      evidence.writeMatchingCommand(observed.command());
     } finally {
       closeRiskChannel(channel);
     }

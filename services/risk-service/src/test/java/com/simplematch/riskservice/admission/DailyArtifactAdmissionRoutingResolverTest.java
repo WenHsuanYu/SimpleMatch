@@ -14,8 +14,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Verifies that Risk resolves each admission only from its one verified daily artifact. */
@@ -67,15 +67,11 @@ class DailyArtifactAdmissionRoutingResolverTest {
   }
 
   @DisplayName("Local admission targets the owner declared by the approved artifact")
+  @Tag("approved-local-artifact")
   @Test
   void resolvesApprovedLocalArtifactRoute() throws IOException {
     final Path approved =
         Path.of("..", "..", "config", "market-reference", "approved", "local", "2026-08-17");
-    Assumptions.assumeTrue(
-        Files.isRegularFile(approved.resolve("market_reference.json"))
-            && Files.isRegularFile(approved.resolve("market_reference.sha256"))
-            && Files.isRegularFile(approved.resolve("approval-report.json")),
-        "approved Local artifact is a separate untracked delivery input");
     final VerifiedMarketReferenceArtifact local =
         new MarketReferenceArtifactStartupValidator(new ObjectMapper())
             .validate(

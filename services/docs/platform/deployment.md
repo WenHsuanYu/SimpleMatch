@@ -76,9 +76,9 @@ scheduling, and disruption policies distinct. ADR-0018 does not reduce Staging o
 security or resource requirements. The legacy 15-owner CPU and node counts do not define
 the accepted five-owner capacity.
 
-The reviewed daily artifact normally mounts from an immutable ConfigMap. If its final canonical JSON
-exceeds 900 KiB, a digest-pinned OCI data image populates the same mount path through an init
-container. Both paths give Risk and Matching the approved artifact bytes.
+The reviewed daily artifact is delivered only by an OCI data image. Its init container
+verifies the session's expected checksum before populating the read-only application mount.
+There is no size-based ConfigMap fallback.
 The artifact must not change while the market is open.
 
 ## Service discovery

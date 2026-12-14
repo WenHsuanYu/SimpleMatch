@@ -3,8 +3,7 @@ package com.simplematch.unifiedmarketdata.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -17,7 +16,6 @@ import org.junit.jupiter.api.Timeout;
 
 /** Authenticates the dedicated Unified Flyway and Runtime principals against the real V1. */
 class UnifiedMarketDataOwnerAuthorizationTest {
-  private static final Owner OWNER = Owner.UNIFIED;
   private static final String SCHEMA = "unified_market_data";
 
   @Test
@@ -26,7 +24,7 @@ class UnifiedMarketDataOwnerAuthorizationTest {
     try (var fixture = new UnifiedMarketDataTestDatabase();
         var administrator = fixture.connectAdministrator();
         var runtime = fixture.connect(Principal.UNIFIED_RUNTIME)) {
-      assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
+      assertThat(fixture.install()).isEqualTo(1);
       assertThatThrownBy(() -> UnifiedMarketDataApplication.requireRuntimePrincipal(administrator))
           .isInstanceOf(IllegalStateException.class)
           .hasMessageContaining("dedicated non-migrator runtime principal");
@@ -74,10 +72,9 @@ class UnifiedMarketDataOwnerAuthorizationTest {
   @Timeout(120)
   void restrictedRuntimeSerializesCrossPartitionDuplicateEventIds() throws Exception {
     try (var fixture = new UnifiedMarketDataTestDatabase();
-        var administrator = fixture.connectAdministrator();
         var first = fixture.connect(Principal.UNIFIED_RUNTIME);
         var second = fixture.connect(Principal.UNIFIED_RUNTIME)) {
-      assertThat(fixture.install(administrator, first)).isEqualTo(1);
+      assertThat(fixture.install()).isEqualTo(1);
       final var ledger = new JdbcUnifiedSourceLedger();
       final var generation = new JdbcUnifiedSourceLedger.Generation(
           UUID.randomUUID(), "2026-12-01-regular", LocalDate.of(2026, 12, 1),
@@ -137,9 +134,8 @@ class UnifiedMarketDataOwnerAuthorizationTest {
   @Timeout(120)
   void actualRestrictedRuntimeCanCommitAndVerifySourceLedger() throws Exception {
     try (var fixture = new UnifiedMarketDataTestDatabase();
-        var administrator = fixture.connectAdministrator();
         var runtime = fixture.connect(Principal.UNIFIED_RUNTIME)) {
-      assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
+      assertThat(fixture.install()).isEqualTo(1);
       runtime.setAutoCommit(false);
       try {
         final var ledger = new JdbcUnifiedSourceLedger();
@@ -181,10 +177,8 @@ class UnifiedMarketDataOwnerAuthorizationTest {
     try (var fixture = new UnifiedMarketDataTestDatabase();
         var administrator = fixture.connectAdministrator();
         var runtime = fixture.connect(Principal.UNIFIED_RUNTIME)) {
-      assertThat(fixture.install(administrator, runtime)).isEqualTo(1);
-      assertThat(fixture.install(administrator, runtime)).isZero();
-      assertThat(OWNER.schema()).isEqualTo(SCHEMA);
-      assertThat(OWNER.runtimeRole()).isEqualTo("unified_market_data_runtime");
+      assertThat(fixture.install()).isEqualTo(1);
+      assertThat(fixture.install()).isZero();
 
       try (var accountMigrator = fixture.connect(Principal.ACCOUNT_MIGRATOR);
           var statement = accountMigrator.createStatement()) {

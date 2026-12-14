@@ -4,7 +4,6 @@ import com.simplematch.config.SimpleMatchDataSourceSettings;
 import com.simplematch.queryservice.runtime.QueryAuthorizedReadService;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
 import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
-import com.simplematch.queryservice.runtime.QueryReadCache;
 import com.simplematch.queryservice.store.JdbcQueryProjectionStore;
 import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.Clock;
@@ -70,12 +69,11 @@ public class QueryServicePersistenceConfiguration {
   @Bean
   QueryProjectionRebuildService queryProjectionRebuildService(
       QueryProjectionStore queryProjectionStore,
-      PlatformTransactionManager queryServiceTransactionManager,
-      QueryReadCache queryReadCache) {
+      PlatformTransactionManager queryServiceTransactionManager) {
     final TransactionTemplate rebuildTransaction =
         new TransactionTemplate(queryServiceTransactionManager);
     rebuildTransaction.setTimeout(REBUILD_TRANSACTION_TIMEOUT_SECONDS);
     return new QueryProjectionRebuildService(
-        queryProjectionStore, rebuildTransaction, queryReadCache);
+        queryProjectionStore, rebuildTransaction);
   }
 }

@@ -51,7 +51,7 @@ ordering, eventing, and reliability decisions are in the
 | `matching-engine` | Native C++; five fixed owners | Deterministic partition-owned order books, replay, and Matching-event publication |
 | `persistence` | Java, Spring Cloud | Permanent trades, fills, projections, and critical inbox |
 | Unified Market Data | Java, Spring Cloud | Source-backed committed snapshots, bounded public gRPC streams, and independent recovery |
-| `query-service` | Java, Spring Cloud | Required Phase 1 PostgreSQL-backed read API for order, execution, account-summary, and active-artifact views; current Local business reads do not depend on Redis |
+| `query-service` | Java, Spring Cloud | Required Phase 1 PostgreSQL-backed read API for order, execution, account-summary, and active-artifact views; no Redis cache dependency |
 
 The former `marketdata-publisher` implementation is retired. Reusable pure Market Reference logic
 lives in the offline builder; its runtime database/outbox/Kafka stack is absent from the target
@@ -99,7 +99,7 @@ and public IOC active-processing checks are documented in the
 [current Query service contract](services/docs/query-service/README.md) and its executable
 test owner. [Archived S5 Query evidence](docs/verification/archive/query-service-certification.md)
 describes an earlier two-replica/Redis-outage Local topology;
-the current Local overlay disables Query Redis and uses one `Recreate` Query Pod.
+the current Local overlay uses one `Recreate` Query Pod; the Query Redis cache is retired.
 A new `PASS` requires current-source execution evidence, not the retained Redis verdict.
 
 The exact release scope is defined by the

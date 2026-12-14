@@ -474,8 +474,6 @@ final class KubernetesQueryReplay {
     final var observed = client().read("get", "deployment", WORKLOAD, "-o", "json");
     assertEquals(target.run().runId(), observed.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText());
-    assertEquals(target.replacements().get("simplematch/query-service:local"),
-        observed.at("/spec/template/spec/containers/0/image").asText());
     return observed;
   }
 
@@ -521,8 +519,6 @@ final class KubernetesQueryReplay {
 
     void enable() throws Exception {
       requireDeploymentUid();
-      final var fence = new KubernetesQueryStopFence(context);
-      final var originalTasks = fence.capture();
       final var secret = KubernetesDocuments.data("Secret", OPERATOR_SECRET,
           Map.of("SIMPLEMATCH_QUERY_SERVICE_REBUILD_OPERATOR_TOKEN", operatorToken));
       target.create(secret);
@@ -531,7 +527,7 @@ final class KubernetesQueryReplay {
       assertFalse(createdSecretUid.isBlank());
       scaled = true;
       client().run("", "scale", "deployment/" + WORKLOAD, "--replicas=0");
-      fence.awaitStopped(originalTasks, Duration.ofSeconds(20));
+      target.awaitNoPods(WORKLOAD);
       final var vars = List.of(
           Map.of("name", "SIMPLEMATCH_QUERY_SERVICE_REBUILD_HTTP_ENABLED", "value", "true"),
           Map.of("name", "SIMPLEMATCH_QUERY_SERVICE_REBUILD_OPERATOR_TOKEN",
@@ -556,7 +552,7 @@ final class KubernetesQueryReplay {
       if (scaled) {
         requireDeploymentUid();
         client().run("", "scale", "deployment/" + WORKLOAD, "--replicas=0");
-        awaitReplicas(0);
+        target.awaitNoPods(WORKLOAD);
       }
       if (environmentChanged) {
         requireDeploymentUid();
@@ -572,8 +568,6 @@ final class KubernetesQueryReplay {
         client().execute("", Duration.ofMinutes(3), "rollout", "status",
             "deployment/" + WORKLOAD, "--timeout=180s").checked();
         awaitReplicas(1);
-        context.workloadImages().verifySelected(client(), target.run(),
-            "query-replay-restored", WORKLOAD, 1);
       }
       if (createdSecretUid != null) {
         final var current = client().read("get", "secret", OPERATOR_SECRET, "-o", "json");

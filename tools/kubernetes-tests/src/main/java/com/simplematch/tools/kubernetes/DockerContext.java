@@ -21,7 +21,7 @@ record DockerContext(String name) {
   }
 
   Map<String, String> environment() {
-    return Map.of("DOCKER_CONTEXT", name);
+    return Map.of("DOCKER_CONTEXT", name, "KIND_EXPERIMENTAL_PROVIDER", "docker");
   }
 
   BoundedCommand commands(Path root) {

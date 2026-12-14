@@ -22,7 +22,7 @@ SimpleMatch 的操作流程分成三個層級，先判斷自己正在做哪一�
 
 ### 1.3 Staging / production promotion template
 
-`deploy/k8s/overlays/staging` 與 `deploy/k8s/overlays/production` 不是本機測試環境。它們要求外部 PostgreSQL、Kafka、Redis、TLS/SASL、Secret、正式 registry digest 與真實 FIX counterparty 等環境條件。不要把 repository 中的 placeholder endpoint、CIDR 或 image name 直接套用到正式環境。
+`deploy/k8s/overlays/staging` 與 `deploy/k8s/overlays/production` 不是本機測試環境。它們要求外部 PostgreSQL、Kafka、TLS/SASL、Secret、正式 registry digest 與真實 FIX counterparty 等環境條件。不要把 repository 中的 placeholder endpoint、CIDR 或 image name 直接套用到正式環境。
 
 ---
 
@@ -123,10 +123,10 @@ canonical cluster，必須與 run-owned disposable 驗證叢集區分；所有�
 資源的操作前，須顯式確認 context、namespace 與資源歸屬。
 
 `scripts/build-local-images.sh --tag local` 產生供開發者使用的 `:local`
-映像。完整本機驗證則使用 `local-<nonce>` 標籤，避免不同 Live run 共用同一個
-可變映像名稱。Spring Boot 建置中間映像使用對應的 `-boot` 後綴。驗證必須依
-source fingerprint、run identity 和 image digest 確認身分，不能只憑標籤
-宣告通過。
+映像。完整本機驗證使用獨立的 `verification-local` 標籤，由既有 Gradle
+image lease 避免並行 run 覆寫。正式驗證必須使用乾淨、已提交且執行期間
+不變的 Git revision，並保留 artifact SHA 與 Matching session/image
+digest 的業務身分檢查，不能只憑標籤宣告通過。
 
 ---
 
@@ -144,7 +144,7 @@ source fingerprint、run identity 和 image digest 確認身分，不能只憑�
 | 準備 Kubernetes images | `scripts/prepare-local-kubernetes-images.sh` |
 | 發布 images 並產生 digest lock | `scripts/publish-local-images.sh` |
 | Render local Kubernetes manifest | `scripts/render-local-kubernetes-manifest.sh` |
-| S5 complete-local 驗收 | `./gradlew verifyAll`（未完成的 requirement 由 `verifyAllScope` 拒絕） |
+| S5 complete-local 驗收 | `./gradlew verifyAll`（原生任務與業務斷言決定結果） |
 | Rendered manifest checks | `./gradlew manifestCheck` |
 | Runtime recovery diagnostics | 使用第 13 節的 property-specific focused runners |
 | 資源報告 | `scripts/local-resource-report.sh` |
@@ -253,7 +253,7 @@ Builder entry point：
 ```
 
 Builder 將當日 symbol 獨立分配給五個 Owner，輸出 canonical JSON、
-自動計算的 runtime fingerprint（SHA-256）與 delivery manifest。
+自動計算的 runtime fingerprint（SHA-256）。交付一律使用 OCI data image。
 已存在的當日輸出不可覆寫。Builder 不會自行 apply Kubernetes resource，
 也不會打開交易 session。
 
@@ -337,7 +337,7 @@ kubectl config use-context kind-simplematch-live
 ```
 
 這是 reusable canonical lab 的 context，不是完整 Local `verifyAll`
-要求使用的叢集。`verifyAllScope` 強制 `kubernetesMode=disposable`，
+要求使用的叢集。Kubernetes 驗證使用 `kubernetesMode=disposable`，
 由測試擁有者建立具唯一 run identity 的 disposable kind cluster。
 
 ### 7.2 驗證既有 cluster
@@ -530,18 +530,24 @@ Runtime identity 使用最後一欄的 immutable digest reference，而不是 mu
 ```bash
 bash scripts/render-local-kubernetes-manifest.sh \
   --transport registry \
+  --artifact-image "$MARKET_REFERENCE_IMAGE_DIGEST" \
   --image-lock out/local-images.lock \
   --namespace simplematch-local \
   --output out/simplematch-local.yaml
 ```
 
-Registry full render 會拒絕殘留的 mutable `:local` application image。輸出檔案採 atomic replacement，render 失敗不應破壞上一份有效輸出。
+先由選定交易日的 JSON 與 checksum 建立並發布 OCI data image，將
+`MARKET_REFERENCE_IMAGE_DIGEST` 設為實際 local registry digest reference。
+Registry full render 會拒絕殘留的 mutable `:local` application image
+及未選定的 artifact image。輸出檔案採 atomic replacement，render 失敗
+不應破壞上一份有效輸出。
 
-Kind-load 模式不需要 digest substitution：
+Kind-load 模式保留 application tags，但需先載入選定的 daily OCI data image：
 
 ```bash
 bash scripts/render-local-kubernetes-manifest.sh \
   --transport kind-load \
+  --artifact-image simplematch-market-reference-data:local \
   --namespace simplematch-local \
   --output out/simplematch-local-kind-load.yaml
 ```
@@ -554,23 +560,20 @@ Issue #202 已移除原本獨立的 62-phase Shell certification runner。
 目前完整本機驗收的唯一選取入口：
 
 ```bash
-KAFKA_OPTS="${KAFKA_OPTS:-}"
-export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
 ./gradlew --no-daemon verifyAll
 ```
 
-依 `AGENTS.md`，任何涉及 Kafka 的專案驗證，都須先在**實際執行
-Gradle 的 shell** 保留既有 `KAFKA_OPTS` 並設定 Native Memory Tracking。
-Host export **不會傳入 Kubernetes Pods**。Local broker 與 critical Connect
-不再強制啟用 NMT，也不要求 JRE 提供 `jcmd`；避免額外 JVM 診斷成本。
-Local 記憶體驗收仍要求來源及資源所有權、cgroup current/peak/OOM、
-RSS 與 resource limits；核心測量缺失時一律拒絕 PASS。
+依 2026-12-09 的 #310 修訂，保留既有 `KAFKA_OPTS`；Local 不再強制
+啟用 NMT、`jcmd` 或蒐集 cgroup/RSS/OOM 歷史。資源 requests/limits
+仍為部署配置，實際工作負載、業務及故障恢復測試必須完成。Hosted CI
+與 CDC fixture 亦不再強制 NMT；CDC 保留呼叫者既有選項。參見
+[Kafka 診斷指南](../agents/kafka-verification-diagnostics.md)。
 
 執行前先完成[部署測試預檢](../development/development-workflow.md#deployment-tests)。
-可直接驗證包含 WIP 的工作樹，不必先 commit 或 stash；驗證期間來源須保持穩定，
-且 WIP 結果不等同於已提交版本的驗收。`verifyAllScope` 仍拒絕
-未清理 Kubernetes 資源的保留模式，並檢查 `full-native-dev`、
-`resting-buy` Kubernetes scenario，以及 S5 Shell 數量門檻。
+正式驗證必須從乾淨且已提交的 Git revision 執行，驗證期間來源須保持不變。
+Focused unit tests 可以驗證 WIP，但不得作為正式驗收。完整驗收選擇 `full-native-dev` 與 `resting-buy`，使用 disposable Kubernetes。
+同一 Docker daemon 的固定 `verification-local` 標籤驗證須序列執行，
+不使用 OS lease。必要 fixture 缺失由實際測試報告失敗。
 `verifyAll` 連接 Java、靜態分析、Native、Flyway／依賴、QuickFIX
 與 run-owned Kubernetes 驗證；Kubernetes owner 會準備需要的映像與資源。
 
@@ -641,11 +644,9 @@ runner 會先透過既有 Gradle application task 準備程式，再建立 marke
 
 必要規則及本輪 E 尚待分開評估的責任，見 [E 重審](../plans/archive/category-e-reassessment.md)。
 
-以下保留 #154/#155 時期的 dependency-recovery focused diagnostic。工具仍支援
-`redis`，但現行五 owner Local overlay 已不部署 Redis；不得在目前 Local
-環境將 Redis 指令視為有效測試或要求其 PASS。PostgreSQL/Kafka 的 focused
-fault 僅能在已授權、隔離並確認所有權的測試環境執行；Redis 項目
-另須具備明確部署 Redis 的隔離歷史情境。依實際存在的元件與所需
+以下保留 #154/#155 時期的 PostgreSQL/Kafka dependency-recovery focused diagnostic。
+Redis 專屬診斷及報表判定器已退役。Focused fault 僅能在已授權、隔離並確認
+所有權的測試環境執行。依實際存在的元件與所需
 worker-loss／Pod restart 證據選擇操作，無須先執行已退休的 aggregate runner。
 此工具的**預設 `--fault-mode worker-stop` 會停止整個 kind worker
 container**，其影響跨越該 node 上的所有 namespaces；
@@ -665,8 +666,6 @@ kind cluster/context 與 worker identity；只取得 disposable namespace 授權
 bash scripts/run-local-resilience-dependencies.sh \
   --component postgresql --fault-mode pod-restart --namespace <run-namespace> --namespace-run-id <namespace-run-id>
 bash scripts/run-local-resilience-dependencies.sh \
-  --component redis --fault-mode pod-restart --namespace <run-namespace> --namespace-run-id <namespace-run-id>
-bash scripts/run-local-resilience-dependencies.sh \
   --component kafka --fault-mode pod-restart --namespace <run-namespace> --namespace-run-id <namespace-run-id>
 ```
 
@@ -680,10 +679,7 @@ bash scripts/run-local-resilience-dependencies.sh \
 與 observer-owned 的 `risk_service.cdc_delivery_lag` 分離，不可用來偽造
 CDC 健康資料。Kafka collector 必須驗證並記錄
 三個固定 ordinal 的 cluster/node identity、RF3 marker、兩個存活 broker 與恢復後 ISR3；
-Redis worker-stop 報告必須觀察到新的 Ready Pod 已移到另一個 worker。Redis 同時明確容忍
-自訂 `simplematch.io/portable-workload` 與 Kubernetes node controller 實際使用的
-`node.kubernetes.io/not-ready`/`node.kubernetes.io/unreachable` `NoExecute` taint，三者均為
-30 秒；診斷最多等待 150 秒觀察跨 worker 的新 Pod。worker-stop 後 kubelet 可能將被停止的
+worker-stop 後 kubelet 可能將被停止的
 worker 回報為 `Ready=Unknown`，這與 `Ready=False` 同樣表示該 worker 不可用，只能作為已注入
 worker-stop 的故障證據；健康基線與 worker 恢復仍要求唯一且嚴格的 `Ready=True`，缺少、重複或
 未知的 Ready condition 一律 fail closed。pod-restart 則要求新的 Pod UID，並明確標示
@@ -706,8 +702,8 @@ worker crash 與真正事件 redelivery，但**不驗證** Kubernetes Connect Po
 
 以下保留 #156 原診斷的驗證條件，僅供追溯既有報告。原流程使用具 `disposable`
 ownership label 的 production-like namespace。這些步驟已無可執行的 Shell 入口。
-現行 `recovery-evidence-verifier cdc` 的 Java Module 保留 outbox 與 Kafka publication
-的驗證能力。舊 `scripts/lib/cdc-verifier.sh` 已無執行呼叫者，因此已移除。
+現行 `recovery-evidence-verifier` Java Module 由 CDC 測試直接呼叫 outbox 與 Kafka
+publication API；舊 CDC CLI 和 `scripts/lib/cdc-verifier.sh` 均已退役。
 
 保留規則前先確認它保護的實際風險。已解決問題的 debug 檢查、重複摘要與來源寫法檢查可以刪除。
 必要的 ownership、故障後資料正確性與清理結果則必須透過實際介面保留。
@@ -749,10 +745,8 @@ Issue #202 已將獨立 `run-local-java-placement-serving-check.sh` 與 placemen
 報表／fixtures 退役。原 #157 的獨立 60 秒 Redis outage 診斷及其 PASS 報表是歷史證據，
 不能當成目前版本的部署驗收。
 
-`KubernetesQueryHealth` 是保留在舊 `KubernetesMarketData`／Redis
-情境中的 Java helper。它預期兩個 Query Pod 和 Redis outage，**不是**
-目前 Local `RestingBuyKubernetesTest` 的 R21 驗證 owner。當前 Local
-已改成一個 `Recreate` Query Pod，且不部署 Redis；選定的 Jupiter
+`KubernetesQueryHealth` 與其 Redis outage helper 已退役。當前 Local
+採一個 `Recreate` Query Pod；選定的 Jupiter
 情境呼叫 `KubernetesUnifiedMarketData` 與
 `KubernetesQueryPolicyReplacement`。不能將舊的兩 Pod Redis
 測試或歷史 PASS 當成目前 Local 容錯驗收。
@@ -971,20 +965,17 @@ kind version
 kubectl version --client
 
 # 2. 確認此 Local 5/400 profile 實際選取的已核准 2026-08-17 delivery
-test -f config/market-reference/approved/local/2026-08-17/delivery/manifest.yaml
+test -f config/market-reference/approved/local/2026-08-17/market_reference.json
+test -f config/market-reference/approved/local/2026-08-17/market_reference.sha256
 
-# 3. 在執行 Kafka 驗證的同一個 shell 啟用 NMT（保留既有 JVM options）
-KAFKA_OPTS="${KAFKA_OPTS:-}"
-export KAFKA_OPTS="$KAFKA_OPTS -XX:NativeMemoryTracking=summary"
-
-# 4. 執行 S5 完整本機驗證（須先滿足 verifyAllScope 和工具前提）
+# 3. 執行 S5 完整本機驗證（須先滿足操作與工具前提）
 ./gradlew --no-daemon verifyAll
 
-# 5. 核對原生 Gradle/JUnit 驗收、成功 cleanup、映像身分與 RSS/cgroup/OOM 檢查；JVM NMT 非 Local gate
+# 4. 核對原生 Gradle/JUnit 驗收、業務身分及原生 Kind cleanup
 ```
 
 `-PkubernetesDockerContext=default` 明確覆蓋使用者層級 Gradle properties 可能留存的
-`desktop-linux` 設定。`verifyAllScope` 會在開始部署前拒絕非 `default` 的 Docker context。
+`desktop-linux` 設定。完整 Kubernetes 驗證的設定要求使用 `default` Docker context。
 `verifyAll` 不需要先建立或選取 canonical `simplematch-live` cluster。
 上述 Local delivery 路徑對應 `KubernetesSettings.approvedDelivery(LOCAL_5_400)`；
 `tools/market-reference-builder/config/market-reference/approved/2026-08-17/`

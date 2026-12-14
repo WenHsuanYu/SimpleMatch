@@ -2,7 +2,6 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,8 +34,12 @@ final class RiskCommandProbe {
         "SIMPLEMATCH_RM1_TRADING_DAY", settings.day().toString(),
         "SIMPLEMATCH_RM1_ACCOUNT_ID", accountId.toString(), "SIMPLEMATCH_RM1_SIDE", "BUY",
         "SIMPLEMATCH_RM1_RUN_ID", target.run().runId(), "SIMPLEMATCH_RM1_TIMEOUT_SECONDS", "90")));
-    target.create(new ObjectMapper(new YAMLFactory()).readTree(settings.root().resolve(
-        "deploy/k8s/verification/risk-matching-e2e-verifier-job.yaml").toFile()));
+    final var jobs = KubernetesProfile.renderDocuments(settings.root(),
+        settings.dockerContext().commands(settings.root()), "risk-verifier-oci-artifact");
+    if (jobs.size() != 1) {
+      throw new IllegalStateException("expected one Risk verifier Job");
+    }
+    target.create(jobs.getFirst());
     final String pod = awaitVerifierPod();
     awaitHandoff(pod);
     final Path evidence = Files.createDirectory(

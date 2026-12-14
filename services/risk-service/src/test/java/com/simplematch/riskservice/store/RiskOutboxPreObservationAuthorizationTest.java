@@ -8,11 +8,9 @@ import com.simplematch.riskservice.admission.AdmissionOutboxFactory;
 import com.simplematch.riskservice.admission.AdmissionState;
 import com.simplematch.riskservice.admission.ReservationOutcome;
 import com.simplematch.riskservice.outbox.OutboxRecord;
-import com.simplematch.tools.postgresql.PostgresBootstrap;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
-import com.simplematch.tools.postgresql.RiskRuntimeGrants;
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -24,6 +22,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,14 +36,12 @@ class RiskOutboxPreObservationAuthorizationTest {
   @Test
   @DisplayName("restricted Risk runtime commits Outbox but cannot mutate it before CDC observation")
   void runtimeCanCommitButCannotRewriteUnobservedOutbox() throws Exception {
-    try (var fixture = new RiskDatabase(); var admin = fixture.admin();
+    try (var fixture = new RiskDatabase();
         var runtime = fixture.login(Principal.RISK_RUNTIME)) {
-      assertThat(PostgresMigration.install(admin, fixture.ownership(),
-          fixture.source(Principal.RISK_MIGRATOR), runtime, PostgresMigration.Owner.RISK,
-          "classpath:db/migration/risk-service", RiskRuntimeGrants.current())).isEqualTo(1);
-      assertThat(PostgresMigration.install(admin, fixture.ownership(),
-          fixture.source(Principal.RISK_MIGRATOR), runtime, PostgresMigration.Owner.RISK,
-          "classpath:db/migration/risk-service", RiskRuntimeGrants.current())).isZero();
+      final var flyway = fixture.flyway();
+      assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+      flyway.validate();
+      assertThat(flyway.migrate().migrationsExecuted).isZero();
 
       final DataSource runtimeSource = fixture.source(Principal.RISK_RUNTIME);
       final JdbcTemplate writer = new JdbcTemplate(runtimeSource);
@@ -129,11 +126,9 @@ class RiskOutboxPreObservationAuthorizationTest {
   @Test
   @DisplayName("restricted Risk runtime finalizes the real journal and Outbox transaction")
   void restrictedRuntimeCanFinalizeThroughProductionRepositories() throws Exception {
-    try (var fixture = new RiskDatabase(); var admin = fixture.admin();
+    try (var fixture = new RiskDatabase();
         var runtime = fixture.login(Principal.RISK_RUNTIME)) {
-      assertThat(PostgresMigration.install(admin, fixture.ownership(),
-          fixture.source(Principal.RISK_MIGRATOR), runtime, PostgresMigration.Owner.RISK,
-          "classpath:db/migration/risk-service", RiskRuntimeGrants.current())).isOne();
+      assertThat(fixture.flyway().migrate().migrationsExecuted).isOne();
       final DataSource runtimeSource = fixture.source(Principal.RISK_RUNTIME);
       final var writer = new JdbcTemplate(runtimeSource);
       final var auditor = new JdbcTemplate(fixture.source(Principal.RISK_MIGRATOR));
@@ -230,17 +225,17 @@ class RiskOutboxPreObservationAuthorizationTest {
 
     private RiskDatabase() throws Exception {
       try {
-        postgres.start();
         for (var principal : Principal.values()) {
           passwords.put(principal, ("test-271-" + UUID.randomUUID()).toCharArray());
         }
+        NativePostgresFixture.prepare(postgres, passwords);
+        postgres.start();
         try (var admin = admin(); var statement = admin.createStatement();
             var result = statement.executeQuery(
                 "SELECT system_identifier::text FROM pg_control_system()")) {
           assertThat(result.next()).isTrue();
           systemIdentifier = result.getString(1);
-          PostgresBootstrap.provision(admin, ownership(),
-              principal -> passwords.get(principal).clone());
+          NativePostgresFixture.run(postgres, ownership(), "bootstrap.sql");
         }
       } catch (Exception | Error failure) {
         try {
@@ -271,6 +266,14 @@ class RiskOutboxPreObservationAuthorizationTest {
           principal.role(), new String(passwords.get(principal)));
       result.setSchema("risk_service");
       return result;
+    }
+
+    private Flyway flyway() {
+      return Flyway.configure().dataSource(source(Principal.RISK_MIGRATOR))
+          .schemas("risk_service").createSchemas(false)
+          .locations("classpath:db/migration/risk-service")
+          .callbackLocations("classpath:db/authorization/risk-service")
+          .load();
     }
 
     @Override

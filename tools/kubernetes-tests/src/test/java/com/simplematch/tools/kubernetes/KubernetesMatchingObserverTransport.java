@@ -6,6 +6,7 @@ import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
@@ -43,11 +44,8 @@ final class KubernetesMatchingObserverTransport {
   JsonNode request(String operation, String body, Duration duration) throws Exception {
     final var budget = OperationBudget.start(duration);
     requireAvailableWithinBudget(budget, Duration.ofSeconds(5), lifecycle::requireAvailable);
-    final String unique = "matching-events-page".equals(operation)
-        ? "-" + java.util.UUID.randomUUID() : "";
-    final var log = target.run().evidence().resolve(
-        "kafka-" + operation + unique + "-forward.log");
-    final JsonNode snapshot;
+    final var log = target.run().evidence().resolve(forwardLogName(operation));
+    final HttpResponse<String> response;
     try (var forward = target.client().forward("pod/" + lifecycle.name(), 8081, log, 0,
             budget.remaining(Duration.ofSeconds(30)));
         var http = HttpClient.newBuilder()
@@ -60,16 +58,40 @@ final class KubernetesMatchingObserverTransport {
                   || "initial-open-barriers".equals(operation) ? 30 : 5)))
           .header("Content-Type", "application/json")
           .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-      final var response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new IOException("Kafka " + operation
-            + " observer returned HTTP " + response.statusCode());
-      }
-      snapshot = json.readTree(response.body());
-      budget.remaining();
+      response = http.send(request, HttpResponse.BodyHandlers.ofString());
     }
+    // Retryable classification is permitted only after transport cleanup succeeded.
+    budget.remaining();
+    requireSuccess(operation, response.statusCode(), response.headers());
+    final var snapshot = json.readTree(response.body());
+    budget.remaining();
     Files.delete(log); // Retain failed transport logs for diagnosis.
     return snapshot;
+  }
+
+  static String forwardLogName(String operation) {
+    final String unique = "matching-events-page".equals(operation)
+        || "matching-committed-positions".equals(operation)
+        ? "-" + java.util.UUID.randomUUID() : "";
+    return "kafka-" + operation + unique + "-forward.log";
+  }
+
+  static void requireSuccess(String operation, int status, HttpHeaders headers)
+      throws IOException {
+    if (status == 200) {
+      return;
+    }
+    if ("matching-committed-positions".equals(operation) && status == 503
+        && headers.allValues("Retry-After").equals(List.of("0"))) {
+      throw new StablePositionsUnavailable();
+    }
+    throw new IOException("Kafka " + operation + " observer returned HTTP " + status);
+  }
+
+  static final class StablePositionsUnavailable extends IOException {
+    StablePositionsUnavailable() {
+      super("Kafka stable committed positions are unavailable");
+    }
   }
 
   void invoke(String main, JsonNode command, long offset, String phase) throws Exception {
@@ -96,42 +118,35 @@ final class KubernetesMatchingObserverTransport {
         throw new IllegalArgumentException("invalid Kafka command observation boundary");
       }
       final String source = json.writeValueAsString(commandsBefore);
-      final String path = "/tmp/" + phase + "-commands-before.json";
-      final String received = target.client().execute(source,
-          budget.remaining(Duration.ofSeconds(15)),
-          "exec", "-i", lifecycle.name(), "-c", "observer", "--", "tee", path).checked();
-      if (!source.equals(received)) {
-        throw new IllegalStateException("Kafka command boundary changed during Pod transfer");
-      }
       Files.writeString(target.run().evidence().resolve(
           "matching-" + phase + "-commands-before.json"), source);
       arguments.add("--commands-before");
-      arguments.add(path);
+      arguments.add(source);
     }
     try {
       target.client().execute("", budget.remaining(Duration.ofSeconds(75)),
           arguments.toArray(String[]::new)).checked();
       budget.remaining();
     } catch (Exception | Error failure) {
-      captureFailedObservation(phase, budget, failure);
+      if (commandsBefore != null) {
+        captureFailedObservation(phase, budget, failure);
+      }
       throw failure;
     }
   }
 
   /** Retains diagnostics after a failed observer without replacing the original failure. */
   private void captureFailedObservation(String phase, OperationBudget budget, Throwable failure) {
-    for (String name : List.of("matching-event-observer-verdict.json",
-        "matching-command-observation.json")) {
-      try {
-        final JsonNode recorded = target.client().readWithin(
-            budget.remaining(Duration.ofSeconds(3)),
-            "exec", lifecycle.name(), "-c", "observer", "--",
-            "cat", "/tmp/" + phase + "/" + name);
-        writeHostEvidence(target.run().evidence(), phase, name,
-            json.writeValueAsString(recorded));
-      } catch (Exception diagnosticFailure) {
-        failure.addSuppressed(diagnosticFailure);
-      }
+    final String name = "matching-command-observation.json";
+    try {
+      final JsonNode recorded = target.client().readWithin(
+          budget.remaining(Duration.ofSeconds(3)),
+          "exec", lifecycle.name(), "-c", "observer", "--",
+          "cat", "/tmp/" + phase + "/" + name);
+      writeHostEvidence(target.run().evidence(), phase, name,
+          json.writeValueAsString(recorded));
+    } catch (Exception diagnosticFailure) {
+      failure.addSuppressed(diagnosticFailure);
     }
   }
 
@@ -151,7 +166,6 @@ final class KubernetesMatchingObserverTransport {
       throws IOException {
     final String suffix = switch (name) {
       case "matching-command-observation.json" -> "-command-observation";
-      case "matching-event-observer-verdict.json" -> "-observer-verdict";
       default -> "";
     };
     Files.writeString(evidence.resolve("matching-" + phase + suffix + ".json"), value);

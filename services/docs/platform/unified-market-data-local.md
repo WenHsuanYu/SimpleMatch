@@ -114,20 +114,19 @@ Local workers, three Kafka brokers and RF3/minISR2.
 
 ## Scope of evidence and nonclaims
 
-For every Kafka-related project verification, preserve existing JVM options and
-enable Native Memory Tracking in the invoking shell before running Gradle or
-Kafka tooling:
+Native Memory Tracking is an optional diagnostic for Kafka-related
+verification. Preserve existing JVM options if investigating memory usage:
 
 ```bash
 export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
 ```
 
 A host shell export does **not** automatically propagate into Kubernetes Pods.
-The current Local manifest does not require NMT or `jcmd` in the Kafka
-brokers or critical Connect workers. The acceptance requirement is measured,
-run-owned cgroup current/peak/limits, process RSS, OOM and workload identity.
-Missing or inconsistent core metrics fail closed; host NMT is a separate
-diagnostic and not a substitute for resource evidence.
+The Local acceptance boundary requires neither NMT nor `jcmd`, mandatory
+cgroup/RSS measurements, nor a separate OOM evidence inventory. Preserve
+configured requests/limits, actual workload completion, readiness, business
+fault/recovery assertions and run-owned cleanup. Memory diagnostics may help
+investigate failures; their absence alone is not an acceptance failure.
 
 Source-backed PostgreSQL 18.4 and isolated Kafka 4.4.0 transport tests,
 real gRPC subscriber/bootstrap tests, source-negative tests, a successful
@@ -136,9 +135,9 @@ are component/integration evidence only. They are
 **not** a deployment of the approved Local generation, full #267 five-owner
 stress/resource certification, #268 four-phase public FIX fault acceptance,
 or #269 clean-source `verifyAll`. The withdrawn 30,000,000,000-byte aggregate
-memory cap is not a PASS/FAIL oracle; retain per-container requests/limits and
-real RSS, cgroup peak/OOM, Pod UID, node and scheduling observations when
-authorized run-owned fixtures are exercised.
+memory cap is not a PASS/FAIL oracle. Retain per-container requests/limits,
+actual business Pod/incarnation identities where required, and the selected
+workload and recovery oracles when authorized run-owned fixtures are exercised.
 
 ## 現況與尚未完成的 accepted ADR 義務
 

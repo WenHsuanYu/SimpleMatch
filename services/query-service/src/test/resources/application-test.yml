@@ -11,8 +11,6 @@ simplematch:
       enabled: false
     account-lifecycle:
       enabled: false
-    redis:
-      enabled: false
 
 spring:
   flyway:

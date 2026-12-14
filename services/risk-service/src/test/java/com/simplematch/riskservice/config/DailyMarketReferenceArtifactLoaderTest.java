@@ -6,11 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MarketReferenceValidationException;
 import com.simplematch.marketreference.MatchingTopologyProfile;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.DefaultResourceLoader;
 
@@ -58,15 +57,11 @@ class DailyMarketReferenceArtifactLoaderTest {
   }
 
   @DisplayName("loads the approved Local artifact only for the selected five-owner profile")
+  @Tag("approved-local-artifact")
   @Test
   void requiresExplicitMatchingProfileForApprovedLocalArtifact() {
     final Path approved =
         Path.of("..", "..", "config", "market-reference", "approved", "local", "2026-08-17");
-    Assumptions.assumeTrue(
-        Files.isRegularFile(approved.resolve("market_reference.json"))
-            && Files.isRegularFile(approved.resolve("market_reference.sha256"))
-            && Files.isRegularFile(approved.resolve("approval-report.json")),
-        "approved Local artifact is a separate untracked delivery input");
     final MarketReferenceArtifactProperties properties =
         new MarketReferenceArtifactProperties(
             approved.resolve("market_reference.json").toUri().toString(),

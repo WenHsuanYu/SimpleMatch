@@ -24,21 +24,28 @@ spec:
         - name: flyway
           image: simplematch/flyway-runner:local
           imagePullPolicy: IfNotPresent
-          command: ["/app/run-flyway"]
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
           env:
-            - name: SIMPLEMATCH_FLYWAY_SERVICE_ID
-              value: unified-market-data
-            - name: SIMPLEMATCH_FLYWAY_SCHEMA
+            - name: FLYWAY_USER
+              value: unified_market_data_migrator
+            - name: FLYWAY_SCHEMAS
               value: unified_market_data
-            - name: GRADLE_USER_HOME
-              value: /tmp/gradle
-            - name: SIMPLEMATCH_GRADLE_PROJECT_CACHE_DIR
-              value: /tmp/gradle-project
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: unified-market-data-migrator-secrets
-                  key: postgres_dsn
+            - name: FLYWAY_DEFAULT_SCHEMA
+              value: unified_market_data
+            - name: FLYWAY_LOCATIONS
+              value: filesystem:/flyway/sql/unified-market-data/migration/unified-market-data,filesystem:/flyway/sql/unified-market-data/authorization/unified-market-data,filesystem:/flyway/common
+            - name: FLYWAY_CREATE_SCHEMAS
+              value: "false"
+            - name: FLYWAY_BASELINE_ON_MIGRATE
+              value: "false"
+            - name: FLYWAY_CLEAN_DISABLED
+              value: "true"
+            - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
+              value: "true"
+          envFrom:
+            - secretRef:
+                name: unified-market-data-owner-migration-secrets
           resources:
             requests:
               cpu: 500m
@@ -56,10 +63,6 @@ spec:
           volumeMounts:
             - name: runtime-tmp
               mountPath: /tmp
-            - name: build-output
-              mountPath: /workspace/build
       volumes:
         - name: runtime-tmp
-          emptyDir: {}
-        - name: build-output
           emptyDir: {}

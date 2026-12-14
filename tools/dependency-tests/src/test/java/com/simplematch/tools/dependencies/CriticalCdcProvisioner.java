@@ -1,24 +1,25 @@
 package com.simplematch.tools.dependencies;
 
-import com.simplematch.tools.postgresql.AccountRuntimeGrants;
-import com.simplematch.tools.postgresql.PostgresBootstrap;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
-import com.simplematch.tools.postgresql.PostgresPublications;
-import com.simplematch.tools.postgresql.RiskRuntimeGrants;
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Run-owned PostgreSQL bootstrap, owner Flyway, and authenticated critical CDC startup gate. */
 final class CriticalCdcProvisioner implements AutoCloseable {
-  enum Drift { NONE, MISSING_PUBLICATION, BROAD_PUBLICATION, REVOKED_SELECT }
+  enum Drift {
+    NONE, MISSING_PUBLICATION, BROAD_PUBLICATION, REVOKED_SELECT,
+    CROSS_TABLE_READ, COLUMN_WRITE, DATABASE_CREATE, DEFAULT_FUNCTION_GRANT,
+    MISSING_SCRAM, WRONG_PUBLICATION_OWNER, FUNCTION_EXECUTE
+  }
 
   private final Drift drift;
   private final EnumMap<Principal, char[]> passwords = new EnumMap<>(Principal.class);
@@ -32,6 +33,10 @@ final class CriticalCdcProvisioner implements AutoCloseable {
     for (Principal principal : Principal.values()) {
       passwords.put(principal, ("isolated-cdc-test-" + UUID.randomUUID()).toCharArray());
     }
+  }
+
+  void prepare(PostgreSQLContainer postgres) {
+    NativePostgresFixture.prepare(postgres, passwords);
   }
 
   void install(PostgreSQLContainer postgres, String runId) throws Exception {
@@ -48,29 +53,26 @@ final class CriticalCdcProvisioner implements AutoCloseable {
       }
       final var ownership =
           new RunOwnership(identifier, postgres.getDatabaseName(), systemIdentifier);
-      PostgresBootstrap.provision(admin, ownership, principal -> passwords.get(principal).clone());
-      // Risk is installed through its actual nonprivileged V1 and production grants.
-      final var riskMigrator = source(postgres, Principal.RISK_MIGRATOR);
-      try (var riskRuntime = connection(postgres, Principal.RISK_RUNTIME.role(),
-          password(Principal.RISK_RUNTIME))) {
-        PostgresMigration.install(admin, ownership, riskMigrator, riskRuntime,
-            PostgresMigration.Owner.RISK, "classpath:db/migration/risk-service",
-            RiskRuntimeGrants.current());
-      }
-      try (var accountRuntime = connection(postgres, Principal.ACCOUNT_RUNTIME.role(),
-          password(Principal.ACCOUNT_RUNTIME))) {
-        PostgresMigration.install(admin, ownership, source(postgres, Principal.ACCOUNT_MIGRATOR),
-            accountRuntime, PostgresMigration.Owner.ACCOUNT,
-            "classpath:db/migration/account-service", AccountRuntimeGrants.current());
-      }
-      PostgresPublications.provision(admin, ownership);
+      NativePostgresFixture.run(postgres, ownership, "bootstrap.sql");
+      final var riskFlyway = Flyway.configure()
+          .dataSource(source(postgres, Principal.RISK_MIGRATOR))
+          .schemas("risk_service").createSchemas(false)
+          .locations("classpath:db/migration/risk-service")
+          .callbackLocations("classpath:db/authorization/risk-service").load();
+      riskFlyway.migrate();
+      riskFlyway.validate();
+      final var accountFlyway = Flyway.configure()
+          .dataSource(source(postgres, Principal.ACCOUNT_MIGRATOR))
+          .schemas("account_service").createSchemas(false)
+          .locations("classpath:db/migration/account-service")
+          .callbackLocations("classpath:db/authorization/account-service").load();
+      accountFlyway.migrate();
+      accountFlyway.validate();
+      NativePostgresFixture.run(postgres, ownership, "publications.sql");
       introduceDrift(admin);
-      try (var risk = connection(postgres, Principal.RISK_CDC.role(),
-              password(Principal.RISK_CDC));
-          var account = connection(postgres, Principal.ACCOUNT_CDC.role(),
-              password(Principal.ACCOUNT_CDC))) {
-        PostgresPublications.verifyConnectorReadiness(admin, ownership, risk, account);
-      }
+      NativePostgresFixture.run(postgres, ownership, "publication-readiness.sql");
+      NativePostgresFixture.verifyCdcLogin(postgres, ownership, Principal.RISK_CDC);
+      NativePostgresFixture.verifyCdcLogin(postgres, ownership, Principal.ACCOUNT_CDC);
     }
   }
 
@@ -79,14 +81,26 @@ final class CriticalCdcProvisioner implements AutoCloseable {
       return;
     }
     try (var statement = admin.createStatement()) {
-      if (drift == Drift.MISSING_PUBLICATION) {
-        statement.execute("DROP PUBLICATION dbz_risk_service_outbox");
-      } else if (drift == Drift.BROAD_PUBLICATION) {
-        statement.execute("ALTER PUBLICATION dbz_risk_service_outbox "
-            + "SET (publish = 'insert,update')");
-      } else {
-        statement.execute("REVOKE SELECT ON risk_service.outbox FROM risk_service_cdc");
-      }
+      final String sql = switch (drift) {
+        case MISSING_PUBLICATION -> "DROP PUBLICATION dbz_risk_service_outbox";
+        case BROAD_PUBLICATION -> "ALTER PUBLICATION dbz_risk_service_outbox "
+            + "SET (publish = 'insert,update')";
+        case REVOKED_SELECT -> "REVOKE SELECT ON risk_service.outbox FROM risk_service_cdc";
+        case CROSS_TABLE_READ ->
+            "GRANT SELECT ON risk_service.admission_journal TO risk_service_cdc";
+        case COLUMN_WRITE -> "GRANT UPDATE(payload) ON risk_service.outbox TO risk_service_cdc";
+        case DATABASE_CREATE -> "GRANT CREATE ON DATABASE "
+            + statement.enquoteIdentifier(admin.getCatalog(), true) + " TO risk_service_runtime";
+        case DEFAULT_FUNCTION_GRANT -> "ALTER DEFAULT PRIVILEGES FOR ROLE risk_service_migrator "
+            + "GRANT EXECUTE ON FUNCTIONS TO PUBLIC";
+        case MISSING_SCRAM -> "ALTER ROLE risk_service_runtime PASSWORD NULL";
+        case WRONG_PUBLICATION_OWNER ->
+            "ALTER PUBLICATION dbz_risk_service_outbox OWNER TO risk_service_migrator";
+        case FUNCTION_EXECUTE -> "GRANT EXECUTE ON FUNCTION "
+            + "risk_service.cdc_outbox_envelope_sha256(risk_service.outbox) TO risk_service_cdc";
+        case NONE -> throw new IllegalStateException("Expected a CDC authorization drift");
+      };
+      statement.execute(sql);
     }
   }
 

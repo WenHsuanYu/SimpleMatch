@@ -38,10 +38,6 @@ This repo's Java dependencies use an explicit ownership model.
   `--stacktrace` for failure diagnosis.
 - After changing dependency wiring, validate with a focused module compile or test before running
   broader static analysis.
-- Query Redis security tests use Testcontainers core as a test-only dependency.
-  Versionless catalog aliases use the Spring Boot BOM. Run `./gradlew -q :services:query-service:redisSecurityTest` with Docker and OpenSSL.
-  JUnit owns private temporary certificates and credentials. Testcontainers provides Redis startup, mapped ports, and readiness.
-  JUnit closes the containers after the suite, including setup failures.
 - Query PostgreSQL contracts use Testcontainers PostgreSQL as a test-only dependency.
   `:services:query-service:test` runs the canonical PostgreSQL-backed JDBC and HTTP tests.
   `:services:query-service:postgresJdbcTest` depends on that task without running a second suite.
@@ -49,7 +45,7 @@ This repo's Java dependencies use an explicit ownership model.
   Migration, reset, and HTTP tests retain their existing fixture boundaries. Docker remains
   required for database-backed tests. Neither entry falls back to H2 or skips assertions.
 - `services/query-service` owns the CQRS read-side runtime dependencies: the shared market-reference
-  contract, Spring JDBC, Kafka, Redis, Web, and the service-owned Flyway plugin. Its PostgreSQL
+  contract, Spring JDBC, Kafka, Web, Spring Security, and the service-owned Flyway plugin. Its PostgreSQL
   datasource is supplied by the shared `simplematch-config` auto-configuration, not by a second
   datasource implementation.
 - Flyway dependencies are versionless catalog aliases and resolve exclusively
@@ -114,7 +110,7 @@ This repo is primarily a Gradle/Java workspace today.
 - Native dependencies are installed through **vcpkg** using the manifest at `vcpkg.json`
   and the pinned registries at `vcpkg-configuration.json`.
 - The manifest keeps Protobuf as the native core dependency and groups optional capabilities into
-  `tests`, `rpc`, `messaging`, `postgres`, `redis`, `json-config`, and `observability` features.
+  `tests`, `rpc`, `messaging`, `postgres`, `json-config`, and `observability` features.
 - CMake consumes vcpkg-provided package configuration directly: Protobuf uses
   `find_package(protobuf CONFIG REQUIRED)`, `protobuf::libprotobuf`, and `protobuf_generate()`, while
   GoogleTest uses `find_package(GTest CONFIG REQUIRED)` and the `GTest::` imported targets. Avoid
@@ -259,7 +255,7 @@ It selects Java suites, local FIX certification, Native CTest, static analysis,
 manifest, dependency/Flyway and run-owned Kubernetes checks. The required
 native preset is `full-native-dev`.
 Current-source certification requires the preflight, committed clean build
-inputs, disposable run ownership, actual `verifyAllScope` and full `verifyAll`,
+inputs, disposable run ownership, serialized fixed-tag use and full `verifyAll`,
 with source-aligned evidence and successful cleanup. Do not replace this gate
 with focused tasks, exclusions, `--continue` or the retired Shell phase runner.
 See the [complete Local runbook](../verification/local-production-like-certification.md#complete-local-verification).

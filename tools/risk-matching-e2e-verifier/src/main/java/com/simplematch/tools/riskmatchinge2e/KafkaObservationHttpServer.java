@@ -69,6 +69,9 @@ final class KafkaObservationHttpServer implements AutoCloseable {
     try {
       respond(exchange, 200, mapper.writeValueAsString(snapshotSupplier.get()));
     } catch (RuntimeException failure) {
+      if (failure instanceof KafkaObservationSession.StablePositionsUnavailable) {
+        exchange.getResponseHeaders().set("Retry-After", "0");
+      }
       respond(exchange, 503, "{\"error\":\"Kafka observation unavailable\"}");
     }
   }

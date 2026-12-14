@@ -1,10 +1,8 @@
 package com.simplematch.quickfixgateway.support;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
-import com.simplematch.tools.postgresql.QuickFixRuntimeGrants;
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -12,6 +10,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -31,10 +30,11 @@ public final class QuickFixGatewayTestDatabase implements AutoCloseable {
   /** Starts and provisions the run-owned database, cleaning up on failure. */
   public QuickFixGatewayTestDatabase() throws Exception {
     try {
-      postgres.start();
       for (Principal principal : Principal.values()) {
         passwords.put(principal, UUID.randomUUID().toString().toCharArray());
       }
+      NativePostgresFixture.prepare(postgres, passwords);
+      postgres.start();
       try (var admin = administrator(); var statement = admin.createStatement();
           var result = statement.executeQuery(
               "SELECT system_identifier::text FROM pg_control_system()")) {
@@ -42,8 +42,7 @@ public final class QuickFixGatewayTestDatabase implements AutoCloseable {
           throw new IllegalStateException("Missing run-owned PostgreSQL identity");
         }
         ownership = new RunOwnership(runId, database, result.getString(1));
-        PostgresBootstrap.provision(admin, ownership,
-            principal -> passwords.get(principal).clone());
+        NativePostgresFixture.run(postgres, ownership, "bootstrap.sql");
       }
     } catch (Exception | Error failure) {
       try {
@@ -76,11 +75,13 @@ public final class QuickFixGatewayTestDatabase implements AutoCloseable {
 
   /** Installs or validates Gateway migrations and their exact Runtime policy. */
   public int install() throws SQLException {
-    try (var admin = administrator(); var runtime = login(Principal.QUICKFIX_RUNTIME)) {
-      return PostgresMigration.install(admin, ownership, source(Principal.QUICKFIX_MIGRATOR),
-          runtime, PostgresMigration.Owner.QUICKFIX,
-          "classpath:db/migration/quickfix-gateway", QuickFixRuntimeGrants.current());
-    }
+    final var flyway = Flyway.configure().dataSource(source(Principal.QUICKFIX_MIGRATOR))
+        .schemas("quickfix_gateway").createSchemas(false)
+        .locations("classpath:db/migration/quickfix-gateway")
+        .callbackLocations("classpath:db/authorization/quickfix-gateway").load();
+    final int count = flyway.migrate().migrationsExecuted;
+    flyway.validate();
+    return count;
   }
 
   @Override

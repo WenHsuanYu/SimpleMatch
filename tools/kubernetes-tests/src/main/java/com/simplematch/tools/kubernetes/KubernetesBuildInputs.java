@@ -1,97 +1,48 @@
 package com.simplematch.tools.kubernetes;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.Map;
 
-/** Records deterministic build inputs without caching or reusing a live verification verdict. */
+/** Prepares approved artifact and platform images for the selected scenario. */
 public final class KubernetesBuildInputs {
   private KubernetesBuildInputs() {}
 
-  /** Checks prerequisites before image builds, then binds completed images to unchanged inputs. */
+  /** Pulls platform images and builds the approved artifact image. */
   public static void main(String[] arguments) throws Exception {
     final var settings = KubernetesSettings.selected();
     final var observed = KubernetesPrerequisites.observe(settings);
-    final Path receipt = Path.of(System.getProperty("kubernetesBuildReceipt")).toAbsolutePath();
-    final var json = new ObjectMapper();
-    if (arguments.length != 1) {
-      throw new IllegalArgumentException("expected begin, pull or finish build-input operation");
-    }
-    switch (arguments[0]) {
-      case "begin" -> begin(observed, receipt, json);
-      case "pull" -> pull(settings, observed);
-      case "finish" -> finish(settings, observed, receipt, json);
-      default -> throw new IllegalArgumentException(
-          "expected begin, pull or finish build-input operation");
+    pull(settings, observed);
+    buildArtifactImage(settings, observed.input());
+  }
+
+  private static void buildArtifactImage(KubernetesSettings settings, KubernetesInput input)
+      throws Exception {
+    final Path context = Files.createTempDirectory("simplematch-artifact-image-");
+    final Path artifact = context.resolve("market_reference.json");
+    final Path checksum = context.resolve("market_reference.sha256");
+    try {
+      Files.write(artifact, input.artifactBytes(), StandardOpenOption.CREATE_NEW);
+      Files.writeString(checksum, input.artifact().identity().contentSha256() + "\n",
+          StandardOpenOption.CREATE_NEW);
+      settings.dockerContext().commands(settings.root()).run(settings.dockerContext().command(
+          "build", "--platform", "linux/amd64", "--no-cache", "--file",
+          settings.root().resolve("deploy/docker/market-reference-data.Dockerfile").toString(),
+          "--tag", KubernetesImages.artifactImage(settings.tag()), context.toString()),
+          "", java.time.Duration.ofMinutes(5)).checked();
+    } finally {
+      Files.deleteIfExists(checksum);
+      Files.deleteIfExists(artifact);
+      Files.delete(context);
     }
   }
 
   private static void pull(KubernetesSettings settings, KubernetesPrerequisites inputs)
       throws Exception {
     final var commands = settings.dockerContext().commands(settings.root());
-    inputs.docker().requireCurrent(commands);
     for (String reference : inputs.profile().platformImages()) {
       commands.run(settings.dockerContext().command("pull", "--platform", "linux/amd64", reference),
           "", java.time.Duration.ofMinutes(5)).checked();
-    }
-  }
-
-  private static void begin(KubernetesPrerequisites observed, Path receipt, ObjectMapper json)
-      throws Exception {
-    final Path parent = receipt.getParent();
-    if (parent == null) {
-      throw new IllegalArgumentException("build input receipt must name a file");
-    }
-    Files.createDirectories(parent);
-    Files.write(receipt, json.writeValueAsBytes(Map.of("source_fingerprint",
-        observed.sourceFingerprint(), "daemon_id", observed.daemonId(),
-        "docker_context", observed.docker().context().name(),
-        "scenario", observed.scenario(), "stage", "BUILDING")),
-        StandardOpenOption.CREATE_NEW);
-  }
-
-  private static void finish(KubernetesSettings settings, KubernetesPrerequisites observed,
-      Path receipt, ObjectMapper json) throws Exception {
-    final var before = json.readTree(receipt.toFile());
-    requireIdentity(before, observed);
-    if (!"BUILDING".equals(before.path("stage").asText())) {
-      throw new IllegalStateException("runtime source or Docker changed during image building");
-    }
-    final var images = KubernetesImages.observe(settings, observed.profile());
-    Files.write(receipt, json.writeValueAsBytes(Map.of("source_fingerprint",
-        observed.sourceFingerprint(), "daemon_id", observed.daemonId(),
-        "docker_context", observed.docker().context().name(),
-        "scenario", observed.scenario(), "stage", "IMAGES_BUILT",
-        "images", images.identities())));
-  }
-
-  static void requireCurrent(KubernetesPrerequisites inputs, KubernetesImages images)
-      throws Exception {
-    final String selected = System.getProperty("kubernetesBuildReceipt");
-    if (selected == null) {
-      throw new IllegalArgumentException("use verifyKubernetes to build and bind current images");
-    }
-    final var json = new ObjectMapper();
-    final var receipt = json.readTree(Path.of(selected).toFile());
-    requireIdentity(receipt, inputs);
-    if (!"IMAGES_BUILT".equals(receipt.path("stage").asText())
-        || !json.valueToTree(images.identities()).equals(receipt.path("images"))) {
-      throw new IllegalStateException(
-          "current source, daemon or image identities differ from the build");
-    }
-  }
-
-  private static void requireIdentity(JsonNode receipt, KubernetesPrerequisites inputs) {
-    final var expected = Map.of("source_fingerprint", inputs.sourceFingerprint(),
-        "scenario", inputs.scenario(), "daemon_id", inputs.daemonId(),
-        "docker_context", inputs.docker().context().name());
-    for (var field : expected.entrySet()) {
-      if (!field.getValue().equals(receipt.path(field.getKey()).textValue())) {
-        throw new IllegalStateException("build receipt identity differs: " + field.getKey());
-      }
     }
   }
 

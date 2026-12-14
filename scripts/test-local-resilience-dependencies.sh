@@ -208,17 +208,6 @@ PATH="$fake_bin:$PATH" simplematch_kind_validate_control_plane_stability \
   -s "$control_plane_evidence/after.json" && -s "$control_plane_evidence/events.json" ]] ||
   fail 'control-plane stability evidence was not retained'
 
-redis_marker_value='run-redis-marker'
-[[ "$(resilience_dependency_redis_marker_state "$redis_marker_value" "$redis_marker_value")" == present ]] ||
-  fail 'matching Redis marker response was not classified as present'
-[[ "$(resilience_dependency_redis_marker_state '' "$redis_marker_value")" == absent ]] ||
-  fail 'empty Redis marker response was not classified as absent'
-[[ "$(resilience_dependency_redis_marker_state '(nil)' "$redis_marker_value")" == absent ]] ||
-  fail 'Redis nil marker response was not classified as absent'
-if resilience_dependency_redis_marker_state unexpected "$redis_marker_value" >/dev/null 2>&1; then
-  fail 'unexpected Redis marker response was accepted'
-fi
-
 runtime_script="$script_dir/run-local-resilience-dependencies.sh"
 missing_run_id_output="$fixture_dir/missing-run-id.txt"
 if "$runtime_script" --component postgresql --namespace simplematch-resilience-test \

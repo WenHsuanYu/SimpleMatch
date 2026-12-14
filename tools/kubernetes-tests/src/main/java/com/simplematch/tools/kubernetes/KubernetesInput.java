@@ -1,27 +1,25 @@
 package com.simplematch.tools.kubernetes;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
-import java.util.Base64;
+import java.util.Arrays;
 
 /** Validates the explicitly selected approved delivery before an environment is mutated. */
 final class KubernetesInput {
   private final VerifiedMarketReferenceArtifact artifact;
-  private final ObjectNode configMap;
+  private final byte[] artifactBytes;
 
   private KubernetesInput(VerifiedMarketReferenceArtifact artifact,
-      ObjectNode configMap) {
+      byte[] artifactBytes) {
     this.artifact = artifact;
-    this.configMap = configMap.deepCopy();
+    this.artifactBytes = artifactBytes.clone();
   }
 
   static KubernetesInput load(Path deliveryManifest, LocalDate day) throws IOException {
@@ -30,26 +28,37 @@ final class KubernetesInput {
 
   static KubernetesInput load(Path deliveryManifest, LocalDate day,
       MatchingTopologyProfile profile) throws IOException {
-    final Path manifest = deliveryManifest.toRealPath();
-    final JsonNode document = new ObjectMapper(new YAMLFactory()).readTree(manifest.toFile());
-    final String prefix = "market-reference-" + day.toString().replace("-", "") + "-";
-    if (!"v1".equals(document.path("apiVersion").asText())
-        || !"ConfigMap".equals(document.path("kind").asText())
-        || !document.path("immutable").asBoolean()
-        || !document.path("metadata").path("name").asText().startsWith(prefix)) {
-      throw new IllegalArgumentException("approved delivery must be immutable and match its day");
+    if (!"market_reference.json".equals(deliveryManifest.getFileName().toString())) {
+      throw new IllegalArgumentException("OCI delivery requires the approved raw artifact");
     }
-    final JsonNode data = document.path("binaryData");
-    final byte[] bytes = Base64.getDecoder().decode(data.path("market_reference.json").asText());
-    final String checksum = new String(Base64.getDecoder().decode(
-        data.path("market_reference.sha256").asText()), StandardCharsets.UTF_8).trim();
-    final var verified = new MarketReferenceArtifactStartupValidator(new ObjectMapper())
-        .validate(bytes, checksum, day, profile);
-    return new KubernetesInput(verified, (ObjectNode) document);
+    return loadArtifact(deliveryManifest, day, profile);
   }
 
-  ObjectNode configMap() {
-    return configMap.deepCopy();
+  private static KubernetesInput loadArtifact(Path selected, LocalDate day,
+      MatchingTopologyProfile profile) throws IOException {
+    final byte[] bytes = Files.readAllBytes(selected);
+    final byte[] checksumBytes;
+    try (var input = Files.newInputStream(selected.resolveSibling("market_reference.sha256"))) {
+      checksumBytes = input.readNBytes(67);
+    }
+    if (checksumBytes.length > 66) {
+      throw new IllegalArgumentException("Artifact checksum file is too large");
+    }
+    final String checksum = new String(checksumBytes, StandardCharsets.US_ASCII);
+    if (!checksum.matches("[0-9a-f]{64}(?:\\r?\\n)?")) {
+      throw new IllegalArgumentException("Artifact checksum file has invalid content");
+    }
+    final var verified = new MarketReferenceArtifactStartupValidator(new ObjectMapper())
+        .validate(bytes, checksum.trim(), day, profile);
+    final String content = new String(bytes, StandardCharsets.UTF_8);
+    if (!Arrays.equals(bytes, content.getBytes(StandardCharsets.UTF_8))) {
+      throw new IllegalArgumentException("Artifact is not exact UTF-8 content");
+    }
+    return new KubernetesInput(verified, bytes);
+  }
+
+  byte[] artifactBytes() {
+    return artifactBytes.clone();
   }
 
   VerifiedMarketReferenceArtifact artifact() {

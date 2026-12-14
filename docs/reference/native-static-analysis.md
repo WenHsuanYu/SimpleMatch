@@ -159,10 +159,12 @@ deliberately distinct from the original local 21.1.8 pilot: a 21.1.8
 The workflow does not run `clang-format`. Formatting remains separate.
 The report records the actual enabled checks for its toolchain.
 
-The workflow checks the complete set of Git-tracked handwritten C++
-translation units against the compilation database. It then checks each
-source path reported by `run-clang-tidy` against that set. Matching only
-the number of compiled or scanned units is insufficient. Generated protobuf
+Before analysis, the workflow checks the complete set of Git-tracked
+handwritten C++ translation units against the compilation database using the
+same source filter as `run-clang-tidy`. It requires a successful runner exit
+and a fresh merged YAML export: the pinned runner writes that file only after
+awaiting all selected translation units, including those with no warnings.
+The compilation database must remain unchanged. Generated protobuf
 and third-party translation units remain excluded. The full preset must
 still contain its three generated protobuf units. The enabled check list
 must retain coverage from the seven original approved families (including
@@ -176,11 +178,11 @@ remain advisory. They do not fail the job or establish a clean baseline.
 After a successful analysis, the workflow uploads `native-tidy-report.json`.
 It contains:
 
-- The analyzed commit SHA.
+- The GitHub run's commit SHA, recorded as metadata without a second checkout comparison.
 - The clang-tidy version, expanded check names, analyzed source paths and
-  digests for owned source content, root policy and compilation database.
-  The checkout commit identifies the test child configuration; the advisory
-  report overrides the strict-test severity policy.
+  digest for the generated compilation database. The checkout commit identifies
+  the owned source and both root and test check policies; the advisory report
+  overrides the strict-test severity policy.
 - The warning count, distinct location count, counts by diagnostic tag,
   and one repository-relative example for up to ten frequent tags.
 
@@ -200,10 +202,12 @@ report. **The GitHub job conclusion is the authoritative execution result.**
 Check the actual run, `head_sha`, job conclusion and report before claiming
 Hosted PASS.
 
-The YAML owns tool installation and supply-chain pinning. The CMake
-configure step checks the analyzer version and official runner SHA-256.
-The standard-library helper `tools/native/clang_tidy_ci.py` checks source
-coverage and summarizes the analyzer log. No step repeats these checks.
+The workflow owns tool installation and supply-chain pinning, including
+PyYAML for the native diagnostic export. CMake verifies the analyzer version
+and official runner SHA-256 and keeps the local report target unchanged.
+The CI helper `tools/native/clang_tidy_ci.py` checks source coverage and
+summarizes LLVM's structured diagnostics using PyYAML. The temporary native
+export is not an uploaded artifact. No step repeats these checks.
 The workflow does not add a separate adapter test file.
 
 Before enabling a blocking Native CI lint gate:

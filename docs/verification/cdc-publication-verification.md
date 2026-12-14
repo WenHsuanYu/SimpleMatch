@@ -43,14 +43,12 @@ reset. Conflicting duplicate observations must not skip durable progress.
 Publication success and downstream exactly-once application are distinct
 claims.
 
-Source identity, broker mapping, topic replication and cleanup are verified
-against the current run-owned inputs. The tests use fresh networks and
-containers, loopback-mapped Kafka/Connect ports and actual PostgreSQL,
-Kafka and Connect interfaces; their outcomes are JUnit/Gradle results.
-Selected intermediate `progress.json` or bounded failure observations may
-exist for pre-send auditability and diagnosis, but final `report.json` or
-`failure.json` is not an independent acceptance verdict. A failed cleanup
-must fail verification rather than being replaced by an optimistic report.
+The operator keeps the tested source unchanged and records the revision.
+Broker mapping, topic replication and cleanup remain part of the run-owned
+integration. The tests use fresh networks and containers, loopback-mapped
+Kafka/Connect ports and actual PostgreSQL, Kafka and Connect interfaces.
+JUnit/Gradle own results; unused progress and final report writers are
+retired. A failed cleanup fails verification.
 
 ## Additional transport regression scope
 
@@ -77,21 +75,24 @@ a substitute for the blocked #285 deployment prerequisites.
 ## Execute, diagnose and report
 
 ```sh
-export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"
-./gradlew :tools:dependency-tests:test :tools:recovery-evidence-verifier:test
 ./gradlew verifyCdc
 ```
 
+Native Memory Tracking is optional for diagnosis, not a verification
+prerequisite. Preserve any caller-supplied `KAFKA_OPTS`.
+
 Perform the applicable [Docker preflight](../development/development-workflow.md#deployment-tests)
-before live tests. `verifyCdc` runs the component owner's live tests anew
+before live tests. `verifyCdc` already depends on the ordinary dependency and
+recovery-verifier tests; do not run them separately beforehand. For PostgreSQL,
+and CDC together, use `verifyDependencies` to share task
+dependencies. `verifyCdc` runs the component owner's live tests anew
 while retaining normal dependency/build caches. Inspect Gradle/JUnit test
 results and the run-owned diagnostic directory for a failure; distinguish
-unknown Kafka ACK from confirmed delivery, and source identity drift from
-actual transport faults. Repeat source-aligned verification after a fix,
+unknown Kafka ACK from confirmed delivery. Repeat source-aligned verification after a fix,
 without changing required tests or overriding errors.
 
-The Hosted [CDC workflow](../../.github/workflows/ci-cdc.yml) checks the
-GitHub checkout SHA, validates manifests, runs `verifyCdc` and retains
+The Hosted [CDC workflow](../../.github/workflows/ci-cdc.yml) uses native
+GitHub checkout, validates manifests, runs `verifyCdc` and retains
 native test reports. Source-aligned Java quality and Flyway verification
 remain independently required when their contracts change.
 

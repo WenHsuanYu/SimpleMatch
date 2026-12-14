@@ -26,9 +26,10 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
     if (evidence == null || evidence.isBlank()) {
       throw new IllegalArgumentException("kubernetesEvidence must name a new evidence directory");
     }
-    final String tag = System.getProperty("kubernetesImageTag", "local");
-    if (!tag.matches("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,100}")) {
-      throw new IllegalArgumentException("invalid Kubernetes image tag");
+    final String tag = System.getProperty("kubernetesImageTag", "verification-local");
+    if (!"verification-local".equals(tag)) {
+      throw new IllegalArgumentException(
+          "Local verification uses only the verification-local image tag");
     }
     final String scenario = System.getProperty("kubernetesScenario", "risk-command");
     if (!java.util.Set.of("risk-command", "resting-buy").contains(scenario)) {
@@ -39,7 +40,7 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
         System.getProperty("kubernetesTopologyProfile", "LOCAL_5_400"));
     final KindMode mode = KindMode.parse(System.getProperty("kubernetesMode", "disposable"));
     final String approvedDelivery = "config/market-reference/approved/local/" + day
-        + "/delivery/manifest.yaml";
+        + "/market_reference.json";
     return new KubernetesSettings(root, root.resolve(evidence).normalize(),
         coordinationDirectory(),
         LocalDate.parse(day), root.resolve(System.getProperty("kubernetesDeliveryManifest",

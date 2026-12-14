@@ -16,8 +16,7 @@ dependencies {
     testImplementation(libs.testcontainers.kafka)
     testImplementation("org.apache.kafka:kafka-clients")
     testImplementation(project(":tools:recovery-evidence-verifier"))
-    testImplementation(project(":tools:postgresql-bootstrap"))
-    testImplementation(project(":tools:postgresql-migration"))
+    testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation(project(":services:risk-service")) { isTransitive = false }
     testImplementation(project(":services:account-service")) { isTransitive = false }
     testImplementation(project(":shared-java:simplematch-config")) { isTransitive = false }
@@ -61,7 +60,7 @@ tasks.withType<Test>().configureEach {
     inputs.files(listOf("risk-service", "account-service").map {
         rootProject.file("deploy/compose/$it-outbox-connector.json")
     })
-    inputs.files(listOf("scripts/lib/flyway-services.sh", "deploy/docker/run-flyway",
+    inputs.files(listOf("scripts/lib/flyway-services.sh",
         "scripts/check-service-schema-contracts.sql")
         .map(rootProject::file))
     doFirst {
@@ -116,5 +115,5 @@ rootProject.tasks.register("verifyCdc") {
 rootProject.tasks.register("verifyDependencies") {
     group = "verification"
     description = "Runs all S2 dependency and transport contracts locally or in CI."
-    dependsOn("verifyPostgres", "verifyCdc", ":services:query-service:redisSecurityTest")
+    dependsOn("verifyPostgres", "verifyCdc")
 }

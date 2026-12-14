@@ -1,6 +1,7 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.simplematch.tools.riskmatchinge2e.KafkaRecordObserver.CommandDeadline;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,6 +42,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
   private final int expectedPartitions;
   private final List<TopicPartition> commandPartitions;
   private final List<TopicPartition> eventPartitions;
+  private final Uuid commandTopicId;
   private final Uuid eventTopicId;
 
   AdminKafkaObservationSession(
@@ -77,7 +79,12 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
                       List.of(this.commandsTopic, this.eventsTopic),
                       new DescribeTopicsOptions().timeoutMs(queryTimeoutMillis))
                   .allTopicNames());
-      commandPartitions = requireExpectedPartitions(descriptions.get(this.commandsTopic));
+      final TopicDescription commands = descriptions.get(this.commandsTopic);
+      commandPartitions = requireExpectedPartitions(commands);
+      commandTopicId = commands.topicId();
+      if (commandTopicId == null || Uuid.ZERO_UUID.equals(commandTopicId)) {
+        throw new IllegalStateException("Matching command topic identity is missing");
+      }
       final TopicDescription events = descriptions.get(this.eventsTopic);
       eventPartitions = requireExpectedPartitions(events);
       eventTopicId = events.topicId();
@@ -97,7 +104,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
 
   @Override
   public LogEndPositions captureLogEndPositions() {
-    requireRetainedEventHistory();
+    requireRetainedTopicHistory();
     final Map<TopicPartition, OffsetSpec> requests = new LinkedHashMap<>();
     commandPartitions.forEach(partition -> requests.put(partition, OffsetSpec.latest()));
     eventPartitions.forEach(partition -> requests.put(partition, OffsetSpec.latest()));
@@ -110,7 +117,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
                         .timeoutMs(queryTimeoutMillis))
                 .all());
 
-    requireRetainedEventHistory();
+    requireRetainedTopicHistory();
     return new LogEndPositions(
         toTopicEndPositions(commandsTopic, commandPartitions, result),
         toTopicEndPositions(eventsTopic, eventPartitions, result), eventTopicId.toString());
@@ -118,6 +125,8 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
 
   @Override
   public MatchingCommittedPositions captureMatchingCommittedPositions() {
+    final CommandDeadline deadline = commandDeadline();
+    requireCommandTopicIdentity(deadline);
     final Map<String, ListConsumerGroupOffsetsSpec> groupSpecs = new LinkedHashMap<>();
     for (TopicPartition partition : commandPartitions) {
       final String groupId = "matching-partition-consumer-" + partition.partition();
@@ -129,19 +138,25 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
         await(
             admin.listConsumerGroupOffsets(
                     groupSpecs,
-                    new ListConsumerGroupOffsetsOptions().timeoutMs(queryTimeoutMillis))
-                .all());
+                    new ListConsumerGroupOffsetsOptions().requireStable(true)
+                        .timeoutMs(remainingMillis(deadline)))
+                .all(), deadline);
 
+    // A replacement topic is a fatal identity conflict, not a retryable absent position.
+    requireCommandTopicIdentity(deadline);
     final List<PartitionCommittedOffset> partitions = new ArrayList<>();
     for (TopicPartition partition : commandPartitions) {
       final String groupId = "matching-partition-consumer-" + partition.partition();
       final Map<TopicPartition, OffsetAndMetadata> groupOffsets = result.get(groupId);
-      if (groupOffsets == null || groupOffsets.size() != 1) {
-        throw new IllegalStateException("missing committed position for " + groupId);
+      if (groupOffsets == null || groupOffsets.isEmpty()) {
+        throw new StablePositionsUnavailable("missing committed position for " + groupId);
+      }
+      if (groupOffsets.size() != 1 || !groupOffsets.containsKey(partition)) {
+        throw new IllegalStateException("unexpected committed positions for " + groupId);
       }
       final OffsetAndMetadata offset = groupOffsets.get(partition);
       if (offset == null) {
-        throw new IllegalStateException(
+        throw new StablePositionsUnavailable(
             groupId + " has no committed offset for partition " + partition.partition());
       }
       partitions.add(new PartitionCommittedOffset(partition.partition(), offset.offset()));
@@ -155,11 +170,14 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
     if (!commandsTopic.equals(expectation.before().topic())) {
       throw new IllegalArgumentException("Close Barrier offsets must use " + commandsTopic);
     }
+    final CommandDeadline deadline = commandDeadline();
+    requireCommandTopicIdentity(deadline);
     final List<ObservedRecord> observed =
         commandObserver.collectRange(
             expectation.before().offsetMap(),
             expectation.after().offsetMap(),
-            Duration.ofMillis(queryTimeoutMillis));
+            deadline);
+    requireCommandTopicIdentity(deadline);
     return KafkaMatchingCommandProbe.validateCloseBarriers(commandsTopic, expectation, observed);
   }
 
@@ -169,6 +187,8 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
       throw new IllegalStateException(
           "initial Open Barrier verification requires explicit Local5 matching.commands topology");
     }
+    final CommandDeadline deadline = commandDeadline();
+    requireCommandTopicIdentity(deadline);
     final Map<Integer, Long> start = new LinkedHashMap<>();
     final Map<Integer, Long> end = new LinkedHashMap<>();
     for (int partition = 0; partition < LOCAL_PARTITION_COUNT; partition++) {
@@ -176,7 +196,8 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
       end.put(partition, 1L);
     }
     final List<ObservedRecord> observed = commandObserver.collectRange(
-        Map.copyOf(start), Map.copyOf(end), Duration.ofMillis(queryTimeoutMillis));
+        Map.copyOf(start), Map.copyOf(end), deadline);
+    requireCommandTopicIdentity(deadline);
     return InitialOpenBarrierVerifier.verify(commandsTopic, observed);
   }
 
@@ -188,10 +209,29 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
     return page;
   }
 
+  private void requireRetainedTopicHistory() {
+    final var descriptions = describeTopics(List.of(commandsTopic, eventsTopic), null);
+    requireCommandTopicIdentity(descriptions.get(commandsTopic));
+    requireRetainedEventHistory(descriptions.get(eventsTopic));
+  }
+
+  private void requireCommandTopicIdentity(CommandDeadline deadline) {
+    requireCommandTopicIdentity(
+        describeTopics(List.of(commandsTopic), deadline).get(commandsTopic));
+  }
+
+  private void requireCommandTopicIdentity(TopicDescription description) {
+    requireExpectedPartitions(description);
+    if (!commandTopicId.equals(description.topicId())) {
+      throw new IllegalStateException("Matching command topic instance changed");
+    }
+  }
+
   private void requireRetainedEventHistory() {
-    final var description = await(admin.describeTopics(List.of(eventsTopic),
-        new DescribeTopicsOptions().timeoutMs(queryTimeoutMillis)).allTopicNames())
-        .get(eventsTopic);
+    requireRetainedEventHistory(describeTopics(List.of(eventsTopic), null).get(eventsTopic));
+  }
+
+  private void requireRetainedEventHistory(TopicDescription description) {
     requireExpectedPartitions(description);
     if (!eventTopicId.equals(description.topicId())) {
       throw new IllegalStateException("Matching event topic instance changed");
@@ -255,14 +295,40 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
   }
 
   private <T> T await(KafkaFuture<T> future) {
+    return await(future, null);
+  }
+
+  private <T> T await(KafkaFuture<T> future, CommandDeadline deadline) {
     try {
-      return future.get(queryTimeoutMillis, TimeUnit.MILLISECONDS);
+      final T result = future.get(
+          CommandDeadline.bounded(deadline, Duration.ofMillis(queryTimeoutMillis)).toNanos(),
+          TimeUnit.NANOSECONDS);
+      if (deadline != null) {
+        deadline.requireRemaining(Duration.ofNanos(1));
+      }
+      return result;
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Kafka observation was interrupted", interrupted);
     } catch (ExecutionException | TimeoutException failure) {
       throw new IllegalStateException("Kafka observation did not complete", failure);
     }
+  }
+
+  private Map<String, TopicDescription> describeTopics(
+      List<String> topics, CommandDeadline deadline) {
+    return await(admin.describeTopics(topics, new DescribeTopicsOptions()
+        .timeoutMs(remainingMillis(deadline))).allTopicNames(), deadline);
+  }
+
+  private int remainingMillis(CommandDeadline deadline) {
+    return Math.max(1, Math.toIntExact(
+        CommandDeadline.bounded(deadline, Duration.ofMillis(queryTimeoutMillis)).toMillis()));
+  }
+
+  private CommandDeadline commandDeadline() {
+    return new CommandDeadline(
+        System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(queryTimeoutMillis), System::nanoTime);
   }
 
   private static String requireText(String value, String field) {

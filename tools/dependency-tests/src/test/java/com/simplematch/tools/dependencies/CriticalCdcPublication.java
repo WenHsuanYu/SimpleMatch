@@ -7,8 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.time.Instant;
 import java.util.EnumMap;
 
@@ -16,11 +15,9 @@ import java.util.EnumMap;
 final class CriticalCdcPublication {
   void verify() throws Exception {
     final var environment = CdcEnvironment.criticalCdc();
-    final CdcRunEvidence evidence;
     final KafkaPublication observations;
     try (environment; var credentials = new CriticalCdcProvisioner()) {
       environment.start(credentials);
-      evidence = new CdcRunEvidence(environment);
       final var configurations = new EnumMap<CdcOwner, JsonNode>(CdcOwner.class);
       for (CdcOwner owner : CdcOwner.values()) {
         final JsonNode configuration = environment.connect.captureConfiguration(owner.connector());
@@ -37,7 +34,6 @@ final class CriticalCdcPublication {
         assertEquals(expectedSlot, configuration.path("slot.name").asText());
         assertEquals(owner.schema() + ".outbox", configuration.path("table.include.list").asText());
       }
-      evidence.capture(new ObjectMapper().createObjectNode().put("scenario", "critical-replay"));
 
       final var outboxes = new EnumMap<CdcOwner, CdcOutbox>(CdcOwner.class);
       observations = new KafkaPublication(environment.bootstrap());
@@ -72,18 +68,27 @@ final class CriticalCdcPublication {
         }
       }
     }
-    evidence.complete(environment);
   }
 
   void verifyFailClosedBeforeStartingConnect() throws Exception {
     for (var drift : new CriticalCdcProvisioner.Drift[]{
         CriticalCdcProvisioner.Drift.MISSING_PUBLICATION,
         CriticalCdcProvisioner.Drift.BROAD_PUBLICATION,
-        CriticalCdcProvisioner.Drift.REVOKED_SELECT}) {
+        CriticalCdcProvisioner.Drift.REVOKED_SELECT,
+        CriticalCdcProvisioner.Drift.CROSS_TABLE_READ,
+        CriticalCdcProvisioner.Drift.COLUMN_WRITE,
+        CriticalCdcProvisioner.Drift.DATABASE_CREATE,
+        CriticalCdcProvisioner.Drift.DEFAULT_FUNCTION_GRANT,
+        CriticalCdcProvisioner.Drift.MISSING_SCRAM,
+        CriticalCdcProvisioner.Drift.WRONG_PUBLICATION_OWNER,
+        CriticalCdcProvisioner.Drift.FUNCTION_EXECUTE}) {
       try (var environment = CdcEnvironment.criticalCdc();
           var credentials = new CriticalCdcProvisioner(drift)) {
-        assertThrows(IllegalStateException.class, () -> environment.start(credentials),
+        final var failure = assertThrows(IllegalStateException.class,
+            () -> environment.start(credentials),
             "Critical connector startup must fail on " + drift);
+        assertTrue(failure.getMessage().contains("publication-readiness.sql failed"),
+            "Expected the native authorization gate to reject " + drift);
         assertTrue(environment.brokers.stream().noneMatch(broker -> broker.isRunning()));
         assertFalse(environment.worker.isRunning());
       }

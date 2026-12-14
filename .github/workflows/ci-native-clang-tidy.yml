@@ -33,6 +33,8 @@ env:
   LLVM_VERSION: 21.1.6
   LLVM_TIDY_WHEEL_SHA256: 685e549e80461afb0f0c420ecfd0427e8bf38b927e989bdfee49dab4a9794cd1
   LLVM_RUN_TIDY_SHA256: 2b2bacf525daba5ab183f98fdbd0f21df8bb421e15d938b2245180944186fc73
+  PYYAML_VERSION: 6.0.3
+  PYYAML_WHEEL_SHA256: ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc
 
 jobs:
   advisory:
@@ -70,11 +72,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m venv "$LLVM_VENV"
-          printf 'clang-tidy==%s --hash=sha256:%s\n' \
-            "$LLVM_VERSION" "$LLVM_TIDY_WHEEL_SHA256" |
+          python3.12 -m venv "$LLVM_VENV"
+          printf 'clang-tidy==%s --hash=sha256:%s\nPyYAML==%s --hash=sha256:%s\n' \
+            "$LLVM_VERSION" "$LLVM_TIDY_WHEEL_SHA256" \
+            "$PYYAML_VERSION" "$PYYAML_WHEEL_SHA256" |
             "$LLVM_VENV/bin/python" -m pip install \
-              --no-deps --no-cache-dir --require-hashes -r /dev/stdin
+              --no-deps --no-cache-dir --only-binary=:all: --require-hashes -r /dev/stdin
           curl --fail --location --silent --show-error --retry 3 \
             --output "$LLVM_VENV/bin/run-clang-tidy" \
             "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-${LLVM_VERSION}/clang-tools-extra/clang-tidy/tool/run-clang-tidy.py"
@@ -96,17 +99,11 @@ jobs:
             -DSIMPLEMATCH_CLANG_TIDY_EXECUTABLE="$LLVM_VENV/bin/clang-tidy" \
             -DSIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE="$LLVM_VENV/bin/run-clang-tidy" \
             -DSIMPLEMATCH_EXPECTED_CLANG_TIDY_VERSION="$LLVM_VERSION" \
-            -DSIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256="$LLVM_RUN_TIDY_SHA256"
+            -DSIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256="$LLVM_RUN_TIDY_SHA256" \
+            -DSIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON="$LLVM_VENV/bin/python"
 
       - name: Run report-only analyzer
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake --build --preset full-clang-tidy-report --parallel 2 2>&1 |
-            tee "$RUNNER_TEMP/native-clang-tidy-output.log"
-
-      - name: Record advisory warning summary
-        run: python3 tools/native/clang_tidy_ci.py
+        run: cmake --build --preset full-clang-tidy-report --parallel 2
 
       - name: Upload redacted analyzer evidence
         if: always()

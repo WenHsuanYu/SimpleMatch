@@ -1,5 +1,10 @@
 # Query Security Decision Register
 
+> 2026-12-10 owner decision (#326): Query Redis Cache is fully retired. Earlier cache
+> non-use, TLS/ACL, optional cache and cache-reintroduction provisions below are historical
+> and no longer current acceptance requirements. Preserve PostgreSQL reads, authorization,
+> source identity, and replay contracts.
+
 Status: **Historical approval and planning record. Later-phase mechanisms remain separately gated.**
 Authority: the user-supplied Principal Engineer Review Resolution and A1–A7 addendum.
 Scope is documentation only; the addendum below supplements rather than replaces R1–R8.

@@ -89,17 +89,27 @@ class ManifestSchemaTest {
       }
     }
     assertEquals(expected, allowedLeases);
-    assertFalse(Files.readString(root.resolve("deploy/k8s/overlays/local/kustomization.yaml"))
-        .contains("matching-retired-leases-patch.yaml"),
-        "Current Local source must not depend on deleting ten legacy Lease resources");
+    assertEquals(expected, renderedMatchingLeases(schemas.render("local")));
+  }
+
+  private static List<String> renderedMatchingLeases(String rendered) throws Exception {
+    final var names = new ArrayList<String>();
+    final var mapper = new ObjectMapper(new YAMLFactory());
+    try (var parser = mapper.getFactory().createParser(rendered)) {
+      while (parser.nextToken() != null) {
+        final JsonNode document = mapper.readTree(parser);
+        if ("Lease".equals(document.path("kind").asText())) {
+          names.add(document.path("metadata").path("name").asText());
+        }
+      }
+    }
+    return names.stream().sorted().toList();
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"test", "staging", "production"})
   void rejectsNonLocalVerificationProfiles(String profile) {
     assertThrows(IllegalArgumentException.class, () -> schemas.render(profile));
-    assertThrows(IllegalArgumentException.class,
-        () -> schemas.renderMatchingArtifactOciFallback(profile));
   }
 
   @Test
@@ -136,21 +146,52 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void localMatchingArtifactOciFallbackPreservesPodQos() throws Exception {
-    final JsonNode ordinaryPod = matchingPod(schemas.render("local"));
-    assertTrue(ordinaryPod.path("initContainers").isMissingNode());
-    final String renderedFallback = schemas.renderMatchingArtifactOciFallback("local");
-    schemas.validate(renderedFallback);
-    final JsonNode pod = matchingPod(renderedFallback);
-    assertEquals("market-reference", pod.path("volumes").get(0).path("name").asText());
-    assertTrue(pod.path("volumes").get(0).has("emptyDir"));
-    assertEquals(1, pod.path("initContainers").size());
-    final JsonNode dataImage = pod.path("initContainers").get(0);
-    assertEquals("artifact-data-image", dataImage.path("name").asText());
-    assertEquals("market-reference", dataImage.path("volumeMounts").get(0)
-        .path("name").asText());
-    assertEquals("/work", dataImage.path("volumeMounts").get(0).path("mountPath").asText());
+  void localArtifactOciDeliveryPreservesPodQos() throws Exception {
+    final String rendered = schemas.render("local");
+    schemas.validate(rendered);
+    final JsonNode pod = matchingPod(rendered);
+    final String matchingImage = requireArtifactDataImage(pod, "matching");
+    for (String name : List.of("risk-service", "query-service")) {
+      final var servicePod = resource(rendered, "Deployment", name)
+          .at("/spec/template/spec");
+      assertEquals(matchingImage, requireArtifactDataImage(servicePod, name));
+    }
+    final String verifier = schemas.renderDirectory(
+        root.resolve("deploy/k8s/overlays/risk-verifier-oci-artifact"));
+    schemas.validate(verifier);
+    final var verifierPod = resource(verifier, "Job", "risk-matching-e2e-verifier")
+        .at("/spec/template/spec");
+    assertEquals(matchingImage, requireArtifactDataImage(verifierPod, "verifier"));
     assertLocalMatchingPodQos(pod);
+  }
+
+  private static String requireArtifactDataImage(JsonNode pod, String application) {
+    final var volume = StreamSupport.stream(pod.path("volumes").spliterator(), false)
+        .filter(item -> "market-reference".equals(item.path("name").asText()))
+        .findFirst().orElseThrow();
+    assertTrue(volume.has("emptyDir"));
+    assertFalse(volume.has("configMap"));
+    final var init = StreamSupport.stream(pod.path("initContainers").spliterator(), false)
+        .filter(item -> "artifact-data-image".equals(item.path("name").asText()))
+        .findFirst().orElseThrow();
+    assertTrue(init.path("image").asText().matches(".+@sha256:[0-9a-f]{64}"));
+    assertEquals("market-reference", init.path("volumeMounts").get(0).path("name").asText());
+    assertEquals("/work", init.path("volumeMounts").get(0).path("mountPath").asText());
+    final var approval = StreamSupport.stream(init.path("env").spliterator(), false)
+        .filter(item -> "EXPECTED_ARTIFACT_SHA256".equals(item.path("name").asText()))
+        .findFirst().orElseThrow();
+    assertEquals("matching-session-config",
+        approval.at("/valueFrom/configMapKeyRef/name").asText());
+    assertEquals("market_reference_sha256", approval.at("/valueFrom/configMapKeyRef/key").asText());
+    assertFalse(approval.at("/valueFrom/configMapKeyRef/optional").asBoolean());
+    assertTrue(init.path("command").get(2).asText().contains("sha256sum -c -"));
+    final var mount = StreamSupport.stream(
+            container(pod, application).path("volumeMounts").spliterator(), false)
+        .filter(item -> "market-reference".equals(item.path("name").asText()))
+        .findFirst().orElseThrow();
+    assertEquals("/etc/simplematch/market-reference", mount.path("mountPath").asText());
+    assertTrue(mount.path("readOnly").asBoolean());
+    return init.path("image").asText();
   }
 
   @Test
@@ -249,23 +290,6 @@ class ManifestSchemaTest {
         .at("/spec/template/spec");
     assertEquals("LOCAL_5_400", environment(container(local, "query-service"),
         "SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE"));
-  }
-
-  @Test
-  void localKafkaBrokerAndCriticalConnectDoNotRequireNativeMemoryTracking()
-      throws Exception {
-    final String rendered = schemas.render("local");
-    final JsonNode broker = resource(rendered, "StatefulSet", "kafka")
-        .at("/spec/template/spec");
-    final JsonNode connect = resource(rendered, "Deployment", "kafka-connect")
-        .at("/spec/template/spec");
-    for (var workload : List.of(container(broker, "kafka"),
-        container(connect, "kafka-connect"))) {
-      assertFalse(StreamSupport.stream(workload.path("env").spliterator(), false)
-          .anyMatch(env -> "KAFKA_OPTS".equals(env.path("name").asText())
-              && env.path("value").asText().contains("NativeMemoryTracking=")),
-          "Local broker and Connect should not pay for JVM diagnostics");
-    }
   }
 
   @Test

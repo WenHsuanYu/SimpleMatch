@@ -89,11 +89,4 @@ spec:
         - name: runtime-tmp
           emptyDir: {}
         - name: market-reference
-          configMap:
-            name: matching-daily-artifact
-            optional: false
-            items:
-              - key: market_reference.json
-                path: market_reference.json
-              - key: market_reference.sha256
-                path: market_reference.sha256
+          emptyDir: {}

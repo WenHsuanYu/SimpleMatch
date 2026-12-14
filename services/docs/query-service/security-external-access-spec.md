@@ -1,5 +1,10 @@
 # Query Security and Cache Architecture Specification
 
+> 2026-12-10 owner decision (#326): Query Redis Cache is fully retired. Earlier cache
+> non-use, TLS/ACL, optional cache and cache-reintroduction provisions below are historical
+> and no longer current acceptance requirements. Preserve PostgreSQL reads, authorization,
+> source identity, and replay contracts.
+
 Status: **Conditionally approved architecture. Phase 1 planning history retained.**
 Original reference: `9e68995233f49319974b76f826a59f88f14538cb`.
 Phase 0 source refresh: `8362a165e9ce05dc91247b55c9587866840a32ce` (2026-10-23),

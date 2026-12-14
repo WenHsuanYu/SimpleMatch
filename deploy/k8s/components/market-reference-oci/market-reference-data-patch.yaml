@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-reference-consumer
+spec:
+  template:
+    spec:
+      securityContext:
+        fsGroup: 10001
+      volumes:
+        - name: market-reference
+          configMap: null
+          emptyDir: {}
+      initContainers:
+        - name: artifact-data-image
+          image: simplematch-market-reference-data@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -ec
+            - >-
+              cp /payload/market_reference.json /work/market_reference.json &&
+              cp /payload/market_reference.sha256 /work/market_reference.sha256 &&
+              test "$(cat /work/market_reference.sha256)" = "$EXPECTED_ARTIFACT_SHA256" &&
+              printf '%s  %s\n' "$EXPECTED_ARTIFACT_SHA256" /work/market_reference.json | sha256sum -c -
+          env:
+            - name: EXPECTED_ARTIFACT_SHA256
+              valueFrom:
+                configMapKeyRef:
+                  name: matching-session-config
+                  key: market_reference_sha256
+                  optional: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: market-reference
+              mountPath: /work

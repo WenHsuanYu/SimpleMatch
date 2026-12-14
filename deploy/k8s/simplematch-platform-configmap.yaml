@@ -28,5 +28,3 @@ data:
       market:
         currency: TWD
         time-zone: Asia/Taipei
-      redis:
-        endpoints: redis:6379

@@ -14,13 +14,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Releases an actual public FIX IOC while Query has no Pod or surviving old CRI task. */
+/** Releases an actual public FIX IOC while Query is scaled to zero Pods. */
 final class KubernetesQueryActiveProcessing {
   private final KubernetesBusinessEnvironment.PublicOrder context;
   private final KubernetesCriticalIoc criticalIoc;
   private final ObjectMapper json = new ObjectMapper();
   private final Path evidence;
-  private String cancelledOrderId;
 
   KubernetesQueryActiveProcessing(KubernetesBusinessEnvironment.PublicOrder context,
       KubernetesFixCredentials credentials, KubernetesMatchingEvents events,
@@ -38,8 +37,6 @@ final class KubernetesQueryActiveProcessing {
     assertFalse(uid.isBlank());
     assertEquals(1, deployment.path("spec").path("replicas").asInt(-1));
     assertEquals(1, deployment.path("status").path("readyReplicas").asInt(-1));
-    final var fence = new KubernetesQueryStopFence(context);
-    final var prior = fence.capture();
     final var marketDataPods = marketDataSurvivors();
     criticalIoc.withPrepared(orderKey, evidence, prepared -> {
       context.admission().open(target, "r18-ioc-ready");
@@ -49,22 +46,18 @@ final class KubernetesQueryActiveProcessing {
       boolean scaled = true;
       try {
         target.client().run("", "scale", "deployment/query-service", "--replicas=0");
-        fence.awaitStopped(prior, Duration.ofSeconds(20));
+        assertZero(uid);
         assertEquals(marketDataPods, marketDataSurvivors(),
             "Market Data workloads stopped when Query reached zero Pods");
-        Files.write(evidence.resolve("old-query-tasks.json"), json.writeValueAsBytes(prior));
-        assertZero(uid, fence, prior);
-        assertEquals(marketDataPods, marketDataSurvivors(),
-            "Unified Market Data lost its original live Pod during Query outage");
         // Refresh Gateway's business safety observation while the client remains at its
         // public FIX release barrier; Query is deliberately still absent.
         context.admission().open(target, "r18-ioc-zero-query");
         final var facts = prepared.releaseAndObserve(before, "query-ioc");
-        cancelledOrderId = facts.get("admission").path("orderId").asText();
-        assertZero(uid, fence, prior);
+        assertZero(uid);
+        assertEquals(marketDataPods, marketDataSurvivors(),
+            "Unified Market Data lost its original live Pod during Query outage");
         final var report = new HashMap<String, Object>(facts);
         report.put("queryPodCount", 0);
-        report.put("oldQueryTasksStopped", true);
         Files.write(evidence.resolve("zero-pod-ioc.json"), json.writeValueAsBytes(report));
       } finally {
         if (scaled) {
@@ -74,18 +67,9 @@ final class KubernetesQueryActiveProcessing {
               "deployment/query-service", "--timeout=180s").checked();
           final var restored = requireDeployment(uid);
           assertEquals(1, restored.path("status").path("readyReplicas").asInt(-1));
-          context.workloadImages().verifySelected(target.client(), target.run(),
-              "query-active-restored", "query-service", 1);
         }
       }
     });
-  }
-
-  String cancelledOrderId() {
-    if (cancelledOrderId == null || !Files.exists(evidence.resolve("zero-pod-ioc.json"))) {
-      throw new IllegalStateException("real Y IOC cancellation was not verified");
-    }
-    return cancelledOrderId;
   }
 
   private JsonNode ownedDeployment() throws Exception {
@@ -93,8 +77,6 @@ final class KubernetesQueryActiveProcessing {
         "get", "deployment", "query-service", "-o", "json");
     assertEquals(context.target().run().runId(), value.path("metadata").path("labels")
         .path(OwnedNamespace.OWNER_LABEL).asText());
-    assertEquals(context.target().replacements().get("simplematch/query-service:local"),
-        value.at("/spec/template/spec/containers/0/image").asText());
     return value;
   }
 
@@ -134,9 +116,8 @@ final class KubernetesQueryActiveProcessing {
     return value;
   }
 
-  private void assertZero(String uid, KubernetesQueryStopFence fence,
-      List<KubernetesQueryStopFence.Task> prior) throws Exception {
+  private void assertZero(String uid) throws Exception {
     assertEquals(0, requireDeployment(uid).path("spec").path("replicas").asInt(-1));
-    fence.awaitStopped(prior, Duration.ofSeconds(20));
+    context.target().awaitNoPods("query-service");
   }
 }

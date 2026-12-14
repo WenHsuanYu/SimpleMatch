@@ -7,19 +7,16 @@ import java.util.Objects;
 public final class FinalArtifact {
   private final ArtifactIdentity identity;
   private final byte[] artifactBytes;
-  private final ArtifactDeliveryPlan deliveryPlan;
 
   /** Preserves the exact artifact bytes and the derived runtime identity. */
   public FinalArtifact(
       ArtifactIdentity identity,
-      byte[] artifactBytes,
-      ArtifactDeliveryPlan deliveryPlan) {
+      byte[] artifactBytes) {
     this.identity = Objects.requireNonNull(identity, "final artifact identity is required");
     if (artifactBytes == null || artifactBytes.length == 0) {
       throw new MarketReferenceBuildException("final artifact bytes are required");
     }
     this.artifactBytes = artifactBytes.clone();
-    this.deliveryPlan = Objects.requireNonNull(deliveryPlan, "final delivery plan is required");
   }
 
   /** Returns the immutable final artifact identity. */
@@ -32,8 +29,4 @@ public final class FinalArtifact {
     return artifactBytes.clone();
   }
 
-  /** Returns the selected immutable deployment form. */
-  public ArtifactDeliveryPlan deliveryPlan() {
-    return deliveryPlan;
-  }
 }

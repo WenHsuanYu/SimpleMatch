@@ -6,6 +6,51 @@
 
 **適用範圍**：尚未正式上線、沒有需保護的歷史客戶交易資料之 SimpleMatch Local，目標為五個固定 Matching owners／五個 Kafka partitions、每 owner 最多 400 books、單一 Unified Market Data。使用現行來源、實際隔離 Kafka/PostgreSQL/CDC/QuickFIX 與 disposable kind。**不宣稱**跨區域 HA、Production EOS、無停機升級、實際交易所接入或完整跨 Owner Broker fencing。驗收的是現實可維護的本機系統，而非故障排列組合。
 
+### 2026-12-09 現行驗收修訂（#310、#326、#329）
+
+取消強制記憶體量測、靜態預算、cgroup/RSS/OOM 歷史、Pod/container
+量測歸屬及 JVM 診斷。原有 requests/limits 是部署配置；實際必要工作負載、
+FIX、交易一致性與故障恢復仍須完成。不得以取消量測追溯認定舊 Gate PASS。
+基礎設施清理改用固定 Docker context、唯一 run 名稱、私有 kubeconfig
+與原生 Kind create/delete；拒絕同名既有 cluster，不再維護 daemon ID、
+cluster UID、Node ID 或 volume 清理清冊。本文舊有 UID teardown 或
+memory receipt 敘述以此修訂為準；歷史執行結果保持原樣。
+業務所需的 Pod/container、Lease/PVC、Kafka、PG、artifact/session
+身分與失敗斷言不變。完整 Gate 入口與 CI wiring 不變。
+
+**後續 #326 owner 修訂：** 保留固定 verification-local tag，不使用 OS lease；
+同一 Docker daemon 上的驗證由操作者序列執行。退役記憶體量測測試、
+強制 NMT、自製 Git/build receipt 與 Gradle/CTest 結果監控，CI 配合調整。
+原生任務與測試選擇維持必要業務範圍，所選測試缺少必要 fixture 時直接
+失敗。完整驗收入口仍為未篩選的 verifyAll；先前記錄不追溯改判。
+
+### 2026-12-09 後續驗收修訂（#326、#268）
+
+依 owner 核准的測試責任邊界，R18/R19 的正常 Query 停機以隔離、健康
+Kind/Kubernetes 的原生 graceful scale-down、Pod deletion wait 及零
+desired replicas／無 Query Pods 為準；取消 Docker Node ID、CRI、
+containerd task、Linux PID/start time 與同名替換的物理停止證明。
+不宣稱涵蓋強制刪除、Node partition 或外部替換。保留真實 FIX、Query
+replay／projection、Account 停機期間 Kafka 事件及恢復、新舊授權政策與
+HTTP 連線阻斷（後續 A 修訂退役）；Matching SIGKILL、Lease/PVC fencing 與其他業務契約不變。
+歷史物理停止證據不改寫，也不以新的驗收取代歷史 PASS/FAIL。
+
+### 2026-12-09 後續 A–H 修訂
+
+依 #326 owner 核准，以正常 Kubernetes readiness 取代重複 control-plane
+stability gate；證據路徑失效不得阻止獨立擁有的 cluster cleanup。
+R19 退役 CNI route/interface 稽核及重複 70 格部署授權矩陣，保留真實
+HTTP 阻斷（後續 A 修訂退役）、政策變更與 durable business oracle。Testcontainers D2
+須先證明部分啟動失敗的原生清理再移除自製 inventory。現行交付採
+OCI image only；不再有 ConfigMap fallback。歷史資料與舊證據不改寫。
+
+**2026-12-10 A 現行修訂：** 正常 Local R19 信任健康、隔離 Kubernetes 的
+Pod 生命週期，退役整個舊 HTTP transport verifier、舊 keep-alive／舊端點
+新連線探測及其專屬測試。保留原生 scale-to-zero、bounded Pod deletion wait、
+零 desired replicas／無 Query Pods、rollout、新 Policy 生效、授權變更、
+舊憑證拒絕及 durable Account catch-up。此修訂取消上述舊連線獨立驗收，
+不宣稱緊急斷線、強制刪除或網路分割的安全保證；Matching fencing 不變。
+
 ## 一、Local 必須實現的安全性與功能性
 
 ### 安全性（不得降低）
@@ -188,6 +233,18 @@ Q1–Q12 已取得開發者共識；[實作規格 Issue #315](https://github.com
 - **2026-12-08 #267 source-aligned 診斷（`56e0723f`，非完整 `verifyAll`）**：明確選用 `resting-buy` 執行 `verifyKubernetes`，一個全新 run-owned Kind 完成 Fresh bootstrap、五 Owners、credential denial/recovery；第一波 25/25 public FIX IOC 都收到 pending-new／cancel，第二波另送 25 筆後首筆即被拒，總計 50/250 已送、200 未送，durable stress oracle 未完成。Gateway PostgreSQL audit 證明於 `08:48:27.539Z` 由系統執行 `PAUSE_NEW_ORDERS`，readiness `PAUSE_REQUIRED`，原因 `MATCHING_PARTITION_0_LAGGING`；第二波於 `08:48:27.717Z` 才開始，故拒單並非 TCP timeout。`AdminKafkaAdmissionClient` 比對 Kafka physical end 與各 Matching consumer-group durable committed-next；現行 `TradingSystemComponentAssessment` 對任何 committed < end 均要求暫停，且既有回歸測試刻意保護未提交的 candidate 不得冒充 durable commit。**已證實暫停觸發與來源，尚未證實 Matching 實際處理停滯、觀測競態或可容忍的在途負載；不擅自放寬 fail-closed、減少 250 筆或自動重開。**完整 Gate4／Gate5／#269 繼續 BLOCKED。獨立 [#267 FAIL receipt](https://github.com/WenHsuanYu/SimpleMatch/issues/267#issuecomment-7511502973) 已保存在 GitHub；Kind/容器已精確清理。Retro：stress 與零 lag 即刻暫停策略之間可能存在容量／可用性契約衝突，須先用真 offset/LSO 與處理時序區分正常在途與故障，再以明確安全規格與 RED→GREEN 驗證任何調整。
 
 - **#267 有界 wave 恢復編排修正（待正式 Fresh live 驗收）**：保持真 public FIX 250 筆、每波 25 筆先發後收、同一 FIX session 和 300 秒既有總 budget；每波收到全部真 pending-new／IOC terminal reply 後，以 run-owned Kafka Pod 原生 `kafka-get-offsets.sh --time latest` 取得五分區 **physical `matching.commands` LEO**，另由獨立 Kafka observer 查詢 Matching consumer-group durable committed-next，要求與該波 Open Barrier + 累計命令數完全一致，拒絕額外 append、倒退或超前。observer 的 `log-end-positions` 使用 `read_committed`，取得的是 LSO，**不能用 LSO 或 Gateway status `evaluatedAt` 取代 physical LEO**。獨立 Kafka 排空後，才透過原本的 authenticated operator OPEN 確認下一波可執行；仍須三次真正新的 OPEN_ELIGIBLE 報告，不能自動重開。critical failure、quarantine、意外 Pod 重啟、非 Matching lag、超時或缺少完整交易結果均立即 FAIL。PostgreSQL audit 只容許實際 Matching lag 的系統 pause、被拒絕且未改狀態的 operator OPEN 及明確授權的成功 reopen。**此修正不主張 admission 全程不中斷、零操作介入的吞吐量或已完成 Gate4，且不調整任何生產安全門檻；正式 source/image-bound `verifyAll` 仍是必要的 live oracle。**
+
+**2026-12-11 controlling owner amendment (#267/#325):** 上述 250 筆
+及 interwave operator reopen 為歷史驗證契約。現行 Gate 4 使用 50 筆真實
+FIX IOC（五 Owner 各 10 筆、兩波各 25 筆），Open Barrier 後每個分區
+physical end 與 durable committed-next 必須均為 11。保留每筆 FIX、
+Risk、Account、Matching、Persistence、Query、UMD 與原始 source identity
+斷言。正常負載只觀察 OPEN / OPEN_ELIGIBLE；任何意外 pause 或 interwave
+reopen 均 FAIL。刻意注入的 critical failure 仍須 fail-closed，並由
+operator 明確重新 OPEN。此變更不證明 #325 已部署通過，也不改 production policy。
+Risk credential denial 在移除 run-owned immutable Secret 前，先 native
+scale-to-zero 並等待原 Pod 完全刪除，以免舊 Pod 引用仍維持 kubelet cache；
+仍須驗證無憑證的替代 Pod 未啟動，以及恢復後同一替代 Pod UID Ready。
 
 ## 四、未來要提升至 Staging／Production 的實際補強方向
 

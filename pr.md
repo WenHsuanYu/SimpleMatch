@@ -2,7 +2,7 @@
 > handoff, not a current runbook or current Git/CI status. The former Shell
 > certification/resume entry is retired under Issue #202. For current Local
 > acceptance use `docs/verification/local-production-like-certification.md`
-> and its `verifyAllScope`/`verifyAll` source and ownership checks. Do not
+> and its `verifyAll` task and operator source/ownership requirements. Do not
 > execute historical commands in this record against shared resources.
 
 已依你要求的順序完成：**先定修改規格 → 再實作 → 最後建立 Draft PR**。

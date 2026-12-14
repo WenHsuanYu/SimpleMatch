@@ -1,11 +1,8 @@
 package com.simplematch.queryservice.store;
 
-import com.simplematch.tools.postgresql.PostgresBootstrap;
-import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
-import com.simplematch.tools.postgresql.PostgresBootstrap.RunOwnership;
-import com.simplematch.tools.postgresql.PostgresMigration;
-import com.simplematch.tools.postgresql.PostgresMigration.Owner;
-import com.simplematch.tools.postgresql.QueryRuntimeGrants;
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -13,6 +10,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -31,10 +29,11 @@ final class QueryRuntimeTestDatabase implements AutoCloseable {
 
   QueryRuntimeTestDatabase() throws Exception {
     try {
-      container.start();
       for (Principal principal : Principal.values()) {
         passwords.put(principal, ("test-280-" + UUID.randomUUID()).toCharArray());
       }
+      NativePostgresFixture.prepare(container, passwords);
+      container.start();
       try (var admin = administrator();
           var statement = admin.createStatement();
           var result = statement.executeQuery(
@@ -43,8 +42,7 @@ final class QueryRuntimeTestDatabase implements AutoCloseable {
           throw new IllegalStateException("Missing run-owned PostgreSQL identity");
         }
         systemIdentifier = result.getString(1);
-        PostgresBootstrap.provision(admin, ownership(),
-            principal -> passwords.get(principal).clone());
+        NativePostgresFixture.run(container, ownership(), "bootstrap.sql");
       }
     } catch (Exception | Error failure) {
       try {
@@ -77,16 +75,13 @@ final class QueryRuntimeTestDatabase implements AutoCloseable {
   }
 
   int install() throws SQLException {
-    try (var admin = administrator(); var runtime = login(Principal.QUERY_RUNTIME)) {
-      return PostgresMigration.install(
-          admin,
-          ownership(),
-          source(Principal.QUERY_MIGRATOR),
-          runtime,
-          Owner.QUERY,
-          "classpath:db/migration/query-service",
-          QueryRuntimeGrants.current());
-    }
+    final var flyway = Flyway.configure().dataSource(source(Principal.QUERY_MIGRATOR))
+        .schemas("query_service").createSchemas(false)
+        .locations("classpath:db/migration/query-service")
+        .callbackLocations("classpath:db/authorization/query-service").load();
+    final int count = flyway.migrate().migrationsExecuted;
+    flyway.validate();
+    return count;
   }
 
   @Override

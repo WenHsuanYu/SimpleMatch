@@ -28,16 +28,13 @@ final class KubernetesQueryCredentials {
   private final UUID sellerPrincipal = UUID.randomUUID();
   private final UUID ungrantedPrincipal = UUID.randomUUID();
   private final Instant expiresAt = Instant.now().plus(Duration.ofHours(6));
-
-  KubernetesQueryCredentials(UUID account) {
-    this(account, UUID.randomUUID());
-  }
+  private String postgresDsn;
 
   KubernetesQueryCredentials(UUID account, UUID seller) {
     this.account = java.util.Objects.requireNonNull(account);
     this.seller = java.util.Objects.requireNonNull(seller);
     if (account.equals(seller)) {
-      throw new IllegalArgumentException("the Query C/Y matrix needs distinct Accounts");
+      throw new IllegalArgumentException("Query policy transitions need distinct Accounts");
     }
   }
 
@@ -59,6 +56,7 @@ final class KubernetesQueryCredentials {
   }
 
   Map<String, String> secret(String dsn) throws Exception {
+    postgresDsn = java.util.Objects.requireNonNull(dsn);
     return secret(dsn, 1, tokens());
   }
 
@@ -82,7 +80,7 @@ final class KubernetesQueryCredentials {
   }
 
   /** Rotates credentials while preserving Principal identities across policy generations. */
-  Generation replacement(int version, String dsn) throws Exception {
+  Generation replacement(int version) throws Exception {
     if (version != 2 && version != 3) {
       throw new IllegalArgumentException("unsupported Query replacement generation");
     }
@@ -90,8 +88,8 @@ final class KubernetesQueryCredentials {
     final String nextOperations = token();
     final String nextRetainedReader = token();
     final var current = tokens(nextRetainedReader, token(), nextReader, nextOperations, token());
-    return new Generation(version, nextReader, nextOperations, nextRetainedReader,
-        current, secret(dsn, version, current));
+    return new Generation(version, current,
+        secret(java.util.Objects.requireNonNull(postgresDsn), version, current));
   }
 
   private static void principal(StringBuilder output, int index, UUID identity,
@@ -126,8 +124,7 @@ final class KubernetesQueryCredentials {
   }
 
   /** Private credentials are returned only to the in-process live verifier, never to evidence. */
-  record Generation(int version, String readerToken, String operationsToken,
-      String retainedReaderToken, Map<String, String> tokens,
+  record Generation(int version, Map<String, String> tokens,
       Map<String, String> secret) {
     Generation {
       tokens = Map.copyOf(tokens);
