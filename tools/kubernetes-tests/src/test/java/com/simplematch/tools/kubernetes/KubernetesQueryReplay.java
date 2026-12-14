@@ -33,7 +33,17 @@ final class KubernetesQueryReplay {
   private static final String ACCOUNT = "account.lifecycle";
   private static final int OFFSET_RESET_ATTEMPTS = 3;
   private static final Duration REPLAY_BUDGET = Duration.ofMinutes(5);
+  private static final String SOURCE_CHECKPOINTS =
+      """
+      SELECT COALESCE(json_agg(json_build_object(
+        'topic', source_topic, 'partition', partition_id, 'offset', last_processed_offset,
+        'state', recovery_state, 'sourceTopicId', source_topic_id)
+        ORDER BY source_topic, partition_id), '[]'::json)::text
+      FROM query_service.projection_checkpoint
+      WHERE source_topic IN ('matching.events', 'account.lifecycle');
+      """;
   private final KubernetesBusinessEnvironment.PublicOrder context;
+  private final KubernetesMatchingEvents events;
   private final MatchingTopologyProfile profile;
   private final KubernetesScenarioTarget target;
   private final ObjectMapper json = new ObjectMapper();
@@ -43,8 +53,10 @@ final class KubernetesQueryReplay {
   private final JsonNode originalEnvironment;
   private final String operatorToken;
 
-  KubernetesQueryReplay(KubernetesBusinessEnvironment.PublicOrder context) throws Exception {
+  KubernetesQueryReplay(KubernetesBusinessEnvironment.PublicOrder context,
+      KubernetesMatchingEvents events) throws Exception {
     this.context = context;
+    this.events = java.util.Objects.requireNonNull(events);
     profile = KubernetesExpectedTopology.from(context);
     target = context.target();
     evidence = Files.createDirectory(target.run().evidence().resolve("query-replay"));
@@ -75,40 +87,41 @@ final class KubernetesQueryReplay {
 
   void verify(KubernetesQueryBusinessRead business, KubernetesQueryExecution execution)
       throws Exception {
-    final var start = Map.of(MATCHING, offsets(MATCHING, "-2"),
-        ACCOUNT, offsets(ACCOUNT, "-2"));
-    final var end = Map.of(MATCHING, offsets(MATCHING, "-1"),
-        ACCOUNT, offsets(ACCOUNT, "-1"));
-    for (String topic : List.of(MATCHING, ACCOUNT)) {
-      for (int partition = 0; partition < profile.partitionCount(); partition++) {
-        assertTrue(start.get(topic).get(partition) <= end.get(topic).get(partition),
-            "Kafka source boundary is not monotonic");
-      }
+    final var matching = KubernetesUnifiedSourceCompletenessOracle.visibleBoundary(
+        events::positions, events::eventPage);
+    final var accountStart = offsets(ACCOUNT, "-2");
+    final var accountEnd = offsets(ACCOUNT, "-1");
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
+      assertTrue(accountStart.get(partition) <= accountEnd.get(partition),
+          "Account Kafka source boundary is not monotonic");
     }
+    final var expectedNexts = Map.of(MATCHING, matching.nexts(), ACCOUNT, accountEnd);
+    final var sourceBoundaries = Map.of("matchingEvents", matching,
+        "accountLifecycle", Map.of("earliest", accountStart, "latest", accountEnd));
     Files.write(evidence.resolve("source-boundaries.json"),
-        json.writeValueAsBytes(Map.of("earliest", start, "latest", end)));
+        json.writeValueAsBytes(sourceBoundaries));
     try (var temporary = new TemporaryAdapter()) {
       temporary.enable();
       resetProjection();
-      assertResetCleared(execution);
+      assertResetCleared(execution, matching.topicId());
       awaitInactiveGroups();
-      for (String topic : List.of(MATCHING, ACCOUNT)) {
-        resetGroup(topic, start.get(topic));
-      }
+      // Matching seeks from its reset PG pins; the Kafka group must not authorize that replay.
+      resetAccountGroup(accountStart);
       client().run("", "rollout", "restart", "deployment/" + WORKLOAD);
       client().execute("", REPLAY_BUDGET, "rollout", "status", "deployment/" + WORKLOAD,
           "--timeout=300s").checked();
-      awaitCaughtUp(end);
-      verifySourceCheckpoints(end);
+      awaitCaughtUp(expectedNexts);
+      verifySourceCheckpoints(expectedNexts, matching.topicId());
       business.replayed("replayed-with-operator");
       execution.replayed("cross-replayed-with-operator");
-      Files.write(evidence.resolve("rebuild-observation.json"), json.writeValueAsBytes(Map.of(
-          "runId", target.run().runId(), "namespace", target.namespace(),
-          "deploymentUid", deploymentUid, "sourceBoundaries", end,
-          "queryBusinessRebuilt", true)));
     }
+    matching.requireUnchanged(events.positions());
     business.replayed();
     execution.replayed();
+    Files.write(evidence.resolve("rebuild-observation.json"), json.writeValueAsBytes(Map.of(
+        "runId", target.run().runId(), "namespace", target.namespace(),
+        "deploymentUid", deploymentUid, "sourceBoundaries", sourceBoundaries,
+        "queryBusinessRebuilt", true)));
   }
 
   private void resetProjection() throws Exception {
@@ -138,7 +151,8 @@ final class KubernetesQueryReplay {
     return http.send(request, HttpResponse.BodyHandlers.ofString());
   }
 
-  private void assertResetCleared(KubernetesQueryExecution execution) throws Exception {
+  private void assertResetCleared(KubernetesQueryExecution execution, String topicId)
+      throws Exception {
     final var postgres = new KubernetesPostgres(target);
     final String count =
         postgres
@@ -162,6 +176,10 @@ final class KubernetesQueryReplay {
             .strip();
     assertEquals("0", orders,
         "Query reset must clear order rows before replay is allowed to start");
+    final var zero = Map.of(0, 0L, 1, 0L, 2, 0L, 3, 0L, 4, 0L);
+    assertTrue(checkpointsMatch(json.readTree(postgres.execute(SOURCE_CHECKPOINTS, Map.of())),
+        Map.of(MATCHING, zero, ACCOUNT, zero), topicId),
+        "Query reset must retain the five Matching topic pins at their empty positions");
   }
 
   private void awaitInactiveGroups() throws Exception {
@@ -188,43 +206,49 @@ final class KubernetesQueryReplay {
     }
   }
 
-  private void verifySourceCheckpoints(Map<String, Map<Integer, Long>> end) throws Exception {
+  private void verifySourceCheckpoints(Map<String, Map<Integer, Long>> end, String topicId)
+      throws Exception {
     final var postgres = new KubernetesPostgres(target);
-    final var result =
-        json.readTree(
-            postgres.execute(
-                """
-                SELECT COALESCE(json_agg(json_build_object(
-                  'topic', source_topic, 'partition', partition_id,
-                  'offset', last_processed_offset, 'state', recovery_state)
-                  ORDER BY source_topic, partition_id), '[]'::json)::text
-                FROM query_service.projection_checkpoint
-                WHERE source_topic IN ('matching.events', 'account.lifecycle');
-                """,
-                Map.of()));
-    assertTrue(result.isArray());
+    final var result = postgres.await(SOURCE_CHECKPOINTS, Map.of(),
+        rows -> checkpointsMatch(rows, end, topicId), REPLAY_BUDGET);
+    Files.write(evidence.resolve("replayed-checkpoints.json"), json.writeValueAsBytes(result));
+  }
+
+  static boolean checkpointsMatch(JsonNode result, Map<String, Map<Integer, Long>> end,
+      String topicId) {
+    if (!result.isArray() || !end.keySet().equals(java.util.Set.of(MATCHING, ACCOUNT))
+        || end.values().stream().anyMatch(nexts ->
+            !nexts.keySet().equals(java.util.Set.of(0, 1, 2, 3, 4)))) {
+      return false;
+    }
     final var seen = new HashSet<String>();
     for (var row : result) {
       final String topic = row.path("topic").asText();
       final int partition = row.path("partition").asInt(-1);
-      assertTrue(end.containsKey(topic) && partition >= 0
-          && partition < profile.partitionCount());
-      final String key = topic + ":" + partition;
-      assertTrue(seen.add(key), "duplicate Query source checkpoint");
-      assertEquals("READY", row.path("state").asText());
-      assertEquals(end.get(topic).get(partition) - 1,
-          row.path("offset").asLong(-1),
-          "Query source checkpoint differs from the captured Kafka high-water offset: " + key);
+      if (!end.containsKey(topic) || !end.get(topic).containsKey(partition)
+          || !row.path("partition").isIntegralNumber()
+          || !row.path("partition").canConvertToInt()
+          || !seen.add(topic + ":" + partition) || !"READY".equals(row.path("state").asText())
+          || !row.path("offset").isIntegralNumber() || !row.path("offset").canConvertToLong()
+          || row.path("offset").asLong() != end.get(topic).get(partition) - 1L) {
+        return false;
+      }
+      if (MATCHING.equals(topic) && !topicId.equals(row.path("sourceTopicId").asText())) {
+        return false;
+      }
+      if (ACCOUNT.equals(topic) && end.get(topic).get(partition) == 0L) {
+        return false;
+      }
     }
     for (String topic : List.of(MATCHING, ACCOUNT)) {
-      for (int partition = 0; partition < profile.partitionCount(); partition++) {
-        if (end.get(topic).get(partition) > 0) {
-          assertTrue(seen.contains(topic + ":" + partition),
-              "Query replay did not reconstruct a required source checkpoint");
+      for (var expected : end.get(topic).entrySet()) {
+        if ((MATCHING.equals(topic) || expected.getValue() > 0L)
+            && !seen.contains(topic + ":" + expected.getKey())) {
+          return false;
         }
       }
     }
-    Files.write(evidence.resolve("replayed-checkpoints.json"), json.writeValueAsBytes(result));
+    return true;
   }
 
   private Map<Integer, Long> offsets(String topic, String time) throws Exception {
@@ -262,14 +286,13 @@ final class KubernetesQueryReplay {
     return Map.copyOf(rows);
   }
 
-  private void resetGroup(String topic, Map<Integer, Long> earliest) throws Exception {
+  private void resetAccountGroup(Map<Integer, Long> earliest) throws Exception {
     requireBroker();
-    final String group = MATCHING.equals(topic)
-        ? "query-service-matching-events" : "query-service-account-lifecycle";
+    final String group = "query-service-account-lifecycle";
     final String filename = "/tmp/query-reset-" + UUID.randomUUID() + ".txt";
     final var offsetsFile = new StringBuilder();
     for (int partition = 0; partition < profile.partitionCount(); partition++) {
-      offsetsFile.append(topic).append(',').append(partition).append(',')
+      offsetsFile.append(ACCOUNT).append(',').append(partition).append(',')
           .append(earliest.get(partition)).append('\n');
     }
     try {
@@ -295,8 +318,8 @@ final class KubernetesQueryReplay {
             "--bootstrap-server", "kafka:9092", "--group", group, "--describe").checked();
         Files.writeString(evidence.resolve(group + "-describe-attempt-" + attempt + ".txt"),
             DiagnosticText.redact(groupState));
-        if (resetReportedAtBoundaries(profile, group, topic, output, earliest)
-            && groupAtBoundaries(profile, topic, groupState, earliest)) {
+        if (resetReportedAtBoundaries(profile, group, ACCOUNT, output, earliest)
+            && groupAtBoundaries(profile, ACCOUNT, groupState, earliest)) {
           Files.writeString(evidence.resolve(group + "-reset.txt"),
               DiagnosticText.redact(output));
           return;
@@ -342,7 +365,13 @@ final class KubernetesQueryReplay {
     if (end.size() != profile.partitionCount()) {
       throw new IllegalArgumentException("replay comparison needs all source partitions");
     }
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
+      if (end.getOrDefault(partition, -1L) < 0L) {
+        throw new IllegalArgumentException("replay comparison has an invalid source partition");
+      }
+    }
     final var seen = new HashSet<Integer>();
+    final boolean matching = MATCHING.equals(topic);
     boolean caughtUp = true;
     for (String line : output.lines().toList()) {
       final var columns = columns(line);
@@ -351,18 +380,24 @@ final class KubernetesQueryReplay {
       }
       try {
         final int partition = Integer.parseInt(columns.get(2));
-        final long current = Long.parseLong(columns.get(3));
-        final long lag = Long.parseLong(columns.get(5));
         if (partition < 0 || partition >= profile.partitionCount() || !seen.add(partition)
             || !end.containsKey(partition)) {
           throw new IllegalArgumentException("Query replay has an unexpected Kafka partition");
         }
-        caughtUp &= current == end.get(partition) && lag == 0;
+        final long current = matching && "-".equals(columns.get(3))
+            ? 0L : Long.parseLong(columns.get(3));
+        caughtUp &= current == end.get(partition);
+        if (!matching) {
+          caughtUp &= Long.parseLong(columns.get(5)) == 0L;
+        }
       } catch (NumberFormatException invalid) {
         return false;
       }
     }
-    return caughtUp && seen.size() == profile.partitionCount();
+    return caughtUp && (matching
+        ? end.entrySet().stream().allMatch(expected -> expected.getValue() == 0L
+            || seen.contains(expected.getKey()))
+        : seen.size() == profile.partitionCount());
   }
 
   static boolean groupAtBoundaries(

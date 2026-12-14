@@ -1,10 +1,16 @@
 package com.simplematch.quickfixgateway.store;
 
+import com.simplematch.config.delivery.KafkaMatchingReadCursor.ReadPosition;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.FinalFixDeliveryIntent;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Coordinates the Gateway's final-event inbox, delivery ledger, and consumer progress adapters.
@@ -14,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  */
 public class JdbcFinalFixDeliveryStore {
   private final JdbcTemplate jdbcTemplate;
+  private final TransactionTemplate transactions;
 
   /**
    * Creates the Gateway-owned final-event persistence facade.
@@ -22,7 +29,9 @@ public class JdbcFinalFixDeliveryStore {
    * transaction-participating data source.
    */
   public JdbcFinalFixDeliveryStore(JdbcTemplate jdbcTemplate) {
-    this.jdbcTemplate = new JdbcTemplate(jdbcTemplate.getDataSource());
+    final var dataSource = Objects.requireNonNull(jdbcTemplate.getDataSource());
+    this.jdbcTemplate = new JdbcTemplate(dataSource);
+    transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
   }
 
   /** Claims exact raw final-event bytes or detects a conflicting reuse of the event identity. */
@@ -50,9 +59,31 @@ public class JdbcFinalFixDeliveryStore {
         new FinalFixDeliveryKafkaPosition(kafkaPartition, kafkaOffset, observedAtUnixMs));
   }
 
+  /** Advances a pinned checkpoint after exact inbox validation, or accepts its exact retry. */
+  public void advanceVerifiedProgress(
+      ReadPosition position, FinalMatchingEventEnvelope envelope, long observedAtUnixMs,
+      boolean duplicate) {
+    FinalFixDeliveryProgressStore.advanceVerified(
+        jdbcTemplate, position, envelope.eventIdBytes(), observedAtUnixMs, duplicate);
+  }
+
   /** Returns durable last-processed offsets for the final-event consumer. */
   public Map<Integer, Long> loadLastProcessedOffsets() {
     return FinalFixDeliveryProgressStore.loadLastProcessedOffsets(jdbcTemplate);
+  }
+
+  /** Pins the entire Kafka topic instance atomically and returns assigned next offsets. */
+  public Map<Integer, Long> pinAndLoad(String topicId, Set<Integer> partitions) {
+    final var assigned = Set.copyOf(partitions);
+    if (topicId == null || topicId.isBlank() || assigned.isEmpty()) {
+      throw new IllegalArgumentException("Missing Gateway Kafka source identity");
+    }
+    if (assigned.stream().anyMatch(partition -> partition < 0
+        || partition >= MatchingTopologyProfile.LOCAL_5_400.partitionCount())) {
+      throw new IllegalArgumentException("Unexpected Gateway Kafka partition");
+    }
+    return Objects.requireNonNull(transactions.execute(
+        ignored -> FinalFixDeliveryProgressStore.pinPartitions(jdbcTemplate, topicId, assigned)));
   }
 
   /** Returns a deterministic bounded batch of delivery intents that have not been socket-sent. */

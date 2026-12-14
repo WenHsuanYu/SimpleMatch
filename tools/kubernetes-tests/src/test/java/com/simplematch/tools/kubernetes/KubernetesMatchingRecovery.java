@@ -145,7 +145,9 @@ final class KubernetesMatchingRecovery {
           && runtime.path("admission").path("recovery_complete").asBoolean()
           && runtime.path("highest_contiguous_completed_offset").asLong(-1) >= inputOffset) {
         save("matching-recovery-runtime.json", runtime);
-        assertEquals(name + ":" + ownerUid, runtime.path("admission").path("owner_id").asText());
+        assertTrue(runtime.path("admission").path("owner_id").asText()
+            .matches(java.util.regex.Pattern.quote(name + ":" + ownerUid)
+                + ":[0-9a-f]{32}"), "Replacement Pod must own a process incarnation");
         assertEquals(partition, runtime.path("admission").path("partition_id").asInt());
         return;
       }

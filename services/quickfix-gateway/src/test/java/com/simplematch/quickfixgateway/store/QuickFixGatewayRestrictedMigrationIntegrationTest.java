@@ -16,10 +16,10 @@ import quickfix.JdbcStoreFactory;
 import quickfix.SessionID;
 import quickfix.SessionSettings;
 
-/** Verifies the real QuickFIX V1 through the restricted #274/#275 PostgreSQL installer. */
+/** Verifies the current QuickFIX schema through the restricted PostgreSQL installer. */
 class QuickFixGatewayRestrictedMigrationIntegrationTest {
   @Test
-  void freshV1InstallsWithoutDatabaseCreateAndRuntimeCannotEscalate() throws Exception {
+  void freshSchemaInstallsWithoutDatabaseCreateAndRuntimeCannotEscalate() throws Exception {
     try (var fixture = new QuickFixGatewayTestDatabase();
         var admin = fixture.administrator();
         var runtime = fixture.login(Principal.QUICKFIX_RUNTIME)) {
@@ -31,14 +31,14 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
             .isFalse();
       }
 
-      assertEquals(1, fixture.install());
+      assertEquals(2, fixture.install());
       assertEquals(0, fixture.install());
 
       try (var migrator = fixture.login(Principal.QUICKFIX_MIGRATOR)) {
         assertThat(scalar(migrator,
             "SELECT COUNT(*) FROM quickfix_gateway.flyway_schema_history "
-                + "WHERE version = '1' AND success"))
-            .isEqualTo("1");
+                + "WHERE version IN ('1', '2') AND success"))
+            .isEqualTo("2");
         assertThat(scalar(migrator,
             "SELECT COUNT(*) FROM information_schema.tables "
                 + "WHERE table_schema='quickfix_gateway' AND table_type='BASE TABLE'"))
@@ -71,7 +71,7 @@ class QuickFixGatewayRestrictedMigrationIntegrationTest {
   @Test
   void runtimeReopensAndPersistsMessageInterruptedBeforeSequenceAdvance() throws Exception {
     try (var fixture = new QuickFixGatewayTestDatabase()) {
-      assertEquals(1, fixture.install());
+      assertEquals(2, fixture.install());
       final var session = new SessionID("FIX.4.4", "SIMPLEMATCH", "SUB", "LOC",
           "CLIENT", "TARGET-SUB", "TARGET-LOC", "PRIMARY");
       final var otherSession = new SessionID("FIX.4.4", "SIMPLEMATCH", "SUB", "LOC",

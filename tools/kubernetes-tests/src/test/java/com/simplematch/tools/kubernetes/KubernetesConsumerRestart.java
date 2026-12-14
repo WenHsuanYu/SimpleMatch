@@ -31,7 +31,8 @@ final class KubernetesConsumerRestart {
       """
       SELECT json_build_object(
         'progress', COALESCE((SELECT json_agg(row_to_json(p) ORDER BY p.partition_id)
-          FROM (SELECT partition_id, last_processed_offset
+          FROM (SELECT partition_id, last_processed_offset, source_topic_id,
+              encode(last_event_id, 'hex') AS last_event_id
             FROM persistence.matching_consumer_progress
             WHERE consumer_name = 'persistence-matching-events') p), '[]'::json),
         'quarantines', (SELECT COUNT(*) FROM persistence.matching_consumer_quarantines
@@ -177,10 +178,7 @@ final class KubernetesConsumerRestart {
         && pod.at("/status/containerStatuses").size() == 1
         && "persistence".equals(pod.at("/status/containerStatuses/0/name").asText())
         && pod.at("/status/containerStatuses/0/ready").asBoolean()
-        && StreamSupport.stream(
-            pod.at("/status/conditions").spliterator(), false).anyMatch(condition ->
-                "Ready".equals(condition.path("type").asText())
-                    && "True".equals(condition.path("status").asText()));
+        && KubernetesJobs.condition(pod, "Ready");
     final var imageId = pod.at("/status/containerStatuses/0/imageID").asText();
     if (ready) {
       assertFalse(imageId.isBlank(), "Ready Persistence Pod has no image identity");
@@ -216,45 +214,89 @@ final class KubernetesConsumerRestart {
         target.run().evidence().resolve("persistence-consumer-forward.log"), 0,
         budget.remaining(Duration.ofSeconds(30)));
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
-      final var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + forward.port()
-          + "/internal/critical-consumer-status"))
-          .timeout(budget.remaining(Duration.ofSeconds(10))).GET().build();
-      final var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) {
-        throw new IOException("Persistence consumer status returned HTTP " + response.statusCode());
+      while (true) {
+        final var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + forward.port()
+            + "/internal/critical-consumer-status"))
+            .timeout(budget.remaining(Duration.ofSeconds(10))).GET().build();
+        final var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 200) {
+          throw new IOException(
+              "Persistence consumer status returned HTTP " + response.statusCode());
+        }
+        final var live = json.readTree(response.body());
+        // Pod reachability and verified assignment are independent; only explicit unverified
+        // transport may still be starting. Do not hide malformed or quarantined observations.
+        final var quarantined = live.path("quarantined");
+        final var active = live.path("committedOffsets");
+        final var ages = live.path("oldestUnprocessedAgeMillis");
+        if (!live.path("sourceTopicId").isNull()
+            || !quarantined.isBoolean() || quarantined.booleanValue()
+            || !active.isObject() || !active.isEmpty() || !ages.isObject() || !ages.isEmpty()) {
+          return live;
+        }
+        budget.remaining();
+        Thread.sleep(500);
       }
-      return json.readTree(response.body());
     }
   }
 
-  private static void requireProgress(
+  private static String requireProgress(
       JsonNode positions, MatchingTopologyProfile profile) {
-    assertTrue(positions.isArray() && !positions.isEmpty(),
-        "Persistence has no prior durable matching.events traffic");
+    assertTrue(positions.isArray() && positions.size() == profile.partitionCount(),
+        "Persistence lacks the complete pinned Matching source");
     final var seen = new HashSet<Integer>();
+    String topicId = null;
+    boolean processed = false;
     for (var row : positions) {
-      final int partition = row.path("partition_id").asInt(-1);
-      assertTrue(row.path("partition_id").isIntegralNumber()
+      final var partitionId = row.path("partition_id");
+      final var checkpoint = row.path("last_processed_offset");
+      final int partition = partitionId.intValue();
+      final long last = checkpoint.longValue();
+      assertTrue(partitionId.isIntegralNumber() && partitionId.canConvertToInt()
           && partition >= 0 && partition < profile.partitionCount()
           && seen.add(partition)
-          && row.path("last_processed_offset").isIntegralNumber()
-          && row.path("last_processed_offset").asLong(-1) >= 0,
+          && checkpoint.isIntegralNumber() && checkpoint.canConvertToLong()
+          && last >= -1 && last < Long.MAX_VALUE,
           "Persistence has invalid durable partition progress");
+      final var topic = row.path("source_topic_id");
+      assertTrue(topic.isTextual() && topic.textValue().matches("[A-Za-z0-9_-]{21}[AQgw]")
+          && !"AAAAAAAAAAAAAAAAAAAAAA".equals(topic.textValue()),
+          "Persistence lacks a nonzero canonical Matching topic pin");
+      if (topicId == null) {
+        topicId = topic.textValue();
+      } else {
+        assertEquals(topicId, topic.textValue(), "Persistence pinned multiple topic instances");
+      }
+      final var event = row.path("last_event_id");
+      if (last == -1) {
+        assertTrue(event.isNull(), "Empty pinned partition has a last event");
+      } else {
+        assertTrue(event.isTextual() && event.textValue().matches("[0-9a-f]{64}"),
+            "Processed partition lacks its last event identity");
+        processed = true;
+      }
     }
+    assertTrue(processed, "Persistence has no prior durable matching.events traffic");
+    return topicId;
   }
 
   static void requireRestoredOffsets(
       JsonNode positions, JsonNode status, MatchingTopologyProfile profile) {
-    requireProgress(positions, profile);
-    assertFalse(status.path("quarantined").asBoolean(true), "restarted consumer is quarantined");
+    final String topicId = requireProgress(positions, profile);
+    assertTrue(status.path("quarantined").isBoolean() && !status.path("quarantined").booleanValue(),
+        "restarted consumer is quarantined or its durable quarantine is unknown");
+    assertEquals(topicId, status.path("sourceTopicId").textValue(),
+        "restarted consumer lacks the pinned active Matching topic identity");
     final var active = status.path("committedOffsets");
     assertTrue(active.isObject(), "restarted consumer did not expose its progress");
     assertEquals(positions.size(), active.size(), "restarted consumer restored wrong partitions");
     for (var row : positions) {
-      final String partition = row.path("partition_id").asText();
-      assertTrue(active.has(partition), "restarted consumer omitted partition " + partition);
-      assertEquals(row.path("last_processed_offset").asLong() + 1,
-          active.path(partition).asLong(-1), "restarted consumer lost its next Kafka offset");
+      final String partition = Integer.toString(row.path("partition_id").intValue());
+      final var next = active.path(partition);
+      assertTrue(next.isIntegralNumber() && next.canConvertToLong() && next.longValue() >= 0,
+          "restarted consumer omitted or invalidated partition " + partition);
+      assertEquals(row.path("last_processed_offset").longValue() + 1,
+          next.longValue(), "restarted consumer lost its next Kafka offset");
     }
   }
 

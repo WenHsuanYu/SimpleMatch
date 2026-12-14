@@ -2,7 +2,6 @@ package com.simplematch.marketreference.builder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.ArtifactInstrument;
-import com.simplematch.marketreference.ArtifactReleaseState;
 import com.simplematch.marketreference.InstrumentEligibility;
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.SourceProvenance;
@@ -14,32 +13,34 @@ import java.util.TreeSet;
 
 /** Reconciles official source documents into pure Phase 1 instrument facts. */
 public final class OfficialMarketDataNormalizer {
-  private final OfficialSourceParser parser;
+  private final OfficialCompanySourceParser companyParser;
+  private final OfficialPriceSourceParser priceParser;
+  private final OfficialTradingCalendarParser calendarParser;
   private final OfficialSourceFreshnessValidator freshnessValidator;
 
   /** Creates a strict normalizer that has no Spring or trading-path dependency. */
   public OfficialMarketDataNormalizer(ObjectMapper objectMapper) {
-    this.parser = new OfficialSourceParser(objectMapper);
+    final var rows = new OfficialJsonRows(objectMapper);
+    this.companyParser = new OfficialCompanySourceParser(rows);
+    this.priceParser = new OfficialPriceSourceParser(rows);
+    this.calendarParser = new OfficialTradingCalendarParser(rows);
     this.freshnessValidator = new OfficialSourceFreshnessValidator();
   }
 
   /**
-   * Reconciles all official inputs for one target release state.
+   * Reconciles all official inputs for one final trading day.
    *
    * @param sources exact bounded official documents
    * @param tradingDay requested Asia/Taipei trading day
-   * @param releaseState preliminary or final artifact state
    * @return immutable deterministic normalized market data
    */
   public NormalizedOfficialMarketData normalize(
-      OfficialMarketDataSources sources, LocalDate tradingDay, ArtifactReleaseState releaseState) {
+      OfficialMarketDataSources sources, LocalDate tradingDay) {
     Objects.requireNonNull(sources, "official source documents are required");
     Objects.requireNonNull(tradingDay, "trading day is required");
-    Objects.requireNonNull(releaseState, "artifact release state is required");
     final ParsedOfficialData parsed = parseSources(sources);
     freshnessValidator.validate(
         tradingDay,
-        releaseState,
         parsed.calendar(),
         sources.document(OfficialSourceType.TWSE_DAILY_LIMITS),
         parsed.twseCompanies(),
@@ -48,45 +49,40 @@ public final class OfficialMarketDataNormalizer {
         parsed.tpexPrices());
     return new NormalizedOfficialMarketData(
         PhaseOneMarketRules.marketRules(),
-        reconcileUniverse(parsed, releaseState),
+        reconcileUniverse(parsed),
         sourceProvenance(sources, parsed, tradingDay));
   }
 
   private ParsedOfficialData parseSources(OfficialMarketDataSources sources) {
     return new ParsedOfficialData(
-        parser.parseTwseCompanies(sources.document(OfficialSourceType.TWSE_COMPANIES)),
-        parser.parseTpexCompanies(sources.document(OfficialSourceType.TPEX_COMPANIES)),
-        parser.parseTwseDailyLimits(sources.document(OfficialSourceType.TWSE_DAILY_LIMITS)),
-        parser.parseTpexDailyLimits(sources.document(OfficialSourceType.TPEX_DAILY_LIMITS)),
-        parser.parseTradingCalendar(sources.document(OfficialSourceType.TWSE_TRADING_CALENDAR)));
+        companyParser.parseTwse(sources.document(OfficialSourceType.TWSE_COMPANIES)),
+        companyParser.parseTpex(sources.document(OfficialSourceType.TPEX_COMPANIES)),
+        priceParser.parseTwse(sources.document(OfficialSourceType.TWSE_DAILY_LIMITS)),
+        priceParser.parseTpex(sources.document(OfficialSourceType.TPEX_DAILY_LIMITS)),
+        calendarParser.parse(sources.document(OfficialSourceType.TWSE_TRADING_CALENDAR)));
   }
 
-  private List<ArtifactInstrument> reconcileUniverse(
-      ParsedOfficialData parsed, ArtifactReleaseState releaseState) {
+  private List<ArtifactInstrument> reconcileUniverse(ParsedOfficialData parsed) {
     final List<ArtifactInstrument> instruments = new ArrayList<>();
     instruments.addAll(
-        reconcileVenue(
-            parsed.twseCompanies(), parsed.twsePrices(), releaseState));
+        reconcileVenue(parsed.twseCompanies(), parsed.twsePrices()));
     instruments.addAll(
-        reconcileVenue(
-            parsed.tpexCompanies(), parsed.tpexPrices(), releaseState));
+        reconcileVenue(parsed.tpexCompanies(), parsed.tpexPrices()));
     return List.copyOf(instruments);
   }
 
   private List<ArtifactInstrument> reconcileVenue(
-      OfficialSourceParser.CompanySource companies,
-      OfficialSourceParser.PriceSource prices,
-      ArtifactReleaseState releaseState) {
+      OfficialCompanySourceParser.CompanySource companies,
+      OfficialPriceSourceParser.PriceSource prices) {
     return new TreeSet<>(companies.symbols()).stream()
-        .map(symbol -> instrument(companies, prices, symbol, releaseState))
+        .map(symbol -> instrument(companies, prices, symbol))
         .toList();
   }
 
   private ArtifactInstrument instrument(
-      OfficialSourceParser.CompanySource companies,
-      OfficialSourceParser.PriceSource prices,
-      String symbol,
-      ArtifactReleaseState releaseState) {
+      OfficialCompanySourceParser.CompanySource companies,
+      OfficialPriceSourceParser.PriceSource prices,
+      String symbol) {
     final InstrumentRef instrument = new InstrumentRef(companies.venueMic(), symbol);
     if (!isRegularBoardCommonStock(symbol)) {
       return unsupportedInstrument(instrument);
@@ -98,7 +94,7 @@ public final class OfficialMarketDataNormalizer {
     if (!priceFacts.hasUsablePriceBand()) {
       return unsupportedInstrument(instrument, "NO_TRADABLE_PRICE_BAND");
     }
-    return eligibleInstrument(instrument, priceFacts, releaseState);
+    return eligibleInstrument(instrument, priceFacts);
   }
 
   private boolean isRegularBoardCommonStock(String symbol) {
@@ -122,17 +118,15 @@ public final class OfficialMarketDataNormalizer {
         instrument, InstrumentEligibility.UNSUPPORTED, reason, null, null, null, null);
   }
 
-  private ArtifactInstrument eligibleInstrument(
-      InstrumentRef instrument, PriceFacts priceFacts, ArtifactReleaseState releaseState) {
-    final boolean finalRelease = releaseState == ArtifactReleaseState.FINAL;
+  private ArtifactInstrument eligibleInstrument(InstrumentRef instrument, PriceFacts priceFacts) {
     return new ArtifactInstrument(
         instrument,
         InstrumentEligibility.ELIGIBLE,
         null,
         PhaseOneMarketRules.REGULAR_BOARD_COMMON_STOCK,
-        finalRelease ? priceFacts.referencePriceUnits() : null,
-        finalRelease ? priceFacts.lowerPriceLimitUnits() : null,
-        finalRelease ? priceFacts.upperPriceLimitUnits() : null);
+        priceFacts.referencePriceUnits(),
+        priceFacts.lowerPriceLimitUnits(),
+        priceFacts.upperPriceLimitUnits());
   }
 
   private List<SourceProvenance> sourceProvenance(
@@ -163,9 +157,9 @@ public final class OfficialMarketDataNormalizer {
   }
 
   private record ParsedOfficialData(
-      OfficialSourceParser.CompanySource twseCompanies,
-      OfficialSourceParser.CompanySource tpexCompanies,
-      OfficialSourceParser.PriceSource twsePrices,
-      OfficialSourceParser.PriceSource tpexPrices,
+      OfficialCompanySourceParser.CompanySource twseCompanies,
+      OfficialCompanySourceParser.CompanySource tpexCompanies,
+      OfficialPriceSourceParser.PriceSource twsePrices,
+      OfficialPriceSourceParser.PriceSource tpexPrices,
       OfficialTradingCalendar calendar) {}
 }

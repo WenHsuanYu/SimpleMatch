@@ -70,7 +70,7 @@ CREATE TABLE risk_service.admission_journal
     CONSTRAINT ck_admission_artifact_route CHECK (
         CHAR_LENGTH(artifact_content_sha256) = 64
             AND CHAR_LENGTH(TRIM(routing_algorithm_version)) > 0),
-    CONSTRAINT ck_admission_routing_partition CHECK (routing_partition BETWEEN 0 AND 14),
+    CONSTRAINT ck_admission_routing_partition CHECK (routing_partition BETWEEN 0 AND 4),
     CONSTRAINT ck_admission_instrument CHECK (
         CASE venue_mic WHEN 'XTAI' THEN TRUE WHEN 'ROCO' THEN TRUE ELSE FALSE END
             AND symbol ~ '^[A-Z0-9]{1,12}$'),

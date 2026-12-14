@@ -14,22 +14,6 @@ namespace simplematch::matching {
 
 namespace detail {
 
-/** Conservative foreign-holder observation, measured only by local elapsed
- * time. */
-class ForeignLeaseCandidate final {
- public:
-  ForeignLeaseCandidate(const LeaseMonotonicClock& clock,
-                        std::chrono::steady_clock::duration safe_wait);
-  [[nodiscard]] bool ready(std::string_view complete_observation);
-  void reset() noexcept;
-
- private:
-  const LeaseMonotonicClock& clock_;
-  std::chrono::steady_clock::duration safe_wait_;
-  std::string last_observation_;
-  std::optional<std::chrono::steady_clock::time_point> first_seen_at_;
-};
-
 /** Formats a Kubernetes Lease timestamp using RFC 3339 microsecond precision. */
 std::string format_kubernetes_lease_timestamp(std::chrono::system_clock::time_point value);
 
@@ -49,6 +33,13 @@ struct KubernetesLeaseObservation {
 std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
     const nlohmann::json &spec, std::chrono::system_clock::time_point now);
 
+/** Certifies that Kubernetes observed the prior PID-1 process incarnation
+ * terminate, and that this same Pod has a distinct running container. The
+ * terminated container's message must exactly match the Lease holder. */
+[[nodiscard]] bool certifies_same_pod_sigkill(
+    const nlohmann::json& pod, std::string_view namespace_name,
+    std::string_view previous_holder, std::string_view new_holder);
+
 /** Refuses ambiguous or stale success responses before local ownership
  * admission. */
 [[nodiscard]] bool valid_lease_update_response(
@@ -56,12 +47,19 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
     std::string_view previous_resource_version,
     std::string_view expected_holder, std::string_view expected_renew_time);
 
-/** Builds an atomic UID/RV-conditional RFC 6902 PATCH. Throws on invalid
- * preconditions or transition count; the caller must fail closed. */
+/** Builds a UID/RV/observed-holder-conditional RFC 6902 PATCH. An initially
+ * unheld Lease may omit holderIdentity. Invalid preconditions or transition
+ * counts fail closed. */
 [[nodiscard]] nlohmann::json make_conditional_lease_patch(
     std::string_view uid, std::string_view resource_version,
     std::string_view previous_holder, std::string_view desired_holder,
     std::string_view renewed_at, const nlohmann::json& previous_spec);
+
+/** Release requires an exact current Lease object, version and holder; it is
+ * never an expiry-based or unconditional takeover operation. */
+[[nodiscard]] nlohmann::json make_conditional_lease_release_patch(
+    std::string_view uid, std::string_view resource_version,
+    std::string_view current_holder);
 
 /** A live foreign holder is terminal, not a transient renewal uncertainty. */
 [[nodiscard]] bool apply_lease_observation_for_patch(
@@ -87,13 +85,6 @@ public:
       std::string bearer_token,
       std::string ca_certificate_path,
       std::chrono::milliseconds request_timeout);
-  KubernetesLeaseOwnershipAdapter(
-      LeaseFencedPartitionOwnershipPermit& permit,
-      PartitionOwnershipIdentity expected_identity, std::string lease_name,
-      std::string namespace_name, std::string api_server,
-      std::string bearer_token, std::string ca_certificate_path,
-      std::chrono::milliseconds request_timeout,
-      std::optional<std::chrono::milliseconds> certified_takeover_margin);
   ~KubernetesLeaseOwnershipAdapter();
 
   KubernetesLeaseOwnershipAdapter(const KubernetesLeaseOwnershipAdapter &) = delete;
@@ -104,8 +95,13 @@ public:
   /** Attempts one GET/renew cycle and returns true only after the Lease is confirmed. */
   [[nodiscard]] bool refresh();
 
+  /** One-shot controlled release after Kafka clients and owner threads stop.
+   * Permanently revokes local admission before any network request. */
+  [[nodiscard]] bool release_after_handover();
+
 private:
   struct Implementation;
+  [[nodiscard]] bool predecessor_terminated(std::string_view previous_holder);
 
   LeaseFencedPartitionOwnershipPermit &permit_;
   PartitionOwnershipIdentity expected_identity_;

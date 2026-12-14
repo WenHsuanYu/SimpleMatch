@@ -75,6 +75,7 @@ final class JdbcQueryProjectionReads {
             .query(
                 "SELECT source_topic, partition_id, last_processed_offset, recovery_state, "
                     + "updated_at_unix_ms FROM query_service.projection_checkpoint "
+                    + "WHERE last_processed_offset >= 0 OR recovery_state = 'GAP_DETECTED' "
                     + "ORDER BY source_topic, partition_id",
                 JdbcQueryProjectionRowMappers::freshness)
             .stream()

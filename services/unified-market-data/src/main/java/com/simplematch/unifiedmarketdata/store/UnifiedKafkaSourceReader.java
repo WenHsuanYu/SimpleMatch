@@ -36,6 +36,7 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
   private final KafkaConsumer<byte[], byte[]> consumer;
   private final UnifiedSourceDelivery delivery;
   private final UnifiedSnapshotSubscriptions subscriptions;
+  private final long[] nextVisibleFrom = new long[PARTITIONS];
   private boolean started;
   private boolean failed;
   private boolean verifiedAssignment;
@@ -99,13 +100,15 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
   private void seekVerifiedAssignment(Collection<TopicPartition> partitions)
       throws SQLException {
     requireExclusiveAssignment(partitions);
-    new KafkaRetainedHistoryVerifier().verify(bootstrap, database, proofTimeout);
-    final var pinned = JdbcPinnedSourceSnapshot.read(database, proofTimeout);
+    final var pinned = new KafkaRetainedHistoryVerifier()
+        .verifyAssignment(bootstrap, database, proofTimeout);
     if (!generation.equals(pinned.boundary().generation())) {
       throw new IllegalStateException("Kafka assignment belongs to a stale generation");
     }
     for (var partition : partitions) {
-      consumer.seek(partition, pinned.checkpoint(partition.partition()).expectedNextOffset());
+      final int id = partition.partition();
+      nextVisibleFrom[id] = pinned.checkpoint(id).expectedNextOffset();
+      consumer.seek(partition, nextVisibleFrom[id]);
     }
     verifiedAssignment = true;
   }
@@ -196,8 +199,15 @@ public final class UnifiedKafkaSourceReader implements AutoCloseable {
       }
       for (var record : records) {
         final var partition = new TopicPartition(record.topic(), record.partition());
-        delivery.deliver(record, subscriptions::publish, () -> consumer.commitSync(
-            Map.of(partition, new OffsetAndMetadata(Math.addExact(record.offset(), 1L)))));
+        if (!hasVerifiedAssignment() || !EVENTS.equals(record.topic())
+            || record.partition() < 0 || record.partition() >= PARTITIONS) {
+          throw new IllegalStateException("Kafka record lacks a verified source assignment");
+        }
+        final int id = record.partition();
+        delivery.deliver(record, nextVisibleFrom[id], subscriptions::publish,
+            () -> consumer.commitSync(
+                Map.of(partition, new OffsetAndMetadata(Math.addExact(record.offset(), 1L)))));
+        nextVisibleFrom[id] = Math.addExact(record.offset(), 1L);
         // Publication is attempted after PG commit and before Kafka ACK.
         // No gRPC client callback runs on the Kafka consumer or PG transaction thread.
         processed++;

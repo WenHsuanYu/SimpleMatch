@@ -81,11 +81,9 @@ the [domain parameter-safety refactor](docs/development/domain-parameter-safety-
 
 The `./gradlew verifyKubernetes` entry builds source-bound images and runs the selected
 Kubernetes verification scenario. Its intended RM-1 BUY command check passes through Risk
-and `matching.commands`. **The Local RM-1 path is currently blocked:** the dedicated
-`RiskMatchingE2eVerifierMain` constructs its Kafka command probe with the
-`STANDARD_15_150` partition default; `LOCAL_5_400` has five partitions.
-The separate Kubernetes Matching-event observer already passes a selected
-`--topology-profile`, but that does not fix the RM-1 verifier Job.
+and `matching.commands`. The verifier and native Open Barrier fixture now select
+the single `LOCAL_5_400` five-partition topology. That source-level correction
+does not itself establish a successful deployed RM-1 run.
 See the [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
 for the exact blocker, execution scope and resource ownership. No current Local RM-1 PASS
 is established by the existence of this Gradle task.

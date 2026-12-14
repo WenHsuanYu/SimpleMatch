@@ -16,13 +16,20 @@ import com.simplematch.contracts.matching.runtime.v1.TradeExecuted;
 import com.simplematch.contracts.matching.runtime.v1.TradeLeg;
 import com.simplematch.contracts.matching.runtime.v1.TradeLegState;
 import com.simplematch.persistence.store.JdbcMatchingEventStore;
+import java.sql.Connection;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -86,6 +93,51 @@ class MatchingEventPersistenceApplicationServiceTest {
   }
 
   @Test
+  void disjointAssignmentsCannotMixKafkaTopicInstances() {
+    final var store = new JdbcMatchingEventStore(jdbcTemplate);
+    assertThat(store.pinAndLoad("original-topic", Set.of(1))).isEqualTo(Map.of(1, 0L));
+
+    assertThatThrownBy(() -> store.pinAndLoad("replacement-topic", Set.of(0)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("topic instance changed");
+    assertThat(count("matching_consumer_progress")).isEqualTo(5);
+    assertThat(store.pinAndLoad("original-topic", Set.of(0, 1)))
+        .isEqualTo(Map.of(0, 0L, 1, 0L));
+    assertThat(store.loadLastProcessedOffsets()).isEmpty();
+  }
+
+  @Test
+  void unpinnedRawHistoryRollsBackAllNewTopicPins() {
+    jdbcTemplate.update(
+        """
+        INSERT INTO persistence.matching_consumer_progress
+          (consumer_name, partition_id, last_processed_offset, updated_at_unix_ms)
+        VALUES ('persistence-matching-events', 1, 0, 0)
+        """);
+    final var store = new JdbcMatchingEventStore(jdbcTemplate);
+    assertThatThrownBy(() -> store.pinAndLoad("original-topic", Set.of(0)))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(count("matching_consumer_progress")).isOne();
+    assertThat(store.loadLastProcessedOffsets()).isEqualTo(Map.of(1, 0L));
+  }
+
+  @Test
+  void rawDeliveryCannotAdvancePinnedCheckpoint() throws Exception {
+    final var store = new JdbcMatchingEventStore(jdbcTemplate);
+    final var envelope = tradeEnvelope();
+    assertThat(store.pinAndLoad("source-topic-id", Set.of(0))).containsEntry(0, 0L);
+
+    assertThatThrownBy(() -> transactions.execute(ignored -> handler.persist(envelope, 0, 0L)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("noncontiguous Kafka offset");
+    assertThat(store.pinAndLoad("source-topic-id", Set.of(0))).containsEntry(0, 0L);
+    assertThat(count("matching_event_inbox")).isZero();
+    assertThat(count("trades")).isZero();
+    assertThat(count("order_fills")).isZero();
+    assertThat(count("matching_order_projections")).isZero();
+  }
+
+  @Test
   void crashBeforeCommitRollsBackInboxTradeFillsProjectionsAndProgress() throws Exception {
     final FinalMatchingEventEnvelope envelope = tradeEnvelope();
 
@@ -127,6 +179,55 @@ class MatchingEventPersistenceApplicationServiceTest {
                     + "WHERE partition_id = 0",
                 Long.class))
         .isEqualTo(1L);
+  }
+
+  @Test
+  @Timeout(value = 1, unit = TimeUnit.MINUTES)
+  void simultaneousSameEventClaimsCommitOnlyOneSetOfFacts() throws Exception {
+    final FinalMatchingEventEnvelope envelope = tradeEnvelope();
+    try (Connection gate = dataSource.getConnection()) {
+      gate.setAutoCommit(false);
+      try (var statement = gate.createStatement()) {
+        statement.execute("LOCK TABLE persistence.matching_event_inbox IN SHARE MODE");
+      }
+      try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+        final var first = workers.submit(
+            () -> transactions.execute(ignored -> handler.persist(envelope, 0, 0L)));
+        final var second = workers.submit(
+            () -> transactions.execute(ignored -> handler.persist(envelope, 0, 0L)));
+        try {
+          awaitBothInsertsBlocked();
+        } finally {
+          gate.rollback();
+        }
+        assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+            .containsExactlyInAnyOrder(
+                MatchingEventPersistenceOutcome.APPLIED, MatchingEventPersistenceOutcome.DUPLICATE);
+      }
+    }
+    assertThat(count("matching_event_inbox")).isOne();
+    assertThat(count("trades")).isOne();
+    assertThat(count("order_fills")).isEqualTo(2);
+    assertThat(count("matching_order_projections")).isEqualTo(2);
+    assertThat(count("matching_consumer_progress")).isOne();
+    assertThat(jdbcTemplate.queryForObject(
+        "SELECT last_processed_offset FROM persistence.matching_consumer_progress "
+            + "WHERE partition_id = 0", Long.class)).isZero();
+  }
+
+  private void awaitBothInsertsBlocked() throws InterruptedException {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < deadline) {
+      final Integer blocked = jdbcTemplate.queryForObject(
+          "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'relation' "
+              + "AND relation = 'persistence.matching_event_inbox'::regclass",
+          Integer.class);
+      if (blocked != null && blocked >= 2) {
+        return;
+      }
+      Thread.sleep(25);
+    }
+    throw new AssertionError("Both claims did not reach the PostgreSQL insert boundary");
   }
 
   @Test

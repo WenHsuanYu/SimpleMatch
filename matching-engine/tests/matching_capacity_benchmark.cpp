@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 
 #ifdef __linux__
@@ -35,10 +36,10 @@ constexpr auto kBenchmarkDecimalPrecision = 3;
 constexpr auto kCommandsPerInstrumentIteration = 2;
 constexpr auto kUsageErrorExitCode = 2;
 
-constexpr std::size_t kProductionBookCount = 150;
+constexpr std::size_t kProductionBookCount = kLocalFiveFourHundredLimits.maximum_books_per_owner;
 constexpr std::size_t kDefaultWarmupIterations = 10;
 constexpr std::size_t kDefaultMeasuredIterations = 100;
-constexpr std::size_t kDefaultMaximumRestingOrders = 256;
+constexpr std::size_t kDefaultMaximumRestingOrders = kLocalFiveFourHundredLimits.maximum_resting_orders_per_side;
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
 constexpr std::string_view kTradingSession = "2026-08-11-regular";
@@ -210,6 +211,9 @@ std::optional<Options> parse_options(int argc, char **argv) {
       options.measured_iterations = parse_positive_size(argument, value);
     } else if (argument == "--maximum-resting-orders") {
       options.maximum_resting_orders = parse_positive_size(argument, value);
+      if (options.maximum_resting_orders > kLocalFiveFourHundredLimits.maximum_resting_orders_per_side) {
+        throw std::invalid_argument("--maximum-resting-orders exceeds Local capacity");
+      }
     } else {
       throw std::invalid_argument("unknown argument " + std::string(argument));
     }

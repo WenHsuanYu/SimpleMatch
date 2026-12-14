@@ -3,24 +3,50 @@ package com.simplematch.tools.kubernetes;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Ensures missing or ambiguous cgroup observations cannot certify Local memory usage. */
 class LocalMemoryEvidenceTest {
+  @TempDir Path evidence;
+
   @Test
-  void completeKernelMemoryEvidenceDoesNotRequireJdkDiagnosticTools() {
-    assertEquals("MEASURED", LocalMemoryEvidence.classify(List.of(container("MEASURED", true))));
+  void retainedSamplesIdentifyPhaseNodeAndContainerAndCannotBeOverwritten() throws Exception {
+    final var json = new ObjectMapper();
+    final var nodes = json.readTree(
+        "{\"items\":[{\"metadata\":{\"name\":\"worker\",\"uid\":\"node-uid\"}}]}");
+    final var live = new LocalMemoryBudget.Live(30,
+        List.of(new LocalMemoryBudget.PodMemory("kafka-0", "pod-uid", "worker", "Running", 20, 30)),
+        List.of(new LocalMemoryBudget.NodeMemory("worker", 100, 20)));
+    final var measured = List.of(container("MEASURED", true));
+    LocalMemoryEvidence.record(evidence, "after-business", nodes, live, measured);
+    final var path = evidence.resolve("memory-after-business.json");
+    assertTrue(Files.isRegularFile(path));
+    final var receipt = json.readTree(path.toFile());
+    assertEquals("after-business", receipt.path("phase").asText());
+    assertEquals("node-uid", receipt.at("/nodeUids/worker").asText());
+    assertEquals("pod-uid", receipt.at("/containers/0/podUid").asText());
+    assertEquals("containerd://abc", receipt.at("/containers/0/containerId").asText());
+    assertEquals(20, receipt.at("/containers/0/cgroup/peakBytes").asLong());
+    assertEquals(10, receipt.at("/containers/0/process/rssBytes").asLong());
+    assertThrows(java.nio.file.FileAlreadyExistsException.class,
+        () -> LocalMemoryEvidence.record(evidence, "after-business", nodes, live, measured));
+    assertEquals(receipt, json.readTree(path.toFile()));
+    assertThrows(IllegalStateException.class, () -> LocalMemoryEvidence.record(evidence,
+        "unverified", nodes, live, List.of(container("UNVERIFIED", false))));
+    assertEquals("UNVERIFIED", json.readTree(evidence.resolve("memory-unverified.json").toFile())
+        .at("/containers/0/status").asText());
   }
 
   @Test
-  void legacyMemoryReportKeepsDisabledJvmDiagnosticsField() {
-    final JsonNode report = new ObjectMapper().valueToTree(container("MEASURED", true));
-    assertEquals("NOT_APPLICABLE", report.path("jvmStatus").asText("MISSING"),
-        "Disabling JVM probes must not remove the original memory report field");
+  void completeKernelMemoryEvidenceDoesNotRequireJdkDiagnosticTools() {
+    assertEquals("MEASURED", LocalMemoryEvidence.classify(List.of(container("MEASURED", true))));
   }
 
   @Test

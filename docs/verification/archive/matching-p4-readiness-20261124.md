@@ -6,8 +6,8 @@
 (`JdbcQueryProjectionState.java:113,190-197`) and Market Data
 (`MarketDataProjectionProgressStore.java:18-45`) remain enabled. P0 strict
 Kafka ownership and atomic publication remain BLOCKED. See
-`docs/plans/matching-l2-execution-gates-20261124.md:392-552` for the
-conditional completion-header/zero-output protocol and its limits.
+[Matching Local safety and verification](../../plans/matching-local-safety-and-verification.md)
+for the maintained requirements; the completion-header proposal is historical.
 
 ## Verified narrow correction
 

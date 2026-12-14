@@ -12,3 +12,12 @@ rules:
       - matching-partition-03
       - matching-partition-04
     verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    resourceNames:
+      - matching-0
+      - matching-1
+      - matching-2
+      - matching-3
+      - matching-4
+    verbs: ["get"]

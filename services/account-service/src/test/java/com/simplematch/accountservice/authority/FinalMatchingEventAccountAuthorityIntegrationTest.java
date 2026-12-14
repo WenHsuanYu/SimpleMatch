@@ -107,7 +107,7 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
                             TAKER_EXECUTION_ID,
                             "4",
                             "99",
-                            MatchingAccountEffect.ResultingState.PARTIALLY_FILLED)))))
+                            MatchingAccountEffect.ResultingState.PARTIALLY_FILLED))), 0L))
         .isEqualTo(FinalMatchingEventAccountOutcome.APPLIED);
 
     assertReservation(seller.orderId(), ReservationStatus.RESERVATION_STATUS_ACCEPTED, "4", "6");
@@ -115,7 +115,7 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
 
     final FinalMatchingEventAccountCommand iocRemainder =
         command(2, 12, List.of(terminal(buyer, IOC_TERMINAL_ID, "IOC_REMAINDER")));
-    assertThat(apply(iocRemainder)).isEqualTo(FinalMatchingEventAccountOutcome.APPLIED);
+    assertThat(apply(iocRemainder, 1L)).isEqualTo(FinalMatchingEventAccountOutcome.APPLIED);
 
     assertReservation(buyer.orderId(), ReservationStatus.RESERVATION_STATUS_RELEASED, "4", "0");
     assertReservation(seller.orderId(), ReservationStatus.RESERVATION_STATUS_ACCEPTED, "4", "6");
@@ -127,7 +127,7 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
         .isEqualByComparingTo("0");
 
     final int outboxCountBeforeReplay = count("outbox");
-    assertThat(apply(iocRemainder)).isEqualTo(FinalMatchingEventAccountOutcome.DUPLICATE);
+    assertThat(apply(iocRemainder, 1L)).isEqualTo(FinalMatchingEventAccountOutcome.DUPLICATE);
     assertThat(count("outbox")).isEqualTo(outboxCountBeforeReplay);
   }
 
@@ -135,7 +135,8 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
   void fokTerminalReleaseReturnsEntireReservationWithoutCreatingFillAuthority() {
     final ReservationRecord buyer = reserve(BUYER_ACCOUNT_ID, Side.SIDE_BUY, "3", "100");
 
-    assertThat(apply(command(3, 13, List.of(terminal(buyer, FOK_TERMINAL_ID, "FOK_NOT_FILLED")))))
+    assertThat(apply(
+        command(3, 13, List.of(terminal(buyer, FOK_TERMINAL_ID, "FOK_NOT_FILLED"))), 0L))
         .isEqualTo(FinalMatchingEventAccountOutcome.APPLIED);
 
     assertReservation(buyer.orderId(), ReservationStatus.RESERVATION_STATUS_RELEASED, "0", "0");
@@ -181,8 +182,9 @@ class FinalMatchingEventAccountAuthorityIntegrationTest {
         effects);
   }
 
-  private FinalMatchingEventAccountOutcome apply(FinalMatchingEventAccountCommand command) {
-    return transactions.execute(ignored -> handler.apply(command, 0, 42L));
+  private FinalMatchingEventAccountOutcome apply(
+      FinalMatchingEventAccountCommand command, long offset) {
+    return transactions.execute(ignored -> handler.apply(command, 0, offset));
   }
 
   private void provision(String accountId, long longQuantity) {

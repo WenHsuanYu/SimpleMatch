@@ -7,6 +7,7 @@ import com.simplematch.quickfixgateway.operations.OperationalComponentState;
 import com.simplematch.quickfixgateway.operations.RiskStatus;
 import com.simplematch.quickfixgateway.operations.TradingIdentity;
 import java.time.Instant;
+import java.util.Map;
 
 /** Strictly decodes the internal status documents at the Gateway boundary. */
 final class StatusDocumentDecoder {
@@ -50,11 +51,13 @@ final class StatusDocumentDecoder {
   }
 
   static CriticalConsumerOperationalStatus consumerObservation(JsonNode root) {
+    final boolean verified = root.hasNonNull("sourceTopicId");
     return new CriticalConsumerOperationalStatus(
         StatusDocumentFields.requiredBoolean(root, "quarantined"),
-        StatusDocumentFields.longMap(root, "committedOffsets"),
-        StatusDocumentFields.longMap(root, "oldestUnprocessedAgeMillis"),
-        StatusDocumentFields.requiredInstant(root, "observedAt"));
+        verified ? StatusDocumentFields.longMap(root, "committedOffsets") : Map.of(),
+        verified ? StatusDocumentFields.longMap(root, "oldestUnprocessedAgeMillis") : Map.of(),
+        StatusDocumentFields.requiredInstant(root, "observedAt"),
+        verified ? StatusDocumentFields.requiredText(root, "sourceTopicId") : null);
   }
 
   private static TradingIdentity camelCaseIdentity(JsonNode identity) {

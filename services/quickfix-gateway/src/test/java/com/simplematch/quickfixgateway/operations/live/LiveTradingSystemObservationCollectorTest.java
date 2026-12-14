@@ -2,6 +2,11 @@ package com.simplematch.quickfixgateway.operations.live;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,17 +14,34 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatus;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
+import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
+import com.simplematch.quickfixgateway.operations.DeadlineTradingSystemObservationCollector;
+import com.simplematch.quickfixgateway.operations.GatewayLiveObservationReporter;
+import com.simplematch.quickfixgateway.operations.GatewayOperationalController;
+import com.simplematch.quickfixgateway.operations.GatewayOperationalPolicy;
+import com.simplematch.quickfixgateway.operations.KnownCriticalConsumerQuarantineException;
 import com.simplematch.quickfixgateway.operations.TradingReadiness;
 import com.simplematch.quickfixgateway.operations.TradingSystemObservation;
 import com.simplematch.quickfixgateway.operations.TradingSystemStatus;
 import com.simplematch.quickfixgateway.operations.TradingSystemStatusEvaluator;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class LiveTradingSystemObservationCollectorTest {
   private static final Instant NOW = Instant.parse("2026-10-05T01:00:00Z");
@@ -43,7 +65,8 @@ class LiveTradingSystemObservationCollectorTest {
   @Test
   void localUnexpectedCommittedPartitionFailsClosed() {
     final Fixture fixture = fixture(NOW, MatchingTopologyProfile.LOCAL_5_400);
-    fixture.commits().put(CriticalConsumer.ACCOUNT, Map.of(5, 0L));
+    ((ObjectNode) fixture.documents().get("account"))
+        .set("committedOffsets", mapper.valueToTree(Map.of(5, 0L)));
 
     assertThatThrownBy(() -> fixture.collector().collect())
         .isInstanceOf(IllegalStateException.class)
@@ -148,42 +171,180 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
-  void consumerQuarantineInterruptsWithoutConsumerTradingIdentity() {
+  void durableQuarantineInterruptsWithoutWaitingForAnUnavailableBacklogScan() {
     final Fixture fixture = fixture(NOW);
     ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
+    doThrow(new IllegalStateException("Kafka backlog scan unavailable"))
+        .when(fixture.visibleReader()).visibleEnds(anyMap());
 
-    final var status = evaluate(fixture.collector().collect(), NOW);
+    assertThatThrownBy(() -> fixture.collector().collect())
+        .isInstanceOf(KnownCriticalConsumerQuarantineException.class)
+        .hasMessageContaining("ACCOUNT");
+    verifyNoInteractions(fixture.visibleReader());
+  }
 
-    assertThat(status.readiness()).isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
-    assertThat(status.reasons()).contains("CRITICAL_CONSUMER_ACCOUNT_QUARANTINED");
+  @Test
+  void knownQuarantineInterruptsOpenGatewayEvenWhenRiskObservationFails() {
+    final Fixture fixture = fixture(NOW);
+    final var gate = new GatewayAdmissionGate();
+    final List<String> closedSessions = new ArrayList<>();
+    final var controller = controller(gate, closedSessions::add);
+    for (int index = 0; index < 3; index++) {
+      controller.report(fixture.collector().collect());
+    }
+    assertThat(controller.open("operator", "initial open").accepted()).isTrue();
+
+    ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
+    fixture.documents().remove("risk");
+    new GatewayLiveObservationReporter(
+        fixture.collector(), controller,
+        () -> java.util.Optional.of(
+            StatusDocumentDecoder.riskStatus(fixture.documents().get("risk")))).report();
+
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+    assertThat(controller.open("operator", "stale observation").accepted()).isFalse();
+    assertThat(controller.status().tradingSystemStatus().readiness())
+        .isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
+    controller.closeDay("operator", "close after quarantine");
+    assertThat(closedSessions).containsExactly("2026-10-05-regular");
+  }
+
+  @Test
+  void coldStartQuarantinePreservesIndependentRiskSessionClose() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
+    final var gate = new GatewayAdmissionGate();
+    final List<String> closedSessions = new ArrayList<>();
+    final var controller = controller(gate, closedSessions::add);
+
+    new GatewayLiveObservationReporter(
+        fixture.collector(), controller,
+        () -> java.util.Optional.of(
+            StatusDocumentDecoder.riskStatus(fixture.documents().get("risk")))).report();
+
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+    controller.closeDay("operator", "cold-start quarantine");
+    assertThat(closedSessions).containsExactly("2026-10-05-regular");
+  }
+
+  @Test
+  void coldStartQuarantineRejectsStaleOrFutureRiskCloseIdentity() {
+    for (Instant invalidTime : List.of(NOW.minusSeconds(60), NOW.plusSeconds(60))) {
+      final Fixture fixture = fixture(NOW);
+      ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
+      ((ObjectNode) fixture.documents().get("risk")).put("observedAt", invalidTime.toString());
+      final var gate = new GatewayAdmissionGate();
+      final List<String> closedSessions = new ArrayList<>();
+      final var controller = controller(gate, closedSessions::add);
+
+      new GatewayLiveObservationReporter(
+          fixture.collector(), controller,
+          () -> java.util.Optional.of(
+              StatusDocumentDecoder.riskStatus(fixture.documents().get("risk")))).report();
+
+      assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+      controller.closeDay("operator", "invalid Risk close identity");
+      assertThat(closedSessions).isEmpty();
+    }
+  }
+
+  @Test
+  @Timeout(12)
+  void knownQuarantinePreemptsStalledPeerBeforeWholeObservationDeadline()
+      throws InterruptedException {
+    final var entered = new CountDownLatch(1);
+    final var release = new CountDownLatch(1);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      final Fixture fixture = fixture(
+          NOW, MatchingTopologyProfile.LOCAL_5_400, executor, endpoint -> {
+            if (!"persistence".equals(endpoint)) {
+              return;
+            }
+            entered.countDown();
+            try {
+              if (!release.await(6, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Stalled peer was not released");
+              }
+            } catch (InterruptedException failure) {
+              Thread.currentThread().interrupt();
+              throw new IllegalStateException("Stalled peer interrupted", failure);
+            }
+          });
+      ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
+      final var deadline = new DeadlineTradingSystemObservationCollector(
+          fixture.collector(), executor, Duration.ofSeconds(2));
+      try {
+        assertThatThrownBy(deadline::collect)
+            .isInstanceOf(KnownCriticalConsumerQuarantineException.class)
+            .hasMessageContaining("ACCOUNT");
+        assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+      } finally {
+        release.countDown();
+      }
+    }
+  }
+
+  @Test
+  void knownQuarantineIsNotHiddenByAnotherCriticalConsumerFailure() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("account")).put("quarantined", true);
+    fixture.documents().remove("persistence");
+
+    assertThatThrownBy(() -> fixture.collector().collect())
+        .isInstanceOf(KnownCriticalConsumerQuarantineException.class)
+        .hasMessageContaining("ACCOUNT");
+    verifyNoInteractions(fixture.visibleReader());
+  }
+
+  @Test
+  void unavailableAssignmentPausesWithoutHidingDurableQuarantine() {
+    final Fixture fixture = fixture(NOW);
+    final var account = (ObjectNode) fixture.documents().get("account");
+    account.putNull("sourceTopicId");
+    assertThat(evaluate(fixture.collector().collect(), NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+
+    account.put("quarantined", true);
+    assertThatThrownBy(() -> fixture.collector().collect())
+        .isInstanceOf(KnownCriticalConsumerQuarantineException.class)
+        .hasMessageContaining("ACCOUNT");
   }
 
   @Test
   void missingCriticalConsumerProgressFailsClosed() {
     final Fixture fixture = fixture(NOW);
     fixture.eventEndOffsets().put(0, 1L);
-    fixture.commits().put(CriticalConsumer.ACCOUNT, Map.of());
 
-    assertThatThrownBy(() -> fixture.collector().collect())
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessageContaining("Kafka committed offset is missing for nonempty partition");
+    assertThat(evaluate(fixture.collector().collect(), NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
   }
 
   @Test
-  void restartedConsumerUsesDurableKafkaCommitWhenLocalProgressIsEmpty() {
+  void physicalEndCannotReplaceDurablePostgresProgress() {
     final Fixture fixture = fixture(NOW);
     final ObjectNode account = (ObjectNode) fixture.documents().get("account");
-    account.set("committedOffsets", mapper.createObjectNode());
+    ((ObjectNode) account.get("committedOffsets")).remove("0");
     fixture.eventEndOffsets().put(0, 1L);
-    final Map<Integer, Long> committed = new HashMap<>(zeroOffsets());
-    committed.put(0, 1L);
-    fixture.commits().put(CriticalConsumer.ACCOUNT, Map.copyOf(committed));
 
     final TradingSystemObservation observation = fixture.collector().collect();
     assertThat(observation.criticalConsumers().stream()
             .filter(status -> status.component() == CriticalConsumer.ACCOUNT)
-            .findFirst().orElseThrow().partitionProgress().getFirst().committedOffset())
-        .isEqualTo(1L);
+            .findFirst().orElseThrow().partitionProgress()).isEmpty();
+    assertThat(evaluate(observation, NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+  }
+
+  private static GatewayOperationalController controller(
+      GatewayAdmissionGate gate, Consumer<String> closeSession) {
+    return new GatewayOperationalController(
+        gate,
+        new TradingSystemStatusEvaluator(
+            MatchingTopologyProfile.LOCAL_5_400,
+            Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2)),
+        new GatewayOperationalPolicy(
+            3, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2),
+            ZoneOffset.UTC, LocalTime.NOON, false),
+        audit -> {}, closeSession::accept, Clock.fixed(NOW, ZoneOffset.UTC));
   }
 
   private Fixture fixture(Instant observedAt) {
@@ -191,6 +352,11 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   private Fixture fixture(Instant observedAt, MatchingTopologyProfile profile) {
+    return fixture(observedAt, profile, Runnable::run, endpoint -> {});
+  }
+
+  private Fixture fixture(Instant observedAt, MatchingTopologyProfile profile,
+      Executor executor, Consumer<String> beforeRead) {
     final Map<String, JsonNode> documents = new HashMap<>();
     documents.put("risk", riskStatus(observedAt));
     documents.put("account", consumerStatus(observedAt, profile));
@@ -203,6 +369,7 @@ class LiveTradingSystemObservationCollectorTest {
     }
     final StatusDocumentClient documentClient =
         endpoint -> {
+          beforeRead.accept(endpoint);
           final JsonNode document = documents.get(endpoint);
           if (document == null) {
             throw new IllegalStateException("missing document: " + endpoint);
@@ -212,36 +379,48 @@ class LiveTradingSystemObservationCollectorTest {
     final GatewayLiveObservationProperties.Endpoints endpoints =
         new GatewayLiveObservationProperties.Endpoints(
             "risk", "matching-%d", "account", "persistence");
+    final Map<Integer, Long> offsets = zeroOffsets(profile);
+    final Map<Integer, Long> commandEndOffsets = new HashMap<>(offsets);
+    final Map<Integer, Long> matchingCommits = new HashMap<>(offsets);
+    final Map<Integer, Long> eventEndOffsets = new HashMap<>(offsets);
+    final var visibleReader = mock(KafkaCommittedVisibleBacklogReader.class);
+    when(visibleReader.visibleEnds(anyMap())).thenAnswer(invocation -> {
+      final Map<CriticalConsumer, CriticalConsumerOperationalStatus> sources =
+          invocation.getArgument(0);
+      final EnumMap<CriticalConsumer, Map<Integer, Long>> visible =
+          new EnumMap<>(CriticalConsumer.class);
+      sources.forEach((component, source) -> {
+        final Map<Integer, Long> ends = new HashMap<>();
+        for (int partition = 0; partition < profile.partitionCount(); partition++) {
+          ends.put(partition, Math.max(source.committedOffsets().getOrDefault(partition, 0L),
+              eventEndOffsets.get(partition)));
+        }
+        visible.put(component, Map.copyOf(ends));
+      });
+      return visible;
+    });
     final GatewayLiveStatusClient statusClient =
         new GatewayLiveStatusClient(
             documentClient,
             endpoints,
             () ->
                 new CriticalConsumerOperationalStatus(
-                    false, zeroOffsets(profile), Map.of(), observedAt),
-            Runnable::run,
-            profile);
-    final Map<Integer, Long> offsets = zeroOffsets(profile);
-    final Map<Integer, Long> commandEndOffsets = new HashMap<>(offsets);
-    final Map<Integer, Long> matchingCommits = new HashMap<>(offsets);
-    final Map<Integer, Long> eventEndOffsets = new HashMap<>(offsets);
-    final EnumMap<CriticalConsumer, Map<Integer, Long>> commits =
-        new EnumMap<>(CriticalConsumer.class);
-    for (CriticalConsumer consumer : CriticalConsumer.values()) {
-      commits.put(consumer, offsets);
-    }
+                    false, zeroOffsets(profile), Map.of(), observedAt, "source-topic-id"),
+            executor,
+            profile,
+            visibleReader);
     return new Fixture(
         documents,
         commandEndOffsets,
         matchingCommits,
         eventEndOffsets,
-        commits,
+        visibleReader,
         new LiveTradingSystemObservationCollector(
             statusClient,
             () -> new KafkaAdmissionSnapshot(
                 profile.partitionCount(), profile.partitionCount(),
-                commandEndOffsets, matchingCommits, eventEndOffsets, commits, observedAt),
-            Runnable::run));
+                commandEndOffsets, matchingCommits, observedAt),
+            executor));
   }
 
   private ObjectNode riskStatus(Instant observedAt) {
@@ -293,11 +472,8 @@ class LiveTradingSystemObservationCollectorTest {
     root.set("committedOffsets", mapper.valueToTree(zeroOffsets(profile)));
     root.set("oldestUnprocessedAgeMillis", mapper.createObjectNode());
     root.put("observedAt", observedAt.toString());
+    root.put("sourceTopicId", "source-topic-id");
     return root;
-  }
-
-  private static Map<Integer, Long> zeroOffsets() {
-    return zeroOffsets(MatchingTopologyProfile.LOCAL_5_400);
   }
 
   private static Map<Integer, Long> zeroOffsets(MatchingTopologyProfile profile) {
@@ -325,6 +501,6 @@ class LiveTradingSystemObservationCollectorTest {
       Map<Integer, Long> commandEndOffsets,
       Map<Integer, Long> matchingCommits,
       Map<Integer, Long> eventEndOffsets,
-      EnumMap<CriticalConsumer, Map<Integer, Long>> commits,
+      KafkaCommittedVisibleBacklogReader visibleReader,
       LiveTradingSystemObservationCollector collector) {}
 }

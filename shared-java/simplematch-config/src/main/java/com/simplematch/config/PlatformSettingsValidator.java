@@ -17,9 +17,9 @@ final class PlatformSettingsValidator {
   }
 
   private static void validateKafkaPartitions(KafkaProperties.PartitionsProperties partitions) {
-    if (partitions.matchingCommands() <= 0
-        || partitions.matchingEvents() <= 0) {
-      throw new IllegalStateException("Kafka partition counts must be positive.");
+    if (partitions.matchingCommands() != 5
+        || partitions.matchingEvents() != 5) {
+      throw new IllegalStateException("Matching Kafka partition counts must both be exactly 5.");
     }
   }
 

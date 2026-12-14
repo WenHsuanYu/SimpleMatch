@@ -29,6 +29,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -72,6 +73,9 @@ class QueryHttpSecurityIntegrationTest {
   void configureHttp() {
     http = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
     store.resetForReplay();
+    new JdbcTemplate(dataSource).update("INSERT INTO query_service.projection_checkpoint "
+        + "(source_topic, partition_id, last_processed_offset, recovery_state, updated_at_unix_ms)"
+        + " VALUES ('matching.events', 0, 16, 'READY', 999)");
     store.markRecoveryRequired(new QueryProjectionSource("matching.events", 0, 17, 1000));
   }
 

@@ -159,13 +159,11 @@ The evaluator accepts only `RiskStatus`, `MatchingFleetStatus`, `CriticalConsume
 offsets, and service-owned status endpoints into these values. Kubernetes and Kafka classes do not
 enter the domain controller.
 
-The current collector enumerates the `MatchingTopologyProfile` partition count:
+The current collector enumerates the sole `MatchingTopologyProfile`:
 five Matching runtime documents and matching Kafka group offsets under
-`LOCAL_5_400`, or fifteen under the retained `STANDARD_15_150` profile.
-The Local overlay selects `LOCAL_5_400` explicitly, while the base application
-property still defaults to Standard. `GatewayLiveStatusClient` and
-`AdminKafkaAdmissionClient` use this selected profile, and focused tests
-exercise both sizes. This is source-level support, **not** a deployed
+`LOCAL_5_400`. The Local overlay and base application default select the same
+profile. `GatewayLiveStatusClient` and
+`AdminKafkaAdmissionClient` enforce this count. This is source-level support, **not** a deployed
 five-owner admission certification or complete Local `verifyAll` PASS.
 The collector also reads Risk's verified trading identity, Kafka topic
 topology/end offsets/acknowledged group commits, and critical-consumer

@@ -56,10 +56,10 @@ evidence before claiming complete Local certification. The
 Matching 的「輸出 ACK 完成後才能提交 input offset」，與 downstream
 「PostgreSQL commit 先於來源 Kafka ACK」是不同的持久化順序，不可混用。
 
-**TARGET — ADR-0018：**將 `STANDARD_15_150` 從 C++、Java caller、
-每日 Artifact 生成、測試與所有 environment 的最終 topology 清退，
-統一 5 owners × 400 books；不能以 Local overlay 或舊 15-owner
-歷史 PASS 推論全域 cutover 已完成。Lease fencing、Kafka 重播、
+**CURRENT — ADR-0018 topology：**C++、Java caller、每日 Artifact 與現行
+測試已選用 5 owners × 400 books，並拒絕退役的 Standard topology。
+這只證明來源契約收斂，不能以 Local overlay 或歷史 PASS 推論
+Staging／Production 已部署。Lease fencing、Kafka 重播、
 source identity、故障恢復、cleanup 仍須現行來源的 Local run 證據。
 ADR-0019 的 PG fresh install 不取代 Kafka Matching command journal。
 權威來源：`matching-engine/src/`、`deploy/k8s/overlays/local/`、

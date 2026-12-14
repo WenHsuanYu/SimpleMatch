@@ -29,7 +29,7 @@ CREATE TABLE persistence.trades
     price_units         BIGINT       NOT NULL,
     CONSTRAINT ck_trades_trade_id CHECK (OCTET_LENGTH(trade_id) = 32),
     CONSTRAINT ck_trades_event_id CHECK (OCTET_LENGTH(event_id) = 32),
-    CONSTRAINT ck_trades_partition CHECK (partition_id BETWEEN 0 AND 14),
+    CONSTRAINT ck_trades_partition CHECK (partition_id BETWEEN 0 AND 4),
     CONSTRAINT ck_trades_source_offset CHECK (source_input_offset >= 0),
     CONSTRAINT ck_trades_identity_text
         CHECK (LENGTH(TRIM(trading_session_id)) > 0 AND LENGTH(TRIM(symbol)) > 0),
@@ -91,7 +91,7 @@ CREATE TABLE persistence.matching_consumer_progress
     last_processed_offset      BIGINT      NOT NULL,
     updated_at_unix_ms         BIGINT      NOT NULL,
     PRIMARY KEY (consumer_name, partition_id),
-    CONSTRAINT ck_matching_consumer_progress_partition CHECK (partition_id BETWEEN 0 AND 14),
+    CONSTRAINT ck_matching_consumer_progress_partition CHECK (partition_id BETWEEN 0 AND 4),
     CONSTRAINT ck_matching_consumer_progress_offset CHECK (last_processed_offset >= 0),
     CONSTRAINT ck_matching_consumer_progress_updated_at CHECK (updated_at_unix_ms >= 0)
 );
@@ -109,7 +109,7 @@ CREATE TABLE persistence.matching_consumer_quarantines
     quarantined_at_unix_ms    BIGINT       NOT NULL,
     recovered_at_unix_ms      BIGINT,
     PRIMARY KEY (consumer_name, topic, partition_id, offset_value),
-    CONSTRAINT ck_matching_consumer_quarantine_partition CHECK (partition_id BETWEEN 0 AND 14),
+    CONSTRAINT ck_matching_consumer_quarantine_partition CHECK (partition_id BETWEEN 0 AND 4),
     CONSTRAINT ck_matching_consumer_quarantine_offset CHECK (offset_value >= 0),
     CONSTRAINT ck_matching_consumer_quarantine_event_id
         CHECK (event_id IS NULL OR OCTET_LENGTH(event_id) = 32),

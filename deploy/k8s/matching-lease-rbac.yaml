@@ -16,16 +16,6 @@ rules:
       - matching-partition-02
       - matching-partition-03
       - matching-partition-04
-      - matching-partition-05
-      - matching-partition-06
-      - matching-partition-07
-      - matching-partition-08
-      - matching-partition-09
-      - matching-partition-10
-      - matching-partition-11
-      - matching-partition-12
-      - matching-partition-13
-      - matching-partition-14
     verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

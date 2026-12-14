@@ -25,10 +25,10 @@ final class KubernetesFixCredentials implements AutoCloseable {
   private KubernetesFixCredentials(Path directory, List<UUID> accounts) {
     this.directory = directory;
     this.accounts = List.copyOf(accounts);
-    if (this.accounts.isEmpty() || this.accounts.size() > 2
-        || this.accounts.stream().anyMatch(java.util.Objects::isNull)
+    if (this.accounts.isEmpty() || this.accounts.size() > 3
         || this.accounts.stream().distinct().count() != this.accounts.size()) {
-      throw new IllegalArgumentException("FIX certification requires one or two distinct accounts");
+      throw new IllegalArgumentException(
+          "FIX certification requires one to three distinct accounts");
     }
   }
 
@@ -40,6 +40,12 @@ final class KubernetesFixCredentials implements AutoCloseable {
   /** Grants a second, explicitly chosen test account without broadening the legacy caller. */
   static KubernetesFixCredentials create(Path directory, UUID first, UUID second) throws Exception {
     return create(directory, List.of(first, second));
+  }
+
+  /** The mandatory campaign has one additional isolated stress account. */
+  static KubernetesFixCredentials create(Path directory, UUID first, UUID second, UUID stress)
+      throws Exception {
+    return create(directory, List.of(first, second, stress));
   }
 
   private static KubernetesFixCredentials create(Path directory, List<UUID> accounts)

@@ -145,7 +145,7 @@ if(BUILD_TESTING)
   simplematch_enable_warnings(simplematch-matching-capacity-benchmark)
   simplematch_enable_sanitizers(simplematch-matching-capacity-benchmark)
 
-  # Full 150-book fill and sequential replay are intentionally opt-in. Do not
+  # Full 400-book fill and sequential replay are intentionally opt-in. Do not
   # add this executable to ALL or CTest: capacity runs are resource-intensive.
   add_executable(simplematch_matching_capacity_envelope_test EXCLUDE_FROM_ALL
       matching-engine/tests/matching_capacity_envelope_test.cpp)
@@ -213,12 +213,12 @@ if(BUILD_TESTING)
 
   include(GoogleTest)
   if(SIMPLEMATCH_ENABLE_MESSAGING)
-    # These two broker tests share the fixture topic and must not race on its offsets.
+    # Broker tests share the fixture topics and must not race on their offsets.
     # Discover them separately so unrelated native tests remain parallelizable.
     gtest_discover_tests(simplematch_matching_ingress_tests
-        TEST_FILTER "-RdkafkaCppApiBrokerTest.*")
+        TEST_FILTER "-RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*")
     gtest_discover_tests(simplematch_matching_ingress_tests
-        TEST_FILTER "RdkafkaCppApiBrokerTest.*"
+        TEST_FILTER "RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*"
         PROPERTIES RESOURCE_LOCK "simplematch_kafka_cpp_api")
   else()
     gtest_discover_tests(simplematch_matching_ingress_tests)

@@ -5,6 +5,7 @@ import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryDecision;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.delivery.DeliveryRecord;
+import com.simplematch.config.delivery.KafkaMatchingReadCursor;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
 import com.simplematch.marketreference.MatchingTopologyProfile;
@@ -21,6 +22,8 @@ import org.springframework.kafka.support.Acknowledgment;
 
 /** Delivers final Matching Events to Account Authority without skipping failed offsets. */
 public final class FinalMatchingEventAccountConsumer {
+  /** Stable listener identity for verified transport readiness. */
+  public static final String MATCHING_LISTENER_ID = "account-final-matching-events-listener";
   private static final String CONSUMER_GROUP =
       "${simplematch.account-service.final-matching-events."
           + "consumer-group:account-final-matching-events}";
@@ -31,22 +34,28 @@ public final class FinalMatchingEventAccountConsumer {
   private final CriticalDeliveryController deliveryController;
   private final AccountFinalMatchingEventStatus status;
   private final MatchingTopologyProfile topologyProfile;
+  private final KafkaMatchingReadCursor verifiedCursor;
 
-  /** Creates Account's critical final-event consumer seam. */
+  /** Creates the live listener with authority to follow a pinned Kafka read cursor. */
   public FinalMatchingEventAccountConsumer(
       FinalMatchingEventAccountHandler accountHandler,
       CriticalDeliveryController deliveryController,
       AccountFinalMatchingEventStatus status,
-      MatchingTopologyProfile topologyProfile) {
+      MatchingTopologyProfile topologyProfile,
+      KafkaMatchingReadCursor verifiedCursor) {
     this.accountHandler = Objects.requireNonNull(accountHandler, "accountHandler");
     this.deliveryController =
         Objects.requireNonNull(deliveryController, "deliveryController");
     this.status = Objects.requireNonNull(status, "status");
     this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
+    this.verifiedCursor = Objects.requireNonNull(verifiedCursor, "verified Kafka cursor");
   }
 
   /** Commits one Kafka record after Account's final inbox and authority transaction commits. */
   @KafkaListener(
+      id = MATCHING_LISTENER_ID,
+      idIsGroup = false,
+      containerFactory = "accountMatchingKafkaListenerContainerFactory",
       topics =
           "${simplematch.account-service.final-matching-events.topic:matching.events}",
       groupId = CONSUMER_GROUP,
@@ -58,20 +67,53 @@ public final class FinalMatchingEventAccountConsumer {
       ConsumerRecord<byte[], byte[]> record,
       Acknowledgment acknowledgment,
       Consumer<?, ?> consumer) {
+    try {
+      deliver(record, acknowledgment, consumer,
+          Objects.requireNonNull(verifiedCursor.positionFor(consumer, record)));
+    } catch (RuntimeException | Error failure) {
+      verifiedCursor.invalidate(consumer);
+      throw failure;
+    }
+  }
+
+  /** Direct delivery seam; the application transaction enforces dense, unpinned progress. */
+  public void onRawMatchingEvent(
+      ConsumerRecord<byte[], byte[]> record,
+      Acknowledgment acknowledgment,
+      Consumer<?, ?> consumer) {
+    deliver(record, acknowledgment, consumer, null);
+  }
+
+  private void deliver(
+      ConsumerRecord<byte[], byte[]> record,
+      Acknowledgment acknowledgment,
+      Consumer<?, ?> consumer,
+      KafkaMatchingReadCursor.ReadPosition readPosition) {
     final TopicPartition topicPartition =
         new TopicPartition(record.topic(), record.partition());
     final OptionalLong pausedOffset =
         deliveryController.pausedOffset(
             new DeliveryPosition.TopicPartition(record.topic(), record.partition()));
     if (pausedOffset.isPresent() && pausedOffset.getAsLong() <= record.offset()) {
+      requireRetryBoundary(readPosition, pausedOffset.getAsLong());
       seek(consumer, topicPartition, pausedOffset.getAsLong());
       consumer.pause(List.of(topicPartition));
       return;
     }
+    final OptionalLong blockingOffset =
+        deliveryController.blockingOffset(
+            new DeliveryPosition.TopicPartition(record.topic(), record.partition()));
+    if (blockingOffset.isPresent() && blockingOffset.getAsLong() < record.offset()) {
+      requireRetryBoundary(readPosition, blockingOffset.getAsLong());
+      seek(consumer, topicPartition, blockingOffset.getAsLong());
+      return;
+    }
 
-    status.recordPending(record.partition(), record.offset(), record.timestamp());
+    status.recordPending(record.partition(), record.offset(), record.timestamp(),
+        readPosition == null ? 0L : readPosition.priorNext());
     final byte[] payload = record.value() == null ? new byte[0] : record.value();
     DeliveryRecord delivery = opaqueDelivery(record, payload);
+    final FinalMatchingEventAccountOutcome outcome;
     try {
       final FinalMatchingEventEnvelope envelope =
           FinalMatchingEventEnvelope.parse(payload);
@@ -80,17 +122,9 @@ public final class FinalMatchingEventAccountConsumer {
           record.key(), record.partition(), envelope, topologyProfile.partitionCount());
       final FinalMatchingEventAccountCommand command =
           FinalMatchingEventAccountAdapter.adapt(envelope);
-      final FinalMatchingEventAccountOutcome outcome =
-          accountHandler.apply(command, record.partition(), record.offset());
-      if (outcome == FinalMatchingEventAccountOutcome.DUPLICATE) {
-        deliveryController.recordDuplicate(delivery);
-      }
-      if (deliveryController.onSuccess(delivery) == DeliveryDecision.COMMIT) {
-        acknowledgment.acknowledge();
-        status.recordCommitted(record.partition(), record.offset());
-      } else {
-        seek(consumer, topicPartition, delivery.position().offset());
-      }
+      outcome = readPosition == null
+          ? accountHandler.apply(command, record.partition(), record.offset())
+          : accountHandler.applyVerified(command, readPosition);
     } catch (RuntimeException | InvalidProtocolBufferException failure) {
       final DeliveryDecision decision =
           deliveryController.onFailure(delivery, failure);
@@ -109,7 +143,31 @@ public final class FinalMatchingEventAccountConsumer {
         consumer.pause(List.of(topicPartition));
         return;
       }
-      seek(consumer, topicPartition, blockedOffset(delivery, decision));
+      final long retryOffset = blockedOffset(delivery, decision);
+      requireRetryBoundary(readPosition, retryOffset);
+      seek(consumer, topicPartition, retryOffset);
+      return;
+    }
+    if (outcome == FinalMatchingEventAccountOutcome.DUPLICATE) {
+      deliveryController.recordDuplicate(delivery);
+    }
+    if (deliveryController.onSuccess(delivery) != DeliveryDecision.COMMIT) {
+      throw new IllegalStateException("Account delivery blocked after PostgreSQL commit");
+    }
+    // An uncertain Kafka ACK is a transport failure, not a poisoned Account event.
+    // The listener stops and assignment recovers from the committed PG predecessor.
+    acknowledgment.acknowledge();
+    if (readPosition != null) {
+      verifiedCursor.acknowledged(readPosition);
+    }
+    status.recordCommitted(record.partition(), record.offset());
+  }
+
+  private static void requireRetryBoundary(
+      KafkaMatchingReadCursor.ReadPosition position, long retryOffset) {
+    if (position != null
+        && (retryOffset < position.priorNext() || retryOffset > position.offset())) {
+      throw new IllegalStateException("Account retry would leave verified Kafka read boundary");
     }
   }
 
@@ -143,7 +201,7 @@ public final class FinalMatchingEventAccountConsumer {
       DeliveryRecord delivery, DeliveryDecision decision) {
     if (decision == DeliveryDecision.BLOCKED) {
       return deliveryController
-          .pausedOffset(delivery.position().topicPartition())
+          .blockingOffset(delivery.position().topicPartition())
           .orElse(delivery.position().offset());
     }
     return delivery.position().offset();

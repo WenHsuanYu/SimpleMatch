@@ -166,15 +166,24 @@ public final class JdbcUnifiedSourceLedger {
   }
 
   /**
-   * Writes one contiguous source record without committing the caller's PostgreSQL transaction.
+   * Writes one source record without committing the caller's PostgreSQL transaction.
    *
    * <p>Any exception is fatal for this transaction: the caller must roll back. Business effects,
    * if any, must be applied only for APPENDED, in the same transaction, before the caller commits.
    */
   public Outcome append(Connection transaction, SourceRecord record) throws SQLException {
+    return append(transaction, record, record.offset());
+  }
+
+  // Only an ordered, verified Kafka read/replay may supply an earlier cursor.
+  Outcome append(Connection transaction, SourceRecord record, long priorNextOffset)
+      throws SQLException {
     requireTransaction(transaction);
     UnifiedSourceWriterLock.requireReadCommitted(transaction);
     Objects.requireNonNull(record, "source record");
+    if (priorNextOffset < 0 || priorNextOffset > record.offset()) {
+      throw new IllegalArgumentException("Invalid verified source cursor");
+    }
     // This durable progress row serializes all five partitions and cross-partition EventIDs.
     // Runtime has UPDATE here, but only SELECT/INSERT on immutable source generation.
     final UUID progressGeneration = UnifiedSourceWriterLock.lock(transaction);
@@ -189,7 +198,7 @@ public final class JdbcUnifiedSourceLedger {
       SourcePosition.requireMatchingPhysicalReplay(transaction, record, active);
       return Outcome.PHYSICAL_REPLAY;
     }
-    if (record.offset() != checkpoint.expectedNextOffset()) {
+    if (priorNextOffset != checkpoint.expectedNextOffset()) {
       throw new IllegalStateException("Unified physical source offset gap at partition "
           + record.partition() + ": expected " + checkpoint.expectedNextOffset()
           + ", observed " + record.offset());
@@ -314,14 +323,15 @@ public final class JdbcUnifiedSourceLedger {
         sql.setFetchSize(256);
         try (var rows = sql.executeQuery()) {
           while (rows.next()) {
-            if (rows.getLong(1) != next || next >= expected
+            final long offset = rows.getLong(1);
+            if (offset < next || offset >= expected
                 || !Objects.equals(generation, rows.getObject(5, UUID.class))) {
               throw new IllegalStateException("Unified source Inbox is gapped or stale");
             }
-            actualPrefix = nextPrefix(actualPrefix, rows.getBytes(2), rows.getBytes(3));
-            actualProvenance = nextProvenance(actualProvenance, rows.getBytes(2),
+            actualPrefix = nextPrefix(actualPrefix, offset, rows.getBytes(2), rows.getBytes(3));
+            actualProvenance = nextProvenance(actualProvenance, offset, rows.getBytes(2),
                 rows.getBytes(3), rows.getLong(4));
-            next = Math.addExact(next, 1L);
+            next = Math.addExact(offset, 1L);
           }
         }
       }
@@ -401,9 +411,9 @@ public final class JdbcUnifiedSourceLedger {
     private static void advanceProgress(
         Connection connection, SourceRecord record, Checkpoint checkpoint, UUID generation)
         throws SQLException {
-      final byte[] prefix = nextPrefix(checkpoint.prefixSha256(),
+      final byte[] prefix = nextPrefix(checkpoint.prefixSha256(), record.offset(),
           record.eventId(), record.payloadSha256());
-      final byte[] provenance = nextProvenance(checkpoint.sourceProvenanceSha256(),
+      final byte[] provenance = nextProvenance(checkpoint.sourceProvenanceSha256(), record.offset(),
           record.eventId(), record.payloadSha256(), record.sourceInputOffset());
       try (var sql = connection.prepareStatement(
           """
@@ -426,23 +436,30 @@ public final class JdbcUnifiedSourceLedger {
     }
   }
 
-  private static byte[] nextPrefix(byte[] prefix, byte[] eventId, byte[] payloadSha256) {
+  private static byte[] nextPrefix(
+      byte[] prefix, long offset, byte[] eventId, byte[] payloadSha256) {
     final var digest = sha256();
     digest.update(prefix);
+    updateOffset(digest, offset);
     digest.update(eventId);
     return digest.digest(payloadSha256);
   }
 
-  private static byte[] nextProvenance(byte[] previous, byte[] eventId,
+  private static byte[] nextProvenance(byte[] previous, long offset, byte[] eventId,
       byte[] payloadSha256, long sourceInputOffset) {
     final var digest = sha256();
     digest.update(previous);
+    updateOffset(digest, offset);
     digest.update(eventId);
     digest.update(payloadSha256);
-    for (int shift = 56; shift >= 0; shift -= 8) {
-      digest.update((byte) (sourceInputOffset >>> shift));
-    }
+    updateOffset(digest, sourceInputOffset);
     return digest.digest();
+  }
+
+  private static void updateOffset(MessageDigest digest, long offset) {
+    for (int shift = 56; shift >= 0; shift -= 8) {
+      digest.update((byte) (offset >>> shift));
+    }
   }
 
   private static MessageDigest sha256() {

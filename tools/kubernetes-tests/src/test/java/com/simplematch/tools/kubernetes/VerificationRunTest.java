@@ -22,6 +22,27 @@ class VerificationRunTest {
   @TempDir Path temporary;
 
   @Test
+  void replacedEvidenceRootDeniesDiagnosticsAndUnsafeCleanup() throws Exception {
+    final var resources = new ResourceFixture(temporary.resolve("root-replaced-external"));
+    final Path foreign = Files.createDirectory(temporary.resolve("foreign-evidence-root"));
+    final Path diagnostic = foreign.resolve("diagnostic.txt");
+    Files.writeString(diagnostic, "foreign diagnostic");
+    final var primary = new IOException("gate failed after evidence root replacement");
+    final Path evidence = temporary.resolve("root-replaced");
+    final var failure = assertThrows(IOException.class,
+        () -> VerificationRun.verify(request(evidence), resources, run -> {
+          Files.move(run.evidence(), run.evidence().resolveSibling("moved-original-evidence"));
+          Files.createSymbolicLink(run.evidence(), foreign);
+          throw primary;
+        }));
+    assertSame(primary, failure);
+    assertEquals("foreign diagnostic", Files.readString(diagnostic));
+    assertEquals(0, resources.cleanupCount,
+        "Ownership uncertainty requires manual cleanup, not a redirected cleanup");
+    assertTrue(Files.exists(resources.owned));
+  }
+
+  @Test
   void partialSetupFailurePreservesThePrimaryErrorAndUnrelatedResources() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     final IOException primary = new IOException("partial setup failure");
@@ -229,6 +250,7 @@ class VerificationRunTest {
     private IOException cleanupFailure;
     private IOException diagnosticFailure;
     private AssertionError diagnosticAssertion;
+    private int cleanupCount;
 
     ResourceFixture(Path external) throws IOException {
       this.external = Files.createDirectory(external);
@@ -264,6 +286,7 @@ class VerificationRunTest {
 
     @Override
     public void cleanup(VerificationContext run) throws IOException {
+      cleanupCount++;
       if (Thread.currentThread().isInterrupted()) {
         throw new IOException("cleanup inherited an interrupted operation");
       }

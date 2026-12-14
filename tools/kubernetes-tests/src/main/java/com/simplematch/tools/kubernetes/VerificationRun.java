@@ -11,6 +11,7 @@ public final class VerificationRun {
         request.evidence(), request.coordination(), resources.preflight());
     try (var scope = new Scope(workspace, resources)) {
       try {
+        workspace.requireEvidenceIdentity();
         resources.create(scope.context);
         scenario.verify(scope.context);
       } catch (Exception | AssertionError failure) {
@@ -60,6 +61,7 @@ public final class VerificationRun {
       Throwable failure = null;
       if (primaryFailure != null) {
         try {
+          workspace.requireEvidenceIdentity();
           resources.diagnose(context);
         } catch (Exception | AssertionError diagnosticError) {
           cleanupInterrupted |= Thread.interrupted()
@@ -70,6 +72,7 @@ public final class VerificationRun {
         }
       }
       try {
+        workspace.requireEvidenceIdentity();
         resources.cleanup(context);
       } catch (Exception | AssertionError cleanupError) {
         failure = recordFailure(failure, cleanupError);

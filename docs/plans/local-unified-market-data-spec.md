@@ -60,7 +60,7 @@ for Market Data. Independently inspect the Kafka source and PG inbox/progress.
 This is the **current non-transactional Matching publisher** acceptance
 contract. A future L2 transactional publisher introduces control/aborted
 physical positions hidden by `read_committed`; the
-[Matching P4 compatibility gate](matching-l2-execution-gates-20261124.md#p4-known-cross-service-compatibility-blockers)
+[Matching future Kafka atomic-publication requirements](matching-local-safety-and-verification.md)
 must establish an independently verifiable visibility-aware source/history
 contract and real broker replay tests **before** L2 activation. It is not
 permission to accept an arbitrary physical gap in current Local UMD.

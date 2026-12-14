@@ -25,6 +25,8 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.IsolationLevel;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.Uuid;
+import org.apache.kafka.common.config.ConfigResource;
 
 /** Kafka Admin adapter for {@link KafkaObservationSession}. */
 final class AdminKafkaObservationSession implements KafkaObservationSession {
@@ -39,6 +41,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
   private final int expectedPartitions;
   private final List<TopicPartition> commandPartitions;
   private final List<TopicPartition> eventPartitions;
+  private final Uuid eventTopicId;
 
   AdminKafkaObservationSession(
       String bootstrapServers, String commandsTopic, String eventsTopic, int queryTimeoutMillis) {
@@ -75,7 +78,12 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
                       new DescribeTopicsOptions().timeoutMs(queryTimeoutMillis))
                   .allTopicNames());
       commandPartitions = requireExpectedPartitions(descriptions.get(this.commandsTopic));
-      eventPartitions = requireExpectedPartitions(descriptions.get(this.eventsTopic));
+      final TopicDescription events = descriptions.get(this.eventsTopic);
+      eventPartitions = requireExpectedPartitions(events);
+      eventTopicId = events.topicId();
+      if (eventTopicId == null || Uuid.ZERO_UUID.equals(eventTopicId)) {
+        throw new IllegalStateException("Matching event topic identity is missing");
+      }
       commandObserver =
           new KafkaRecordObserver(
               bootstrapServers, this.commandsTopic, "close-barriers-" + UUID.randomUUID(), profile);
@@ -89,6 +97,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
 
   @Override
   public LogEndPositions captureLogEndPositions() {
+    requireRetainedEventHistory();
     final Map<TopicPartition, OffsetSpec> requests = new LinkedHashMap<>();
     commandPartitions.forEach(partition -> requests.put(partition, OffsetSpec.latest()));
     eventPartitions.forEach(partition -> requests.put(partition, OffsetSpec.latest()));
@@ -101,9 +110,10 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
                         .timeoutMs(queryTimeoutMillis))
                 .all());
 
+    requireRetainedEventHistory();
     return new LogEndPositions(
         toTopicEndPositions(commandsTopic, commandPartitions, result),
-        toTopicEndPositions(eventsTopic, eventPartitions, result));
+        toTopicEndPositions(eventsTopic, eventPartitions, result), eventTopicId.toString());
   }
 
   @Override
@@ -172,7 +182,26 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
 
   @Override
   public RawEventPage captureRawEventPage(RawEventPageRequest request) {
-    return sourcePageReader.read(request);
+    requireRetainedEventHistory();
+    final RawEventPage page = sourcePageReader.read(request);
+    requireRetainedEventHistory();
+    return page;
+  }
+
+  private void requireRetainedEventHistory() {
+    final var description = await(admin.describeTopics(List.of(eventsTopic),
+        new DescribeTopicsOptions().timeoutMs(queryTimeoutMillis)).allTopicNames())
+        .get(eventsTopic);
+    requireExpectedPartitions(description);
+    if (!eventTopicId.equals(description.topicId())) {
+      throw new IllegalStateException("Matching event topic instance changed");
+    }
+    final var resource = new ConfigResource(ConfigResource.Type.TOPIC, eventsTopic);
+    final var config = await(admin.describeConfigs(List.of(resource)).all()).get(resource);
+    if (config == null || config.get("cleanup.policy") == null
+        || !"delete".equals(config.get("cleanup.policy").value())) {
+      throw new IllegalStateException("Matching event source requires delete-only history");
+    }
   }
 
   @Override

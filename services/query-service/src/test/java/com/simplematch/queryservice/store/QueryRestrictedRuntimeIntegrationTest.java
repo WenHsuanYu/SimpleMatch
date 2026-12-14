@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Tests the real fresh Query V1 as non-owner migrator and restricted Runtime. */
+/** Tests the real fresh Query schema as non-owner migrator and restricted Runtime. */
 class QueryRestrictedRuntimeIntegrationTest {
   private static final Owner OWNER = Owner.QUERY;
 
@@ -26,7 +26,7 @@ class QueryRestrictedRuntimeIntegrationTest {
     try (var fixture = new QueryRuntimeTestDatabase();
         var administrator = fixture.administrator();
         var runtime = fixture.login(Principal.QUERY_RUNTIME)) {
-      assertThat(fixture.install()).isEqualTo(1);
+      assertThat(fixture.install()).isEqualTo(2);
       assertThat(fixture.install()).isZero();
       assertThat(OWNER.schema()).isEqualTo("query_service");
       assertThat(OWNER.runtimeRole()).isEqualTo("query_service_runtime");
@@ -43,7 +43,8 @@ class QueryRestrictedRuntimeIntegrationTest {
                 + "('event', 'matching.events', decode(repeat('ab', 32), 'hex'), 0, 0, 1)"))
             .isEqualTo(1);
         assertThat(statement.executeUpdate(
-            "INSERT INTO query_service.projection_checkpoint VALUES "
+            "INSERT INTO query_service.projection_checkpoint (source_topic, partition_id, "
+                + "last_processed_offset, recovery_state, updated_at_unix_ms) VALUES "
                 + "('matching.events', 0, 0, 'READY', 1)"))
             .isEqualTo(1);
         assertThat(statement.executeUpdate(

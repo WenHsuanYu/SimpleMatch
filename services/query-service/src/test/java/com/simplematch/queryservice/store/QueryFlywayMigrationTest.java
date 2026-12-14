@@ -81,12 +81,27 @@ class QueryFlywayMigrationTest {
 
   @Test
   void restrictsRecoveryStatesWithoutRejectingValidGapState() {
-    jdbc.update("INSERT INTO query_service.projection_checkpoint VALUES "
+    jdbc.update("INSERT INTO query_service.projection_checkpoint (source_topic, partition_id, "
+        + "last_processed_offset, recovery_state, updated_at_unix_ms) VALUES "
         + "('matching.events', 0, 1, 'READY', 1)");
     jdbc.update("UPDATE query_service.projection_checkpoint SET recovery_state = 'GAP_DETECTED'");
     assertThatThrownBy(() -> jdbc.update("UPDATE query_service.projection_checkpoint "
         + "SET recovery_state = 'UNKNOWN'"))
         .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  void rejectsPinnedMatchingProgressWithoutCanonicalTopicPartitionAndEventIdentity() {
+    final String insert = "INSERT INTO query_service.projection_checkpoint "
+        + "(source_topic, partition_id, last_processed_offset, recovery_state, "
+        + "updated_at_unix_ms, source_topic_id) VALUES (?, ?, ?, 'READY', 0, 'topic-id')";
+    assertThatThrownBy(() -> jdbc.update(insert, "other.events", 0, -1))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThatThrownBy(() -> jdbc.update(insert, "matching.events", 5, -1))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThatThrownBy(() -> jdbc.update(insert, "matching.events", 0, 0))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThat(jdbc.update(insert, "matching.events", 0, -1)).isOne();
   }
 
   @Test

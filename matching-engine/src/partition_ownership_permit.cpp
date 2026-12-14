@@ -147,6 +147,11 @@ PartitionOwnershipStatus LeaseFencedPartitionOwnershipPermit::status() const {
   return policy_.status();
 }
 
+void LeaseFencedPartitionOwnershipPermit::revoke_for_shutdown() {
+  std::scoped_lock const lock(mutex_);
+  policy_.revoke_for_shutdown();
+}
+
 LeaseFencedPartitionOwnershipPermit::OwnershipPolicy::OwnershipPolicy(
     PartitionOwnershipIdentity expected_identity,
     std::chrono::steady_clock::duration self_fence_after)
@@ -221,6 +226,10 @@ bool LeaseFencedPartitionOwnershipPermit::OwnershipPolicy::allows_admission()
 PartitionOwnershipStatus
 LeaseFencedPartitionOwnershipPermit::OwnershipPolicy::status() const {
   return {.state = state_.load(std::memory_order_acquire), .reason = reason_};
+}
+
+void LeaseFencedPartitionOwnershipPermit::OwnershipPolicy::revoke_for_shutdown() {
+  self_fence("LEASE_HANDOVER_STARTED");
 }
 
 std::int32_t

@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 class KubernetesUnifiedSourceCompletenessOracleTest {
   private static final String GENERATION = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
   private static final String OTHER_GENERATION = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  private static final String TOPIC_ID = "AAAAAAAAAAAAAAAAAAAAAQ";
   private static final HexFormat HEX = HexFormat.of();
   private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -30,10 +32,27 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     @Test
     void independentlyAttestsFixedPhysicalSourceHashVector() throws Exception {
       final var proof = oracle(fixture()).verify();
-      assertEquals("d2d4dd51062ae871a583e80a961dff283158c78ba3f23462b0052bd691454e4e",
+      assertEquals("04236b98d753ac8ae75fa0e3059e6c2e543becb263ccff607e20b02b15448cd4",
           proof.partitions().getFirst().prefixSha256());
-      assertEquals("062868db037191535d010dd6373d6af6336f2cf4abd89b70d77692cd7cd893f2",
+      assertEquals("91c9a6ac8ca91279d436b586b3084ec0ebf48866e5034922b4b9dcff0920efed",
           proof.partitions().getFirst().sourceProvenanceSha256());
+    }
+
+    @Test
+    void reconcilesVisibleEventsWithHiddenPositionsAndIndependentScanEnd() throws Exception {
+      final var source = sparseFixture();
+      final var proof = oracle(source).verify();
+      assertEquals(6L, proof.partitions().getFirst().endOffset());
+      assertEquals(2L, proof.partitions().get(1).endOffset());
+      assertEquals(5L, proof.partitions().getFirst().lastVisibleNext());
+      assertEquals(0L, proof.partitions().get(1).lastVisibleNext());
+      assertEquals("d4f56d954d4ec1e3b3c11a2aeecbff2e222ba477b63e0ed305f95a7b8965bb62",
+          proof.partitions().getFirst().prefixSha256());
+      assertEquals("9b71d749129357132ec03baed357f7c53f9228ad0ba7eab4c25b5fbd606a9b19",
+          proof.partitions().getFirst().sourceProvenanceSha256());
+      assertEquals(List.of(5L, 0L, 1L, 0L, 0L), source.waitedCheckpointOffsets);
+      assertEquals(hex(0), proof.partitions().get(1).prefixSha256());
+      assertEquals(1, source.checkpointWaits);
     }
 
     @Test
@@ -96,6 +115,13 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     }
 
     @Test
+    void rejectsExtraInboxRowInHiddenTailBeforeFrozenEnd() {
+      final var source = sparseFixture();
+      source.pg.get(0).add(pgRow(0, 5, 9));
+      reject(source);
+    }
+
+    @Test
     void nullInboxTailPageDoesNotClaimExtraSourceRows() {
       final var source = fixture();
       final var postgres = new KubernetesUnifiedSourceCompletenessOracle.PgReader() {
@@ -119,8 +145,8 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
 
       final var problem = assertThrows(IllegalStateException.class,
           () -> new KubernetesUnifiedSourceCompletenessOracle(source, source, postgres).verify());
-      assertEquals("Unified physical source audit: PostgreSQL inbox scan after the frozen "
-          + "source end did not return an empty page", problem.getMessage());
+      assertEquals("Unified physical source audit: PostgreSQL inbox scan after the last visible "
+          + "source record did not return an empty page", problem.getMessage());
     }
 
     @Test
@@ -281,14 +307,32 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     }
 
     @Test
-    void readsMoreThanOneBoundedPageWithoutDroppingSourceEvents() throws Exception {
+    void readsMoreThanOneBoundedSparsePageWithoutDroppingSourceEvents() throws Exception {
       final var source = new Fixture();
       for (int offset = 0; offset < 70; offset++) {
-        source.add(0, offset, offset + 1);
+        source.add(0, 2L * offset + 2L, offset + 1);
       }
+      source.frozenEnds[0] = 142L;
       source.refreshCheckpoints();
-      assertEquals(70L, oracle(source).verify().partitions().getFirst().endOffset());
+      final var proof = oracle(source).verify().partitions().getFirst();
+      assertEquals(142L, proof.endOffset());
+      assertEquals(141L, proof.lastVisibleNext());
       assertEquals(64, source.maximumPageSize);
+    }
+
+    @Test
+    void rejectsShortVisiblePageWithoutProofOfFrozenScanEnd() {
+      final var source = sparseFixture();
+      final KubernetesUnifiedSourceCompletenessOracle.KafkaPageReader incomplete =
+          (partition, start, end, limit) -> {
+            final var page = source.read(partition, start, end, limit);
+            if (partition == 0) {
+              ((ObjectNode) page).put("nextOffset", 5L);
+            }
+            return page;
+          };
+      assertThrows(IllegalStateException.class,
+          () -> new KubernetesUnifiedSourceCompletenessOracle(source, incomplete, source).verify());
     }
 
     @Test
@@ -296,6 +340,48 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       final var source = fixture();
       source.driftAfterFirstRead = true;
       reject(source);
+    }
+
+    @Test
+    void rejectsMissingOrZeroTopicIdentity() {
+      final var source = fixture();
+      for (String topicId : List.of("", "AAAAAAAAAAAAAAAAAAAAAA", "invalid")) {
+        final KubernetesUnifiedSourceCompletenessOracle.KafkaPositionsReader positions =
+            () -> ((ObjectNode) source.read()).put("matchingEventsTopicId", topicId);
+        assertThrows(IllegalStateException.class,
+            () -> new KubernetesUnifiedSourceCompletenessOracle(positions, source, source)
+                .verify());
+      }
+    }
+
+    @Test
+    void rejectsChangedTopicIdentityEvenWhenPhysicalEndsAreIdentical() {
+      final var source = fixture();
+      final KubernetesUnifiedSourceCompletenessOracle.KafkaPositionsReader positions = () -> {
+        final var response = (ObjectNode) source.read();
+        if (source.positionReads > 1) {
+          response.put("matchingEventsTopicId", "AAAAAAAAAAAAAAAAAAAAAg");
+        }
+        return response;
+      };
+      assertThrows(IllegalStateException.class,
+          () -> new KubernetesUnifiedSourceCompletenessOracle(positions, source, source)
+              .verify());
+    }
+
+    @Test
+    void capturesStandaloneVisibleBoundaryIncludingAllHiddenAndEmptyPartitions() throws Exception {
+      final var source = sparseFixture();
+      final var boundary = KubernetesUnifiedSourceCompletenessOracle
+          .visibleBoundary(source, source);
+      assertEquals(TOPIC_ID, boundary.topicId());
+      assertEquals(java.util.Map.of(0, 6L, 1, 2L, 2, 1L, 3, 0L, 4, 0L), boundary.ends());
+      assertEquals(java.util.Map.of(0, 5L, 1, 0L, 2, 1L, 3, 0L, 4, 0L), boundary.nexts());
+      assertEquals(2, source.emptyPartitionPages);
+      assertEquals(0, source.checkpointWaits);
+      boundary.requireUnchanged(source.read());
+      source.frozenEnds[1]++;
+      assertThrows(IllegalStateException.class, () -> boundary.requireUnchanged(source.read()));
     }
 
     @Test
@@ -328,6 +414,17 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     return source;
   }
 
+  private static Fixture sparseFixture() {
+    final var source = new Fixture();
+    source.add(0, 2, 1);
+    source.add(0, 4, 2);
+    source.add(2, 0, 3);
+    source.frozenEnds[0] = 6L;
+    source.frozenEnds[1] = 2L;
+    source.refreshCheckpoints();
+    return source;
+  }
+
   private static KubernetesUnifiedSourceCompletenessOracle.PgRow pgRow(
       int partition, long offset, int seed) {
     return new KubernetesUnifiedSourceCompletenessOracle.PgRow(
@@ -338,12 +435,13 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     return "%064x".formatted(value);
   }
 
-  private static byte[] sha(byte[] previous, String id, String hash) {
+  private static byte[] sha(byte[] previous, Event event) {
     try {
       final MessageDigest digest = MessageDigest.getInstance("SHA-256");
       digest.update(previous);
-      digest.update(HEX.parseHex(id));
-      digest.update(HEX.parseHex(hash));
+      digest.update(ByteBuffer.allocate(Long.BYTES).putLong(event.offset()).array());
+      digest.update(HEX.parseHex(event.eventId()));
+      digest.update(HEX.parseHex(event.hash()));
       return digest.digest();
     } catch (NoSuchAlgorithmException unavailable) {
       throw new IllegalStateException(unavailable);
@@ -354,6 +452,7 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     try {
       final MessageDigest digest = MessageDigest.getInstance("SHA-256");
       digest.update(previous);
+      digest.update(ByteBuffer.allocate(Long.BYTES).putLong(event.offset()).array());
       digest.update(HEX.parseHex(event.eventId()));
       digest.update(HEX.parseHex(event.hash()));
       for (int shift = 56; shift >= 0; shift -= 8) {
@@ -377,6 +476,8 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
         new ArrayList<>();
     private final KubernetesUnifiedSourceCompletenessOracle.PgState[] states =
         new KubernetesUnifiedSourceCompletenessOracle.PgState[5];
+    private final long[] frozenEnds = new long[5];
+    private List<Long> waitedCheckpointOffsets = List.of();
     private boolean driftAfterFirstRead;
     private int positionReads;
     private int emptyPartitionPages;
@@ -394,6 +495,7 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
       kafka.get(partition).add(new Event(partition, offset,
           hex(seed), hex(seed), hex(seed + 100), seed + 1000L));
       pg.get(partition).add(pgRow(partition, offset, seed));
+      frozenEnds[partition] = Math.max(frozenEnds[partition], offset + 1L);
     }
 
     private void refreshCheckpoints() {
@@ -402,14 +504,14 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
         byte[] prefix = new byte[32];
         byte[] provenance = new byte[32];
         for (Event event : records) {
-          prefix = sha(prefix, event.eventId(), event.hash());
+          prefix = sha(prefix, event);
           provenance = sourceSha(provenance, event);
         }
         states[partition] = records.isEmpty()
             ? new KubernetesUnifiedSourceCompletenessOracle.PgState(
                 GENERATION, GENERATION, 0L, hex(0), hex(0))
             : new KubernetesUnifiedSourceCompletenessOracle.PgState(
-                GENERATION, GENERATION, (long) records.size(), HEX.formatHex(prefix),
+                GENERATION, GENERATION, records.getLast().offset() + 1L, HEX.formatHex(prefix),
                 HEX.formatHex(provenance));
       }
     }
@@ -418,33 +520,41 @@ class KubernetesUnifiedSourceCompletenessOracleTest {
     public void awaitCheckpoints(long[] ends) {
       checkpointWaits++;
       assertEquals(5, ends.length);
+      waitedCheckpointOffsets = java.util.Arrays.stream(ends).boxed().toList();
     }
 
     @Override
     public JsonNode read() {
       final ArrayNode partitions = JSON.createArrayNode();
       for (int partition = 0; partition < 5; partition++) {
-        final long count = (long) kafka.get(partition).size()
+        final long count = frozenEnds[partition]
             + (driftAfterFirstRead && positionReads > 0 && partition == 0 ? 1L : 0L);
         partitions.addObject().put("partition", partition).put("offset", count);
       }
       positionReads++;
       final ObjectNode topic = JSON.createObjectNode();
       topic.put("topic", "matching.events").set("partitions", partitions);
-      return JSON.createObjectNode().set("matchingEvents", topic);
+      return JSON.createObjectNode().put("matchingEventsTopicId", TOPIC_ID)
+          .set("matchingEvents", topic);
     }
 
     @Override
     public JsonNode read(int partition, long start, long end, int limit) {
       maximumPageSize = Math.max(maximumPageSize, limit);
       final ArrayNode records = JSON.createArrayNode();
-      final long next = Math.min(end, start + limit);
-      for (long offset = start; offset < next; offset++) {
-        final Event event = kafka.get(partition).get(Math.toIntExact(offset));
+      long next = end;
+      for (Event event : kafka.get(partition)) {
+        if (event.offset() < start || event.offset() >= end) {
+          continue;
+        }
         records.addObject().put("partition", event.partition())
             .put("offset", event.offset()).put("recordKeyHex", event.key())
             .put("eventIdHex", event.eventId()).put("payloadSha256", event.hash())
             .put("sourceInputOffset", event.input());
+        if (records.size() == limit) {
+          next = event.offset() + 1L;
+          break;
+        }
       }
       if (start == end) {
         emptyPartitionPages++;

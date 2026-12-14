@@ -18,7 +18,7 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::int32_t kPartitionCount = 15;
+constexpr std::int32_t kPartitionCount = 5;
 constexpr std::size_t kSha256HexDigits = 64;
 constexpr std::string_view kImageDigestPrefix = "sha256:";
 

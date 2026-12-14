@@ -115,6 +115,9 @@ constitute evidence that this narrower failure-path contract has been verified.
   Remove temporary scripts after verification. Keep these scripts out of commits and permanent test infrastructure.
 - **Regression tests.** Add or keep a test only if it provides independent regression coverage for a current requirement.
   Keep the test only if that coverage justifies its maintenance cost.
+  After verification, remove low-quality, redundant, or low-value tests and fixtures.
+  Retire every migration-only test once its transition has been verified; retain independent
+  coverage of current schema, authorization, and business invariants where required.
 - **Test retirement.** Before you retire a test, identify what you will remove. Record which verification you will lose.
   Verify which tests or tasks will provide basic regression coverage for requirements that still apply.
   Add coverage only if a current requirement would otherwise lack basic regression coverage.
@@ -136,9 +139,20 @@ Implement the smallest production change that makes the tests pass.
 
 ### Java conventions
 
-- Use the [configured Java toolchain](dependencies.md#java-and-gradle) for implementation and tests.
-- Follow Effective Java API design principles and idiomatic Java practices. Prefer records for simple immutable carriers.
-- Use sealed interfaces, exhaustive pattern matching, and virtual threads when they improve correctness or clarity.
+- Use Java 25 for applicable implementation, refactoring, and tests, with the
+  [configured Java toolchain](dependencies.md#java-and-gradle).
+- Combine Joshua Bloch's Effective Java rigor (immutable values, clear API contracts, defensive
+  checks, minimal mutability) with Brian Goetz's idiomatic modern Java. Prefer records for simple
+  immutable carriers; use sealed interfaces, exhaustive pattern matching, and virtual threads
+  when they improve correctness, clarity, or the workload's concurrency model.
+
+### C++ conventions
+
+- Use C++20 for applicable implementation, refactoring, and tests. Favor Jason Turner's
+  modern value-oriented C++ style: RAII, strong types, const-correctness, value semantics,
+  `constexpr` and `noexcept` where justified, explicit ownership, and bounded resource use.
+- Prefer concise, readable, lifetime-safe code and zero-overhead abstractions with demonstrable
+  value. Avoid adding wrappers or generality merely to satisfy an analyzer.
 
 ### Spring Boot conventions
 

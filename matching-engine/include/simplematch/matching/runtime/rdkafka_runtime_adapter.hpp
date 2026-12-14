@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
@@ -66,7 +67,12 @@ public:
       std::size_t maximum_records) override;
   void seek(std::int64_t next_offset) override;
 
+  /** Finish a controlled handover: close the direct consumer and forbid
+   * further offset commits before the old Owner releases its Lease. */
+  [[nodiscard]] bool finish_for_handover();
+
 private:
+  friend class RdkafkaAtomicCommandPublisher;
   struct Implementation;
 
   std::unique_ptr<Implementation> implementation_;
@@ -109,6 +115,11 @@ public:
   void service() override;
   [[nodiscard]] std::optional<MatchingPublicationCompletion> next_completion() override;
 
+  /** One-shot graceful handover. Require every delivery callback to have been
+   * consumed, flush and destroy the producer before releasing owner authority.
+   * A timeout or unconsumed callback denies release. */
+  [[nodiscard]] bool finish_for_handover();
+
 private:
   struct Implementation;
 
@@ -117,6 +128,46 @@ private:
   std::chrono::milliseconds flush_timeout_;
   std::size_t maximum_in_flight_;
   MatchingTopologyProfile profile_;
+};
+
+/** Production fixed-partition transactional producer, used by the live Driver.
+ * The assigned source and Driver-owned runtime guard must outlive all active
+ * calls; the Driver revokes its guard before destruction. */
+class RdkafkaAtomicCommandPublisher final : public AtomicCommandPublisher {
+ public:
+  RdkafkaAtomicCommandPublisher(
+      std::string bootstrap_servers, std::string events_topic,
+      RdkafkaDirectPartitionKafkaConsumer& source,
+      std::shared_ptr<const PartitionOwnershipPermit> permit);
+  ~RdkafkaAtomicCommandPublisher() override;
+
+  RdkafkaAtomicCommandPublisher(const RdkafkaAtomicCommandPublisher&) = delete;
+  RdkafkaAtomicCommandPublisher& operator=(const RdkafkaAtomicCommandPublisher&) = delete;
+  RdkafkaAtomicCommandPublisher(RdkafkaAtomicCommandPublisher&&) = delete;
+  RdkafkaAtomicCommandPublisher& operator=(RdkafkaAtomicCommandPublisher&&) = delete;
+
+  void set_runtime_permitted(std::function<bool()> permitted) override;
+  void revoke_runtime_permission() noexcept override;
+
+  /** Resolve a predecessor with the fixed transactional identity. An expired
+   * deadline, lost permission, or failed initialization is terminal. */
+  [[nodiscard]] bool initialize(std::chrono::steady_clock::time_point deadline) override;
+
+  /** Commits one complete command's ordered outputs and source offset + 1.
+   * The coordinator owns the first stable Recovery Boundary; subsequent
+   * calls must be contiguous. False is terminal, never a batch retry. */
+  [[nodiscard]] bool publish_command(std::int64_t source_offset,
+      std::span<const MatchingEventRecord> records,
+      std::chrono::steady_clock::time_point deadline) override;
+
+  /** Only a successfully initialized idle producer can certify handover. */
+  [[nodiscard]] bool finish_for_handover() override;
+
+  [[nodiscard]] const std::string& failure_reason() const noexcept override;
+
+ private:
+  struct Implementation;
+  std::unique_ptr<Implementation> implementation_;
 };
 
 } // namespace simplematch::matching

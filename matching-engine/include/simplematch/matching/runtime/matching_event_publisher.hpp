@@ -1,7 +1,11 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <span>
+#include <string>
 
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 
@@ -63,6 +67,24 @@ class MatchingEventPublisher {
   next_completion() {
     return std::nullopt;
   }
+};
+
+/** Single-caller Kafka authority for one complete command and its source next-offset. */
+class AtomicCommandPublisher {
+ public:
+  virtual ~AtomicCommandPublisher() = default;
+  /** Cancels further broker operations when the independent runtime supervisor fails. */
+  virtual void set_runtime_permitted(std::function<bool()> permitted) = 0;
+  /** Irrevocably prevents dereferencing the Driver's runtime guard after teardown. */
+  virtual void revoke_runtime_permission() noexcept = 0;
+  /** Must finish broker predecessor fencing before recovery may read committed-next. */
+  [[nodiscard]] virtual bool initialize(std::chrono::steady_clock::time_point deadline) = 0;
+  /** False or exception is terminal; callers must not replay the batch in this incarnation. */
+  [[nodiscard]] virtual bool publish_command(
+      std::int64_t source_offset, std::span<const MatchingEventRecord> records,
+      std::chrono::steady_clock::time_point deadline) = 0;
+  [[nodiscard]] virtual bool finish_for_handover() = 0;
+  [[nodiscard]] virtual const std::string& failure_reason() const noexcept = 0;
 };
 
 }  // namespace simplematch::matching

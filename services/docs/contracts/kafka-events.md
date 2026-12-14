@@ -245,16 +245,16 @@ record in the same partition. Unknown schema, identity conflict, key mismatch, p
 or same-ID/different-payload evidence is quarantined. Ordinary PostgreSQL or consumer lag produces
 backpressure rather than a business rejection or DLQ.
 
-## Retained legacy production-shaped topic profile
+## Current Matching topic profile
 
-The following 15-partition profile records the older production-shaped configuration.
-ADR-0018 selects five fixed partitions across all environment configuration instead.
-Do not use the legacy 15-partition block to certify the new topology.
+ADR-0018 selects five fixed Matching partitions across the current configuration.
+The retired fifteen-partition configuration is preserved only in historical
+documentation, not in the active provisioner.
 
 Both Matching topics use:
 
 ```text
-partitions=15
+partitions=5
 replication.factor=3
 min.insync.replicas=2
 cleanup.policy=delete
@@ -264,13 +264,13 @@ automatic topic creation=false
 ```
 
 Producers retain `acks=all` and idempotence. Neither topic is compacted.
-The current five-owner target retains RF3 and minISR2 for certification.
+The five-owner target retains RF3 and minISR2 for certification.
 Local topic provisioning is defined in the [Kubernetes KRaft manifest](../../../deploy/k8s/kafka-kraft.yaml)
 and selected Local overlay; the actual partition, ISR, recovery, retention and capacity evidence
 belongs to the current disposable Kubernetes owner. The
 [Matching Kafka durability profile](../../../docs/reference/kafka-matching-durability-profile.md)
-documents the retained **15-partition** legacy provisioner and sizing formulas; its commands
-do not certify the accepted Local five-owner topology.
+documents the executable five-partition Local configuration. Source configuration
+alone does not certify the Local runtime.
 
 ## Evolution and compatibility
 

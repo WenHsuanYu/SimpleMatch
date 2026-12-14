@@ -143,8 +143,8 @@ class MatchingEventObservationMainTest {
 
     assertThatThrownBy(() -> MatchingEventObservationMain.main(mainOptions(
         broker.getBrokersAsString(), boundary, evidence, "LOCAL_5_400")))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("partition count differs from the selected topology profile");
+        .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class)
+        .hasMessageContaining("partition must be between 0 and 4");
     assertThat(json.readTree(evidence.resolve("matching-event-observer-verdict.json").toFile())
         .required("status").asText()).isEqualTo("FAIL");
     assertThat(Files.exists(evidence.resolve("matching-command-observation.json"))).isFalse();
@@ -170,9 +170,10 @@ class MatchingEventObservationMainTest {
   private static Path writeCommandBoundary(ObjectMapper json, Path directory, int partitions)
       throws Exception {
     final Path boundary = directory.resolve("commands-before.json");
-    json.writeValue(boundary.toFile(), new KafkaObservationSession.TopicEndPositions(
-        "matching.commands", IntStream.range(0, partitions)
-            .mapToObj(partition -> new KafkaObservationSession.PartitionEndOffset(partition, 0))
+    json.writeValue(boundary.toFile(), java.util.Map.of(
+        "topic", "matching.commands",
+        "partitions", IntStream.range(0, partitions)
+            .mapToObj(partition -> java.util.Map.of("partition", partition, "offset", 0))
             .toList()));
     return boundary;
   }
@@ -215,14 +216,11 @@ class MatchingEventObservationMainTest {
   @Test
   void rejectsCommandBoundariesThatDoNotMatchTheApprovedProfile() {
     final var five = commandPositions(5);
-    final var fifteen = commandPositions(15);
     MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
         five, MatchingTopologyProfile.LOCAL_5_400);
-    assertThatThrownBy(() ->
-            MatchingEventObservationMain.ObservationArguments.requireCommandBoundary(
-                fifteen, MatchingTopologyProfile.LOCAL_5_400))
+    assertThatThrownBy(() -> commandPositions(15))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("selected topology profile");
+        .hasMessageContaining("partition");
   }
 
   private static KafkaObservationSession.TopicEndPositions commandPositions(int count) {
@@ -340,8 +338,8 @@ class MatchingEventObservationMainTest {
   void rejectsLogicalEventPartitionDifferentFromPhysicalKafkaPlacement() {
     final UUID command = UUID.fromString("0198a000-0000-7000-8000-000000000003");
     final String order = "0198a000-0000-7000-8000-000000000004";
-    // The envelope and deterministic event ID are internally valid for partition 5.
-    final var event = cancelledEvent("2026-08-27-regular", 5, command, order);
+    // Both partitions are valid in the current topology; their mismatch is a transport error.
+    final var event = cancelledEvent("2026-08-27-regular", 3, command, order);
     final var arguments = new MatchingEventObservationMain.ObservationArguments(
         "kafka:9092", "matching.events", 4, 0, command.toString(), order,
         Duration.ofSeconds(5), Path.of("build/evidence"), null);

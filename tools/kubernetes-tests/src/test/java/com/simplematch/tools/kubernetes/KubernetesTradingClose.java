@@ -95,7 +95,9 @@ final class KubernetesTradingClose {
         remaining();
         final var runtime = target.matchingRuntime(pod);
         final int partition = runtime.required("admission").required("partition_id").asInt();
-        assertEquals(owner, runtime.required("admission").required("owner_id").asText());
+        assertTrue(runtime.required("admission").required("owner_id").asText()
+            .matches(java.util.regex.Pattern.quote(owner) + ":[0-9a-f]{32}"),
+            "Closed owner must expose a process incarnation");
         assertTrue(partition >= 0 && partition < commands.partitions().size(),
             "closed owner partition must exist in the command snapshot");
         assertEquals("matching-" + partition, pod.required("metadata").required("name").asText());

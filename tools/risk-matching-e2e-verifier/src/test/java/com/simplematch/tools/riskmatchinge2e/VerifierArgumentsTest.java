@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.simplematch.contracts.common.v2.Side;
 import org.junit.jupiter.api.Test;
 
-/** Protects the retained deployed command verifier's CLI and retired-mode rejection. */
+/** Protects the deployed command verifier's supported CLI and fail-closed inputs. */
 class VerifierArgumentsTest {
   @Test
   void defaultsToBuySide() {
@@ -52,10 +52,10 @@ class VerifierArgumentsTest {
   }
 
   @Test
-  void rejectsRetiredReplayMode() {
+  void rejectsUnrecognizedCliOptions() {
     final String[] base = baseArguments();
     final String[] invalid = java.util.Arrays.copyOf(base, base.length + 2);
-    invalid[base.length] = "--mode";
+    invalid[base.length] = "--unknown-mode";
     invalid[base.length + 1] = "REPLAY";
 
     assertThrows(IllegalArgumentException.class, () -> VerifierArguments.parse(invalid));

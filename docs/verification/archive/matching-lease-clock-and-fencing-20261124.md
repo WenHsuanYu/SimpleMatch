@@ -109,8 +109,9 @@ canonical cluster, registry, deployment or remote Git action was performed.
 
 **L2 continuation (2026-11-24):** The owner selected L2 for detailed
 design and isolation testing before production implementation. See
-[`matching-kafka-transactions-l2-20261124.md`](matching-kafka-transactions-l2-20261124.md)
-for real Kafka transaction broker findings including reverse producer fencing
+the [Matching Local safety and future certification plan](../../plans/matching-local-safety-and-verification.md)
+for current scope; the [dated Kafka broker report](matching-kafka-transactions-l2-20261124.md)
+records reverse producer fencing
 and Consumer Group generation behavior. L2 is not yet handover-certified.
 
 ## Real Kafka counterexamples (2026-11-24)

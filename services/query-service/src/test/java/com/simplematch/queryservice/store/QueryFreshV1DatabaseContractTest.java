@@ -10,10 +10,10 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
-/** PostgreSQL contracts of a brand-new Query V1 installation. */
+/** PostgreSQL contracts of a brand-new Query installation. */
 class QueryFreshV1DatabaseContractTest {
   @Test
-  void freshInstallCreatesOnlyV1AndValidatesWithoutReapplyingAnyMigration() {
+  void freshInstallCreatesCurrentSchemaAndValidatesWithoutReapplyingAnyMigration() {
     final DriverManagerDataSource dataSource = QueryProjectionTestDatabase.openIsolated();
     final Flyway flyway = Flyway.configure()
         .dataSource(dataSource)
@@ -28,7 +28,7 @@ class QueryFreshV1DatabaseContractTest {
         SELECT version FROM query_service.flyway_schema_history
         WHERE success AND type = 'SQL'
         ORDER BY installed_rank
-        """, String.class)).containsExactly("1");
+        """, String.class)).containsExactly("1", "2");
     flyway.validate();
     assertThat(flyway.migrate().migrationsExecuted).isZero();
 

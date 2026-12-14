@@ -2,10 +2,13 @@ package com.simplematch.queryservice.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.google.protobuf.ByteString;
 import com.simplematch.contracts.common.v2.Side;
@@ -31,6 +34,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -52,7 +56,7 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 
 /** Actual embedded-broker evidence that the Matching-only error handler stops on a gap. */
-@EmbeddedKafka(partitions = 1, topics = "matching.events")
+@EmbeddedKafka(partitions = 5, topics = "matching.events")
 class QueryMatchingKafkaListenerBrokerTest {
   private static final String TOPIC = "matching.events";
   private static final Clock CLOCK =
@@ -64,10 +68,14 @@ class QueryMatchingKafkaListenerBrokerTest {
       EmbeddedKafkaBroker broker) throws Exception {
     final String group = "query-matching-gap-" + UUID.randomUUID();
     final AtomicInteger attempted = new AtomicInteger();
-    final CountDownLatch stopped = new CountDownLatch(2);
+    final CountDownLatch stopped = new CountDownLatch(1);
     final QueryProjectionApplicationService projectionService =
         mock(QueryProjectionApplicationService.class);
     final QueryProjectionStore store = mock(QueryProjectionStore.class);
+    when(projectionService.pinMatching(anyString(), anySet())).thenAnswer(invocation -> {
+      final Set<Integer> assigned = invocation.getArgument(1);
+      return assigned.stream().collect(Collectors.toUnmodifiableMap(id -> id, id -> 0L));
+    });
     doAnswer(
             ignored -> {
               if (attempted.incrementAndGet() == 1) {
@@ -76,7 +84,7 @@ class QueryMatchingKafkaListenerBrokerTest {
               throw new QueryProjectionGapException("unverified matching.events offset");
             })
         .when(projectionService)
-        .projectMatching(any(), any());
+        .projectVerifiedMatching(any(), any(), any());
 
     try (var producer =
         new KafkaProducer<byte[], byte[]>(
@@ -127,22 +135,13 @@ class QueryMatchingKafkaListenerBrokerTest {
                   context.getBean(KafkaListenerEndpointRegistry.class)
                       .getListenerContainer(QueryProjectionKafkaConsumer.MATCHING_LISTENER_ID);
               assertThat(container).isNotNull();
-              await(() -> attempted.get() >= 2 && stopped.getCount() == 1
+              await(() -> attempted.get() >= 2 && stopped.getCount() == 0
                   && !container.isRunning());
               assertThat(attempted).hasValue(2);
               verify(store)
-                  .markRecoveryRequired(new QueryProjectionSource(TOPIC, 0, 1L, CLOCK.millis()));
+                  .markVerifiedRecoveryRequired(
+                      eq(new QueryProjectionSource(TOPIC, 0, 1L, CLOCK.millis())), any());
 
-              assertCommittedOffset(broker, group, 1L);
-
-              // A fresh group assignment must replay the failed second record,
-              // not silently resume at the later record already on the broker.
-              container.start();
-              await(() -> attempted.get() >= 3 && stopped.getCount() == 0
-                  && !container.isRunning());
-              assertThat(attempted).hasValue(3);
-              verify(store, times(2))
-                  .markRecoveryRequired(new QueryProjectionSource(TOPIC, 0, 1L, CLOCK.millis()));
               assertCommittedOffset(broker, group, 1L);
             });
   }

@@ -34,12 +34,12 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
     if (!java.util.Set.of("risk-command", "resting-buy").contains(scenario)) {
       throw new IllegalArgumentException("unsupported Kubernetes scenario: " + scenario);
     }
-    // This entry renders the five-owner Local overlay. The Standard profile remains
-    // explicitly available for independent non-Local contracts.
+    // The current runtime has exactly one supported five-owner Local topology.
     final var topologyProfile = MatchingTopologyProfile.valueOf(
         System.getProperty("kubernetesTopologyProfile", "LOCAL_5_400"));
     final KindMode mode = KindMode.parse(System.getProperty("kubernetesMode", "disposable"));
-    final String approvedDelivery = approvedDelivery(topologyProfile, day);
+    final String approvedDelivery = "config/market-reference/approved/local/" + day
+        + "/delivery/manifest.yaml";
     return new KubernetesSettings(root, root.resolve(evidence).normalize(),
         coordinationDirectory(),
         LocalDate.parse(day), root.resolve(System.getProperty("kubernetesDeliveryManifest",
@@ -48,10 +48,4 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
         scenario, topologyProfile);
   }
 
-  private static String approvedDelivery(MatchingTopologyProfile profile, String day) {
-    return profile == MatchingTopologyProfile.LOCAL_5_400
-        ? "config/market-reference/approved/local/" + day + "/delivery/manifest.yaml"
-        : "tools/market-reference-builder/config/market-reference/approved/"
-            + day + "/delivery/manifest.yaml";
-  }
 }

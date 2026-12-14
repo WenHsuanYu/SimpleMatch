@@ -121,7 +121,7 @@ record KubernetesPrerequisites(DockerIdentity docker, KubernetesInput input,
   }
 
   private static void requireMatchingProfile(JsonNode document, MatchingTopologyProfile selected) {
-    final int expected = selected == MatchingTopologyProfile.LOCAL_5_400 ? 5 : 15;
+    final int expected = selected.partitionCount();
     if (document.at("/spec/replicas").asInt(-1) != expected) {
       throw new IllegalStateException(
           "Matching replica count disagrees with selected topology");

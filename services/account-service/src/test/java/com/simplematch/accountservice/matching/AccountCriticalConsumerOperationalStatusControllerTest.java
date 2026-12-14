@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatus;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatusProvider;
 import com.simplematch.config.delivery.DeliveryPosition;
+import com.simplematch.config.delivery.MatchingReadProgress;
 import com.simplematch.config.delivery.QuarantineEvidence;
 import com.simplematch.config.delivery.QuarantineStore;
 import java.time.Clock;
@@ -12,6 +13,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class AccountCriticalConsumerOperationalStatusControllerTest {
@@ -25,12 +27,14 @@ class AccountCriticalConsumerOperationalStatusControllerTest {
     final var controller =
         new AccountCriticalConsumerOperationalStatusController(
             new CriticalConsumerOperationalStatusProvider(
-                "account-final-matching-events", store, Clock.fixed(now, ZoneOffset.UTC)),
+                "account-final-matching-events", store, Clock.fixed(now, ZoneOffset.UTC),
+                () -> Optional.of(new MatchingReadProgress("source-topic-id", Map.of(2, 12L)))),
             consumerStatus);
 
     assertThat(controller.status())
         .isEqualTo(
-            new CriticalConsumerOperationalStatus(true, Map.of(2, 11L), Map.of(), now));
+            new CriticalConsumerOperationalStatus(
+                true, Map.of(2, 12L), Map.of(), now, "source-topic-id"));
   }
 
   private static final class OneOpenQuarantineStore implements QuarantineStore {

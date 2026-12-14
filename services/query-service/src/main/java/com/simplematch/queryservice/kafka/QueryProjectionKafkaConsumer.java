@@ -1,6 +1,7 @@
 package com.simplematch.queryservice.kafka;
 
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.simplematch.config.delivery.KafkaMatchingReadCursor;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventTransportValidator;
@@ -11,6 +12,7 @@ import com.simplematch.queryservice.store.QueryProjectionSource;
 import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.Clock;
 import java.util.Objects;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,25 +33,21 @@ public final class QueryProjectionKafkaConsumer {
   private final QueryProjectionStore store;
   private final Clock clock;
   private final MatchingTopologyProfile topologyProfile;
-
-  /** Preserves the prior Standard topology constructor for existing Query consumers. */
-  public QueryProjectionKafkaConsumer(
-      QueryProjectionApplicationService projectionService, QueryProjectionStore store,
-      Clock clock) {
-    this(projectionService, store, clock, MatchingTopologyProfile.LOCAL_5_400);
-  }
+  private final KafkaMatchingReadCursor verifiedCursor;
 
   /** Creates the query-only consumer seam; no critical service is called from this class. */
   public QueryProjectionKafkaConsumer(
       QueryProjectionApplicationService projectionService,
       QueryProjectionStore store,
       Clock clock,
-      MatchingTopologyProfile topologyProfile) {
+      MatchingTopologyProfile topologyProfile,
+      KafkaMatchingReadCursor verifiedCursor) {
     this.projectionService =
         Objects.requireNonNull(projectionService, "projectionService");
     this.store = Objects.requireNonNull(store, "store");
     this.clock = Objects.requireNonNull(clock, "clock");
     this.topologyProfile = Objects.requireNonNull(topologyProfile, "topologyProfile");
+    this.verifiedCursor = Objects.requireNonNull(verifiedCursor, "verified Kafka cursor");
   }
 
   /** Applies a final Matching Event only after the local PostgreSQL transaction succeeds. */
@@ -66,7 +64,11 @@ public final class QueryProjectionKafkaConsumer {
       properties =
           "key.deserializer=org.apache.kafka.common.serialization.ByteArrayDeserializer")
   public void onMatchingEvent(
-      ConsumerRecord<byte[], byte[]> record, Acknowledgment acknowledgment) {
+      ConsumerRecord<byte[], byte[]> record, Acknowledgment acknowledgment,
+      Consumer<?, ?> consumer) {
+    final var readPosition =
+        Objects.requireNonNull(verifiedCursor.positionFor(consumer, record));
+    final QueryProjectionSource source = source(record);
     final byte[] rawPayload =
         record.value() == null ? new byte[0] : record.value();
     try {
@@ -74,11 +76,9 @@ public final class QueryProjectionKafkaConsumer {
           FinalMatchingEventEnvelope.parse(rawPayload);
       FinalMatchingEventTransportValidator.requireKafkaRecord(
           record.key(), record.partition(), envelope, topologyProfile.partitionCount());
-      projectionService.projectMatching(
-          envelope, source(record));
-      acknowledgment.acknowledge();
+      projectionService.projectVerifiedMatching(envelope, source, readPosition);
     } catch (QueryProjectionGapException gap) {
-      store.markRecoveryRequired(source(record));
+      store.markVerifiedRecoveryRequired(source, readPosition);
       if (LOGGER.isWarnEnabled()) {
         LOGGER.warn(
             "Query Matching projection requires replay. Kafka partition={} offset={}",
@@ -99,6 +99,9 @@ public final class QueryProjectionKafkaConsumer {
       throw new IllegalStateException(
           "Query Matching projection failed", failure);
     }
+    // An uncertain synchronous ACK stops the listener; it is not a projection gap.
+    acknowledgment.acknowledge();
+    verifiedCursor.acknowledged(readPosition);
   }
 
   /** Applies an Account lifecycle fact only after the local PostgreSQL transaction succeeds. */

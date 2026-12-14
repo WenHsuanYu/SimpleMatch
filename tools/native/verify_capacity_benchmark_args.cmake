@@ -21,3 +21,15 @@ foreach(invalid_value IN ITEMS "+1" " 1")
         "Exit result: ${result}. Standard error: ${error}. Standard output: ${output}")
   endif()
 endforeach()
+
+execute_process(
+    COMMAND "${BENCHMARK_EXECUTABLE}"
+            --warmup 1 --iterations 1 --maximum-resting-orders 1025
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+    TIMEOUT 5)
+if(NOT "${result}" STREQUAL "2" OR
+   NOT "${error}" MATCHES "--maximum-resting-orders exceeds Local capacity")
+  message(FATAL_ERROR "Over-capacity benchmark must reject before construction: ${error}")
+endif()

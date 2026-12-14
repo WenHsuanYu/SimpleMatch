@@ -63,6 +63,7 @@ public final class KafkaRetainedSourceVerifier {
     try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrapServers));
         var consumer = new KafkaConsumer<byte[], byte[]>(settings)) {
       final TopicInstances topicInstances = readTopicInstances(admin, timeout);
+      RetainedSourceBounds.requireDeleteOnlyEvents(admin, timeout);
       final List<TopicPartition> commands =
           RetainedSourceBounds.physicalPartitions(consumer, COMMANDS, timeout);
       final List<TopicPartition> events =
@@ -70,7 +71,8 @@ public final class KafkaRetainedSourceVerifier {
       final Map<TopicPartition, Long> commandBegins = consumer.beginningOffsets(commands, timeout);
       final Map<TopicPartition, Long> commandEnds = consumer.endOffsets(commands, timeout);
       final Map<TopicPartition, Long> eventBegins = consumer.beginningOffsets(events, timeout);
-      final Map<TopicPartition, Long> eventEnds = consumer.endOffsets(events, timeout);
+      final Map<TopicPartition, Long> eventEnds =
+          emptyOnly ? RetainedSourceBounds.physicalEnds(admin, events, timeout) : Map.of();
       if (emptyOnly) {
         RetainedSourceBounds.requireInitial(
             commands, events, commandBegins, commandEnds, eventBegins, eventEnds);
@@ -83,7 +85,8 @@ public final class KafkaRetainedSourceVerifier {
       if (emptyOnly) {
         RetainedSourceBounds.requireStableEmpty(
             consumer, commands, events,
-            commandBegins, commandEnds, eventBegins, eventEnds, timeout);
+            commandBegins, commandEnds, eventBegins, eventEnds,
+            RetainedSourceBounds.physicalEnds(admin, events, timeout), timeout);
       } else {
         RetainedSourceBounds.requireStableHistory(
             consumer, commands, events, commandBegins, eventBegins, timeout);
@@ -91,6 +94,7 @@ public final class KafkaRetainedSourceVerifier {
       if (!topicInstances.equals(readTopicInstances(admin, timeout))) {
         throw new IllegalStateException("Kafka source topic instance changed during proof");
       }
+      RetainedSourceBounds.requireDeleteOnlyEvents(admin, timeout);
       return new VerifiedSourceBoundary(generation, matchingImageDigest, new long[PARTITIONS],
           topicInstances.commands(), topicInstances.events(), barrierFingerprint);
     }

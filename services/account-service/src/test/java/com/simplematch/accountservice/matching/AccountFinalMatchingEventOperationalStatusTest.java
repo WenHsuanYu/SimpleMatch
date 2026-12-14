@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 
 import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
+import com.simplematch.config.delivery.KafkaMatchingReadCursor;
 import com.simplematch.config.delivery.QuarantineEvidence;
 import com.simplematch.config.delivery.QuarantineStore;
 import com.simplematch.marketreference.MatchingTopologyProfile;
@@ -38,22 +39,16 @@ class AccountFinalMatchingEventOperationalStatusTest {
                 CLOCK,
                 new NoopQuarantineStore()),
             status,
-            MatchingTopologyProfile.LOCAL_5_400);
+            MatchingTopologyProfile.LOCAL_5_400, mock(KafkaMatchingReadCursor.class));
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     final Consumer<?, ?> kafkaConsumer = mock(Consumer.class);
 
-    consumer.onMatchingEvent(
+    consumer.onRawMatchingEvent(
         new ConsumerRecord<>("matching.events", 0, 42L, new byte[32], new byte[] {1}),
         acknowledgment,
         kafkaConsumer);
 
-    final Object pendingAges =
-        new AccountFinalMatchingEventsHealthIndicator(status)
-            .health()
-            .getDetails()
-            .get("oldestUnprocessedAgeMillis");
-    assertThat(pendingAges).isInstanceOf(Map.class);
-    assertThat(((Map<?, ?>) pendingAges).containsKey(0)).isTrue();
+    assertThat(status.oldestUnprocessedAgeMillis(Map.of(0, 0L))).containsKey(0);
     verify(kafkaConsumer).seek(new TopicPartition("matching.events", 0), 42L);
     verify(acknowledgment, never()).acknowledge();
   }

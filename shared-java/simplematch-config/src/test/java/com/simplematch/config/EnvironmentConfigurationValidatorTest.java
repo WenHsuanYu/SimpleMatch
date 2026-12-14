@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -216,6 +218,17 @@ class EnvironmentConfigurationValidatorTest {
             () -> PlatformSettingsValidator.validate(new KafkaProperties(null, null, partitions)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("partition counts");
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {4, 15})
+  void rejectsMatchingPartitionCountsOutsideTheFiveOwnerTopology(int count) {
+    final var partitions = new KafkaProperties.PartitionsProperties(count, 5);
+
+    assertThatThrownBy(
+            () -> PlatformSettingsValidator.validate(new KafkaProperties(null, null, partitions)))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("exactly 5");
   }
 
   @Test

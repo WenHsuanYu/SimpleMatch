@@ -2,6 +2,7 @@
 
 #include <curl/curl.h>
 
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cstddef>
@@ -43,6 +44,9 @@ constexpr int kMaximumUtcMinute = 59;
 constexpr int kMaximumUtcSecond = 59;
 constexpr int kMicrosecondDigits = 6;
 constexpr int kPinnedLeaseDurationSeconds = 15;
+constexpr std::size_t kProcessIncarnationHexDigits = 32;
+constexpr std::size_t kCriContainerIdHexDigits = 64;
+constexpr int kSigkillExitCode = 137;
 
 struct CurlGlobalLifecycle {
   CurlGlobalLifecycle() {
@@ -334,36 +338,6 @@ std::string format_timestamp(SystemTime value) {
 
 namespace detail {
 
-ForeignLeaseCandidate::ForeignLeaseCandidate(
-    const LeaseMonotonicClock& clock,
-    std::chrono::steady_clock::duration safe_wait)
-    : clock_(clock), safe_wait_(safe_wait) {
-  if (safe_wait_ <= std::chrono::steady_clock::duration::zero()) {
-    throw std::invalid_argument(
-        "foreign Lease waiting period must be positive");
-  }
-}
-
-bool ForeignLeaseCandidate::ready(std::string_view complete_observation) {
-  const auto now = clock_.now();
-  if (!now.has_value() || complete_observation.empty()) {
-    reset();
-    return false;
-  }
-  if (!first_seen_at_.has_value() ||
-      complete_observation != last_observation_ || *now < *first_seen_at_) {
-    last_observation_ = complete_observation;
-    first_seen_at_ = *now;
-    return false;
-  }
-  return *now - *first_seen_at_ >= safe_wait_;
-}
-
-void ForeignLeaseCandidate::reset() noexcept {
-  first_seen_at_.reset();
-  last_observation_.clear();
-}
-
 std::string format_kubernetes_lease_timestamp(SystemTime value) {
   return format_timestamp(value);
 }
@@ -420,6 +394,125 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
                                     .expired = expired};
 }
 
+namespace {
+
+bool lowercase_hex(std::string_view value, std::size_t size) {
+  return value.size() == size && std::all_of(value.begin(), value.end(), [](char digit) {
+    return (digit >= '0' && digit <= '9') ||
+           (digit >= 'a' && digit <= 'f');
+  });
+}
+
+bool valid_incarnation_lineage(std::string_view previous, std::string_view current) {
+  const auto first = current.find(':');
+  const auto second = current.find(':', first == std::string_view::npos ? 0 : first + 1);
+  if (first == std::string_view::npos || first == 0 ||
+      second == std::string_view::npos || second == first + 1 ||
+      current.find(':', second + 1) != std::string_view::npos ||
+      previous == current || previous.size() != current.size() ||
+      previous.substr(0, second + 1) != current.substr(0, second + 1)) {
+    return false;
+  }
+  return lowercase_hex(previous.substr(second + 1), kProcessIncarnationHexDigits) &&
+         lowercase_hex(current.substr(second + 1), kProcessIncarnationHexDigits);
+}
+
+bool valid_matching_container_spec(const Json& spec) {
+  if (!spec.is_object() || spec.value("shareProcessNamespace", false) ||
+      spec.value("nodeName", std::string{}).empty()) {
+    return false;
+  }
+  const auto& containers = spec.at("containers");
+  if (!containers.is_array()) {
+    return false;
+  }
+  std::size_t count = 0;
+  for (const auto& container : containers) {
+    if (container.value("name", std::string{}) != "matching") {
+      continue;
+    }
+    ++count;
+    if (container.value("terminationMessagePath", std::string{}) !=
+            "/dev/termination-log" ||
+        container.value("terminationMessagePolicy", std::string{}) != "File" ||
+        container.at("command") != Json::array({"/app/simplematch-matching"})) {
+      return false;
+    }
+  }
+  return count == 1;
+}
+
+bool valid_matching_container_status(const Json& status, std::string_view previous) {
+  if (status.value("phase", std::string{}) != "Running") {
+    return false;
+  }
+  const auto& containers = status.at("containerStatuses");
+  if (!containers.is_array()) {
+    return false;
+  }
+  const Json* matching = nullptr;
+  for (const auto& container : containers) {
+    if (container.value("name", std::string{}) == "matching") {
+      if (matching != nullptr) {
+        return false;
+      }
+      matching = &container;
+    }
+  }
+  if (matching == nullptr || matching->at("restartCount").get<int>() < 1) {
+    return false;
+  }
+  const auto& terminated = matching->at("lastState").at("terminated");
+  if (terminated.value("message", std::string{}) != previous ||
+      terminated.value("exitCode", -1) != kSigkillExitCode ||
+      terminated.value("reason", std::string{}) != "Error") {
+    return false;
+  }
+  const auto old_id = terminated.value("containerID", std::string{});
+  const auto new_id = matching->value("containerID", std::string{});
+  constexpr std::string_view scheme = "containerd://";
+  if (!old_id.starts_with(scheme) || !new_id.starts_with(scheme) ||
+      !lowercase_hex(std::string_view(old_id).substr(scheme.size()), kCriContainerIdHexDigits) ||
+      !lowercase_hex(std::string_view(new_id).substr(scheme.size()), kCriContainerIdHexDigits) ||
+      old_id == new_id) {
+    return false;
+  }
+  const auto old_start = parse_timestamp(terminated.value("startedAt", std::string{}));
+  const auto old_end = parse_timestamp(terminated.value("finishedAt", std::string{}));
+  const auto new_start = parse_timestamp(matching->at("state").at("running")
+                                             .value("startedAt", std::string{}));
+  return old_start && old_end && new_start && *old_start <= *old_end &&
+         *old_end <= *new_start;
+}
+
+}  // namespace
+
+bool certifies_same_pod_sigkill(
+    const Json& pod, std::string_view namespace_name,
+    std::string_view previous_holder, std::string_view new_holder) {
+  if (!valid_incarnation_lineage(previous_holder, new_holder)) {
+    return false;
+  }
+  const auto first = new_holder.find(':');
+  const auto second = new_holder.find(':', first + 1);
+  try {
+    const auto& metadata = pod.at("metadata");
+    if (!metadata.is_object() ||
+        metadata.value("name", std::string{}) != new_holder.substr(0, first) ||
+        metadata.value("namespace", std::string{}) != namespace_name ||
+        metadata.value("uid", std::string{}) !=
+            new_holder.substr(first + 1, second - first - 1) ||
+        (metadata.contains("deletionTimestamp") &&
+         !metadata.at("deletionTimestamp").is_null())) {
+      return false;
+    }
+    return valid_matching_container_spec(pod.at("spec")) &&
+           valid_matching_container_status(pod.at("status"), previous_holder);
+  } catch (const Json::exception&) {
+    return false;
+  }
+}
+
 bool valid_lease_update_response(const Json& response,
                                  std::string_view expected_uid,
                                  std::string_view previous_resource_version,
@@ -459,6 +552,26 @@ bool valid_lease_update_response(const Json& response,
          *returned_at == *expected_at;
 }
 
+namespace {
+
+// The two operations below are the only API operations that construct a
+// Lease JSON Patch. Keep RFC 6902 serialization separate from ownership policy.
+void append_lease_patch_operation(Json& patch, std::string_view operation,
+                                  std::string_view path, const Json& value) {
+  patch.push_back(Json{{"op", operation}, {"path", path}, {"value", value}});
+}
+
+Json lease_version_preconditions(std::string_view uid,
+                                 std::string_view resource_version) {
+  Json patch = Json::array();
+  append_lease_patch_operation(patch, "test", "/metadata/uid", uid);
+  append_lease_patch_operation(
+      patch, "test", "/metadata/resourceVersion", resource_version);
+  return patch;
+}
+
+}  // namespace
+
 Json make_conditional_lease_patch(std::string_view uid,
                                   std::string_view resource_version,
                                   std::string_view previous_holder,
@@ -470,18 +583,26 @@ Json make_conditional_lease_patch(std::string_view uid,
     throw std::invalid_argument(
         "incomplete conditional Lease PATCH preconditions");
   }
-  Json patch = Json::array(
-      {{{"op", "test"}, {"path", "/metadata/uid"}, {"value", uid}},
-       {{"op", "test"},
-        {"path", "/metadata/resourceVersion"},
-        {"value", resource_version}},
-       {{"op", "add"},
-        {"path", "/spec/holderIdentity"},
-        {"value", desired_holder}},
-       {{"op", "add"},
-        {"path", "/spec/leaseDurationSeconds"},
-        {"value", kPinnedLeaseDurationSeconds}},
-       {{"op", "add"}, {"path", "/spec/renewTime"}, {"value", renewed_at}}});
+  Json patch = lease_version_preconditions(uid, resource_version);
+  const auto previous_entry = previous_spec.find("holderIdentity");
+  if (previous_entry == previous_spec.end()) {
+    if (!previous_holder.empty()) {
+      throw std::invalid_argument("held Lease is missing its previous holder");
+    }
+  } else {
+    if (!previous_entry->is_string() ||
+        previous_entry->get_ref<const std::string&>() != previous_holder) {
+      throw std::invalid_argument("Lease previous holder differs from observation");
+    }
+    append_lease_patch_operation(
+        patch, "test", "/spec/holderIdentity", previous_holder);
+  }
+  // RFC 6902 add also replaces an existing object member; unlike replace,
+  // it works when an unheld Lease omits holderIdentity or renewTime.
+  append_lease_patch_operation(patch, "add", "/spec/holderIdentity", desired_holder);
+  append_lease_patch_operation(
+      patch, "add", "/spec/leaseDurationSeconds", kPinnedLeaseDurationSeconds);
+  append_lease_patch_operation(patch, "add", "/spec/renewTime", renewed_at);
   if (previous_holder != desired_holder) {
     std::int64_t transitions = 0;
     if (const auto entry = previous_spec.find("leaseTransitions");
@@ -506,12 +627,23 @@ Json make_conditional_lease_patch(std::string_view uid,
             "invalid Kubernetes Lease transition counter");
       }
     }
-    patch.push_back(
-        {{"op", "add"}, {"path", "/spec/acquireTime"}, {"value", renewed_at}});
-    patch.push_back({{"op", "add"},
-                     {"path", "/spec/leaseTransitions"},
-                     {"value", transitions + 1}});
+    append_lease_patch_operation(patch, "add", "/spec/acquireTime", renewed_at);
+    append_lease_patch_operation(
+        patch, "add", "/spec/leaseTransitions", transitions + 1);
   }
+  return patch;
+}
+
+Json make_conditional_lease_release_patch(
+    std::string_view uid, std::string_view resource_version,
+    std::string_view current_holder) {
+  if (uid.empty() || resource_version.empty() || current_holder.empty()) {
+    throw std::invalid_argument("incomplete conditional Lease release preconditions");
+  }
+  Json patch = lease_version_preconditions(uid, resource_version);
+  append_lease_patch_operation(
+      patch, "test", "/spec/holderIdentity", current_holder);
+  append_lease_patch_operation(patch, "replace", "/spec/holderIdentity", "");
   return patch;
 }
 
@@ -520,8 +652,13 @@ bool apply_lease_observation_for_patch(
     const PartitionOwnershipIdentity& expected_identity,
     const KubernetesLeaseObservation& observation,
     std::chrono::steady_clock::time_point observed_at) {
-  if (!observation.holder_identity.empty() &&
-      observation.holder_identity != expected_identity.holder_identity) {
+  if (observation.holder_identity.empty()) {
+    // Once confirmed, observing an unheld Lease means authority changed
+    // without this owner's controlled release. Never reacquire implicitly.
+    permit.revoke_for_shutdown();
+    return false;
+  }
+  if (observation.holder_identity != expected_identity.holder_identity) {
     return permit.confirm_renewal(
         PartitionOwnershipIdentity{
             .partition_id = expected_identity.partition_id,
@@ -566,59 +703,64 @@ constexpr auto kMaximumConfirmationAge = std::chrono::seconds(5);
          observed_at->value - prepared_at.value < kMaximumConfirmationAge;
 }
 
-enum class AcquisitionDecision { kWait, kFence, kPatch };
-
-// Observer-owned policy; used by the startup caller and then the single
-// ownership observer. It does not grant local permission.
-class AcquisitionPolicy final {
- public:
-  void enable_takeover(std::chrono::milliseconds certified_margin) {
-    candidate_ = std::make_unique<detail::ForeignLeaseCandidate>(
-        system_lease_clock(),
-        std::chrono::seconds(kPinnedLeaseDurationSeconds) + certified_margin);
-  }
-
-  [[nodiscard]] AcquisitionDecision observe(
-      const detail::KubernetesLeaseObservation& observation,
-      std::string_view expected_holder, const Json& complete_lease) {
-    const auto& holder = observation.holder_identity;
-    if (previously_confirmed_ && !holder.empty() && holder != expected_holder) {
-      return AcquisitionDecision::kFence;
-    }
-    // First acquisition of any held record needs a local observation window,
-    // including a record whose holder matches our expected identity.
-    // Without a certified margin, no held record is claimable.
-    if (!previously_confirmed_ && !holder.empty() &&
-        (candidate_ == nullptr || !candidate_->ready(complete_lease.dump()))) {
-      return AcquisitionDecision::kWait;
-    }
-    if (holder.empty()) {
-      reset_candidate();
-    }
-    return AcquisitionDecision::kPatch;
-  }
-
-  void reset_candidate() noexcept {
-    if (candidate_ != nullptr) {
-      (*candidate_).reset();
-    }
-  }
-
-  void record_confirmation() noexcept {
-    previously_confirmed_ = true;
-    reset_candidate();
-  }
-
- private:
-  bool previously_confirmed_{};
-  std::unique_ptr<detail::ForeignLeaseCandidate> candidate_;
+struct LeaseSnapshot {
+  std::string uid;
+  std::string resource_version;
+  Json spec;
+  detail::KubernetesLeaseObservation observation;
 };
+
+[[nodiscard]] std::optional<LeaseSnapshot> parse_lease_snapshot(const Json& lease) {
+  if (!lease.is_object()) {
+    return std::nullopt;
+  }
+  const auto metadata = lease.find("metadata");
+  const auto spec = lease.find("spec");
+  if (metadata == lease.end() || !metadata->is_object() ||
+      spec == lease.end() || !spec->is_object()) {
+    return std::nullopt;
+  }
+  const auto uid = metadata->find("uid");
+  const auto resource_version = metadata->find("resourceVersion");
+  if (uid == metadata->end() || !uid->is_string() ||
+      uid->get_ref<const std::string&>().empty() ||
+      resource_version == metadata->end() || !resource_version->is_string() ||
+      resource_version->get_ref<const std::string&>().empty()) {
+    return std::nullopt;
+  }
+  const auto observation = detail::inspect_kubernetes_lease_spec(*spec, {});
+  if (!observation.has_value()) {
+    return std::nullopt;
+  }
+  return LeaseSnapshot{uid->get<std::string>(),
+                       resource_version->get<std::string>(), *spec, *observation};
+}
 
 }  // namespace
 
 struct KubernetesLeaseOwnershipAdapter::Implementation {
   CurlEasy curl{curl_easy_init()};
-  AcquisitionPolicy acquisition;
+  bool previously_confirmed{};
+
+  [[nodiscard]] std::optional<Json> get_document(
+      const std::string& url, const std::string& bearer_token,
+      const std::string& ca_certificate_path,
+      std::chrono::milliseconds request_timeout) {
+    CurlRequest request(curl.get());
+    request.add_header("Authorization: Bearer " + bearer_token);
+    request.add_header("Accept: application/json");
+    if (request.configure(url, ca_certificate_path, request_timeout) !=
+            CurlRequestResult::kSuccess ||
+        request.perform(CurlRequestMethod::kGet) !=
+            CurlRequestResult::kSuccess) {
+      return std::nullopt;
+    }
+    try {
+      return Json::parse(request.take_response());
+    } catch (const Json::exception&) {
+      return std::nullopt;
+    }
+  }
 };
 
 KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
@@ -627,19 +769,6 @@ KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
     std::string namespace_name, std::string api_server,
     std::string bearer_token, std::string ca_certificate_path,
     std::chrono::milliseconds request_timeout)
-    : KubernetesLeaseOwnershipAdapter(
-          permit, std::move(expected_identity), std::move(lease_name),
-          std::move(namespace_name), std::move(api_server),
-          std::move(bearer_token), std::move(ca_certificate_path),
-          request_timeout, std::nullopt) {}
-
-KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
-    LeaseFencedPartitionOwnershipPermit& permit,
-    PartitionOwnershipIdentity expected_identity, std::string lease_name,
-    std::string namespace_name, std::string api_server,
-    std::string bearer_token, std::string ca_certificate_path,
-    std::chrono::milliseconds request_timeout,
-    std::optional<std::chrono::milliseconds> certified_takeover_margin)
     : permit_(permit),
       expected_identity_(std::move(expected_identity)),
       lease_name_(std::move(lease_name)),
@@ -662,17 +791,89 @@ KubernetesLeaseOwnershipAdapter::KubernetesLeaseOwnershipAdapter(
   if (!api_server_.starts_with("https://")) {
     throw std::invalid_argument("Kubernetes API server must use HTTPS");
   }
-  if (certified_takeover_margin.has_value()) {
-    if (*certified_takeover_margin <= std::chrono::milliseconds::zero() ||
-        *certified_takeover_margin > std::chrono::hours(1)) {
-      throw std::invalid_argument(
-          "invalid certified Lease takeover safety margin");
-    }
-    implementation_->acquisition.enable_takeover(*certified_takeover_margin);
-  }
 }
 
 KubernetesLeaseOwnershipAdapter::~KubernetesLeaseOwnershipAdapter() = default;
+
+bool KubernetesLeaseOwnershipAdapter::predecessor_terminated(
+    std::string_view previous_holder) {
+  const auto delimiter = expected_identity_.holder_identity.find(':');
+  if (delimiter == std::string::npos || delimiter == 0) {
+    return false;
+  }
+  const std::string pod_name = expected_identity_.holder_identity.substr(0, delimiter);
+  const std::string url = api_server_ + "/api/v1/namespaces/" +
+                          namespace_name_ + "/pods/" + pod_name;
+  const auto pod = implementation_->get_document(
+      url, bearer_token_, ca_certificate_path_, request_timeout_);
+  return pod.has_value() && detail::certifies_same_pod_sigkill(
+                                *pod, namespace_name_, previous_holder,
+                                expected_identity_.holder_identity);
+}
+
+bool KubernetesLeaseOwnershipAdapter::release_after_handover() {
+  const auto state = permit_.status().state;
+  if (state == PartitionOwnershipState::kSelfFenced) {
+    return false;
+  }
+  // This is deliberately irreversible even when ownership is uncertain or
+  // the apiserver response is lost. A cannot renew or publish after attempting
+  // release, and must never infer that a timed-out PATCH did not take effect.
+  permit_.revoke_for_shutdown();
+  if (state != PartitionOwnershipState::kPermitted) {
+    return false;
+  }
+  const std::string url = api_server_ + "/apis/coordination.k8s.io/v1/namespaces/" +
+                          namespace_name_ + "/leases/" + lease_name_;
+  const auto response = implementation_->get_document(
+      url, bearer_token_, ca_certificate_path_, request_timeout_);
+  if (!response.has_value()) {
+    return false;
+  }
+  try {
+    const auto record = parse_lease_snapshot(*response);
+    if (!record.has_value() ||
+        record->observation.holder_identity != expected_identity_.holder_identity) {
+      return false;
+    }
+    const std::string body =
+        detail::make_conditional_lease_release_patch(
+            record->uid, record->resource_version,
+            expected_identity_.holder_identity).dump();
+    std::string patch_response;
+    {
+      CurlRequest request(implementation_->curl.get());
+      request.add_header("Authorization: Bearer " + bearer_token_);
+      request.add_header("Accept: application/json");
+      request.add_header("Content-Type: application/json-patch+json");
+      if (request.configure(url, ca_certificate_path_, request_timeout_, &body) !=
+              CurlRequestResult::kSuccess ||
+          request.perform(CurlRequestMethod::kPatch) !=
+              CurlRequestResult::kSuccess) {
+        return false;
+      }
+      patch_response = request.take_response();
+    }
+    const Json updated = Json::parse(patch_response);
+    if (!updated.is_object() || !updated.contains("metadata") ||
+        !updated.contains("spec") || !updated.at("metadata").is_object() ||
+        !updated.at("spec").is_object()) {
+      return false;
+    }
+    const Json& returned_metadata = updated.at("metadata");
+    const auto returned_uid = returned_metadata.value("uid", std::string{});
+    const auto returned_version =
+        returned_metadata.value("resourceVersion", std::string{});
+    const auto released = detail::inspect_kubernetes_lease_spec(updated.at("spec"), {});
+    return returned_uid == record->uid && !returned_version.empty() &&
+           returned_version != record->resource_version && released.has_value() &&
+           released->holder_identity.empty();
+  } catch (const Json::exception&) {
+    return false;
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+}
 
 bool KubernetesLeaseOwnershipAdapter::refresh() {
   if (permit_.status().state == PartitionOwnershipState::kSelfFenced) {
@@ -680,7 +881,6 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
   }
   const auto attempt_started = observe_now();
   auto mark_uncertain = [this, attempt_started]() {
-    implementation_->acquisition.reset_candidate();
     permit_.report_renewal_uncertainty(attempt_started.value);
     permit_.evaluate_at(observe_now().value);
     return false;
@@ -688,61 +888,27 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
 
   const std::string url = api_server_ + "/apis/coordination.k8s.io/v1/namespaces/" +
                           namespace_name_ + "/leases/" + lease_name_;
-  std::string response;
-  {
-    CurlRequest request(implementation_->curl.get());
-    request.add_header("Authorization: Bearer " + bearer_token_);
-    request.add_header("Accept: application/json");
-    if (request.configure(url, ca_certificate_path_, request_timeout_) !=
-            CurlRequestResult::kSuccess ||
-        request.perform(CurlRequestMethod::kGet) !=
-            CurlRequestResult::kSuccess) {
-      return mark_uncertain();
-    }
-    response = request.take_response();
-  }
-
-  Json lease;
-  try {
-    lease = Json::parse(response);
-  } catch (const Json::exception &) {
+  const auto lease = implementation_->get_document(
+      url, bearer_token_, ca_certificate_path_, request_timeout_);
+  if (!lease.has_value()) {
     return mark_uncertain();
   }
-  if (!lease.is_object() || !lease.contains("metadata") ||
-      !lease.contains("spec")) {
+  const auto record = parse_lease_snapshot(*lease);
+  if (!record.has_value()) {
     return mark_uncertain();
   }
-  const Json& metadata = lease.at("metadata");
-  const Json& spec = lease.at("spec");
-  if (!metadata.is_object() || !spec.is_object()) {
-    return mark_uncertain();
+  const std::string& holder = record->observation.holder_identity;
+  if (implementation_->previously_confirmed &&
+      holder != expected_identity_.holder_identity) {
+    static_cast<void>(detail::apply_lease_observation_for_patch(
+        permit_, expected_identity_, record->observation, observe_now().value));
+    return false;
   }
-  const auto resource_entry = metadata.find("resourceVersion");
-  const auto uid_entry = metadata.find("uid");
-  if (resource_entry == metadata.end() || !resource_entry->is_string() ||
-      resource_entry->get_ref<const std::string&>().empty() ||
-      uid_entry == metadata.end() || !uid_entry->is_string() ||
-      uid_entry->get_ref<const std::string&>().empty()) {
+  // A new process may not renew even a same-name held Lease without an
+  // attested predecessor. Elapsed time and Lease expiry are not evidence.
+  if (!implementation_->previously_confirmed && !holder.empty() &&
+      !predecessor_terminated(holder)) {
     return mark_uncertain();
-  }
-  const std::string resource_version = resource_entry->get<std::string>();
-  const std::string uid = uid_entry->get<std::string>();
-  const auto observation = detail::inspect_kubernetes_lease_spec(spec, {});
-  if (!observation.has_value()) {
-    return mark_uncertain();
-  }
-  const std::string& holder = observation->holder_identity;
-  switch (implementation_->acquisition.observe(
-      *observation, expected_identity_.holder_identity, lease)) {
-    case AcquisitionDecision::kFence:
-      static_cast<void>(detail::apply_lease_observation_for_patch(
-          permit_, expected_identity_, *observation, observe_now().value));
-      return false;
-    case AcquisitionDecision::kWait:
-      permit_.report_renewal_uncertainty(attempt_started.value);
-      return false;
-    case AcquisitionDecision::kPatch:
-      break;
   }
 
   // Begin the freshness budget before sampling renewTime and constructing the
@@ -755,8 +921,8 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
   Json patch;
   try {
     patch = detail::make_conditional_lease_patch(
-        uid, resource_version, holder, expected_identity_.holder_identity,
-        renewed_at, spec);
+        record->uid, record->resource_version, holder,
+        expected_identity_.holder_identity, renewed_at, record->spec);
   } catch (const std::invalid_argument&) {
     return mark_uncertain();
   }
@@ -791,7 +957,7 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
   }
   const auto confirmed_at = boot_time_now();
   if (!is_fresh(*patch_prepared_at, confirmed_at) ||
-      !detail::valid_lease_update_response(updated, uid, resource_version,
+      !detail::valid_lease_update_response(updated, record->uid, record->resource_version,
                                            expected_identity_.holder_identity,
                                            renewed_at)) {
     return mark_uncertain();
@@ -801,7 +967,7 @@ bool KubernetesLeaseOwnershipAdapter::refresh() {
           kMaximumConfirmationAge)) {
     return false;
   }
-  implementation_->acquisition.record_confirmation();
+  implementation_->previously_confirmed = true;
   return true;
 }
 

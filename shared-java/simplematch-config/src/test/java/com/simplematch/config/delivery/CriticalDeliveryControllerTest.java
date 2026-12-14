@@ -36,6 +36,24 @@ class CriticalDeliveryControllerTest {
   }
 
   @Test
+  void successfulInPlaceRetryCommitsFailedOffsetAndUnblocksFollowingRecords() {
+    final RecordingQuarantineStore store = new RecordingQuarantineStore();
+    final CriticalDeliveryController controller = controller(store, 3);
+    final DeliveryRecord failed = record("event-1", "orders", 0, 10);
+    final DeliveryRecord next = record("event-2", "orders", 0, 11);
+
+    assertThat(controller.onFailure(failed, new IllegalStateException("temporary")))
+        .isEqualTo(DeliveryDecision.RETRY_IN_PLACE);
+    assertThat(controller.blockingOffset(failed.position().topicPartition()))
+        .hasValue(10L);
+    assertThat(controller.onSuccess(next)).isEqualTo(DeliveryDecision.BLOCKED);
+    assertThat(controller.onSuccess(failed)).isEqualTo(DeliveryDecision.COMMIT);
+    assertThat(controller.blockingOffset(failed.position().topicPartition())).isEmpty();
+    assertThat(controller.onSuccess(next)).isEqualTo(DeliveryDecision.COMMIT);
+    assertThat(store.evidence).isEmpty();
+  }
+
+  @Test
   void recoveryMustTargetTheSameQuarantinedOffsetBeforeRetryCanCommit() {
     final RecordingQuarantineStore store = new RecordingQuarantineStore();
     final CriticalDeliveryController controller = controller(store, 1);

@@ -264,7 +264,7 @@ Final ownership recheck 與 Ring publish 之間仍可能有非同步 revocation�
 跨節點線性化或 broker fencing，不保證已通過 snapshot check 的工作在失效瞬間可被撤銷。
 已觀察到 denial 必須拒絕；Writer 及 external effects 仍各自檢查 permission。
 不為此變更 Lease lock scope，也不新增 hot-path lock。既有 self-fencing 契約與
-[Lease safety design](matching-lease-deadline-and-clock-safety-20261120.md) 的待驗證限制不變。
+[Matching Local 安全與驗收](matching-local-safety-and-verification.md) 的限制不變。
 
 ### 4.7 檔案與測試設計
 

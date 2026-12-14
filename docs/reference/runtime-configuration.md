@@ -72,8 +72,8 @@ The configured QuickFIX sessions are validated before engine startup: BeginStrin
 for durable delivery and may exceed 256 characters; see the
 [Gateway session settings contract](../../services/quickfix-gateway/README.md).
 The offline Market Reference builder is not a Spring runtime and has no `simplematch.*` runtime
-configuration namespace. Its source, artifact, and approval command contract is documented in
-[the Market Reference approval workflow](../operations/market-reference-approval-workflow.md).
+configuration namespace. Its single daily build command is documented in
+[the Market Reference daily build workflow](../operations/market-reference-approval-workflow.md).
 
 Useful canonical keys include:
 
@@ -183,23 +183,16 @@ contract, **not** evidence that the latest Local `verifyAll` ran successfully.
 
 ## Java Matching topology selection
 
-The following selectors describe source that still supports both topology profiles.
-[ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
-accepts one five-owner target and retires Standard after implementation.
-Do not infer completed source retirement or current Local certification from the accepted decision.
+The Java Risk, Gateway, and final Matching-event consumer boundaries use only
+`LOCAL_5_400` through the common Spring property
+`simplematch.matching.topology-profile` (`SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE`).
+A Local session must use the separately approved Local Market Reference Artifact;
+incompatible historical artifacts fail startup validation.
 
-The Gate 3 Java Risk, Gateway, and final Matching-event consumer boundaries select one of
-`STANDARD_15_150` or `LOCAL_5_400` using the common Spring property
-`simplematch.matching.topology-profile` (`SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE`). The existing
-Standard service defaults remain explicit in their application configuration. A disposable Local
-five-owner session must select `LOCAL_5_400` consistently in each participating process and use
-the separately approved Local Market Reference Artifact; selecting one topology while mounting
-the other topology's artifact fails startup validation. This is a startup-only choice.
-
-The selected profile defines the expected Matching owner and Kafka partition set (0 through 4
-for Local; 0 through 14 for Standard). The verified Artifact determines each instrument's command
+The selected profile defines the expected Matching owner and Kafka partition set (0 through 4).
+The verified Artifact determines each instrument's command
 route and the matching trading-session barrier identity. Downstream transport checks enforce the
-selected physical partition range while preserving the common 0-through-14 wire contract,
+selected physical partition range while preserving the existing wire schema,
 Event IDs, Kafka record keys, and existing consumer acknowledgment/progress semantics. Gateway
 admission continues to depend on Matching, Persistence, Account, and QuickFIX progress, not
 Query or Market Data. The five-owner Kafka/Kubernetes composition and live public FIX AC4 are
@@ -209,10 +202,7 @@ separate later-gate certifications; no deployment result is implied by this Java
 
 The C++ Matching executable uses `MATCHING_*` environment variables at startup. These variables
 are not Spring configuration properties. `MATCHING_TOPOLOGY_PROFILE` is required and accepts only
-`STANDARD_15_150` or `LOCAL_5_400`. The Standard topology retains 15 partitions with at most
-150 assigned books per partition. Its default capacities are 1,024 resting orders per side per
-book, 1,024 input slots, 524,288 output slots, 524,288 pending publications, and 500,000
-distinct command fingerprints. The base Matching StatefulSet explicitly selects Standard.
+`LOCAL_5_400`. The base Matching StatefulSet explicitly selects this profile.
 
 The Gate 2 Native Local profile uses five partitions (`0` through `4`) with a maximum of 400
 assigned books per owner. The approved Local Artifact currently assigns `386/386/386/386/385`
@@ -223,23 +213,20 @@ orders per side per book. The Native process validates the selected profile, par
 Open Barrier, and capacities before accepting input. This is a Local Native implementation; Local
 deployment and certification belong to the later Gate, not this profile's unit-test evidence.
 
-The Kubernetes base retains the same local-size capacity. The `local` overlay has lower CPU and
-memory requests and does not require dedicated CPUs. The `staging` and `production` overlays select
-the shared high-capacity patch: 4,096 resting orders per side, 2,097,152 output slots, 1,500,000
-pending publications, and a provisional budget of 4,000,000 distinct commands per partition.
+The Kubernetes base and the `local`, `staging`, and `production` overlays retain the same
+`LOCAL_5_400` topology and capacity parameters. The `local` overlay lowers CPU and memory
+requests and limits and removes the dedicated-CPU requirement. Staging and production apply a
+status-sidecar resource patch; neither enables a separate Standard or high-capacity Matching
+runtime profile. Their manifests are offline configuration templates, not deployed acceptance.
 
-With 150 books, the Standard fill-once scenario requires at least 307,201 distinct commands, including
-one Open Barrier. The high-capacity fill-cancel-refill scenario requires at least 3,686,401. The
-distinct-command limit counts different command identities over the coordinator's lifetime. It is
-not the number of currently resting orders. Standard 150-book fill-once behavior remains covered;
-staging and production remain offline configuration templates whose configured
-values are checked for consistency, not subjected to full trading-day workloads.
-
-An optional offline Core-only test has already processed all 3,686,401 high-template commands
-without a memory-limit failure. Constructor and fingerprint-map proxy observations are recorded
-as additional measurements in the
-[`Issue #217 capacity evidence`](../verification/archive/matching-capacity-issue-217.md), not as
-staging/production acceptance requirements.
+Filling both sides of 400 books once requires `400 × 2 × 1,024 + 1 = 819,201` distinct
+commands, including the Open Barrier. The distinct-command limit counts command identities
+over the coordinator's lifetime, not the number of currently resting orders. An optional
+400-book Core-only fill-cancel-refill workload exceeds the Local daily distinct-command limit
+and cannot serve as a deployed acceptance test. Historical 150-book/high-template measurements
+and constructor/fingerprint-map proxy observations remain archived in
+[`Issue #217 capacity evidence`](../verification/archive/matching-capacity-issue-217.md);
+they do not define current runtime capacities or staging/production acceptance requirements.
 
 These capacities do not expire fingerprints automatically. Changes to retention or memory policy
 must preserve Kafka replay, duplicate detection, publication-before-commit, and Lease fencing.
@@ -419,11 +406,10 @@ routing, session, or transport policy. Local and test changes take effect on pro
 
 The offline artifact contract requires one externally checksummed final
 `market_reference.json` for each trading day and selected topology.
-The current builder retains independently approved Standard artifacts under
+The current builder retains independently approved source artifacts under
 `config/market-reference/approved/YYYY-MM-DD/` and Local 5/400 artifacts under
-`config/market-reference/approved/local/YYYY-MM-DD/`. These dual-profile paths
-are transitional source behavior, **not** final ADR-0018 global source retirement;
-the selected Local runtime uses the independently approved Local artifact.
+`config/market-reference/approved/local/YYYY-MM-DD/`. The pinned historical Standard
+source is first-day provenance only; the runtime uses the independently approved Local artifact.
 The builder generates either an immutable ConfigMap or a digest-pinned OCI
 data-image delivery fragment. Risk
 and Matching load and validate the same mounted file at startup through their owned artifact

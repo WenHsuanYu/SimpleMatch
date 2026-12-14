@@ -345,6 +345,9 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
   if (active_command_.has_value()) {
     return PartitionReplayResult::kInputBackpressured;
   }
+  if (atomic_publication_ && publication_.pending_input_count() != 0) {
+    return PartitionReplayResult::kInputBackpressured;
+  }
   if (record.assignment != assignment_ || record.offset < 0 || record.key.empty() ||
       record.value.empty()) {
     return fail_closed("ASSIGNED_COMMAND_RECORD_INVALID");
@@ -405,7 +408,9 @@ PartitionReplayResult PartitionReplayCoordinator::admit_duplicate(
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
   publication_.track_input(offset, *input_sequence, context, true);
-  publication_.mark_completed(*this, offset);
+  if (!atomic_publication_) {
+    publication_.mark_completed(*this, offset);
+  }
   return PartitionReplayResult::kDuplicate;
 }
 
@@ -545,15 +550,20 @@ PartitionReplayResult PartitionReplayCoordinator::complete_active_command(
   const auto expected_output_count =
       active.suppress_publication ? 0 : active.output_count;
   publication_.seal_input(active.input_offset, expected_output_count);
-  if (active.type == CoreCommandType::kOpenBarrier) {
-    state_ = PartitionSessionState::kOpen;
-    open_barrier_offset_ = active.input_offset;
-  } else if (active.type == CoreCommandType::kCloseBarrier) {
-    state_ = PartitionSessionState::kClosed;
+  if (active.type == CoreCommandType::kOpenBarrier ||
+      active.type == CoreCommandType::kCloseBarrier) {
+    if (atomic_publication_) {
+      pending_atomic_barrier_ = active.type;
+    } else if (active.type == CoreCommandType::kOpenBarrier) {
+      state_ = PartitionSessionState::kOpen;
+      open_barrier_offset_ = active.input_offset;
+    } else {
+      state_ = PartitionSessionState::kClosed;
+    }
   }
   const auto completed_input_offset = active.input_offset;
   active_command_.reset();
-  if (expected_output_count == 0) {
+  if (expected_output_count == 0 && !atomic_publication_) {
     publication_.mark_completed(*this, completed_input_offset);
   }
   return PartitionReplayResult::kAccepted;
@@ -607,6 +617,36 @@ std::optional<std::int64_t> PartitionReplayCoordinator::next_commit_offset()
 bool PartitionReplayCoordinator::acknowledge_commit(std::int64_t next_offset) {
   return publication_.acknowledge_commit(
       *this, PartitionPublicationLifecycle::KafkaNextOffset{next_offset});
+}
+
+void PartitionReplayCoordinator::enable_atomic_publication() {
+  if (atomic_publication_ || active_command_ ||
+      publication_.pending_input_count() != 0 ||
+      publication_.pending_publication_count() != 0) {
+    throw std::logic_error("Atomic Matching publication must be selected before admission");
+  }
+  atomic_publication_ = true;
+}
+
+std::optional<PartitionReplayCoordinator::AtomicCommandBatch>
+PartitionReplayCoordinator::sealed_atomic_command() const {
+  return atomic_publication_ ? publication_.sealed_atomic_command(*this) : std::nullopt;
+}
+
+bool PartitionReplayCoordinator::acknowledge_atomic_commit(std::int64_t source_offset) {
+  if (!atomic_publication_ || source_offset == std::numeric_limits<std::int64_t>::max() ||
+      !publication_.acknowledge_atomic_batch(*this, source_offset) ||
+      !acknowledge_commit(source_offset + 1)) {
+    return false;
+  }
+  if (pending_atomic_barrier_ == CoreCommandType::kOpenBarrier) {
+    state_ = PartitionSessionState::kOpen;
+    open_barrier_offset_ = source_offset;
+  } else if (pending_atomic_barrier_ == CoreCommandType::kCloseBarrier) {
+    state_ = PartitionSessionState::kClosed;
+  }
+  pending_atomic_barrier_.reset();
+  return true;
 }
 
 std::optional<PartitionBaselineMetadata> PartitionReplayCoordinator::baseline_metadata() const {

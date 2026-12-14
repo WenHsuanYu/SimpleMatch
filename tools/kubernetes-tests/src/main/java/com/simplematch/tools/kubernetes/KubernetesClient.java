@@ -3,6 +3,7 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -77,6 +78,21 @@ final class KubernetesClient {
             "",
             Duration.ofSeconds(75))
         .checked();
+  }
+
+  /** Runs the retained fleet acceptance only against this client's explicitly pinned API. */
+  void requireMatchingFleet(String namespace, String image, Path evidence) throws Exception {
+    final var result = commands.run(List.of("bash", "scripts/verify-matching-fleet-live.sh",
+        "--kubeconfig", config.toString(), "--context", context, "--namespace", namespace,
+        "--statefulset", "matching", "--kubectl", "kubectl", "--allow-shared-node",
+        "--allow-local-image", image), "", Duration.ofMinutes(2));
+    Files.writeString(evidence, DiagnosticText.redact(result.output() + result.error()),
+        java.nio.file.StandardOpenOption.CREATE_NEW);
+    result.checked();
+    final var identity = read("get", "pod,lease,pvc", "-o", "json");
+    Files.writeString(evidence.resolveSibling(evidence.getFileName() + ".resources.json"),
+        DiagnosticText.redact(identity).toPrettyString(),
+        java.nio.file.StandardOpenOption.CREATE_NEW);
   }
 
   void create(JsonNode document) throws Exception {

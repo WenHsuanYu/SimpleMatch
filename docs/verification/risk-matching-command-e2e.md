@@ -7,10 +7,9 @@ adapter creates real kind nodes in the selected Docker engine and deploys real P
 Account, Risk, Connect and verifier workloads. This is local deployed evidence; its scope ends at
 the command topic. Matching execution and aggregate `full-local` certification
 have separate scope and entry points; this command-topic check establishes no HA proof.
-The current command-topic verifier retains a `STANDARD_15_150`
-15-partition default incompatible with the five-partition
-`LOCAL_5_400` target. This is an outstanding probe/profile defect,
-not an accepted 15-owner Local requirement or a certified scenario.
+The current command-topic verifier selects the five-partition
+`LOCAL_5_400` topology. This removes the retired probe/profile mismatch,
+but it is not evidence that the deployed RM-1 scenario has passed.
 
 ## Ownership and design
 
@@ -24,9 +23,9 @@ The host reuses that verifier rather than duplicating its protocol assertions.
 security, resource limits, mounts and CLI arguments. `matching-open-barrier-job.yaml` invokes the
 native fixture publisher before Risk starts. Run ConfigMaps are immutable and contain only test
 inputs. Versioned Account/Risk Flyway migrations and the Risk outbox connector
-remain required. The command-topic Kafka observer's 15-partition default
-must be replaced with the selected five-owner Local profile and validated
-before the actual Local path can certify its RF3 transport contract.
+remain required. The command-topic Kafka observer and Native fixture publisher
+now select the five-owner Local profile; actual Local RF3 transport certification
+still requires a source-bound deployed run.
 
 The selected boundary needs no Redis, Account outbox connector or running Matching fleet. The
 native Open Barrier still carries the actual built Matching image identity. Removing these unused
@@ -100,12 +99,11 @@ verification requires real workload and applicable test completion without OOMKi
 node memory pressure or unexplained resource failures. This documented invocation is
 a certification target, not a claim that the current source has passed live verification.
 
-**Current RM-1 Local blocker:** the deployed verifier Job supplies no topology-profile
-option, and `RiskMatchingE2eVerifierMain` constructs the Kafka probe using the
-`STANDARD_15_150` default. The `LOCAL_5_400` topic has five partitions; the verifier's
-fifteen-partition metadata requirement prevents reliable Local RM-1 execution.
-The Local invocation above is not a complete certification path until the verifier and
-Job propagate and validate the selected profile. Do not claim a Local RM-1 PASS from it.
+**Current RM-1 Local status:** the Java verifier, Kafka observation and Native
+Open Barrier fixture now require five partitions. This removes the known
+source-level fifteen-partition mismatch. The Local invocation above still
+needs actual run-owned startup, source and Kafka evidence; do not claim an
+RM-1 PASS without that execution.
 
 Normal teardown removes the namespace/PVs and original, exact node container IDs and volumes.
 Disposable mode isolates node-level faults from any shared cluster.
@@ -173,10 +171,11 @@ registers the Risk outbox connector and requires its connector/tasks to be `RUNN
 a fresh Account daily cash limit for the explicit trading day, then starts the verifier Job.
 
 The verifier validates the mounted artifact and checksum, selects an eligible instrument using
-`RiskMatchingScenario`, and is intended to snapshot every selected-profile command-partition end
-offset before submission. The current verifier defaults to 15 partitions and must be fixed for
-the five-partition Local profile before this assertion can run. It then
-submits one real BUY/LIMIT/ROD board-lot order through
+`RiskMatchingScenario`, and snapshots every selected-profile command-partition end offset
+before submission. The Kafka observer defaults to `LOCAL_5_400` and requires exactly five
+partitions (`0` through `4`) on the Matching command and event topics. This source-level
+correction does not establish a successful deployed RM-1 run. The verifier then submits one
+real BUY/LIMIT/ROD board-lot order through
 `simplematch.risk.v2.OrderAdmissionService/SubmitNewOrder`. One timeout budget covers submission,
 reconciliation and Kafka observation.
 

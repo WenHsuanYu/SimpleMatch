@@ -5,21 +5,19 @@ import java.util.Objects;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
-/** Binds bounded internal endpoints and Kafka groups used by live admission observation. */
+/** Binds bounded internal endpoints used by live admission observation. */
 @ConfigurationProperties("simplematch.quickfix-gateway.live-observation")
 public record GatewayLiveObservationProperties(
     @DefaultValue("false") boolean enabled,
     @DefaultValue("PT1S") Duration requestTimeout,
     @DefaultValue("PT3S") Duration collectionTimeout,
     @DefaultValue("1000") long intervalMillis,
-    @DefaultValue Endpoints endpoints,
-    @DefaultValue ConsumerGroups consumerGroups) {
+    @DefaultValue Endpoints endpoints) {
   /** Validates positive, ordered request and whole-collection time limits. */
   public GatewayLiveObservationProperties {
     Objects.requireNonNull(requestTimeout, "requestTimeout");
     Objects.requireNonNull(collectionTimeout, "collectionTimeout");
     Objects.requireNonNull(endpoints, "endpoints");
-    Objects.requireNonNull(consumerGroups, "consumerGroups");
     if (requestTimeout.isZero()
         || requestTimeout.isNegative()
         || collectionTimeout.isZero()
@@ -51,19 +49,6 @@ public record GatewayLiveObservationProperties(
         throw new IllegalArgumentException(
             "matchingTemplate must contain a decimal partition placeholder");
       }
-    }
-  }
-
-  /** Kafka group identities whose committed progress protects trading admission. */
-  public record ConsumerGroups(
-      @DefaultValue("persistence-matching-events") String persistence,
-      @DefaultValue("account-final-matching-events") String account,
-      @DefaultValue("quickfix-final-matching-events") String quickfix) {
-    /** Requires all three stable consumer group identities. */
-    public ConsumerGroups {
-      persistence = required(persistence, "persistence");
-      account = required(account, "account");
-      quickfix = required(quickfix, "quickfix");
     }
   }
 

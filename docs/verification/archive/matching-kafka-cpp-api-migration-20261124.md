@@ -13,7 +13,7 @@ change, **not** permission to introduce Kafka Transactions, modify
 wire identity, change ownership semantics or remove the two SPSC rings.
 The L2 transaction/fencing design remains separate and not production
 certified; see
-[`matching-kafka-transactions-l2-20261124.md`](matching-kafka-transactions-l2-20261124.md).
+[Matching Local safety and verification](../../plans/matching-local-safety-and-verification.md).
 
 Affected paths:
 

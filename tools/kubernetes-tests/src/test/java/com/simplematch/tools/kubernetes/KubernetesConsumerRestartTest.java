@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.List;
@@ -14,6 +15,8 @@ import org.junit.jupiter.api.Test;
 
 /** Rejects false Pod replacement and missing in-process durable cursor restoration. */
 class KubernetesConsumerRestartTest {
+  private static final String SOURCE_ID = "AAAAAAAAAAAAAAAAAAAAAQ";
+  private static final MatchingTopologyProfile PROFILE = MatchingTopologyProfile.LOCAL_5_400;
   private final ObjectMapper json = new ObjectMapper();
 
   @Test
@@ -79,49 +82,86 @@ class KubernetesConsumerRestartTest {
 
   @Test
   void restoredCursorMustMatchDurableNextOffset() throws Exception {
-    final var progress =
-        json.readTree(
-            """
-            [{"partition_id":3,"last_processed_offset":11}]
-            """);
-    final var valid =
-        json.readTree(
-            """
-            {"quarantined":false,"committedOffsets":{"3":12}}
-            """);
-    KubernetesConsumerRestart.requireRestoredOffsets(
-        progress, valid, MatchingTopologyProfile.LOCAL_5_400);
-    for (String report : new String[] {
-        "{\"quarantined\":false,\"committedOffsets\":{}}",
-        "{\"quarantined\":false,\"committedOffsets\":{\"3\":11}}",
-        "{\"quarantined\":true,\"committedOffsets\":{\"3\":12}}"}) {
-      final var invalid = json.readTree(report);
-      assertThrows(AssertionError.class, () ->
-          KubernetesConsumerRestart.requireRestoredOffsets(
-              progress, invalid, MatchingTopologyProfile.LOCAL_5_400));
+    final var progress = progress();
+    final var valid = status();
+    KubernetesConsumerRestart.requireRestoredOffsets(progress, valid, PROFILE);
+    for (var invalid : List.of(
+        status().put("quarantined", true),
+        status().putNull("sourceTopicId"),
+        status().put("sourceTopicId", "AAAAAAAAAAAAAAAAAAAAAg"))) {
+      reject(progress, invalid);
     }
-    assertThrows(AssertionError.class, () -> KubernetesConsumerRestart.requireRestoredOffsets(
-        json.readTree("[]"), valid, MatchingTopologyProfile.LOCAL_5_400));
+    final var missingId = status();
+    missingId.remove("sourceTopicId");
+    reject(progress, missingId);
+    for (var wrongOffset : List.of(json.getNodeFactory().numberNode(11),
+        json.getNodeFactory().textNode("12"), json.getNodeFactory().numberNode(-1))) {
+      final var invalid = status();
+      ((ObjectNode) invalid.get("committedOffsets")).set("3", wrongOffset);
+      reject(progress, invalid);
+    }
+    final var missing = status();
+    ((ObjectNode) missing.get("committedOffsets")).remove("0");
+    reject(progress, missing);
   }
 
   @Test
-  void localProfileRetainsSparseConsumerProgressButRejectsOutOfRangeOrDuplicates()
-      throws Exception {
-    final var local = MatchingTopologyProfile.LOCAL_5_400;
-    final var progress = json.readTree(
-        "[{\"partition_id\":4,\"last_processed_offset\":8}]");
-    final var status = json.readTree(
-        "{\"quarantined\":false,\"committedOffsets\":{\"4\":9}}");
-    KubernetesConsumerRestart.requireRestoredOffsets(progress, status, local);
-    assertThrows(AssertionError.class,
-        () -> KubernetesConsumerRestart.requireRestoredOffsets(
-            json.readTree("[{\"partition_id\":5,\"last_processed_offset\":8}]"),
-            status, local));
-    assertThrows(AssertionError.class,
-        () -> KubernetesConsumerRestart.requireRestoredOffsets(
-            json.readTree("[{\"partition_id\":4,\"last_processed_offset\":8},"
-                + "{\"partition_id\":4,\"last_processed_offset\":8}]"),
-            status, local));
+  void localProfileRequiresAllPinnedPartitionsAndPriorVisibleTraffic() {
+    final var incomplete = progress();
+    incomplete.remove(0);
+    reject(incomplete, status());
+    for (int wrongPartition : new int[] {3, 5}) {
+      final var invalid = progress();
+      ((ObjectNode) invalid.get(4)).put("partition_id", wrongPartition);
+      reject(invalid, status());
+    }
+    for (String wrongId : List.of("AAAAAAAAAAAAAAAAAAAAAA", "invalid",
+        "AAAAAAAAAAAAAAAAAAAAAg")) {
+      final var invalid = progress();
+      ((ObjectNode) invalid.get(0)).put("source_topic_id", wrongId);
+      reject(invalid, status());
+    }
+    final var empty = progress();
+    ((ObjectNode) empty.get(3)).put("last_processed_offset", -1).putNull("last_event_id");
+    reject(empty, status());
+    final var notPinned = progress();
+    ((ObjectNode) notPinned.get(0)).putNull("source_topic_id");
+    reject(notPinned, status());
+    final var missingEvent = progress();
+    ((ObjectNode) missingEvent.get(3)).putNull("last_event_id");
+    reject(missingEvent, status());
+    final var emptyWithEvent = progress();
+    ((ObjectNode) emptyWithEvent.get(0)).put("last_event_id", "a".repeat(64));
+    reject(emptyWithEvent, status());
+  }
+
+  private static void reject(JsonNode progress, JsonNode status) {
+    assertThrows(AssertionError.class, () ->
+        KubernetesConsumerRestart.requireRestoredOffsets(progress, status, PROFILE));
+  }
+
+  private ArrayNode progress() {
+    final var rows = json.createArrayNode();
+    for (int partition = 0; partition < PROFILE.partitionCount(); partition++) {
+      final var row = rows.addObject().put("partition_id", partition)
+          .put("source_topic_id", SOURCE_ID);
+      if (partition == 3) {
+        row.put("last_processed_offset", 11).put("last_event_id", "a".repeat(64));
+      } else {
+        row.put("last_processed_offset", -1).putNull("last_event_id");
+      }
+    }
+    return rows;
+  }
+
+  private ObjectNode status() {
+    final var status = json.createObjectNode().put("quarantined", false)
+        .put("sourceTopicId", SOURCE_ID);
+    final var active = status.putObject("committedOffsets");
+    for (int partition = 0; partition < PROFILE.partitionCount(); partition++) {
+      active.put(Integer.toString(partition), partition == 3 ? 12 : 0);
+    }
+    return status;
   }
 
   private JsonNode pod() throws Exception {

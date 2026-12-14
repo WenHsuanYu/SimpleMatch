@@ -35,16 +35,20 @@ that can re-enable that Kafka publication path.
 The current live collector uses the selected Matching topology profile, not a
 hardcoded fifteen-owner request count. The Local overlay sets
 `SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE=LOCAL_5_400`; the base application
-default remains `STANDARD_15_150` for retained legacy configurations.
+default is also `LOCAL_5_400`, with no retired Standard fallback.
 Source-level five-owner collector tests exist, but deployed runtime identity,
 end-to-end readiness and complete Local certification remain unverified. Do not
 count the historical fifteen-owner smoke as five-owner admission certification.
 
 When `simplematch.quickfix-gateway.live-observation.enabled=true`, the Gateway gathers the Risk
 daily identity, every Matching runtime document for the selected profile
-(five for Local, fifteen for Standard), Kafka topic ends and consumer-group commits,
-and the three critical consumers' quarantine and pending-age status. Kafka commits are the durable
-progress authority; a consumer's process-local offset cache may be empty after restart. One HTTP
+(five owners), Kafka command topic topology and Matching command commits,
+and the three critical consumers' quarantine, durable PostgreSQL progress, and pending-age status.
+Each consumer must have an active verified Kafka assignment and report the pinned event-topic ID.
+An independent bounded `read_committed` scan compares those durable cursors with the
+committed-visible event history through a captured LSO. Neither consumer-group commits nor
+physical event-topic end offsets can substitute for PostgreSQL progress or visible-history proof.
+One HTTP
 request has a one-second timeout and the complete sample has a three-second deadline. A failed or
 partial sample is never published, so the existing five-second stale-status monitor pauses an open
 Gateway. The collector never issues an operator `open` command: three qualifying complete samples
@@ -384,19 +388,25 @@ material rather than this README.
 The `FinalMatchingEventFixConsumerTest` uses the production Kafka listener configuration,
 an embedded broker and an authenticated non-owner PostgreSQL Runtime to verify rollback,
 same-offset recovery, duplicate delivery and physical PostgreSQL commit before broker
-offset commit. Its direct listener cases also verify that an offset gap or conflicting
-payload for the same EventID fails closed before an additional ACK or delivery intent.
+offset commit. Transactional history may contain aborted writes and control records;
+the two visible equivalent events at offsets 2 and 4 produce exactly two distinct FIX
+report intents from offset 2, durable last-processed offset 4 and broker next offset 5.
+The direct listener cases reject raw offset gaps and conflicting bytes for the same EventID.
 The restricted migration test exercises actual QuickFIX/J JDBC store/log insertion and
 session-state reopen; an interrupted message write before sender sequence advancement
 requires `messages.UPDATE` for the vendor's retry path. These are isolated integration
 tests, not live FIX acceptor restart or complete Local certification.
-When no durable Gateway matching-consumer checkpoint exists, the first physical
-`matching.events` Kafka offset must be zero. A nonzero first offset cannot create
-FIX delivery intents or a successful consumer progress row, since missing retained
-history has not been independently proven complete. Once a checkpoint exists,
-progress advances only contiguously or for an inbox-verified prior duplicate.
-Nonzero source rebuilds need a separately verified baseline; this fail-closed
-guard is not an offset-reset mechanism or proof against topic replacement.
+Before its live Matching listener accepts events, the Gateway pins the full five-partition
+topic instance in one PostgreSQL transaction, verifies retained zero beginnings and delete-only
+history, and seeks each assignment to the durable next offset independently of group offsets.
+Only its ordered read-committed cursor can prove a visible physical offset beyond that next
+offset; the local transaction compares the pinned topic ID and predecessor, claims exact
+event bytes, and records every required FIX intent before synchronous Kafka ACK. An ACK
+failure stops the listener rather than quarantining the committed event. Raw direct delivery
+allows only dense, unpinned history; existing nonempty unpinned checkpoints and replaced or
+truncated topics fail closed. Recovery from such a source requires a verified baseline,
+not an automatic offset reset. This is the ingestion contract, not a new admission or
+deployment readiness guarantee.
 
 ## Scope Boundary
 

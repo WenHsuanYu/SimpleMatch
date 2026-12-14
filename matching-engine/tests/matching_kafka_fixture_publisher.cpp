@@ -49,8 +49,7 @@ constexpr std::string_view kImageDigest =
     "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 constexpr std::string_view kFixtureHeaderName = "simplematch.fixture";
 constexpr std::string_view kFixtureHeaderValue = "matching-kafka-fixture-v1";
-constexpr auto kFixturePartitionCount = 15;
-constexpr auto kLocalPartitionCount = 5;
+constexpr auto kFixturePartitionCount = 5;
 constexpr auto kKafkaRequestTimeoutMillis = 10'000;
 constexpr auto kKafkaConsumePollMillis = 1'000;
 constexpr auto kKafkaReadbackTimeout = std::chrono::seconds(30);
@@ -170,12 +169,9 @@ std::string decode_hex(std::string_view encoded) {
 
 std::int32_t parse_partition_count(std::string_view value) {
   if (value == "5") {
-    return kLocalPartitionCount;
-  }
-  if (value == "15") {
     return kFixturePartitionCount;
   }
-  validation_failure("expected partition count must be exactly 5 or 15");
+  validation_failure("expected partition count must be exactly 5");
 }
 
 std::int32_t parse_partition(std::string_view value,
@@ -201,8 +197,7 @@ void validate_open_barrier(std::string_view payload,
       !canonical_image_digest(configuration.image_digest) ||
       configuration.partition < 0 ||
       configuration.partition >= configuration.partition_count ||
-      (configuration.partition_count != kLocalPartitionCount &&
-       configuration.partition_count != kFixturePartitionCount) ||
+      configuration.partition_count != kFixturePartitionCount ||
       configuration.key.empty()) {
     validation_failure("current session or artifact identity is incomplete");
   }
@@ -605,8 +600,7 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
       !canonical_sha256(configuration.artifact_sha256) ||
       configuration.routing_version.empty() ||
       !canonical_image_digest(configuration.image_digest) ||
-      (configuration.partition_count != kLocalPartitionCount &&
-       configuration.partition_count != kFixturePartitionCount)) {
+      configuration.partition_count != kFixturePartitionCount) {
     validation_failure("bootstrap identity or partition count is invalid");
   }
 
@@ -685,11 +679,11 @@ int main(int argc, char **argv) {
     std::cerr << "usage: simplematch-matching-kafka-fixture-publisher BROKERS "
                  "TOPIC [TRADING_DAY "
                  "TRADING_SESSION ARTIFACT_SHA256 ROUTING_VERSION "
-                 "MATCHING_IMAGE_DIGEST [PARTITION_COUNT(5|15)]]\n"
+                 "MATCHING_IMAGE_DIGEST [PARTITION_COUNT(5)]]\n"
                  "       simplematch-matching-kafka-fixture-publisher "
                  "--validate-open-barrier TRADING_DAY TRADING_SESSION "
                  "ARTIFACT_SHA256 ROUTING_VERSION MATCHING_IMAGE_DIGEST "
-                 "PARTITION KEY [PARTITION_COUNT(5|15)] < PAYLOAD_HEX\n";
+                 "PARTITION KEY [PARTITION_COUNT(5)] < PAYLOAD_HEX\n";
     return kUsageErrorExitCode;
   }
   try {

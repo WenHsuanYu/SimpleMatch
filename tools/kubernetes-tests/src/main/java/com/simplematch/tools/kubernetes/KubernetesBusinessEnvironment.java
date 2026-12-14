@@ -55,6 +55,10 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
     return facts;
   }
 
+  void verifyMissingRiskCredentialBlocksRestart() throws Exception {
+    new KubernetesRiskCredentialDenial(target).verify();
+  }
+
   @Override
   public String preflight() throws Exception {
     final String expected = credentials == null ? "risk-command" : "resting-buy";
@@ -106,6 +110,11 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
             phaseObserver)
         .start(credentials, admission, queryCredentials);
     workloadImages.verify(kind.client(), run, "before-admission");
+    if (inputs.profile().runsMatching()) {
+      kind.client().requireMatchingFleet(kind.namespace(),
+          images.replacements(settings.tag()).get("simplematch-matching:local"),
+          run.evidence().resolve("matching-fleet-initial.log"));
+    }
   }
 
   private void requireStorageClass() throws Exception {
@@ -181,6 +190,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
 
   void verifyRuntime(VerificationContext run) throws Exception {
     workloadImages.verify(kind.client(), run, "after-business");
+    RiskCommandDeployment.requireBusinessTopicsUnchanged(target, "after-business");
     if (memory.isPresent()) {
       memory.orElseThrow().sample("after-business");
     }

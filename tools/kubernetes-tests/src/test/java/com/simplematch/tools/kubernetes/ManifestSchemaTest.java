@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -48,6 +49,49 @@ class ManifestSchemaTest {
   @Test
   void validatesLocalOverlay() throws Exception {
     schemas.validate(schemas.render("local"));
+  }
+
+  @Test
+  void canonicalMatchingResourcesExposeOnlyTheFiveActiveOwners() throws Exception {
+    final var yaml = new ObjectMapper(new YAMLFactory());
+    final var statefulSet = yaml.readTree(root.resolve("deploy/k8s/matching-statefulset.yaml")
+        .toFile());
+    assertEquals(5, statefulSet.path("spec").path("replicas").asInt());
+    final JsonNode matching = container(statefulSet.at("/spec/template/spec"), "matching");
+    assertEquals("LOCAL_5_400", environment(matching, "MATCHING_TOPOLOGY_PROFILE"));
+    assertEquals("1024", environment(matching, "MATCHING_INPUT_CAPACITY"));
+    assertEquals("1024", environment(matching, "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT"));
+    assertEquals("1048576", environment(matching, "MATCHING_OUTPUT_CAPACITY"));
+    assertEquals("819201", environment(matching, "MATCHING_MAX_PENDING_PUBLICATIONS"));
+    assertEquals("1000000", environment(matching, "MATCHING_MAX_DISTINCT_COMMANDS"));
+
+    final var expected = List.of("matching-partition-00", "matching-partition-01",
+        "matching-partition-02", "matching-partition-03", "matching-partition-04");
+    final var leaseNames = new ArrayList<String>();
+    final Path leasePath = root.resolve("deploy/k8s/matching-partition-leases.yaml");
+    try (var input = Files.newInputStream(leasePath);
+        var entries = yaml.readerFor(JsonNode.class).<JsonNode>readValues(input)) {
+      while (entries.hasNextValue()) {
+        leaseNames.add(entries.nextValue().path("metadata").path("name").asText());
+      }
+    }
+    assertEquals(expected, leaseNames);
+
+    final var allowedLeases = new ArrayList<String>();
+    try (var input = Files.newInputStream(root.resolve("deploy/k8s/matching-lease-rbac.yaml"));
+        var entries = yaml.readerFor(JsonNode.class).<JsonNode>readValues(input)) {
+      while (entries.hasNextValue()) {
+        final var entry = entries.nextValue();
+        if ("Role".equals(entry.path("kind").asText())) {
+          entry.path("rules").get(0).path("resourceNames")
+              .forEach(name -> allowedLeases.add(name.asText()));
+        }
+      }
+    }
+    assertEquals(expected, allowedLeases);
+    assertFalse(Files.readString(root.resolve("deploy/k8s/overlays/local/kustomization.yaml"))
+        .contains("matching-retired-leases-patch.yaml"),
+        "Current Local source must not depend on deleting ten legacy Lease resources");
   }
 
   @ParameterizedTest

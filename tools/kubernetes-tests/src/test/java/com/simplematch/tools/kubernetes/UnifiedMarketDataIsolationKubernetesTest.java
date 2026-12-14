@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -51,124 +53,163 @@ class UnifiedMarketDataIsolationKubernetesTest {
                 context.settings().mode(),
                 "Issue #270 requires DISPOSABLE Kubernetes mode");
             assertEquals(MatchingTopologyProfile.LOCAL_5_400, context.settings().topologyProfile());
-            final var target = context.target();
             final var evidence = Files.createDirectory(run.evidence().resolve("unified-isolation"));
             final var order = RestingBuyKubernetesTest.order(context, buyer);
-            final var postgres = new KubernetesPostgres(target);
-            final var observedMatching = new AtomicReference<JsonNode>();
+            final var postgres = new KubernetesPostgres(context.target());
             provisionSeller(context, postgres, order, seller);
-            context.admission().open(target, "unified-isolation-initial");
-            final var admissionHistory = new KubernetesMarketDataPressureAdmissionHistory(postgres);
-            final JsonNode optionalAudit;
-            try (var events = new KubernetesMatchingEvents(context)) {
-              final var ioc =
-                  new KubernetesCriticalIoc(context, credentials, events, order, seller);
-              final var deployment =
-                  target.client().read("get", "deployment", WORKLOAD, "-o", "json");
-              requireOwned(deployment, run.runId());
-              assertEquals(1, deployment.at("/spec/replicas").asInt());
-              ioc.withPrepared(
-                  "UMD270-" + run.runId(),
-                  evidence,
-                  prepared -> {
-                    final var before = prepared.positions();
-                    try {
-                      scale(target, WORKLOAD, 0);
-                      awaitReplicaCount(target, WORKLOAD, 0, run.runId());
-                      final var critical = prepared.releaseAndObserve(before, "unified-fenced");
-                      assertOpen(context, evidence.resolve("gateway-fenced.log"));
-                      final var source = critical.get("matchingEvent");
-                      assertTrue(source.path("payloadSha256").asText().matches("[0-9a-f]{64}"));
-                      observedMatching.set(source.deepCopy());
-                    } finally {
-                      scale(target, WORKLOAD, 1);
-                    }
-                  });
-              awaitReplicaCount(target, WORKLOAD, 1, run.runId());
-              final var matching =
-                  java.util.Objects.requireNonNull(
-                      observedMatching.get(),
-                      "The bounded FIX observer did not capture its Matching Event");
-              final var latest =
-                  postgres.await(
-                      """
-                      SELECT json_build_object(
-                        'progress', p.expected_next_offset,
-                        'prefixLength', octet_length(p.prefix_sha256),
-                        'matched', EXISTS (SELECT 1 FROM unified_market_data.unified_source_inbox i
-                          WHERE i.partition_id = :'partition'::integer
-                            AND i.offset_value = :'offset'::bigint
-                            AND encode(i.event_id,'hex') = :'event_id'
-                            AND encode(i.payload_sha256,'hex') = :'payload_sha256'))::text
-                      FROM unified_market_data.unified_partition_progress p
-                      WHERE p.partition_id = :'partition'::integer;
-                      """,
-                      Map.of(
-                          "partition", matching.path("partition").asText(),
-                          "offset", matching.path("offset").asText(),
-                          "event_id", matching.path("eventId").asText(),
-                          "payload_sha256", matching.path("payloadSha256").asText()),
-                      result ->
-                          result.path("matched").asBoolean()
-                              && result.path("prefixLength").asInt() == 32
-                              && result.path("progress").asLong(-1)
-                                  > matching.path("offset").asLong(-1),
-                      BUDGET);
-              assertTrue(
-                  latest.path("matched").asBoolean(),
-                  "The resumed Unified source must include the observed Matching Event");
-              assertOpen(context, evidence.resolve("gateway-restored.log"));
-              optionalAudit = admissionHistory.snapshot();
-              KubernetesMarketDataPressureAdmissionHistory.requireUnchanged(
-                  admissionHistory.baseline(), optionalAudit);
-            }
-            try (var criticalEvents =
-                new KubernetesMatchingEvents(
-                    context, "critical-consumer-kafka-observer-critical")) {
-              final var criticalIoc =
-                  new KubernetesCriticalIoc(context, credentials, criticalEvents, order, seller);
-              verifySoleCriticalConsumerRecovery(
-                  context,
-                  criticalIoc,
-                  criticalEvents,
-                  order,
-                  seller,
-                  postgres,
-                  evidence,
-                  run.runId());
-            }
-            try (var sourceEvents =
-                new KubernetesMatchingEvents(context, "critical-consumer-kafka-observer-source")) {
-              final var reference = context.input().artifact();
-              final var initial = sourceEvents.initialOpenBarriers();
-              KubernetesInitialOpenBarrierProof.requirePhysicalInitialBoundary(
-                  initial,
-                  new KubernetesInitialOpenBarrierProof.ApprovedSource(
-                      context.settings().day().toString(),
-                      reference.identity().contentSha256(),
-                      reference.artifact().metadata().routingAlgorithmVersion()));
-              final var sourceProof =
-                  new KubernetesUnifiedSourceCompletenessOracle(sourceEvents, postgres).verify();
-              assertEquals(
-                  5,
-                  sourceProof.partitions().size(),
-                  "All five physical Kafka source partitions must be reconciled");
-            }
-            final var finalAudit = admissionHistory.snapshot();
-            UnifiedMarketDataIsolationAssertions.requireSingleCriticalPause(
-                optionalAudit, finalAudit);
-            final var finalGateway =
-                awaitGatewayState(
-                    context,
-                    evidence.resolve("gateway-critical-restored.log"),
-                    GatewayPhase.RECOVERED);
-            UnifiedMarketDataIsolationAssertions.requireRecoveredReadiness(finalGateway);
+            verify(context, credentials, order, seller, evidence);
             environment.verifyRuntime(run);
           });
     }
   }
 
-  private void verifySoleCriticalConsumerRecovery(
+  /** Reuses the full fault scenario inside the already deployed mandatory public FIX test. */
+  static void verify(
+      KubernetesBusinessEnvironment.PublicOrder context,
+      KubernetesFixCredentials credentials,
+      RestingBuyKubernetesTest.Order order,
+      UUID account,
+      Path evidence) throws Exception {
+    final var target = context.target();
+    final String runId = target.run().runId();
+    final var postgres = new KubernetesPostgres(target);
+    final var fixture = new IsolationFixture(context, credentials, order, account, evidence);
+    context.admission().open(target, "unified-isolation-initial");
+    final var admissionHistory = new KubernetesGatewayAdmissionAudit(postgres);
+    writeObservation(evidence.resolve("gateway-audit-before.json"), admissionHistory.baseline());
+    verifyOptionalIsolation(fixture, postgres);
+    final var optionalAudit = admissionHistory.snapshot();
+    writeObservation(evidence.resolve("gateway-audit-optional.json"), optionalAudit);
+    KubernetesGatewayAdmissionAudit.requireUnchanged(admissionHistory.baseline(), optionalAudit);
+    try (var events = new KubernetesMatchingEvents(context, "critical-observer-umd-critical")) {
+      verifySoleCriticalConsumerRecovery(context, fixture.ioc(events), events, order, account,
+          postgres, evidence, runId);
+    }
+    final var criticalAudit = admissionHistory.snapshot();
+    writeObservation(evidence.resolve("gateway-audit-critical.json"), criticalAudit);
+    UnifiedMarketDataIsolationAssertions.requireSingleCriticalPause(optionalAudit, criticalAudit);
+    final var finalGateway = awaitGatewayState(context,
+        evidence.resolve("gateway-critical-restored.log"), GatewayPhase.RECOVERED);
+    UnifiedMarketDataIsolationAssertions.requireRecoveredReadiness(finalGateway);
+    context.admission().open(target, "unified-critical-operator-reopen");
+    observeIoc(fixture, "critical-reopened");
+    assertOpen(context, evidence.resolve("gateway-critical-reopened.log"));
+    writeObservation(evidence.resolve("gateway-audit-reopened.json"), admissionHistory.snapshot());
+    new LocalMemoryEvidence(context.settings(), target).sample("critical-reopened");
+    try (var events = new KubernetesMatchingEvents(context, "critical-observer-umd-source")) {
+      verifyUnifiedSource(context, events, postgres, evidence);
+    }
+  }
+
+  private record IsolationFixture(KubernetesBusinessEnvironment.PublicOrder context,
+      KubernetesFixCredentials credentials, RestingBuyKubernetesTest.Order order,
+      UUID account, Path evidence) {
+    KubernetesCriticalIoc ioc(KubernetesMatchingEvents events) throws Exception {
+      return new KubernetesCriticalIoc(context, credentials, events, order, account);
+    }
+  }
+
+  private static void verifyOptionalIsolation(IsolationFixture fixture, KubernetesPostgres postgres)
+      throws Exception {
+    final var context = fixture.context();
+    final var target = context.target();
+    final var evidence = fixture.evidence();
+    final var runId = target.run().runId();
+    final var deployment = target.client().read("get", "deployment", WORKLOAD, "-o", "json");
+    requireOwned(deployment, runId);
+    assertEquals(1, deployment.at("/spec/replicas").asInt());
+    assertOpen(context, evidence.resolve("gateway-baseline.log"));
+    observeIoc(fixture, "unified-baseline");
+    final var memory = new LocalMemoryEvidence(context.settings(), target);
+    memory.sample("unified-baseline");
+    final var observedMatching = new AtomicReference<JsonNode>();
+    final var impaired = Files.createDirectory(evidence.resolve("unified-impaired"));
+    try {
+      try (var events = new KubernetesMatchingEvents(context, "critical-observer-umd-impaired")) {
+        fixture.ioc(events).withPrepared("UMD-IMPAIRED-" + runId, impaired, prepared -> {
+          final var before = prepared.positions();
+          scale(target, WORKLOAD, 0);
+          awaitReplicaCount(target, WORKLOAD, 0, runId);
+          assertOpen(context, evidence.resolve("gateway-impaired.log"));
+          final var facts = prepared.releaseAndObserve(before, "unified-fenced");
+          Files.write(impaired.resolve("facts.json"), new ObjectMapper().writeValueAsBytes(facts));
+          observedMatching.set(facts.get("matchingEvent").deepCopy());
+          awaitReplicaCount(target, WORKLOAD, 0, runId);
+          assertOpen(context, evidence.resolve("gateway-protected.log"));
+        });
+      }
+      memory.sample("unified-protected");
+    } finally {
+      scale(target, WORKLOAD, 1);
+    }
+    awaitReplicaCount(target, WORKLOAD, 1, runId);
+    awaitUnifiedEvent(postgres, java.util.Objects.requireNonNull(observedMatching.get()),
+        evidence.resolve("unified-restored-inbox.json"));
+    assertOpen(context, evidence.resolve("gateway-restored.log"));
+    observeIoc(fixture, "unified-recovered");
+    assertOpen(context, evidence.resolve("gateway-recovered.log"));
+    memory.sample("unified-recovered");
+  }
+
+  private static void observeIoc(IsolationFixture fixture, String phase) throws Exception {
+    final var directory = Files.createDirectory(fixture.evidence().resolve(phase));
+    final String runId = fixture.context().target().run().runId();
+    try (var events = new KubernetesMatchingEvents(fixture.context(), "observer-" + phase)) {
+      fixture.ioc(events).withPrepared("UMD-" + phase + "-" + runId, directory, prepared -> {
+        final var facts = prepared.releaseAndObserve(prepared.positions(), phase);
+        Files.write(directory.resolve("facts.json"), new ObjectMapper().writeValueAsBytes(facts));
+      });
+    }
+  }
+
+  private static void awaitUnifiedEvent(KubernetesPostgres postgres, JsonNode matching,
+      Path evidence)
+      throws Exception {
+    assertTrue(matching.path("payloadSha256").asText().matches("[0-9a-f]{64}"));
+    final var latest = postgres.await(
+        """
+        SELECT json_build_object(
+          'progress', p.expected_next_offset,
+          'prefixLength', octet_length(p.prefix_sha256),
+          'matched', EXISTS (SELECT 1 FROM unified_market_data.unified_source_inbox i
+            WHERE i.partition_id = :'partition'::integer
+              AND i.offset_value = :'offset'::bigint
+              AND encode(i.event_id,'hex') = :'event_id'
+              AND encode(i.payload_sha256,'hex') = :'payload_sha256'))::text
+        FROM unified_market_data.unified_partition_progress p
+        WHERE p.partition_id = :'partition'::integer;
+        """, Map.of("partition", matching.path("partition").asText(),
+            "offset", matching.path("offset").asText(),
+            "event_id", matching.path("eventId").asText(),
+            "payload_sha256", matching.path("payloadSha256").asText()),
+        result -> result.path("matched").asBoolean()
+            && result.path("prefixLength").asInt() == 32
+            && result.path("progress").asLong(-1) > matching.path("offset").asLong(-1), BUDGET);
+    assertTrue(latest.path("matched").asBoolean(),
+        "The resumed Unified source must include the observed Matching Event");
+    writeObservation(evidence, latest);
+  }
+
+  private static void verifyUnifiedSource(KubernetesBusinessEnvironment.PublicOrder context,
+      KubernetesMatchingEvents events, KubernetesPostgres postgres, Path evidence)
+      throws Exception {
+    final var reference = context.input().artifact();
+    final var barriers = events.initialOpenBarriers();
+    writeObservation(evidence.resolve("initial-open-barriers.json"), barriers);
+    KubernetesInitialOpenBarrierProof.requirePhysicalInitialBoundary(barriers,
+        new KubernetesInitialOpenBarrierProof.ApprovedSource(context.settings().day().toString(),
+            reference.identity().contentSha256(),
+            reference.artifact().metadata().routingAlgorithmVersion()));
+    final var sourceProof =
+        new KubernetesUnifiedSourceCompletenessOracle(events, postgres).verify();
+    assertEquals(5, sourceProof.partitions().size(),
+        "All five physical Kafka source partitions must be reconciled");
+    Files.write(evidence.resolve("unified-source-proof.json"),
+        new ObjectMapper().writeValueAsBytes(sourceProof), StandardOpenOption.CREATE_NEW,
+        StandardOpenOption.WRITE);
+  }
+
+  private static void verifySoleCriticalConsumerRecovery(
       KubernetesBusinessEnvironment.PublicOrder context,
       KubernetesCriticalIoc ioc,
       KubernetesMatchingEvents events,
@@ -181,7 +222,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
     final var target = context.target();
     final String persistence = "persistence";
     final String clOrdId = "UMD270-CRITICAL-" + runId;
-    final var preFaultAudit = new KubernetesMarketDataPressureAdmissionHistory(postgres);
+    final var preFaultAudit = new KubernetesGatewayAdmissionAudit(postgres);
     final var connectors = new KubernetesConnectors(target);
     try {
       connectors.setState("risk-service-outbox", "PAUSED");
@@ -288,6 +329,9 @@ class UnifiedMarketDataIsolationKubernetesTest {
                 awaitReplicaCount(target, persistence, 1, runId);
                 persistenceReady.complete(null);
                 final var result = completion.get(BUDGET.toSeconds(), TimeUnit.SECONDS);
+                Files.write(evidence.resolve("critical-recovery-facts.json"),
+                    new ObjectMapper().writeValueAsBytes(result), StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE);
                 assertEquals(
                     1, result.get("persistenceAccount").path("persistenceCount").asInt(-1));
               } finally {
@@ -403,6 +447,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
   private static void assertOpen(KubernetesBusinessEnvironment.PublicOrder context, Path evidence)
       throws Exception {
     final var state = GatewayStatus.gatewayStatus(context, evidence);
+    writeGatewayStatus(evidence, state);
     assertEquals("OPEN", state.path("gateState").asText());
     assertTrue(state.path("tradingSystemStatus").path("openEligible").asBoolean());
   }
@@ -424,6 +469,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
             context.admission().status(forward.port(), budget.remaining(Duration.ofSeconds(15)));
         if (phase == GatewayPhase.FENCED
             && "NEW_ORDERS_PAUSED".equals(state.path("gateState").asText())) {
+          writeGatewayStatus(evidence, state);
           UnifiedMarketDataIsolationAssertions.requireGatePaused(state);
           assertFalse(
               state.path("tradingSystemStatus").path("openEligible").asBoolean(true),
@@ -435,6 +481,7 @@ class UnifiedMarketDataIsolationKubernetesTest {
           final JsonNode system = state.path("tradingSystemStatus");
           if ("OPEN_ELIGIBLE".equals(system.path("readiness").asText())
               || system.path("openEligible").asBoolean(false)) {
+            writeGatewayStatus(evidence, state);
             UnifiedMarketDataIsolationAssertions.requireRecoveredReadiness(state);
             return state;
           }
@@ -442,6 +489,15 @@ class UnifiedMarketDataIsolationKubernetesTest {
         Thread.sleep(budget.remaining(Duration.ofMillis(250)));
       }
     }
+  }
+
+  private static void writeGatewayStatus(Path forwardLog, JsonNode state) throws Exception {
+    writeObservation(forwardLog.resolveSibling(forwardLog.getFileName() + ".json"), state);
+  }
+
+  private static void writeObservation(Path evidence, JsonNode observation) throws Exception {
+    Files.writeString(evidence, DiagnosticText.redact(observation).toPrettyString(),
+        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
   }
 
   private static final class GatewayStatus {

@@ -7,6 +7,7 @@ import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.operations.ConsumerPartitionProgress;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
 import com.simplematch.quickfixgateway.operations.CriticalConsumerStatus;
+import com.simplematch.quickfixgateway.operations.KnownCriticalConsumerQuarantineException;
 import com.simplematch.quickfixgateway.operations.MatchingFleetStatus;
 import com.simplematch.quickfixgateway.operations.MatchingPartitionStatus;
 import com.simplematch.quickfixgateway.operations.OperationalComponentState;
@@ -14,6 +15,7 @@ import com.simplematch.quickfixgateway.operations.RiskStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,6 +23,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Normalizes internal Risk, Matching, and consumer HTTP documents into Gateway domain facts. */
@@ -29,6 +32,7 @@ public final class GatewayLiveStatusClient {
   private final MatchingTopologyProfile profile;
   private final GatewayLiveObservationProperties.Endpoints endpoints;
   private final Supplier<CriticalConsumerOperationalStatus> quickfixStatus;
+  private final KafkaCommittedVisibleBacklogReader visibleBacklog;
   private final Executor executor;
 
   /** Creates the HTTP normalization adapter for the fixed Phase 1 topology. */
@@ -37,12 +41,14 @@ public final class GatewayLiveStatusClient {
       GatewayLiveObservationProperties.Endpoints endpoints,
       Supplier<CriticalConsumerOperationalStatus> quickfixStatus,
       Executor executor,
-      MatchingTopologyProfile profile) {
+      MatchingTopologyProfile profile,
+      KafkaCommittedVisibleBacklogReader visibleBacklog) {
     this.documents = Objects.requireNonNull(documents, "documents");
     this.endpoints = Objects.requireNonNull(endpoints, "endpoints");
     this.quickfixStatus = Objects.requireNonNull(quickfixStatus, "quickfixStatus");
     this.executor = Objects.requireNonNull(executor, "executor");
     this.profile = Objects.requireNonNull(profile, "profile");
+    this.visibleBacklog = Objects.requireNonNull(visibleBacklog, "visibleBacklog");
   }
 
   /** Reads Risk availability and the canonical daily trading identity. */
@@ -89,69 +95,144 @@ public final class GatewayLiveStatusClient {
     return new MatchingFleetStatus(partitions, Objects.requireNonNull(oldestObservation));
   }
 
-  /** Reads quarantine/age facts and combines them with Kafka-authoritative group progress. */
+  /** Reads critical consumer status with independent durable quarantine priority. */
   public List<CriticalConsumerStatus> criticalConsumers(KafkaAdmissionSnapshot kafka) {
-    final List<CriticalConsumerStatus> statuses = new ArrayList<>(CriticalConsumer.values().length);
-    final CompletableFuture<CriticalConsumerStatus> persistencePending =
-        criticalConsumerAsync(
-            CriticalConsumer.PERSISTENCE, endpoints.persistence(), kafka);
-    final CompletableFuture<CriticalConsumerStatus> accountPending =
-        criticalConsumerAsync(CriticalConsumer.ACCOUNT, endpoints.account(), kafka);
-    statuses.add(join(persistencePending));
-    statuses.add(join(accountPending));
-    statuses.add(
-        criticalConsumer(
-            CriticalConsumer.QUICKFIX,
-            quickfixStatus.get(),
-            kafka.consumerCommittedOffsets().get(CriticalConsumer.QUICKFIX),
-            kafka.eventEndOffsets(),
-            kafka.observedAt()));
-    return List.copyOf(statuses);
+    return criticalConsumersFromSources(kafka, join(consumerSources()));
   }
 
-  private CompletableFuture<CriticalConsumerStatus> criticalConsumerAsync(
-      CriticalConsumer component,
-      String endpoint,
-      KafkaAdmissionSnapshot kafka) {
+  /** Prioritizes confirmed durable quarantine without waiting for unrelated status requests. */
+  CompletableFuture<Map<CriticalConsumer, CriticalConsumerOperationalStatus>> consumerSources() {
+    final CompletableFuture<CriticalConsumerOperationalStatus> persistencePending =
+        criticalConsumerAsync(endpoints.persistence());
+    final CompletableFuture<CriticalConsumerOperationalStatus> accountPending =
+        criticalConsumerAsync(endpoints.account());
+    final CompletableFuture<CriticalConsumerOperationalStatus> quickfixPending =
+        CompletableFuture.supplyAsync(quickfixStatus, executor);
+    final Map<CriticalConsumer, CompletableFuture<CriticalConsumerOperationalStatus>> pending =
+        Map.of(CriticalConsumer.PERSISTENCE, persistencePending,
+            CriticalConsumer.ACCOUNT, accountPending, CriticalConsumer.QUICKFIX, quickfixPending);
+    final var knownQuarantine = new CompletableFuture<ConsumerSources>();
+    final List<CompletableFuture<Void>> completedRequests = new ArrayList<>();
+    for (CriticalConsumer component : CriticalConsumer.values()) {
+      completedRequests.add(pending.get(component).handle((source, failure) -> {
+        if (source != null && source.quarantined()) {
+          knownQuarantine.complete(new ConsumerSources(Map.of(component, source), null));
+        }
+        return null;
+      }));
+    }
+    final var completedAll = CompletableFuture.allOf(
+        completedRequests.toArray(CompletableFuture[]::new))
+        .thenApply(ignored -> completeSources(pending));
+    return knownQuarantine.applyToEither(completedAll, Function.identity())
+        .thenApply(sources -> {
+          final var quarantined = sources.quarantined();
+          if (quarantined.isPresent()) {
+            throw new KnownCriticalConsumerQuarantineException(
+                quarantined.orElseThrow(), sources.failure());
+          }
+          if (sources.failure() != null) {
+            throw sources.failure();
+          }
+          return sources.values();
+        });
+  }
+
+  private static ConsumerSources completeSources(
+      Map<CriticalConsumer, CompletableFuture<CriticalConsumerOperationalStatus>> pending) {
+    final EnumMap<CriticalConsumer, CriticalConsumerOperationalStatus> values =
+        new EnumMap<>(CriticalConsumer.class);
+    RuntimeException firstFailure = null;
+    for (CriticalConsumer component : CriticalConsumer.values()) {
+      try {
+        values.put(component, Objects.requireNonNull(join(pending.get(component))));
+      } catch (RuntimeException failure) {
+        if (firstFailure == null) {
+          firstFailure = failure;
+        } else {
+          firstFailure.addSuppressed(failure);
+        }
+      }
+    }
+    return new ConsumerSources(values, firstFailure);
+  }
+
+  /** Reads durable facts without scanning when quarantine already denies admission. */
+  List<CriticalConsumerStatus> criticalConsumersFromSources(KafkaAdmissionSnapshot kafka,
+      Map<CriticalConsumer, CriticalConsumerOperationalStatus> sources) {
+    sources.values().forEach(source -> requireProfileRange(source.committedOffsets()));
+    final boolean quarantined = sources.values().stream()
+        .anyMatch(CriticalConsumerOperationalStatus::quarantined);
+    final boolean allVerified = sources.values().stream().allMatch(source ->
+        source.sourceTopicId() != null
+            && source.committedOffsets().size() == profile.partitionCount());
+    final Map<CriticalConsumer, Map<Integer, Long>> visibleEnds =
+        !quarantined && allVerified ? visibleBacklog.visibleEnds(sources) : Map.of();
+    final List<CriticalConsumerStatus> results = new ArrayList<>(CriticalConsumer.values().length);
+    for (CriticalConsumer component : CriticalConsumer.values()) {
+      results.add(criticalConsumer(component, sources.get(component),
+          visibleEnds.get(component), kafka.observedAt()));
+    }
+    return List.copyOf(results);
+  }
+
+  private record ConsumerSources(
+      Map<CriticalConsumer, CriticalConsumerOperationalStatus> values,
+      RuntimeException failure) {
+    ConsumerSources {
+      values = Map.copyOf(values);
+    }
+
+    Optional<CriticalConsumer> quarantined() {
+      for (CriticalConsumer component : CriticalConsumer.values()) {
+        final var source = values.get(component);
+        if (source != null && source.quarantined()) {
+          return Optional.of(component);
+        }
+      }
+      return Optional.empty();
+    }
+  }
+
+  private CompletableFuture<CriticalConsumerOperationalStatus> criticalConsumerAsync(
+      String endpoint) {
     return CompletableFuture.supplyAsync(
-        () ->
-            criticalConsumer(
-                component,
-                StatusDocumentDecoder.consumerObservation(documents.read(endpoint)),
-                kafka.consumerCommittedOffsets().get(component),
-                kafka.eventEndOffsets(),
-                kafka.observedAt()),
+        () -> StatusDocumentDecoder.consumerObservation(documents.read(endpoint)),
         executor);
   }
 
   private CriticalConsumerStatus criticalConsumer(
       CriticalConsumer component,
       CriticalConsumerOperationalStatus source,
-      Map<Integer, Long> kafkaCommittedOffsets,
-      Map<Integer, Long> eventEndOffsets,
+      Map<Integer, Long> visibleEnds,
       Instant kafkaObservedAt) {
-    if (kafkaCommittedOffsets == null) {
-      throw new IllegalStateException("Kafka consumer group progress is missing: " + component);
-    }
-    final Map<Integer, Long> ages = source.oldestUnprocessedAgeMillis();
-    requireProfileRange(eventEndOffsets);
-    requireProfileRange(kafkaCommittedOffsets);
-    requireProfileRange(ages);
-    final List<ConsumerPartitionProgress> progress = new ArrayList<>(profile.partitionCount());
-    for (int partition = 0; partition < profile.partitionCount(); partition++) {
-      final long endOffset = requiredOffset(eventEndOffsets, partition);
-      final long kafkaOffset = observedOffset(kafkaCommittedOffsets, partition, endOffset);
-      progress.add(
-          new ConsumerPartitionProgress(
-              partition,
-              kafkaOffset,
-              endOffset,
-              Optional.ofNullable(ages.get(partition)).map(Duration::ofMillis)));
-    }
     final boolean quarantined = source.quarantined();
     final Instant serviceObservedAt = source.observedAt();
     final Instant observedAt =
         serviceObservedAt.isBefore(kafkaObservedAt) ? serviceObservedAt : kafkaObservedAt;
+    if (visibleEnds == null) {
+      return new CriticalConsumerStatus(component,
+          quarantined ? OperationalComponentState.QUARANTINED : OperationalComponentState.DEGRADED,
+          List.of(), observedAt, quarantined ? "QUARANTINED" : "SOURCE_UNVERIFIED");
+    }
+    final Map<Integer, Long> ages = source.oldestUnprocessedAgeMillis();
+    requireProfileRange(source.committedOffsets());
+    requireProfileRange(visibleEnds);
+    requireProfileRange(ages);
+    final List<ConsumerPartitionProgress> progress = new ArrayList<>(profile.partitionCount());
+    for (int partition = 0; partition < profile.partitionCount(); partition++) {
+      final long endOffset = requiredOffset(visibleEnds, partition);
+      final long durableNext = requiredOffset(source.committedOffsets(), partition);
+      if (durableNext < 0 || durableNext > endOffset) {
+        throw new IllegalStateException("Verified durable source progress contradicts visibility");
+      }
+      progress.add(
+          new ConsumerPartitionProgress(
+              partition,
+              durableNext,
+              endOffset,
+              Optional.ofNullable(ages.get(partition)).map(Duration::ofMillis)));
+    }
     return new CriticalConsumerStatus(
         component,
         quarantined ? OperationalComponentState.QUARANTINED : OperationalComponentState.READY,

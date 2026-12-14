@@ -24,7 +24,6 @@ public final class AccountCriticalConsumerOperationalStatusController {
   /** Returns Account's current durable quarantine observation. */
   @GetMapping
   public CriticalConsumerOperationalStatus status() {
-    return provider.current(
-        consumerStatus.committedOffsets(), consumerStatus.oldestUnprocessedAgeMillis());
+    return provider.current(consumerStatus::oldestUnprocessedAgeMillis);
   }
 }

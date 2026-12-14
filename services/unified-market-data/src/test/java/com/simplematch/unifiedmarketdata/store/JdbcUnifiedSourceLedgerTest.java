@@ -311,6 +311,7 @@ class JdbcUnifiedSourceLedgerTest {
   private static byte[] prefix(byte[] previous, SourceRecord record) throws Exception {
     final MessageDigest digest = MessageDigest.getInstance("SHA-256");
     digest.update(previous);
+    digest.update(ByteBuffer.allocate(Long.BYTES).putLong(record.offset()).array());
     digest.update(record.eventId());
     digest.update(record.payloadSha256());
     return digest.digest();
@@ -319,6 +320,7 @@ class JdbcUnifiedSourceLedgerTest {
   private static byte[] provenance(byte[] previous, SourceRecord record) throws Exception {
     final MessageDigest digest = MessageDigest.getInstance("SHA-256");
     digest.update(previous);
+    digest.update(ByteBuffer.allocate(Long.BYTES).putLong(record.offset()).array());
     digest.update(record.eventId());
     digest.update(record.payloadSha256());
     digest.update(ByteBuffer.allocate(Long.BYTES).putLong(record.sourceInputOffset()).array());

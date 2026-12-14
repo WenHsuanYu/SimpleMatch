@@ -98,6 +98,190 @@ class KafkaVerifiedSourceStartupTest {
 
   @Test
   @Timeout(180)
+  void transactionalVisibleHistorySurvivesColdRestartWithoutApplyingAbortedEvents(
+      @TempDir Path directory)
+      throws Exception {
+    final var generation = new Generation(UUID.randomUUID(), "2026-12-01-regular",
+        LocalDate.of(2026, 12, 1), "a".repeat(64), "stable-least-loaded-v1");
+    try (var fixture = new UnifiedMarketDataTestDatabase();
+        var database = fixture.openMigratedRuntimePool(fixture.jdbcDsn(Principal.UNIFIED_RUNTIME));
+        var kafka = SourceFixtures.isolatedKafka()) {
+      kafka.start();
+      final String bootstrap = kafka.getBootstrapServers();
+      try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrap))) {
+        SourceFixtures.createSourceTopics(admin);
+        SourceFixtures.publishIdenticalBarriers(bootstrap, generation);
+      }
+      UnifiedSourceStartup.verifyOrPin(bootstrap, database, generation, IMAGE, SOURCE_TIMEOUT);
+      try (var producer = new KafkaProducer<byte[], byte[]>(Map.of(
+          ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
+          ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class,
+          ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class,
+          ProducerConfig.TRANSACTIONAL_ID_CONFIG, "unified-visible-history"))) {
+        producer.initTransactions();
+        producer.beginTransaction();
+        SourceFixtures.publishRebuildEvent(producer,
+            SourceFixtures.finalRestedEvent(generation, 3, 41, 0), 3, 0);
+        SourceFixtures.publishRebuildEvent(producer,
+            SourceFixtures.finalRestedEvent(generation, 2, 41, 0), 2, 0);
+        producer.abortTransaction();
+        producer.beginTransaction();
+        SourceFixtures.publishRebuildEvent(producer,
+            SourceFixtures.finalRestedEvent(generation, 3, 42, 1), 3, 2);
+        producer.commitTransaction();
+        producer.beginTransaction();
+        SourceFixtures.publishRebuildEvent(producer,
+            SourceFixtures.finalRestedEvent(generation, 3, 43, 2), 3, 4);
+        producer.commitTransaction();
+      }
+      final var jdbc = new JdbcTemplate(database);
+      assertUnprovedSkippedRecordRejected(bootstrap, database, generation, jdbc);
+      try (var subscriptions = new UnifiedSnapshotSubscriptions(4, 2, List::of);
+          var reader = new UnifiedKafkaSourceReader(bootstrap, "unified-visible-history",
+              database, generation, SOURCE_TIMEOUT, subscriptions)) {
+        reader.start();
+        int applied = 0;
+        for (int attempt = 0; attempt < 30 && applied < 2; attempt++) {
+          applied += reader.pollAndApply(Duration.ofMillis(500));
+        }
+        assertThat(applied).isEqualTo(2);
+      }
+      assertThat(jdbc.queryForList(
+          "SELECT offset_value FROM unified_market_data.unified_source_inbox "
+              + "WHERE partition_id=3 ORDER BY offset_value", Long.class))
+          .containsExactly(2L, 4L);
+      assertThat(jdbc.queryForObject(
+          "SELECT expected_next_offset FROM unified_market_data.unified_partition_progress "
+              + "WHERE partition_id=3", Long.class)).isEqualTo(5L);
+      assertThat(jdbc.queryForObject(
+          "SELECT expected_next_offset FROM unified_market_data.unified_partition_progress "
+              + "WHERE partition_id=2", Long.class)).isZero();
+      assertThat(jdbc.queryForObject(
+          "SELECT count(*) FROM unified_market_data.unified_source_inbox", Integer.class))
+          .isEqualTo(2);
+      assertThat(jdbc.queryForList(
+          "SELECT order_id::text FROM unified_market_data.unified_order_book_entries",
+          String.class)).containsExactlyInAnyOrder(
+              MatchingEvent.parseFrom(SourceFixtures.finalRestedEvent(generation, 3, 42, 1))
+                  .getOrderRested().getOrderId(),
+              MatchingEvent.parseFrom(SourceFixtures.finalRestedEvent(generation, 3, 43, 2))
+                  .getOrderRested().getOrderId());
+      new KafkaRetainedHistoryVerifier().verify(bootstrap, database, SOURCE_TIMEOUT);
+      try (var subscriptions = new UnifiedSnapshotSubscriptions(4, 2, List::of);
+          var reader = new UnifiedKafkaSourceReader(bootstrap, "unified-visible-history",
+              database, generation, SOURCE_TIMEOUT, subscriptions)) {
+        reader.start();
+        boolean verified = false;
+        for (int attempt = 0; attempt < 30 && !verified; attempt++) {
+          verified = reader.prepareVerifiedAssignment(Duration.ofMillis(500));
+        }
+        assertThat(verified).isTrue();
+        assertThat(reader.pollAndApply(Duration.ofMillis(500))).isZero();
+      }
+      assertSparseRebuild(fixture, bootstrap, generation, jdbc, directory);
+    }
+  }
+
+  private static void assertUnprovedSkippedRecordRejected(String bootstrap, DataSource database,
+      Generation generation, JdbcTemplate jdbc) throws Exception {
+    final var partition = new TopicPartition(EVENTS, 3);
+    try (var consumer = new KafkaConsumer<byte[], byte[]>(Map.of(
+        ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
+        ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class,
+        ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class,
+        ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false",
+        ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none",
+        ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed"))) {
+      consumer.assign(List.of(partition));
+      // Deliberately skip the real committed event at 2. This record alone is not a proof.
+      consumer.seek(partition, 4);
+      final var observed = new ArrayList<ConsumerRecord<byte[], byte[]>>();
+      for (int attempt = 0; attempt < 30 && observed.isEmpty(); attempt++) {
+        consumer.poll(Duration.ofMillis(500)).forEach(observed::add);
+      }
+      assertThat(observed).hasSize(1);
+      assertThat(observed.getFirst().offset()).isEqualTo(4);
+      final var delivery = new UnifiedSourceDelivery(database, generation,
+          new UnifiedBookApplication());
+      assertThatThrownBy(() -> delivery.deliver(observed.getFirst(),
+          () -> {
+            throw new AssertionError("Unproved record must not be acknowledged");
+          }))
+          .isInstanceOf(IllegalStateException.class).hasMessageContaining("source offset gap");
+      assertThat(jdbc.queryForObject(
+          "SELECT count(*) FROM unified_market_data.unified_source_inbox", Integer.class))
+          .isZero();
+    }
+  }
+
+  private static void assertSparseRebuild(UnifiedMarketDataTestDatabase fixture, String bootstrap,
+      Generation generation, JdbcTemplate jdbc, Path directory) throws Exception {
+    final String bookQuery = "SELECT (to_jsonb(row_data)-'generation_id')::text "
+        + "FROM unified_market_data.unified_order_book_entries row_data ORDER BY 1";
+    final String latestQuery = "SELECT (to_jsonb(row_data)-'generation_id')::text "
+        + "FROM unified_market_data.unified_instrument_latest row_data ORDER BY 1";
+    final var beforeBook = jdbc.queryForList(bookQuery, String.class);
+    final var beforeLatest = jdbc.queryForList(latestQuery, String.class);
+    try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrap))) {
+      final var offsets = admin.listConsumerGroupOffsets("unified-visible-history")
+          .partitionsToOffsetAndMetadata().get(30, TimeUnit.SECONDS);
+      assertThat(offsets.get(new TopicPartition(EVENTS, 3)).offset()).isEqualTo(5);
+      assertThat(offsets).doesNotContainKey(new TopicPartition(EVENTS, 2));
+      final var evidence = UnifiedGenerationRebuild.rebuildConfirmed(fixture.migratorSource(),
+          bootstrap, SOURCE_TIMEOUT, directory, 65536, Duration.ofSeconds(30),
+          RebuildChecks.rebuildTarget(fixture, generation));
+      assertThat(evidence.records()).isEqualTo(2);
+      assertThat(evidence.generation().id()).isNotEqualTo(generation.id());
+      assertThat(jdbc.queryForList(bookQuery, String.class)).isEqualTo(beforeBook);
+      assertThat(jdbc.queryForList(latestQuery, String.class)).isEqualTo(beforeLatest);
+      assertThat(admin.listConsumerGroupOffsets("unified-visible-history")
+          .partitionsToOffsetAndMetadata().get(30, TimeUnit.SECONDS)).isEqualTo(offsets);
+      try (var files = Files.list(directory)) {
+        assertThat(files.count()).isZero();
+      }
+    }
+  }
+
+  @Test
+  @Timeout(180)
+  void freshGenerationRejectsAnUnresolvedTransactionAtOffsetZero() throws Exception {
+    final var generation = new Generation(UUID.randomUUID(), "2026-12-01-regular",
+        LocalDate.of(2026, 12, 1), "a".repeat(64), "stable-least-loaded-v1");
+    try (var fixture = new UnifiedMarketDataTestDatabase();
+        var database = fixture.openMigratedRuntimePool(fixture.jdbcDsn(Principal.UNIFIED_RUNTIME));
+        var kafka = SourceFixtures.isolatedKafka()) {
+      kafka.start();
+      final String bootstrap = kafka.getBootstrapServers();
+      try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrap))) {
+        SourceFixtures.createSourceTopics(admin);
+        SourceFixtures.publishIdenticalBarriers(bootstrap, generation);
+      }
+      try (var producer = new KafkaProducer<byte[], byte[]>(Map.of(
+          ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap,
+          ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class,
+          ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class,
+          ProducerConfig.TRANSACTIONAL_ID_CONFIG, "unified-unresolved-fresh-history"))) {
+        producer.initTransactions();
+        producer.beginTransaction();
+        try {
+          SourceFixtures.publishRebuildEvent(producer,
+              SourceFixtures.finalRestedEvent(generation, 3, 41, 0), 3, 0);
+          assertThatThrownBy(() -> UnifiedSourceStartup.verifyOrPin(
+              bootstrap, database, generation, IMAGE, SOURCE_TIMEOUT))
+              .isInstanceOf(IllegalStateException.class)
+              .hasMessageContaining("empty matching.events");
+          assertThat(new JdbcTemplate(database).queryForObject(
+              "SELECT count(*) FROM unified_market_data.unified_generation", Integer.class))
+              .isZero();
+        } finally {
+          producer.abortTransaction();
+        }
+      }
+    }
+  }
+
+  @Test
+  @Timeout(180)
   void missingTlsCannotAcknowledgeBacklogAndVerifiedPreparationPreservesFirstBatch(
       @TempDir Path directory) throws Exception {
     final var generation = new Generation(UUID.randomUUID(), "2026-12-01-regular",
@@ -1497,10 +1681,12 @@ class KafkaVerifiedSourceStartupTest {
           final var envelope = FinalMatchingEventEnvelope.parse(payloads[partition]);
           final var digest = MessageDigest.getInstance("SHA-256");
           digest.update(new byte[32]);
+          digest.update(new byte[Long.BYTES]);
           digest.update(envelope.eventIdBytes());
           digest.update(envelope.payloadSha256());
           assertThat(replay.checkpoint(partition).prefixSha256()).isEqualTo(digest.digest());
           digest.update(new byte[32]);
+          digest.update(new byte[Long.BYTES]);
           digest.update(envelope.eventIdBytes());
           digest.update(envelope.payloadSha256());
           digest.update(ByteBuffer.allocate(Long.BYTES).putLong(41L + partition).array());

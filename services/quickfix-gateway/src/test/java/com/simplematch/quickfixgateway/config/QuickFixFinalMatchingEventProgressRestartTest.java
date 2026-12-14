@@ -1,6 +1,7 @@
 package com.simplematch.quickfixgateway.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
@@ -9,12 +10,18 @@ import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.FixSessionMessageSender;
 import com.simplematch.quickfixgateway.fix.OrderSessionRegistry;
 import com.simplematch.quickfixgateway.matching.QuickFixFinalMatchingEventStatus;
+import com.simplematch.quickfixgateway.matching.QuickFixFinalMatchingEventsHealthIndicator;
 import java.time.Clock;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.ConsumerFactory;
 
 /** Verifies restart restoration of the Gateway's durable final-event consumer state. */
 class QuickFixFinalMatchingEventProgressRestartTest {
@@ -39,7 +46,20 @@ class QuickFixFinalMatchingEventProgressRestartTest {
                           .getBean(QuickFixFinalMatchingEventStatus.class)
                           .committedOffsets())
                   .containsEntry(2, 43L);
+              final var health =
+                  context.getBean(QuickFixFinalMatchingEventsHealthIndicator.class).health();
+              assertThat(health.getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
+              assertThat(health.getDetails()).containsEntry("state", "SOURCE_UNVERIFIED");
             });
+    contextRunner(jdbcTemplate)
+        .withPropertyValues("simplematch.quickfix-gateway.final-matching-events.enabled=false")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          final var health =
+              context.getBean(QuickFixFinalMatchingEventsHealthIndicator.class).health();
+          assertThat(health.getStatus()).isEqualTo(Status.UP);
+          assertThat(health.getDetails()).containsEntry("state", "DISABLED");
+        });
   }
 
   @Test
@@ -71,8 +91,10 @@ class QuickFixFinalMatchingEventProgressRestartTest {
               final CriticalDeliveryController controller =
                   context.getBean(CriticalDeliveryController.class);
 
-              assertThat(status.state())
-                  .isEqualTo(QuickFixFinalMatchingEventStatus.State.QUARANTINED);
+              final var health =
+                  context.getBean(QuickFixFinalMatchingEventsHealthIndicator.class).health();
+              assertThat(health.getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
+              assertThat(health.getDetails()).containsEntry("state", "QUARANTINED");
               assertThat(status.quarantinePosition()).contains(blocked);
               assertThat(controller.isPaused(blocked.topicPartition())).isTrue();
               assertThat(controller.pausedOffset(blocked.topicPartition())).hasValue(42L);
@@ -99,6 +121,12 @@ class QuickFixFinalMatchingEventProgressRestartTest {
             "simplematch.quickfix-gateway.final-matching-events.enabled=true")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)
         .withBean(Clock.class, Clock::systemUTC)
+        .withBean(KafkaProperties.class, KafkaProperties::new)
+        .withBean(ConcurrentKafkaListenerContainerFactoryConfigurer.class,
+            () -> mock(ConcurrentKafkaListenerContainerFactoryConfigurer.class))
+        .withBean(ConsumerFactory.class, () -> mock(ConsumerFactory.class))
+        .withBean(KafkaListenerEndpointRegistry.class,
+            () -> mock(KafkaListenerEndpointRegistry.class))
         .withBean(
             MatchingTopologyProfile.class, () -> MatchingTopologyProfile.LOCAL_5_400)
         .withBean(OrderSessionRegistry.class, OrderSessionRegistry::new)

@@ -83,12 +83,12 @@ Checks:
   # Do not change member representation just to silence this check.
   - '-cppcoreguidelines-avoid-const-or-ref-data-members'
 
-  # Style: length does not imply clarity; recursion is not universally unsafe.
+  # Style: recursion is not universally unsafe. Function size is checked
+  # against explicit review thresholds below.
   # Require bounded stack use separately on real-time execution paths.
   - '-readability-identifier-length'
   - '-readability-else-after-return'
   - '-readability-named-parameter'
-  - '-readability-function-size'
   - '-readability-implicit-bool-conversion'
   - '-readability-use-concise-preprocessor-directives'
   - '-misc-no-recursion'
@@ -221,6 +221,14 @@ CheckOptions:
   # LLVM default threshold made explicit; the diagnostic is a review signal,
   # not proof that a state machine should be split.
   readability-function-cognitive-complexity.Threshold: '25'
+
+  # Function size diagnostics are review signals, not automatic refactorings.
+  readability-function-size.LineThreshold: '200'
+  readability-function-size.StatementThreshold: '120'
+  readability-function-size.BranchThreshold: '10'
+  readability-function-size.NestingThreshold: '4'
+  readability-function-size.VariableThreshold: '20'
+  readability-function-size.ParameterThreshold: '4'
 
   # Retain semantic integer/floating point constants, including powers of two.
   # Zero is implicitly accepted by the check; negatives of ignored values

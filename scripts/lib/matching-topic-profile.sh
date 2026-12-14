@@ -63,7 +63,7 @@ matching_load_profile() {
   [[ -f "${PROFILE_FILE}" ]] || matching_die "Profile does not exist: ${PROFILE_FILE}"
 
   matching_assert_profile_value profile.name "${PROFILE_NAME}"
-  matching_assert_profile_value topic.partition.count 15
+  matching_assert_profile_value topic.partition.count 5
   matching_assert_profile_value topic.cleanup.policy delete
   matching_assert_profile_value topic.retention.ms 2592000000
   matching_assert_profile_value capacity.retention.days 30

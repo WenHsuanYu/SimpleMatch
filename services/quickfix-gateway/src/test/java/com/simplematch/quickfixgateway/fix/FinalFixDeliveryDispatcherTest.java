@@ -44,7 +44,7 @@ class FinalFixDeliveryDispatcherTest {
   @BeforeEach
   void setUp() throws Exception {
     database = new QuickFixGatewayTestDatabase();
-    assertThat(database.install()).isEqualTo(1);
+    assertThat(database.install()).isEqualTo(2);
     dataSource = database.source(Principal.QUICKFIX_RUNTIME);
     store = new JdbcFinalFixDeliveryStore(new JdbcTemplate(dataSource));
     registry = new OrderSessionRegistry();

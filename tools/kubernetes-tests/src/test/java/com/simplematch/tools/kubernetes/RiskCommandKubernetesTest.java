@@ -14,7 +14,10 @@ class RiskCommandKubernetesTest {
       throws Exception {
     final var environment = new KubernetesBusinessEnvironment();
     VerificationRun.verify(environment.request(), environment,
-        run -> assertFacts(environment.submitAndObserve(run)));
+        run -> {
+          assertFacts(environment.submitAndObserve(run));
+          environment.verifyMissingRiskCredentialBlocksRestart();
+        });
   }
 
   static void assertFacts(RiskCommandProbe.Facts facts) {

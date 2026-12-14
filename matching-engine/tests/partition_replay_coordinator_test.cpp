@@ -388,6 +388,74 @@ TEST(PartitionReplayCoordinatorTest, AssignsASequenceToDeduplicatedInputsBeforeC
   EXPECT_FALSE(runtime.next_commit_offset().has_value());
 }
 
+TEST(PartitionReplayCoordinatorTest, AtomicZeroOutputAndDuplicateWaitForBrokerCommit) {
+  auto runtime = coordinator();
+  runtime.enable_atomic_publication();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  const auto first = runtime.sealed_atomic_command();
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(first->source_offset, 10);
+  EXPECT_TRUE(first->outputs.empty());
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kAwaitingOpen);
+  EXPECT_FALSE(runtime.next_commit_offset());
+  EXPECT_FALSE(runtime.baseline_metadata());
+  EXPECT_EQ(runtime.ingest(open_record(11)), PartitionReplayResult::kInputBackpressured);
+  EXPECT_FALSE(runtime.acknowledge_atomic_commit(11));
+  ASSERT_TRUE(runtime.acknowledge_atomic_commit(10));
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kOpen);
+  EXPECT_FALSE(runtime.sealed_atomic_command());
+  EXPECT_FALSE(runtime.next_commit_offset());
+  ASSERT_TRUE(runtime.baseline_metadata());
+  EXPECT_EQ(runtime.baseline_metadata()->committed_offset, 10);
+
+  ASSERT_EQ(runtime.ingest(open_record(11)), PartitionReplayResult::kDuplicate);
+  const auto duplicate = runtime.sealed_atomic_command();
+  ASSERT_TRUE(duplicate.has_value());
+  EXPECT_EQ(duplicate->source_offset, 11);
+  EXPECT_TRUE(duplicate->outputs.empty());
+  EXPECT_FALSE(runtime.next_commit_offset());
+  ASSERT_TRUE(runtime.acknowledge_atomic_commit(11));
+  EXPECT_EQ(runtime.baseline_metadata()->committed_offset, 11);
+}
+
+TEST(PartitionReplayCoordinatorTest, AtomicCloseBarrierRemainsOpenUntilBrokerCommit) {
+  auto runtime = coordinator();
+  runtime.enable_atomic_publication();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_TRUE(runtime.acknowledge_atomic_commit(10));
+  ASSERT_EQ(runtime.ingest(close_record(11)), PartitionReplayResult::kAccepted);
+  const auto closing = runtime.sealed_atomic_command();
+  ASSERT_TRUE(closing.has_value());
+  EXPECT_TRUE(closing->outputs.empty());
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kOpen);
+  EXPECT_EQ(runtime.baseline_metadata()->committed_offset, 10);
+  ASSERT_TRUE(runtime.acknowledge_atomic_commit(11));
+  EXPECT_EQ(runtime.status().state, PartitionSessionState::kClosed);
+  EXPECT_EQ(runtime.baseline_metadata()->committed_offset, 11);
+}
+
+TEST(PartitionReplayCoordinatorTest, AtomicEventBatchRequiresSealedOutputsAndConfirmedCommit) {
+  auto runtime = coordinator();
+  runtime.enable_atomic_publication();
+  ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);
+  ASSERT_TRUE(runtime.acknowledge_atomic_commit(10));
+  ASSERT_EQ(runtime.ingest(order_record(11,
+      "0198a001-0000-7000-8000-000000000002",
+      "0198a001-0000-7000-8000-000000000012",
+      simplematch::common::v2::SIDE_SELL)), PartitionReplayResult::kAccepted);
+  const auto batch = runtime.sealed_atomic_command();
+  ASSERT_TRUE(batch.has_value());
+  ASSERT_EQ(batch->outputs.size(), 1U);
+  EXPECT_EQ(batch->source_offset, 11);
+  EXPECT_EQ(batch->outputs[0].source_input_offset, 11);
+  EXPECT_EQ(batch->outputs[0].output_index, 0);
+  EXPECT_FALSE(runtime.next_commit_offset());
+  EXPECT_EQ(runtime.ingest(close_record(12)), PartitionReplayResult::kInputBackpressured);
+  ASSERT_TRUE(runtime.acknowledge_atomic_commit(11));
+  EXPECT_EQ(runtime.baseline_metadata()->committed_offset, 11);
+  EXPECT_FALSE(runtime.sealed_atomic_command());
+}
+
 TEST(PartitionReplayCoordinatorTest, ReusedCommandIdWithDifferentPayloadFailsClosed) {
   auto runtime = coordinator();
   ASSERT_EQ(runtime.ingest(open_record(10)), PartitionReplayResult::kAccepted);

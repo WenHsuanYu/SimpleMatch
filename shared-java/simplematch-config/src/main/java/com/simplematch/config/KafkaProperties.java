@@ -28,24 +28,21 @@ public record KafkaProperties(
    *
    * @param matchingCommands topic carrying artifact-routed Matching commands
    * @param matchingEvents topic carrying deterministic Matching events
-   * @param marketdataEvents topic carrying market-data events
    * @param auditEvents topic carrying audit events
    */
   public record TopicsProperties(
       String matchingCommands,
       String matchingEvents,
-      String marketdataEvents,
       String auditEvents) {
     /** Normalizes absent topic names to repository-wide defaults. */
     public TopicsProperties {
       matchingCommands = PlatformPropertyDefaults.string(matchingCommands, "matching.commands");
       matchingEvents = PlatformPropertyDefaults.string(matchingEvents, "matching.events");
-      marketdataEvents = PlatformPropertyDefaults.string(marketdataEvents, "marketdata.events");
       auditEvents = PlatformPropertyDefaults.string(auditEvents, "audit.events");
     }
 
     static TopicsProperties defaults() {
-      return new TopicsProperties(null, null, null, null);
+      return new TopicsProperties(null, null, null);
     }
   }
 
@@ -60,8 +57,8 @@ public record KafkaProperties(
       Integer matchingEvents) {
     /** Normalizes absent partition counts to repository-wide defaults. */
     public PartitionsProperties {
-      matchingCommands = PlatformPropertyDefaults.integerOrDefault(matchingCommands, 15);
-      matchingEvents = PlatformPropertyDefaults.integerOrDefault(matchingEvents, 15);
+      matchingCommands = PlatformPropertyDefaults.integerOrDefault(matchingCommands, 5);
+      matchingEvents = PlatformPropertyDefaults.integerOrDefault(matchingEvents, 5);
     }
 
     static PartitionsProperties defaults() {

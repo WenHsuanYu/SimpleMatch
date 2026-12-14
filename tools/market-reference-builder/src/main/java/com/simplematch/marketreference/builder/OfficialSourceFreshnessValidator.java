@@ -1,6 +1,5 @@
 package com.simplematch.marketreference.builder;
 
-import com.simplematch.marketreference.ArtifactReleaseState;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -13,20 +12,18 @@ final class OfficialSourceFreshnessValidator {
 
   void validate(
       LocalDate tradingDay,
-      ArtifactReleaseState releaseState,
       OfficialTradingCalendar calendar,
       RetrievedOfficialSource twseDailyLimitsDocument,
-      OfficialSourceParser.CompanySource twseCompanies,
-      OfficialSourceParser.CompanySource tpexCompanies,
-      OfficialSourceParser.PriceSource twsePrices,
-      OfficialSourceParser.PriceSource tpexPrices) {
+      OfficialCompanySourceParser.CompanySource twseCompanies,
+      OfficialCompanySourceParser.CompanySource tpexCompanies,
+      OfficialPriceSourceParser.PriceSource twsePrices,
+      OfficialPriceSourceParser.PriceSource tpexPrices) {
     Objects.requireNonNull(tradingDay, "trading day is required");
-    Objects.requireNonNull(releaseState, "artifact release state is required");
     requireCalendarCoverage(tradingDay, calendar);
     final LocalDate priorTradingDay = calendar.priorTradingDay(tradingDay);
     requireTwseLastTradingDays(twsePrices.perInstrumentLastTradingDays(), priorTradingDay);
     requireDailyPriceDate(tpexPrices.uniformDocumentDate(), priorTradingDay, "TPEx");
-    requireFinalTwseRetrievalDate(releaseState, twseDailyLimitsDocument, tradingDay);
+    requireTwseRetrievalDate(twseDailyLimitsDocument, tradingDay);
     requireFreshCompanySources(tradingDay, List.of(twseCompanies, tpexCompanies));
   }
 
@@ -40,13 +37,8 @@ final class OfficialSourceFreshnessValidator {
     }
   }
 
-  private void requireFinalTwseRetrievalDate(
-      ArtifactReleaseState releaseState,
-      RetrievedOfficialSource twseDailyLimitsDocument,
-      LocalDate tradingDay) {
-    if (releaseState != ArtifactReleaseState.FINAL) {
-      return;
-    }
+  private void requireTwseRetrievalDate(
+      RetrievedOfficialSource twseDailyLimitsDocument, LocalDate tradingDay) {
     final LocalDate retrievedDate =
         twseDailyLimitsDocument.retrievedAt().atZone(ZoneId.of("Asia/Taipei")).toLocalDate();
     if (!retrievedDate.equals(tradingDay)) {
@@ -74,9 +66,9 @@ final class OfficialSourceFreshnessValidator {
   }
 
   private void requireFreshCompanySources(
-      LocalDate tradingDay, List<OfficialSourceParser.CompanySource> companySources) {
+      LocalDate tradingDay, List<OfficialCompanySourceParser.CompanySource> companySources) {
     final LocalDate oldestAllowed = tradingDay.minusDays(MAXIMUM_COMPANY_SOURCE_AGE_DAYS);
-    for (OfficialSourceParser.CompanySource source : companySources) {
+    for (OfficialCompanySourceParser.CompanySource source : companySources) {
       if (source.sourceDate().isBefore(oldestAllowed) || source.sourceDate().isAfter(tradingDay)) {
         throw new MarketReferenceBuildException("company source is stale or from the future");
       }

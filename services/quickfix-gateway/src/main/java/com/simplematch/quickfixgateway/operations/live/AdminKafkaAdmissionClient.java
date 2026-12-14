@@ -1,11 +1,8 @@
 package com.simplematch.quickfixgateway.operations.live;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
-import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
-import com.simplematch.quickfixgateway.operations.CriticalConsumer;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +24,6 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
   private final MatchingTopologyProfile profile;
   private final String commandsTopic;
   private final String eventsTopic;
-  private final Map<CriticalConsumer, String> consumerGroups;
   private final Duration timeout;
   private final Clock clock;
 
@@ -36,7 +32,6 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       Admin admin,
       String commandsTopic,
       String eventsTopic,
-      GatewayLiveObservationProperties.ConsumerGroups consumerGroups,
       Duration timeout,
       Clock clock,
       MatchingTopologyProfile profile) {
@@ -44,14 +39,6 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
     this.profile = Objects.requireNonNull(profile, "profile");
     this.commandsTopic = required(commandsTopic, "commandsTopic");
     this.eventsTopic = required(eventsTopic, "eventsTopic");
-    this.consumerGroups =
-        Map.of(
-            CriticalConsumer.PERSISTENCE,
-            consumerGroups.persistence(),
-            CriticalConsumer.ACCOUNT,
-            consumerGroups.account(),
-            CriticalConsumer.QUICKFIX,
-            consumerGroups.quickfix());
     this.timeout = Objects.requireNonNull(timeout, "timeout");
     this.clock = Objects.requireNonNull(clock, "clock");
   }
@@ -64,19 +51,11 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       final Map<TopicPartition, OffsetSpec> endOffsetRequest = new HashMap<>();
       for (int partition = 0; partition < profile.partitionCount(); partition++) {
         endOffsetRequest.put(new TopicPartition(commandsTopic, partition), OffsetSpec.latest());
-        endOffsetRequest.put(new TopicPartition(eventsTopic, partition), OffsetSpec.latest());
       }
       final KafkaFuture<Map<TopicPartition, ListOffsetsResultInfo>> endOffsetsPending =
           admin.listOffsets(endOffsetRequest).all();
       final Map<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> matchingPending =
           matchingCommitsPending();
-      final EnumMap<CriticalConsumer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>>
-          commitsPending = new EnumMap<>(CriticalConsumer.class);
-      consumerGroups.forEach(
-          (consumer, group) ->
-              commitsPending.put(
-                  consumer,
-                  admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata()));
       final Map<String, TopicDescription> descriptions =
           descriptionsPending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
       final TopicDescription commands = requiredDescription(descriptions, commandsTopic);
@@ -84,24 +63,11 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       final Map<TopicPartition, ListOffsetsResultInfo> endOffsets =
           endOffsetsPending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
       final Map<Integer, Long> commandEnds = endOffsets(commandsTopic, commands, endOffsets);
-      final Map<Integer, Long> eventEnds = endOffsets(eventsTopic, events, endOffsets);
-      final EnumMap<CriticalConsumer, Map<Integer, Long>> commits =
-          new EnumMap<>(CriticalConsumer.class);
-      for (Map.Entry<
-              CriticalConsumer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>>
-          group : commitsPending.entrySet()) {
-        commits.put(
-            group.getKey(),
-            committedOffsets(
-                group.getValue().get(timeout.toMillis(), TimeUnit.MILLISECONDS), eventsTopic));
-      }
       return new KafkaAdmissionSnapshot(
           commands.partitions().size(),
           events.partitions().size(),
           commandEnds,
           matchingCommittedOffsets(matchingPending),
-          eventEnds,
-          commits,
           clock.instant());
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();

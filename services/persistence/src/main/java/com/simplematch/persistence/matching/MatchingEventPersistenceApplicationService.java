@@ -1,5 +1,6 @@
 package com.simplematch.persistence.matching;
 
+import com.simplematch.config.delivery.KafkaMatchingReadCursor.ReadPosition;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.persistence.store.JdbcMatchingEventStore;
 import java.time.Clock;
@@ -29,5 +30,14 @@ public class MatchingEventPersistenceApplicationService implements MatchingEvent
       FinalMatchingEventEnvelope envelope, int kafkaPartition, long kafkaOffset) {
     return store.persist(
         Objects.requireNonNull(envelope, "envelope"), kafkaPartition, kafkaOffset, clock.millis());
+  }
+
+  /** Commits a verified visible Kafka position with the immutable matching facts. */
+  @Override
+  @Transactional(timeout = TRANSACTION_TIMEOUT_SECONDS)
+  public MatchingEventPersistenceOutcome persistVerified(
+      FinalMatchingEventEnvelope envelope, ReadPosition position) {
+    return store.persistVerified(Objects.requireNonNull(envelope, "envelope"),
+        position, clock.millis());
   }
 }

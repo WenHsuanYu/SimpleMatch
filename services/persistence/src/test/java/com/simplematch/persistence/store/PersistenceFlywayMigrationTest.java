@@ -35,7 +35,7 @@ class PersistenceFlywayMigrationTest {
         WHERE success AND type = 'SQL'
         ORDER BY installed_rank
         """, String.class))
-        .containsExactly("1");
+        .containsExactly("1", "2");
   }
 
   @DisplayName("active trade facts accept valid rows and reject a zero quantity")
@@ -57,6 +57,9 @@ class PersistenceFlywayMigrationTest {
         .isEqualTo(1);
     assertThatThrownBy(
             () -> jdbcTemplate.update("UPDATE persistence.trades SET quantity_shares = 0"))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThatThrownBy(
+            () -> jdbcTemplate.update("UPDATE persistence.trades SET partition_id = 5"))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 

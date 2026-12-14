@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "matching_test_support.hpp"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 #ifdef _MSC_VER
@@ -196,9 +197,11 @@ void operator delete[](void* pointer,
 namespace simplematch::matching {
 namespace {
 constexpr auto kUuidSecondLastByteOffset = 2;
+constexpr auto kUuidThirdLastByteOffset = 3;
 constexpr auto kAllocationFixtureRestingPerSide = 2;
 
-constexpr auto kInstrumentIndexCardinality = 256;
+constexpr auto kInstrumentIndexCardinality = 65'536;
+constexpr auto kBitsPerByte = 8;
 constexpr auto kRepresentativeOrderShares = 100;
 constexpr auto kRepresentativeCommandCount = 7;
 constexpr auto kNonCrossingBuyPriceUnits = 1'000'000;
@@ -207,16 +210,18 @@ constexpr auto kCrossingPriceUnits = 2'000'000;
 using test_support::context;
 using test_support::uuid;
 
-constexpr std::size_t kInstrumentCount = 150;
+constexpr std::size_t kInstrumentCount = kLocalFiveFourHundredLimits.maximum_books_per_owner;
 static_assert(kInstrumentCount <= kInstrumentIndexCardinality);
 
 CoreUuid uuid_for_instrument(std::string_view text,
                              std::size_t instrument_index) {
   CoreUuid value = uuid(text);
-  // Keep the final byte for the command role and use the preceding byte for the
-  // instrument.
+  // Keep the final byte for the command role and use two preceding bytes for
+  // the instrument.
   value.bytes[value.bytes.size() - kUuidSecondLastByteOffset] =
       static_cast<std::uint8_t>(instrument_index);
+  value.bytes[value.bytes.size() - kUuidThirdLastByteOffset] =
+      static_cast<std::uint8_t>(instrument_index >> kBitsPerByte);
   return value;
 }
 
@@ -327,6 +332,12 @@ TEST(MatchingCoreAllocationTest, CounterDetectsNormalAndAlignedAllocations) {
     ::operator delete(aligned, kAlignment);
   }
   EXPECT_EQ(allocation_count.load(std::memory_order_relaxed), 2U);
+}
+
+TEST(MatchingCoreAllocationTest, InstrumentIdentityDoesNotWrapAtOneByte) {
+  constexpr std::string_view command = "0198a001-0000-7000-8000-000000000101";
+  EXPECT_NE(uuid_for_instrument(command, 0), uuid_for_instrument(command, 256));
+  EXPECT_NE(uuid_for_instrument(command, 143), uuid_for_instrument(command, 399));
 }
 
 TEST(MatchingCoreAllocationTest, CloseBarrierDoesNotAllocateAfterWarmup) {

@@ -8,7 +8,7 @@ import java.util.UUID;
 final class FinalMatchingEventValidator {
   private static final int FINAL_SCHEMA_VERSION = 1;
   private static final int FINAL_IDENTITY_VERSION = 1;
-  private static final int FIXED_PARTITION_COUNT = 15;
+  private static final int FIXED_PARTITION_COUNT = 5;
 
   private FinalMatchingEventValidator() {}
 
@@ -27,7 +27,7 @@ final class FinalMatchingEventValidator {
         !event.getRoutingAlgorithmVersion().isBlank(), "routingAlgorithmVersion must not be blank");
     FinalMatchingEventValidationRules.require(
         event.getPartitionId() >= 0 && event.getPartitionId() < FIXED_PARTITION_COUNT,
-        "partitionId must be between 0 and 14");
+        "partitionId must be between 0 and 4");
     FinalMatchingEventValidationRules.require(
         event.getSourceInputOffset() >= 0, "sourceInputOffset must not be negative");
     FinalMatchingEventValidationRules.require(

@@ -41,7 +41,7 @@ class AdmissionJournalConstraintsTest {
   @ParameterizedTest
   @ValueSource(strings = {
       "order_type = 'UNKNOWN'", "tif = 'UNKNOWN'", "limit_price_units = 0",
-      "routing_partition = 15", "created_at_unix_ms = -1", "updated_at_unix_ms = -1",
+      "routing_partition = 5", "created_at_unix_ms = -1", "updated_at_unix_ms = -1",
       "artifact_content_sha256 = REPEAT('z', 64)", "sender_comp_id = REPEAT('A', 65)",
       "target_comp_id = REPEAT('A', 65)", "cl_ord_id = REPEAT('A', 65)",
       "state = 'ACCEPTED'", "order_type = 'CANCEL'", "tif = 'CANCEL'"

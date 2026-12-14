@@ -6,6 +6,7 @@ import com.simplematch.config.delivery.CriticalDeliveryController;
 import com.simplematch.config.delivery.DeliveryPosition;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.persistence.kafka.PersistenceMatchingEventStatus;
+import com.simplematch.persistence.kafka.PersistenceMatchingEventsHealthIndicator;
 import com.simplematch.persistence.matching.MatchingEventPersistenceHandler;
 import com.simplematch.persistence.matching.MatchingEventPersistenceOutcome;
 import com.simplematch.persistence.store.JdbcMatchingEventStore;
@@ -14,6 +15,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,7 +47,20 @@ class PersistenceMatchingEventProgressRestartTest {
               assertThat(context).hasNotFailed();
               assertThat(context.getBean(PersistenceMatchingEventStatus.class).committedOffsets())
                   .containsEntry(3, 43L);
+              final var health =
+                  context.getBean(PersistenceMatchingEventsHealthIndicator.class).health();
+              assertThat(health.getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
+              assertThat(health.getDetails()).containsEntry("state", "SOURCE_UNVERIFIED");
             });
+    contextRunner(jdbcTemplate)
+        .withPropertyValues("simplematch.persistence.matching-events.enabled=false")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          final var health =
+              context.getBean(PersistenceMatchingEventsHealthIndicator.class).health();
+          assertThat(health.getStatus()).isEqualTo(Status.UP);
+          assertThat(health.getDetails()).containsEntry("state", "DISABLED");
+        });
   }
 
   @Test
@@ -85,8 +100,10 @@ class PersistenceMatchingEventProgressRestartTest {
               final CriticalDeliveryController controller =
                   context.getBean(CriticalDeliveryController.class);
 
-              assertThat(status.state())
-                  .isEqualTo(PersistenceMatchingEventStatus.State.QUARANTINED);
+              final var health =
+                  context.getBean(PersistenceMatchingEventsHealthIndicator.class).health();
+              assertThat(health.getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
+              assertThat(health.getDetails()).containsEntry("state", "QUARANTINED");
               assertThat(status.quarantinePosition()).contains(blocked);
               assertThat(controller.isPaused(blocked.topicPartition())).isTrue();
               assertThat(controller.pausedOffset(blocked.topicPartition())).hasValue(42L);

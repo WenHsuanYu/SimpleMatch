@@ -19,7 +19,7 @@ class PersistenceRestrictedRuntimeIntegrationTest {
     try (var fixture = new PersistenceTestDatabase();
         var administrator = fixture.administrator();
         var runtime = fixture.connect(Principal.PERSISTENCE_RUNTIME)) {
-      assertThat(fixture.install()).isEqualTo(1);
+      assertThat(fixture.install()).isEqualTo(2);
       assertThat(fixture.install()).isZero();
       assertThat(Owner.PERSISTENCE.schema()).isEqualTo("persistence");
 
@@ -52,8 +52,10 @@ class PersistenceRestrictedRuntimeIntegrationTest {
                 + "'XTAI', '2330', 1, 'FILLED', 10, 0, decode(repeat('ab',32),'hex'))"))
             .isEqualTo(1);
         assertThat(statement.executeUpdate(
-            "INSERT INTO persistence.matching_consumer_progress VALUES "
-                + "('persistence-matching-events',0,42,100)")).isEqualTo(1);
+            "INSERT INTO persistence.matching_consumer_progress "
+                + "(consumer_name,partition_id,last_processed_offset,updated_at_unix_ms) "
+                + "VALUES ('persistence-matching-events',0,42,100)"))
+            .isEqualTo(1);
         assertThat(statement.executeUpdate(
             "UPDATE persistence.matching_consumer_progress "
                 + "SET last_processed_offset = 43 WHERE partition_id=0")).isEqualTo(1);

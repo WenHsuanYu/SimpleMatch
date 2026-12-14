@@ -38,15 +38,17 @@ class RestingBuyKubernetesTest {
   void publicBuySurvivesOwnerRestartsAndDuplicateDelivery() throws Exception {
     final UUID account = UUID.randomUUID();
     final UUID seller = UUID.randomUUID();
+    final UUID stressAccount = UUID.randomUUID();
     try (var credentials =
-        KubernetesFixCredentials.create(privateFiles.resolve("fix"), account, seller)) {
+        KubernetesFixCredentials.create(privateFiles.resolve("fix"), account, seller,
+            stressAccount)) {
       final var environment = new KubernetesBusinessEnvironment(credentials, account, seller);
       VerificationRun.verify(
           environment.request(),
           environment,
           run -> {
             try (credentials) {
-              verify(environment.publicOrder(), credentials, account, seller);
+              verify(environment.publicOrder(), credentials, account, seller, stressAccount);
               environment.verifyRuntime(run);
             }
           });
@@ -57,11 +59,17 @@ class RestingBuyKubernetesTest {
       KubernetesBusinessEnvironment.PublicOrder context,
       KubernetesFixCredentials credentials,
       UUID account,
-      UUID seller)
+      UUID seller,
+      UUID stressAccount)
       throws Exception {
     final var target = context.target();
     final var postgres = new KubernetesPostgres(target);
     final var order = order(context, account);
+    verifyInitialSource(context);
+    RiskCommandDeployment.requireBusinessTopicsUnchanged(target, "before-stress");
+    final Path fix = Files.createDirectory(target.run().evidence().resolve("fix"));
+    KubernetesFiveOwnerStress.verify(context, credentials, stressAccount,
+        order.instrument().instrument(), fix.resolve("client-state"));
     UUID sourceOrderId = null;
     final var variables =
         Map.of(
@@ -76,9 +84,11 @@ class RestingBuyKubernetesTest {
             "exec_type",
             "0");
     postgres.execute(resource("/risk-command/account-buy.sql"), variables);
+    final KubernetesQueryBusinessRead business;
+    final KubernetesQueryExecution execution;
+    final KubernetesQueryActiveProcessing active;
     try (var events = new KubernetesMatchingEvents(context)) {
       context.admission().open(target, "gateway-initial");
-      final Path fix = Files.createDirectory(target.run().evidence().resolve("fix"));
       try (var forward =
               target
                   .client()
@@ -174,29 +184,34 @@ class RestingBuyKubernetesTest {
           finished.cancel(true);
         }
       }
-      final var business =
+      business =
           new KubernetesQueryBusinessRead(
               context,
               account,
               java.util.Objects.requireNonNull(sourceOrderId),
               order.instrument().instrument().venueMic(),
               order.instrument().instrument().symbol());
-      new KubernetesUnifiedMarketData(context)
-          .verify(
-              order.instrument().instrument().venueMic(), order.instrument().instrument().symbol());
-      final var execution =
+      execution =
           new KubernetesQueryExecution(context, credentials, events, order, seller);
       execution.verify();
-      final var active =
+      active =
           new KubernetesQueryActiveProcessing(context, credentials, events, order, seller);
       active.verify();
+    }
+    // Keep each bounded observer lifetime separate while reusing the deployed business system.
+    UnifiedMarketDataIsolationKubernetesTest.verify(context, credentials, order, seller,
+        Files.createDirectory(target.run().evidence().resolve("unified-isolation")));
+    new KubernetesUnifiedMarketData(context)
+        .verify(order.instrument().instrument().venueMic(),
+            order.instrument().instrument().symbol());
+    try (var events = new KubernetesMatchingEvents(context, "critical-observer-final")) {
       // The delayed BUY must not preempt the real R18 BUY/SELL cross on the same book.
       final var delayedAdmission = verifyDelayedOrder(context, credentials, order, events);
       new KubernetesTradingClose(context, events)
           .verify(delayedAdmission, execution.utilizedNotional());
       business.settledBaseline();
       execution.settledBaseline();
-      new KubernetesQueryReplay(context).verify(business, execution);
+      new KubernetesQueryReplay(context, events).verify(business, execution);
       final var policyFixture =
           new KubernetesQueryPolicyReplacement.Fixture(
               new KubernetesQueryPolicyReplacement.Accounts(account, seller),
@@ -209,6 +224,39 @@ class RestingBuyKubernetesTest {
                   order.instrument().instrument().venueMic(),
                   order.instrument().instrument().symbol()));
       new KubernetesQueryPolicyReplacement(context).verify(policyFixture);
+    }
+  }
+
+  private static void verifyInitialSource(KubernetesBusinessEnvironment.PublicOrder context)
+      throws Exception {
+    final var evidence = context.target().run().evidence();
+    final var reference = context.input().artifact();
+    try (var events = new KubernetesMatchingEvents(context, "critical-observer-initial")) {
+      final var barriers = events.initialOpenBarriers();
+      Files.writeString(evidence.resolve("initial-open-barriers.json"), barriers.toPrettyString(),
+          java.nio.file.StandardOpenOption.CREATE_NEW);
+      KubernetesInitialOpenBarrierProof.requirePhysicalInitialBoundary(barriers,
+          new KubernetesInitialOpenBarrierProof.ApprovedSource(context.settings().day().toString(),
+              reference.identity().contentSha256(),
+              reference.artifact().metadata().routingAlgorithmVersion()));
+      final var session = context.target().client()
+          .read("get", "configmap", "matching-session-config", "-o", "json");
+      final String image = session.at("/data/matching_image_digest").asText();
+      for (var barrier : barriers.path("records")) {
+        assertEquals(image, barrier.path("matchingImageDigest").asText());
+      }
+      // These are read-committed boundaries, not physical log-end offsets.
+      final var positions = events.positions();
+      Files.writeString(evidence.resolve("initial-committed-visible-positions.json"),
+          positions.toPrettyString(), java.nio.file.StandardOpenOption.CREATE_NEW);
+      for (int partition = 0; partition < 5; partition++) {
+        final var command = positions.at("/matchingCommands/partitions/" + partition);
+        final var event = positions.at("/matchingEvents/partitions/" + partition);
+        assertEquals(partition, command.path("partition").asInt(-1));
+        assertEquals(partition, event.path("partition").asInt(-1));
+        assertEquals(1L, command.path("offset").asLong(-1));
+        assertEquals(0L, event.path("offset").asLong(-1));
+      }
     }
   }
 

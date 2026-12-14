@@ -1,5 +1,6 @@
 package com.simplematch.queryservice.store;
 
+import com.simplematch.config.delivery.KafkaMatchingReadCursor.ReadPosition;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
@@ -9,12 +10,24 @@ import com.simplematch.queryservice.model.QueryFreshness;
 import com.simplematch.queryservice.model.QueryMarketReferenceView;
 import com.simplematch.queryservice.model.QueryOrderView;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /** Durable PostgreSQL port for rebuildable query read models and source checkpoints. */
 public interface QueryProjectionStore {
   /** Applies one final Matching Event and its exact source position. */
   void projectMatching(FinalMatchingEventEnvelope envelope, QueryProjectionSource source);
+
+  /** Projects only a record following a Kafka-verified read predecessor. */
+  void projectVerifiedMatching(FinalMatchingEventEnvelope envelope,
+      QueryProjectionSource source, ReadPosition readPosition);
+
+  /** Binds Query's durable Matching checkpoint to a single retained Kafka topic instance. */
+  Map<Integer, Long> pinMatching(String topicId, Set<Integer> partitions);
+
+  /** Records a gap only for the same verified retained topic and predecessor. */
+  void markVerifiedRecoveryRequired(QueryProjectionSource source, ReadPosition readPosition);
 
   /**
    * Applies one Account lifecycle fact with a canonical lowercase UUID event identity.
@@ -49,6 +62,6 @@ public interface QueryProjectionStore {
   /** Reads durable checkpoint freshness for all consumed sources. */
   QueryFreshness freshness();
 
-  /** Clears all reconstructible read-side state before an operator replay. */
+  /** Clears reconstructible state and resets offsets while retaining the Matching topic pin. */
   void resetForReplay();
 }

@@ -144,7 +144,7 @@ INSERT INTO risk_service.admission_journal (
     0, 'ACCEPTED', 1, 1, '2026-10-15', repeat('a', 64), 'v1'
 );
 SELECT pg_temp.expect_rejected(
-    'UPDATE risk_service.admission_journal SET routing_partition = 15', '23514');
+    'UPDATE risk_service.admission_journal SET routing_partition = 5', '23514');
 SELECT pg_temp.expect_rejected(
     $sql$UPDATE risk_service.admission_journal
         SET reservation_id = '00000000-0000-0000-0000-000000000001'$sql$, '23514');

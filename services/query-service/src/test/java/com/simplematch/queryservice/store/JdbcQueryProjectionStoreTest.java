@@ -2,10 +2,13 @@ package com.simplematch.queryservice.store;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.simplematch.config.delivery.KafkaMatchingReadCursor.ReadPosition;
 import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
 import com.simplematch.contracts.account.v2.AccountLifecycleState;
 import com.simplematch.contracts.common.v2.EventMetadata;
@@ -22,14 +25,18 @@ import com.simplematch.contracts.matching.runtime.v1.TradeExecuted;
 import com.simplematch.contracts.matching.runtime.v1.TradeLeg;
 import com.simplematch.contracts.matching.runtime.v1.TradeLegState;
 import com.simplematch.marketreference.ArtifactChecksum;
-import com.simplematch.marketreference.MarketReferenceArtifact;
-import com.simplematch.marketreference.MarketReferenceArtifactCodec;
+import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import com.simplematch.queryservice.model.QueryFreshness;
+import com.simplematch.queryservice.runtime.NoopQueryReadCache;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
+import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
 import java.io.InputStream;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -48,6 +55,7 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class JdbcQueryProjectionStoreTest {
@@ -70,7 +78,7 @@ class JdbcQueryProjectionStoreTest {
   void startRuntimeDatabase() throws Exception {
     database = new QueryRuntimeTestDatabase();
     try {
-      assertThat(database.install()).isEqualTo(1);
+      assertThat(database.install()).isEqualTo(2);
     } catch (Exception | Error failure) {
       try {
         database.close();
@@ -247,14 +255,14 @@ class JdbcQueryProjectionStoreTest {
     final var migrator = new JdbcTemplate(database.source(Principal.QUERY_MIGRATOR));
     migrator.execute("ALTER TABLE query_service.projection_checkpoint "
         + "ADD CONSTRAINT query_jdbc_test_checkpoint_failure "
-        + "CHECK (source_topic <> 'rollback-test')");
+        + "CHECK (source_topic <> 'matching.events')");
     final String dropConstraint = "ALTER TABLE query_service.projection_checkpoint "
         + "DROP CONSTRAINT query_jdbc_test_checkpoint_failure";
     try {
       final QueryProjectionApplicationService application = transactionalApplicationService();
 
       assertThatThrownBy(() -> application.projectMatching(
-          matchingEvent(FIRST_COMMAND_ID, 0L), source("rollback-test", 0, 0L, 100L)))
+          matchingEvent(FIRST_COMMAND_ID, 0L), source("matching.events", 0, 0L, 100L)))
           .isInstanceOf(DataIntegrityViolationException.class)
           .hasMessageContaining("query_jdbc_test_checkpoint_failure");
 
@@ -379,6 +387,143 @@ class JdbcQueryProjectionStoreTest {
   }
 
   @Test
+  void rawMatchingCannotBootstrapAtAnUnverifiedOffset() {
+    assertThatThrownBy(() -> store.projectMatching(
+        matchingEvent(FIRST_COMMAND_ID, 2L), source("matching.events", 0, 2L, 100L)))
+        .isInstanceOf(QueryProjectionGapException.class);
+    assertThat(store.findOrder(ORDER_ID)).isEmpty();
+    assertThat(store.freshness().partitions()).isEmpty();
+  }
+
+  @Test
+  void matchingPinRejectsDifferentTopicInstanceEvenForDisjointAssignment() {
+    assertThat(store.pinMatching("first-topic-id", Set.of(0))).isEqualTo(Map.of(0, 0L));
+    assertThat(store.pinMatching("first-topic-id", Set.of(4))).isEqualTo(Map.of(4, 0L));
+    assertThatThrownBy(() -> store.pinMatching("different-topic-id", Set.of(3)))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> store.projectMatching(
+        matchingEvent(FIRST_COMMAND_ID, 0L), source("matching.events", 0, 0L, 100L)))
+        .isInstanceOf(QueryProjectionGapException.class);
+    assertThatThrownBy(() -> store.markRecoveryRequired(
+        source("matching.events", 0, 0L, 100L)))
+        .isInstanceOf(QueryProjectionGapException.class);
+    assertThat(store.pinMatching("first-topic-id", Set.of(0))).isEqualTo(Map.of(0, 0L));
+    assertThat(store.findOrder(ORDER_ID)).isEmpty();
+    assertThat(store.freshness().partitions()).isEmpty();
+  }
+
+  @Test
+  void pinnedMatchingHistoryCannotBeBypassedWithAnotherTopicOrPartition() {
+    transactionManager.rollback(fixtureTransaction);
+    final var application = transactionalApplicationService();
+    try {
+      application.pinMatching("source-topic-id", Set.of(0));
+      final var event = matchingEvent(FIRST_COMMAND_ID, 0L);
+      for (var invalid : List.of(source("other.events", 0, 0L, 100L),
+          source("matching.events", 5, 0L, 100L), source("matching.events", 1, 0L, 100L))) {
+        assertThatThrownBy(() -> application.projectMatching(event, invalid))
+            .isInstanceOf(IllegalArgumentException.class);
+      }
+      assertThatThrownBy(() -> application.projectMatching(
+          event, source("matching.events", 0, 0L, 100L)))
+          .isInstanceOf(QueryProjectionGapException.class);
+      assertThat(jdbc.queryForObject(
+          "SELECT COUNT(*) FROM query_service.projection_inbox", Long.class)).isZero();
+      assertThat(store.findOrder(ORDER_ID)).isEmpty();
+      assertThat(store.freshness().partitions()).isEmpty();
+    } finally {
+      clearCommittedFixture();
+    }
+  }
+
+  @Test
+  void pinFailsAtomicallyWhenAnyPartitionHasUnpinnedHistory() {
+    transactionManager.rollback(fixtureTransaction);
+    final var application = transactionalApplicationService();
+    try {
+      jdbc.update("INSERT INTO query_service.projection_checkpoint "
+          + "(source_topic, partition_id, last_processed_offset, recovery_state, "
+          + "updated_at_unix_ms)"
+          + " VALUES ('matching.events', 4, 0, 'READY', 100)");
+      assertThatThrownBy(() -> application.pinMatching("source-topic-id", Set.of(0)))
+          .isInstanceOf(IllegalStateException.class);
+      assertThat(jdbc.queryForList(
+          "SELECT partition_id FROM query_service.projection_checkpoint", Integer.class))
+          .containsExactly(4);
+      assertThat(jdbc.queryForObject(
+          "SELECT COUNT(*) FROM query_service.projection_checkpoint "
+              + "WHERE source_topic_id IS NOT NULL", Long.class)).isZero();
+    } finally {
+      clearCommittedFixture();
+    }
+  }
+
+  @Test
+  void verifiedCheckpointRequiresExactRetryAndRetainsTopicPinDuringRebuild() {
+    transactionManager.rollback(fixtureTransaction);
+    final var application = transactionalApplicationService();
+    final String topicId = "source-topic-id";
+    final var first = matchingEvent(FIRST_COMMAND_ID, 0L);
+    final var second = matchingEvent(LATER_COMMAND_ID, 1L);
+    final var firstSource = source("matching.events", 0, 2L, 100L);
+    final var secondSource = source("matching.events", 0, 4L, 101L);
+    try {
+      application.pinMatching(topicId, Set.of(0));
+      application.projectVerifiedMatching(first, firstSource, readPosition(topicId, 2L, 0L));
+      application.projectVerifiedMatching(first, firstSource, readPosition(topicId, 2L, 0L));
+      application.projectVerifiedMatching(second, secondSource, readPosition(topicId, 4L, 3L));
+      assertThatThrownBy(() -> application.projectVerifiedMatching(
+          first, secondSource, readPosition(topicId, 4L, 3L)))
+          .isInstanceOf(QueryProjectionGapException.class);
+      assertThatThrownBy(() -> application.projectVerifiedMatching(
+          second, secondSource, readPosition("another-topic-id", 4L, 3L)))
+          .isInstanceOf(QueryProjectionGapException.class);
+      store.markVerifiedRecoveryRequired(secondSource,
+          readPosition("another-topic-id", 4L, 3L));
+      final var stale = matchingEvent("0198a001-0000-7000-8000-000000000006", 2L);
+      final var staleSource = source("matching.events", 0, 6L, 102L);
+      final var stalePosition = readPosition(topicId, 6L, 0L);
+      assertThatThrownBy(() -> application.projectVerifiedMatching(
+          stale, staleSource, stalePosition))
+          .isInstanceOf(QueryProjectionGapException.class);
+      store.markVerifiedRecoveryRequired(staleSource, stalePosition);
+      assertThat(store.findOrder(ORDER_ID)).isPresent().get()
+          .satisfies(order -> assertThat(order.lastEventId()).isEqualTo(second.eventIdHex()));
+      assertThat(jdbc.queryForList(
+          "SELECT event_id FROM query_service.projection_inbox", String.class))
+          .containsExactlyInAnyOrder(first.eventIdHex(), second.eventIdHex());
+      assertThat(application.pinMatching(topicId, Set.of(0))).isEqualTo(Map.of(0, 5L));
+
+      new QueryProjectionRebuildService(store, new TransactionTemplate(transactionManager),
+          new NoopQueryReadCache()).resetForReplay();
+      assertThat(store.findOrder(ORDER_ID)).isEmpty();
+      assertThat(store.freshness().partitions()).isEmpty();
+      assertThatThrownBy(() -> application.pinMatching("another-topic-id", Set.of(4)))
+          .isInstanceOf(IllegalStateException.class);
+      assertThat(application.pinMatching(topicId, Set.of(0, 4)))
+          .isEqualTo(Map.of(0, 0L, 4, 0L));
+    } finally {
+      clearCommittedFixture();
+    }
+  }
+
+  private static ReadPosition readPosition(String topicId, long offset, long priorNext) {
+    final var position = mock(ReadPosition.class);
+    when(position.topicId()).thenReturn(topicId);
+    when(position.partition()).thenReturn(0);
+    when(position.offset()).thenReturn(offset);
+    when(position.priorNext()).thenReturn(priorNext);
+    return position;
+  }
+
+  private void clearCommittedFixture() {
+    new TransactionTemplate(transactionManager).executeWithoutResult(ignored -> {
+      store.resetForReplay();
+      jdbc.update("DELETE FROM query_service.projection_checkpoint");
+    });
+  }
+
+  @Test
   void recordsGapAndRequiresReplayBeforeApplyingLaterOffset() {
     store.projectMatching(
         matchingEvent(FIRST_COMMAND_ID, 0L), source("matching.events", 0, 0L, 100L));
@@ -497,15 +642,13 @@ class JdbcQueryProjectionStoreTest {
 
   private VerifiedMarketReferenceArtifact verifiedArtifact() throws Exception {
     try (InputStream resource = getClass().getResourceAsStream(
-        "/market-reference-fixtures/market_reference.json")) {
+        "/market-reference-fixtures/local_market_reference.json")) {
       assertThat(resource).isNotNull();
       final byte[] bytes = resource.readAllBytes();
       final String checksum = ArtifactChecksum.sha256(bytes);
       final LocalDate tradingDay = LocalDate.of(2026, 8, 11);
-      final MarketReferenceArtifact artifact = new MarketReferenceArtifactCodec(new ObjectMapper())
-          .readVerified(bytes, checksum, tradingDay);
-      return new VerifiedMarketReferenceArtifact(
-          artifact, com.simplematch.marketreference.ArtifactIdentity.of(tradingDay, checksum));
+      return new MarketReferenceArtifactStartupValidator(new ObjectMapper())
+          .validate(bytes, checksum, tradingDay);
     }
   }
 

@@ -3,6 +3,10 @@ package com.simplematch.riskservice.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simplematch.riskservice.admission.AdmissionLifecycleTransactions;
+import com.simplematch.riskservice.admission.AdmissionOutboxFactory;
+import com.simplematch.riskservice.admission.AdmissionState;
+import com.simplematch.riskservice.admission.ReservationOutcome;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import com.simplematch.tools.postgresql.PostgresBootstrap;
 import com.simplematch.tools.postgresql.PostgresBootstrap.Principal;
@@ -12,7 +16,10 @@ import com.simplematch.tools.postgresql.RiskRuntimeGrants;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
@@ -116,6 +123,55 @@ class RiskOutboxPreObservationAuthorizationTest {
       assertThat(auditor.queryForObject(
           "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
           Integer.class, rolledBackCommand)).isZero();
+    }
+  }
+
+  @Test
+  @DisplayName("restricted Risk runtime finalizes the real journal and Outbox transaction")
+  void restrictedRuntimeCanFinalizeThroughProductionRepositories() throws Exception {
+    try (var fixture = new RiskDatabase(); var admin = fixture.admin();
+        var runtime = fixture.login(Principal.RISK_RUNTIME)) {
+      assertThat(PostgresMigration.install(admin, fixture.ownership(),
+          fixture.source(Principal.RISK_MIGRATOR), runtime, PostgresMigration.Owner.RISK,
+          "classpath:db/migration/risk-service", RiskRuntimeGrants.current())).isOne();
+      final DataSource runtimeSource = fixture.source(Principal.RISK_RUNTIME);
+      final var writer = new JdbcTemplate(runtimeSource);
+      final var auditor = new JdbcTemplate(fixture.source(Principal.RISK_MIGRATOR));
+      final UUID commandId = UUID.randomUUID();
+      final UUID reservationId = UUID.randomUUID();
+      appendJournal(writer, commandId);
+      final Clock clock = Clock.fixed(Instant.ofEpochMilli(1_000), ZoneOffset.UTC);
+      final var lifecycle = new AdmissionLifecycleTransactions(
+          new JdbcAdmissionJournalRepository(writer),
+          new JdbcOutboxRepository(writer),
+          new AdmissionOutboxFactory("matching.commands", clock),
+          (command, at) -> {
+            throw new AssertionError("finalization must reuse the persisted route");
+          },
+          clock,
+          new TransactionTemplate(new DataSourceTransactionManager(runtimeSource)));
+
+      final var accepted = lifecycle.finalizeAdmission(
+          commandId, ReservationOutcome.accepted(reservationId));
+      assertThat(accepted.state()).isEqualTo(AdmissionState.ACCEPTED);
+      assertThat(accepted.reservationId()).isEqualTo(reservationId);
+      assertThat(auditor.queryForObject(
+          "SELECT state FROM risk_service.admission_journal WHERE command_id = ?",
+          String.class, commandId)).isEqualTo("ACCEPTED");
+      assertThat(auditor.queryForObject(
+          "SELECT version FROM risk_service.admission_journal WHERE command_id = ?",
+          Long.class, commandId)).isOne();
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.outbox WHERE message_key = ?",
+          Integer.class, commandId.toString())).isOne();
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.cdc_delivery_observation",
+          Integer.class)).isZero();
+      assertThat(lifecycle.finalizeAdmission(
+          commandId, ReservationOutcome.accepted(UUID.randomUUID()))).isEqualTo(accepted);
+      assertThat(auditor.queryForObject(
+          "SELECT count(*) FROM risk_service.outbox", Integer.class)).isOne();
+      assertDenied(runtime, "UPDATE risk_service.outbox SET payload = decode('ff', 'hex')", null);
     }
   }
 

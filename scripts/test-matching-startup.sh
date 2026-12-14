@@ -18,19 +18,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Partition 14 is valid for Standard but has no assigned instrument in this
-# fixture. Even a broken static-mode guard cannot reach a Kafka constructor.
+python3 - "$fixtures/market_reference.json" "$test_dir/market_reference.json" "$test_dir/market_reference.sha256" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+artifact = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+artifact["routingPolicy"]["partitionCount"] = 5
+artifact["routingPolicy"]["maximumInstrumentsPerPartition"] = 400
+payload = (json.dumps(artifact, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+Path(sys.argv[2]).write_bytes(payload)
+Path(sys.argv[3]).write_text(hashlib.sha256(payload).hexdigest() + "\n", encoding="ascii")
+PY
+
+# Partition 4 is valid for Local but has no instrument in the generated fixture.
+# Even a broken static-mode guard cannot reach a Kafka constructor.
 run_startup() {
   local directory="$1"
   shift
   timeout --kill-after=1s 8s env -i ASAN_OPTIONS="${ASAN_OPTIONS:-}" UBSAN_OPTIONS="${UBSAN_OPTIONS:-}" \
-    MATCHING_TOPOLOGY_PROFILE=STANDARD_15_150 \
+    MATCHING_TOPOLOGY_PROFILE=LOCAL_5_400 MATCHING_ENVIRONMENT=local \
     MATCHING_KAFKA_BROKERS=127.0.0.1:1 \
-    MATCHING_ARTIFACT_PATH="$fixtures/market_reference.json" \
-    MATCHING_ARTIFACT_CHECKSUM_PATH="$fixtures/market_reference.sha256" \
+    MATCHING_ARTIFACT_PATH="$test_dir/market_reference.json" \
+    MATCHING_ARTIFACT_CHECKSUM_PATH="$test_dir/market_reference.sha256" \
     MATCHING_TRADING_DAY=2026-08-11 MATCHING_TRADING_SESSION_ID=2026-08-11-regular \
     MATCHING_MATCHING_IMAGE_DIGEST=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
-    MATCHING_PARTITION_ID=14 MATCHING_POD_NAME=matching-test MATCHING_POD_UID=fixture \
+    MATCHING_PARTITION_ID=4 MATCHING_POD_NAME=matching-test MATCHING_POD_UID=fixture \
     MATCHING_LEASE_MODE=static MATCHING_STATIC_OWNERSHIP_CONFIRMED=true \
     MATCHING_STATUS_PATH="$directory/status/state" MATCHING_METRICS_PATH="$directory/metrics/state" \
     "$@" "$binary"

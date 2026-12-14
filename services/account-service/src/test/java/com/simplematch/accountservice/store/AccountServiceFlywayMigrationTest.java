@@ -20,6 +20,29 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 class AccountServiceFlywayMigrationTest {
   private static final String ACCOUNT_ID = "0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c13";
 
+  @Test
+  void finalMatchingEventTablesRejectPartitionOutsideFiveOwners() {
+    final JdbcTemplate jdbcTemplate = migratedDatabase();
+    assertThatThrownBy(
+            () -> jdbcTemplate.update(
+                """
+                INSERT INTO account_service.matching_event_consumer_progress
+                  (consumer_name, partition_id, last_processed_offset, updated_at_unix_ms)
+                VALUES ('account-final-matching-events', 5, 0, 1)
+                """))
+        .isInstanceOf(DataIntegrityViolationException.class);
+    assertThatThrownBy(
+            () -> jdbcTemplate.update(
+                """
+                INSERT INTO account_service.matching_event_consumer_quarantines
+                  (consumer_name, topic, partition_id, offset_value, payload_sha256, reason,
+                   status, quarantined_at_unix_ms)
+                VALUES ('account-final-matching-events', 'matching.events', 5, 0, ?, 'gap',
+                        'QUARANTINED', 1)
+                """, new byte[32]))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
   @DisplayName("account reservation constraints accept a complete current-contract row")
   @Test
   void constraintsAllowSupportedReservationSide() {

@@ -159,13 +159,12 @@ test coverage. Google changed-line formatting and `git diff --check` are
 verified separately. Neither a performance benchmark nor a deployed
 Kubernetes/Kafka exclusivity certification was run for this style-only batch.
 
-The still-open Lease correctness design is intentionally separate from these
-syntactic lint improvements:
-`docs/plans/matching-lease-deadline-and-clock-safety-20261120.md` specifies
-the five-second admission boundary, monotonic watchdog, clock-offset-safe
-takeover proposal, missing cross-node fencing guarantees, and future public
-RED tests. It is **design only** and does not close ADR 0010's unfinished
-execution proof or Issue 210's outstanding source classification work.
+The still-open Lease correctness work is intentionally separate from these
+syntactic lint improvements. The
+[current Matching Local safety and verification plan](../../plans/matching-local-safety-and-verification.md)
+records the five-second self-fencing requirement and the remaining
+cross-owner authority limitations. This style-only run does not certify
+recovery or Kafka fencing.
 
 **Later follow-up (same date):** The 1,122-site catalog and results above
 are immutable evidence for the worktree before the next dedicated three-check

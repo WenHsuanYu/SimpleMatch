@@ -1,6 +1,7 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,16 +21,21 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.AlterConfigOp;
+import org.apache.kafka.clients.admin.ConfigEntry;
+import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.RecordsToDelete;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -37,7 +43,9 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 
 /** Exercises physical Kafka bytes and the real observer HTTP endpoint in a five-partition lab. */
-@EmbeddedKafka(partitions = 5, topics = {"matching.commands", "matching.events"})
+@EmbeddedKafka(partitions = 5, topics = {"matching.commands", "matching.events"},
+    brokerProperties = {"transaction.state.log.replication.factor=1",
+        "transaction.state.log.min.isr=1"})
 class KafkaRawEventPageTest {
   private static final String SESSION = "2026-08-17-regular";
   private final ObjectMapper json = new ObjectMapper();
@@ -71,6 +79,13 @@ class KafkaRawEventPageTest {
       final var ends = session.captureLogEndPositions().matchingEvents();
       assertThat(ends.partitions()).hasSize(5);
       assertThat(ends.partitions().get(4).offset()).isEqualTo(2L);
+      try (var admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
+          broker.getBrokersAsString()))) {
+        final var id = admin.describeTopics(List.of("matching.events")).allTopicNames()
+            .get(15, TimeUnit.SECONDS).get("matching.events").topicId();
+        assertThat(session.captureLogEndPositions().matchingEventsTopicId())
+            .isEqualTo(id.toString());
+      }
 
       final JsonNode firstPage = page(client, endpoint, 4, 0, 2, 1);
       assertThat(firstPage.path("topic").asText()).isEqualTo("matching.events");
@@ -101,13 +116,100 @@ class KafkaRawEventPageTest {
         assertThat(status(client, endpoint, partition, 0, 1, 1)).isEqualTo(503);
       }
       assertThat(status(client, endpoint, 1, 0, 1, 1)).isEqualTo(503);
+      verifyTransactionalPages(broker, session, client, endpoint);
       try (var admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
           broker.getBrokersAsString()))) {
         admin.deleteRecords(Map.of(new TopicPartition("matching.events", 4),
             RecordsToDelete.beforeOffset(1L))).all().get(15, TimeUnit.SECONDS);
       }
       assertThat(status(client, endpoint, 4, 0, 2, 1)).isEqualTo(503);
+      verifyRetainedSourceIdentity(broker, client, endpoint);
     }
+  }
+
+  private void verifyRetainedSourceIdentity(
+      EmbeddedKafkaBroker broker, HttpClient client, URI endpoint) throws Exception {
+    try (var admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG,
+        broker.getBrokersAsString()))) {
+      final var resource =
+          new ConfigResource(ConfigResource.Type.TOPIC, "matching.events");
+      admin.incrementalAlterConfigs(Map.of(resource, List.of(new AlterConfigOp(
+          new ConfigEntry("cleanup.policy", "compact"), AlterConfigOp.OpType.SET))))
+          .all().get(15, TimeUnit.SECONDS);
+      await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(
+          admin.describeConfigs(List.of(resource)).all().get(5, TimeUnit.SECONDS)
+              .get(resource).get("cleanup.policy").value()).isEqualTo("compact"));
+      assertThat(status(client, endpoint, 0, 0, 1, 1)).isEqualTo(503);
+
+      final var originalId = admin.describeTopics(List.of("matching.events")).allTopicNames()
+          .get(15, TimeUnit.SECONDS).get("matching.events").topicId();
+      admin.deleteTopics(List.of("matching.events")).all().get(15, TimeUnit.SECONDS);
+      await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(
+          admin.listTopics().names().get(5, TimeUnit.SECONDS)).doesNotContain("matching.events"));
+      admin.createTopics(List.of(new NewTopic("matching.events", 5, (short) 1)
+          .configs(Map.of("cleanup.policy", "delete")))).all().get(15, TimeUnit.SECONDS);
+      // Topic creation can complete before every metadata lookup can resolve
+      // the replacement. Wait for its distinct identity, not just its name.
+      await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertThat(
+          admin.describeTopics(List.of("matching.events")).allTopicNames()
+              .get(5, TimeUnit.SECONDS).get("matching.events").topicId())
+          .isNotEqualTo(originalId));
+      assertThat(status(client, endpoint, 0, 0, 0, 1)).isEqualTo(503);
+    }
+  }
+
+  private void verifyTransactionalPages(EmbeddedKafkaBroker broker,
+      AdminKafkaObservationSession session, HttpClient client, URI endpoint) throws Exception {
+    final var aborted = event(1, "0198a111-0000-7000-8000-000000000005");
+    final var first = event(1, "0198a111-0000-7000-8000-000000000006");
+    final var second = event(1, "0198a111-0000-7000-8000-000000000007");
+    try (var producer = new KafkaProducer<byte[], byte[]>(Map.of(
+        ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, broker.getBrokersAsString(),
+        ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName(),
+        ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName(),
+        ProducerConfig.TRANSACTIONAL_ID_CONFIG, "raw-event-page-" + UUID.randomUUID()))) {
+      producer.initTransactions();
+      producer.beginTransaction();
+      send(producer, 1, aborted.getEventId().toByteArray(), aborted.toByteArray());
+      producer.abortTransaction();
+      await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(
+          session.captureLogEndPositions().matchingEvents().partitions().get(1).offset())
+          .isEqualTo(2L));
+      final JsonNode abortedPage = page(client, endpoint, 1, 0, 2, 128);
+      assertThat(abortedPage.path("records").size()).isZero();
+      assertThat(abortedPage.path("nextOffset").asLong()).isEqualTo(2L);
+
+      producer.beginTransaction();
+      send(producer, 1, first.getEventId().toByteArray(), first.toByteArray());
+      producer.commitTransaction();
+      producer.beginTransaction();
+      send(producer, 1, second.getEventId().toByteArray(), second.toByteArray());
+      producer.commitTransaction();
+      await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(
+          session.captureLogEndPositions().matchingEvents().partitions().get(1).offset())
+          .isEqualTo(6L));
+      final JsonNode firstPage = page(client, endpoint, 1, 0, 6, 1);
+      assertPageRecord(firstPage, first, 2L, 3L);
+      final JsonNode secondPage = page(client, endpoint, 1, 3, 6, 1);
+      assertPageRecord(secondPage, second, 4L, 5L);
+      final JsonNode markerPage = page(client, endpoint, 1, 5, 6, 1);
+      assertThat(markerPage.path("records").size()).isZero();
+      assertThat(markerPage.path("nextOffset").asLong()).isEqualTo(6L);
+      final JsonNode wholePage = page(client, endpoint, 1, 0, 6, 128);
+      assertThat(wholePage.path("records").size()).isEqualTo(2);
+      assertThat(wholePage.path("records").get(0).path("offset").asLong()).isEqualTo(2L);
+      assertThat(wholePage.path("records").get(1).path("offset").asLong()).isEqualTo(4L);
+      assertThat(wholePage.path("nextOffset").asLong()).isEqualTo(6L);
+    }
+  }
+
+  private static void assertPageRecord(
+      JsonNode page, MatchingEvent event, long offset, long nextOffset) {
+    assertThat(page.path("records").size()).isEqualTo(1);
+    assertThat(page.path("records").get(0).path("offset").asLong()).isEqualTo(offset);
+    assertThat(page.path("records").get(0).path("eventIdHex").asText())
+        .isEqualTo(HexFormat.of().formatHex(event.getEventId().toByteArray()));
+    assertThat(page.path("nextOffset").asLong()).isEqualTo(nextOffset);
   }
 
   private JsonNode page(HttpClient client, URI uri, int partition, long start,

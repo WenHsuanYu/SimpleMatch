@@ -13,7 +13,6 @@ import java.util.stream.Collectors;
  * evidence required by the certification protocol.
  */
 public interface KafkaObservationSession extends AutoCloseable {
-  int EXPECTED_PARTITION_COUNT = 15;
   int LOCAL_PARTITION_COUNT = 5;
 
   /** Captures current log-end positions for matching.commands and matching.events. */
@@ -32,7 +31,7 @@ public interface KafkaObservationSession extends AutoCloseable {
    * request rather than silently returning an incomplete history.
    *
    * @param request the exact source range and bounded page size
-   * @return a contiguous physical source page
+   * @return a read-committed source page and the next physical scan position
    * @throws UnsupportedOperationException if the session has no raw source reader
    */
   default RawEventPage captureRawEventPage(RawEventPageRequest request) {
@@ -75,7 +74,7 @@ public interface KafkaObservationSession extends AutoCloseable {
     }
   }
 
-  /** Complete log-end positions for one supported five- or fifteen-partition topic. */
+  /** Complete log-end positions for the single five-partition topology. */
   record TopicEndPositions(String topic, List<PartitionEndOffset> partitions) {
     public TopicEndPositions {
       topic = requireText(topic, "topic");
@@ -91,10 +90,12 @@ public interface KafkaObservationSession extends AutoCloseable {
   }
 
   /** Log-end positions for both Kafka journals used by the observation window. */
-  record LogEndPositions(TopicEndPositions matchingCommands, TopicEndPositions matchingEvents) {
+  record LogEndPositions(TopicEndPositions matchingCommands, TopicEndPositions matchingEvents,
+      String matchingEventsTopicId) {
     public LogEndPositions {
       Objects.requireNonNull(matchingCommands, "matching.commands positions are required");
       Objects.requireNonNull(matchingEvents, "matching.events positions are required");
+      matchingEventsTopicId = requireText(matchingEventsTopicId, "matching.events topic ID");
     }
   }
 
@@ -233,7 +234,7 @@ public interface KafkaObservationSession extends AutoCloseable {
     }
   }
 
-  /** A contiguous physical page and the next exact offset to request. */
+  /** Visible records and the next physical scan position within the frozen range. */
   record RawEventPage(String topic, int partition, long startOffset, long endOffset,
       long nextOffset, List<RawEventRecord> records) {
     public RawEventPage {
@@ -243,17 +244,20 @@ public interface KafkaObservationSession extends AutoCloseable {
         throw new IllegalArgumentException("invalid matching.events physical page boundary");
       }
       records = List.copyOf(Objects.requireNonNull(records, "source records are required"));
-      if (records.size() > 128 || nextOffset - startOffset != records.size()
-          || (startOffset < endOffset && records.isEmpty())) {
+      if (records.size() > 128 || (startOffset < endOffset && nextOffset == startOffset)
+          || (nextOffset < endOffset && (records.isEmpty()
+              || records.getLast().offset() != nextOffset - 1L))) {
         throw new IllegalArgumentException(
-            "invalid matching.events page size or contiguous offsets");
+            "invalid matching.events visible page size or scan progress");
       }
-      for (int index = 0; index < records.size(); index++) {
-        if (records.get(index).partition() != partition
-            || records.get(index).offset() != startOffset + index) {
+      long previousOffset = startOffset - 1L;
+      for (RawEventRecord record : records) {
+        if (record.partition() != partition
+            || record.offset() <= previousOffset || record.offset() >= nextOffset) {
           throw new IllegalArgumentException(
               "The matching.events page contains a record with an unexpected partition or offset");
         }
+        previousOffset = record.offset();
       }
     }
   }
@@ -263,17 +267,16 @@ public interface KafkaObservationSession extends AutoCloseable {
   }
 
   private static void requirePartition(int partition) {
-    if (partition < 0 || partition >= EXPECTED_PARTITION_COUNT) {
+    if (partition < 0 || partition >= LOCAL_PARTITION_COUNT) {
       throw new IllegalArgumentException(
-          "partition must be between 0 and " + (EXPECTED_PARTITION_COUNT - 1));
+          "partition must be between 0 and " + (LOCAL_PARTITION_COUNT - 1));
     }
   }
 
   private static void requireCompletePartitionSet(List<Integer> partitions, String topic) {
-    if (partitions.size() != LOCAL_PARTITION_COUNT
-        && partitions.size() != EXPECTED_PARTITION_COUNT) {
+    if (partitions.size() != LOCAL_PARTITION_COUNT) {
       throw new IllegalArgumentException(
-          topic + " must contain exactly 5 or 15 partitions");
+          topic + " must contain exactly 5 partitions");
     }
     for (int partition = 0; partition < partitions.size(); partition++) {
       if (partitions.get(partition) != partition) {

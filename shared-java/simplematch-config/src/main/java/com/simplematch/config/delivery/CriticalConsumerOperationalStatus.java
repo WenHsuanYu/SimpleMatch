@@ -4,13 +4,14 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 
-/** Service-owned live progress and durable quarantine facts for one critical consumer. */
+/** Durable next positions from active read authority, and independent durable quarantine facts. */
 public record CriticalConsumerOperationalStatus(
     boolean quarantined,
     Map<Integer, Long> committedOffsets,
     Map<Integer, Long> oldestUnprocessedAgeMillis,
-    Instant observedAt) {
-  /** Defensively owns progress maps and requires a source observation time. */
+    Instant observedAt,
+    String sourceTopicId) {
+  /** A null source topic ID means unverified, with no position or age claims. */
   public CriticalConsumerOperationalStatus {
     committedOffsets = Map.copyOf(Objects.requireNonNull(committedOffsets, "committedOffsets"));
     oldestUnprocessedAgeMillis =
@@ -18,6 +19,14 @@ public record CriticalConsumerOperationalStatus(
             Objects.requireNonNull(
                 oldestUnprocessedAgeMillis, "oldestUnprocessedAgeMillis"));
     Objects.requireNonNull(observedAt, "observedAt");
+    if (sourceTopicId == null) {
+      if (!committedOffsets.isEmpty() || !oldestUnprocessedAgeMillis.isEmpty()) {
+        throw new IllegalArgumentException("Unverified Matching source cannot advertise progress");
+      }
+    } else if (sourceTopicId.isBlank() || committedOffsets.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Verified Matching source must advertise durable progress");
+    }
     committedOffsets.forEach(
         (partition, offset) -> requireNonNegative(partition, offset, "committedOffsets"));
     oldestUnprocessedAgeMillis.forEach(

@@ -7,10 +7,12 @@ import com.simplematch.tools.postgresql.PostgresMigration.Owner;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /** Deploys canonical business dependencies in their explicit migration/topic/barrier order. */
 final class RiskCommandDeployment {
@@ -50,7 +52,7 @@ final class RiskCommandDeployment {
       throw new IllegalArgumentException("public FIX deployment requires run-owned access");
     }
     createInfrastructure();
-    configureInputs(credentials, admission, queryCredentials);
+    final ObjectNode riskSecret = configureInputs(credentials, admission, queryCredentials);
     for (String name : java.util.List.of("postgres", "kafka")) {
       createNamed(name);
     }
@@ -82,11 +84,18 @@ final class RiskCommandDeployment {
     completeJob("postgres-publications");
     completeJob("postgres-publication-readiness");
     completeJob("kafka-topic-provisioning");
+    recordFreshBusinessTopics();
     publishOpenBarriers();
     memory.sample("open-barriers-published");
     configureUnifiedSource();
     KindHealth.requireStable(target.client(), target.run().evidence(), "after-bootstrap");
     startBusinessServices();
+    if (inputs.profile().runsMatching()) {
+      new KubernetesRiskCredentialDenial(target).verifyAndRestore(riskSecret);
+      memory.sample("risk-credential-recovered");
+      KindHealth.requireStable(target.client(), target.run().evidence(),
+          "after-risk-credential-recovery");
+    }
   }
 
   private void configureUnifiedSource() throws Exception {
@@ -107,6 +116,64 @@ final class RiskCommandDeployment {
     createNamed(name);
     KubernetesJobs.awaitComplete(target.client(), name, target.run());
     memory.sample("completed-" + name);
+  }
+
+  /** Retains native Broker identity and physical offsets before any journal writer starts. */
+  private void recordFreshBusinessTopics() throws Exception {
+    for (String topic : List.of("matching.commands", "matching.events", "account.lifecycle")) {
+      final var evidence = target.run().evidence();
+      final String description = describeTopic(target, topic);
+      Files.writeString(evidence.resolve("fresh-" + topic + "-description.log"), description,
+          java.nio.file.StandardOpenOption.CREATE_NEW);
+      durableTopicId(topic, description);
+      final var offsets = target.client().run("", "exec", "kafka-0", "-c", "kafka", "--",
+          "/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server", "kafka:9092",
+          "--topic", topic, "--time", "-1");
+      Files.writeString(evidence.resolve("fresh-" + topic + "-physical-ends.log"), offsets,
+          java.nio.file.StandardOpenOption.CREATE_NEW);
+      final var expected = java.util.stream.IntStream
+          .range(0, settings.topologyProfile().partitionCount())
+          .mapToObj(partition -> topic + ":" + partition + ":0").toList();
+      if (!expected.equals(offsets.lines().filter(line -> !line.isBlank()).sorted().toList())) {
+        throw new IllegalStateException("Fresh Broker topic is not physically empty: " + topic);
+      }
+    }
+  }
+
+  static void requireBusinessTopicsUnchanged(KubernetesScenarioTarget target, String phase)
+      throws Exception {
+    final var evidence = target.run().evidence();
+    for (String topic : List.of("matching.commands", "matching.events", "account.lifecycle")) {
+      final String initial = Files.readString(
+          evidence.resolve("fresh-" + topic + "-description.log"));
+      final String current = describeTopic(target, topic);
+      Files.writeString(evidence.resolve(phase + "-" + topic + "-description.log"), current,
+          java.nio.file.StandardOpenOption.CREATE_NEW);
+      if (!durableTopicId(topic, initial).equals(durableTopicId(topic, current))) {
+        throw new IllegalStateException("Run-owned Kafka topic instance changed: " + topic);
+      }
+    }
+  }
+
+  private static String describeTopic(KubernetesScenarioTarget target, String topic)
+      throws Exception {
+    return target.client().run("", "exec", "kafka-0", "-c", "kafka", "--",
+        "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092",
+        "--describe", "--topic", topic);
+  }
+
+  private static String durableTopicId(String topic, String description) {
+    final var header = Pattern.compile("(?m)^Topic: " + Pattern.quote(topic)
+        + "\\tTopicId: ([A-Za-z0-9_-]{22})\\tPartitionCount: 5\\tReplicationFactor: 3"
+        + "\\tConfigs: ([^\\r\\n]+)$").matcher(description);
+    if (!header.find() || !List.of(header.group(2).split(",")).contains("min.insync.replicas=2")) {
+      throw new IllegalStateException("Missing Broker topic identity or durability: " + topic);
+    }
+    final String id = header.group(1);
+    if (header.find()) {
+      throw new IllegalStateException("Duplicate Broker topic description: " + topic);
+    }
+    return id;
   }
 
   static void requireSourceIdentityAndCredentials(KubernetesProfile profile) {
@@ -204,7 +271,7 @@ final class RiskCommandDeployment {
     memory.sample("ready-" + name);
   }
 
-  private void configureInputs(KubernetesFixCredentials credentials,
+  private ObjectNode configureInputs(KubernetesFixCredentials credentials,
       KubernetesGatewayAdmission admission, KubernetesQueryCredentials queryCredentials)
       throws Exception {
     final String database = LocalPostgresIdentity.database(target.run().runId());
@@ -219,6 +286,7 @@ final class RiskCommandDeployment {
         "matching_image_digest", matching)));
     final var access = new KubernetesPostgresCredentials(database);
     access.createSecrets(target);
+    ObjectNode riskSecret = null;
     for (Owner owner : Owner.values()) {
       if (!inputs.profile().javaServices().contains(owner.serviceId())) {
         continue;
@@ -235,10 +303,15 @@ final class RiskCommandDeployment {
         target.create(KubernetesDocuments.data("Secret", "query-service-secrets",
             queryCredentials.secret(dsn)));
       } else {
-        target.create(KubernetesDocuments.data(
-            "Secret", owner.serviceId() + "-secrets", Map.of("postgres_dsn", dsn)));
+        final var secret = KubernetesDocuments.data(
+            "Secret", owner.serviceId() + "-secrets", Map.of("postgres_dsn", dsn));
+        target.create(secret);
+        if (owner == Owner.RISK) {
+          riskSecret = secret;
+        }
       }
     }
+    return Objects.requireNonNull(riskSecret, "Risk runtime credential must be generated");
   }
 
   private void publishOpenBarriers() throws Exception {

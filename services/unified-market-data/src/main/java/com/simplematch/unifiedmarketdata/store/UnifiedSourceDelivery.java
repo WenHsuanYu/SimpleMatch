@@ -47,6 +47,12 @@ public final class UnifiedSourceDelivery {
   public UnifiedBookApplication.ApplyResult deliver(ConsumerRecord<byte[], byte[]> record,
       Consumer<MarketDataSnapshot> publish, Runnable acknowledge)
       throws SQLException, InvalidProtocolBufferException {
+    return deliver(record, record.offset(), publish, acknowledge);
+  }
+
+  UnifiedBookApplication.ApplyResult deliver(ConsumerRecord<byte[], byte[]> record,
+      long priorNextOffset, Consumer<MarketDataSnapshot> publish, Runnable acknowledge)
+      throws SQLException, InvalidProtocolBufferException {
     Objects.requireNonNull(acknowledge, "acknowledgment");
     Objects.requireNonNull(publish, "nonblocking committed snapshot publisher");
     final var validated = book.validate(record, generation);
@@ -56,7 +62,7 @@ public final class UnifiedSourceDelivery {
       transaction.setAutoCommit(false);
       try {
         boundTransaction(transaction);
-        result = book.apply(transaction, validated);
+        result = book.apply(transaction, validated, priorNextOffset);
         transaction.commit();
       } catch (SQLException | RuntimeException failed) {
         try {

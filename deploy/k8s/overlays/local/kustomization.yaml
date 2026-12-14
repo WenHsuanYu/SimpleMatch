@@ -42,7 +42,6 @@ patches:
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml
   - path: matching-lease-rbac-patch.yaml
-  - path: matching-retired-leases-patch.yaml
   - path: platform-config-patch.yaml
   - path: postgres-run-database-patch.yaml
   - path: owner-flyway-credentials-patch.yaml

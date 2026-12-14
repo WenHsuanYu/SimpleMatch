@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/part-of: simplematch
 spec:
   serviceName: matching-headless
-  replicas: 15
+  replicas: 5
   podManagementPolicy: OrderedReady
   minReadySeconds: 10
   persistentVolumeClaimRetentionPolicy:
@@ -43,6 +43,8 @@ spec:
           image: simplematch-matching@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           imagePullPolicy: IfNotPresent
           command: ["/app/simplematch-matching"]
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
           env:
             - name: MATCHING_POD_NAME
               valueFrom:
@@ -101,14 +103,16 @@ spec:
               value: matching.commands
             - name: MATCHING_EVENTS_TOPIC
               value: matching.events
+            - name: MATCHING_INPUT_CAPACITY
+              value: "1024"
             - name: MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT
               value: "1024"
             - name: MATCHING_OUTPUT_CAPACITY
-              value: "524288"
+              value: "1048576"
             - name: MATCHING_MAX_DISTINCT_COMMANDS
-              value: "500000"
+              value: "1000000"
             - name: MATCHING_MAX_PENDING_PUBLICATIONS
-              value: "524288"
+              value: "819201"
           resources:
             requests:
               cpu: "3"

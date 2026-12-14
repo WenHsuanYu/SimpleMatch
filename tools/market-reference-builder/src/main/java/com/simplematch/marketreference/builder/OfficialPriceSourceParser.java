@@ -35,15 +35,15 @@ final class OfficialPriceSourceParser {
     this.rows = rows;
   }
 
-  OfficialSourceParser.PriceSource parseTwse(RetrievedOfficialSource source) {
+  PriceSource parseTwse(RetrievedOfficialSource source) {
     return parse(source, TWSE);
   }
 
-  OfficialSourceParser.PriceSource parseTpex(RetrievedOfficialSource source) {
+  PriceSource parseTpex(RetrievedOfficialSource source) {
     return parse(source, TPEX);
   }
 
-  private OfficialSourceParser.PriceSource parse(
+  private PriceSource parse(
       RetrievedOfficialSource source, PriceSpec specification) {
     LocalDate uniformDocumentDate = null;
     final Set<LocalDate> perInstrumentLastTradingDays = new HashSet<>();
@@ -59,7 +59,7 @@ final class OfficialPriceSourceParser {
             specification.label() + " contains a duplicate price instrument");
       }
     }
-    return new OfficialSourceParser.PriceSource(
+    return new PriceSource(
         specification.venueMic(),
         requireUniformDocumentDate(
             uniformDocumentDate, perInstrumentLastTradingDays, specification),
@@ -128,5 +128,22 @@ final class OfficialPriceSourceParser {
   private enum DateContract {
     UNIFORM_DOCUMENT_DATE,
     PER_INSTRUMENT_LAST_TRADING_DAY
+  }
+
+  record PriceSource(
+      String venueMic,
+      LocalDate uniformDocumentDate,
+      Set<LocalDate> perInstrumentLastTradingDays,
+      Map<String, PriceFacts> prices) {
+    PriceSource {
+      perInstrumentLastTradingDays = Set.copyOf(perInstrumentLastTradingDays);
+      prices = Map.copyOf(prices);
+      if (uniformDocumentDate == null && perInstrumentLastTradingDays.isEmpty()) {
+        throw new MarketReferenceBuildException("price source must declare a date contract");
+      }
+      if (uniformDocumentDate != null && !perInstrumentLastTradingDays.isEmpty()) {
+        throw new MarketReferenceBuildException("price source cannot use two date contracts");
+      }
+    }
   }
 }

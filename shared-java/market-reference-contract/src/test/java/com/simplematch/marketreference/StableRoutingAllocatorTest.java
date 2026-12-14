@@ -4,91 +4,55 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class StableRoutingAllocatorTest {
   private final StableRoutingAllocator allocator = new StableRoutingAllocator();
 
-  @DisplayName(
-      "baseline sorting uses venue, symbol, least load, and the lowest partition tie break")
   @Test
-  void createsDeterministicBaselineAssignments() {
-    final RoutingAllocationResult result =
-        allocator.allocate(
-            List.of(eligible("ROCO", "6488"), eligible("XTAI", "2330"), eligible("XTAI", "1101")),
-            null);
-
-    assertThat(result.routingPolicy().assignments())
+  void createsSameAssignmentsRegardlessOfSourceOrdering() {
+    final var ordered = List.of(
+        eligible("ROCO", "6488"), eligible("XTAI", "1101"), eligible("XTAI", "2330"));
+    final var shuffled = List.of(ordered.get(2), ordered.get(0), ordered.get(1));
+    assertThat(allocator.allocate(ordered))
+        .isEqualTo(allocator.allocate(shuffled));
+    assertThat(allocator.allocate(shuffled).assignments())
         .containsExactly(
             new RoutingAssignment(new InstrumentRef("ROCO", "6488"), 0),
             new RoutingAssignment(new InstrumentRef("XTAI", "1101"), 1),
             new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 2));
-    assertThat(result.partitionLoads()).containsEntry(0, 1).containsEntry(4, 0);
   }
 
-  @DisplayName(
-      "an incremental build retains existing routes and assigns only new eligible instruments")
   @Test
-  void retainsPriorAssignmentWhenNewInstrumentIsAdded() {
-    final RoutingPolicy previous =
-        new RoutingPolicy(
-            "stable-least-loaded-v1",
-            5,
-            400,
-            List.of(new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 4)));
-
-    final RoutingAllocationResult result =
-        allocator.allocate(List.of(eligible("XTAI", "2330"), eligible("ROCO", "6488")), previous);
-
-    assertThat(result.routingPolicy().assignments())
-        .containsExactly(
-            new RoutingAssignment(new InstrumentRef("ROCO", "6488"), 0),
-            new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 4));
-    assertThat(result.routeChanges())
-        .containsExactly(new RouteChange(new InstrumentRef("ROCO", "6488"), null, 0));
+  void nextDayCanMoveTheSameSymbolToAnotherOwner() {
+    final var first = allocator.allocate(List.of(
+        eligible("ROCO", "6488"), eligible("XTAI", "2330")));
+    final var second = allocator.allocate(List.of(eligible("XTAI", "2330")));
+    assertThat(first.assignments())
+        .contains(new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 1));
+    assertThat(second.assignments())
+        .containsExactly(new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 0));
   }
 
-  @DisplayName("Local routing uses five bounded partitions and rejects a Standard prior policy")
   @Test
-  void allocatesOnlyWithinTheSelectedLocalProfile() {
-    final StableRoutingAllocator local =
-        new StableRoutingAllocator(MatchingTopologyProfile.LOCAL_5_400);
-    final RoutingAllocationResult result =
-        local.allocate(
-            List.of(
-                eligible("XTAI", "2330"),
-                eligible("ROCO", "6488"),
-                eligible("XTAI", "1101"),
-                eligible("XTAI", "2317"),
-                eligible("XTAI", "2454"),
-                eligible("XTAI", "2882")),
-            null);
-
-    assertThat(result.routingPolicy().partitionCount()).isEqualTo(5);
-    assertThat(result.routingPolicy().maximumInstrumentsPerPartition()).isEqualTo(400);
-    assertThat(result.partitionLoads()).containsEntry(0, 2).containsEntry(4, 1).hasSize(5);
-    assertThatThrownBy(
-            () ->
-                local.allocate(
-                    List.of(eligible("XTAI", "2330")),
-                    new RoutingPolicy("stable-least-loaded-v1", 15, 150, List.of())))
-        .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("incompatible topology");
-  }
-
-  @DisplayName("more than the fixed fleet capacity fails with an actionable diagnostic")
-  @Test
-  void rejectsEligibleUniverseBeyondFleetCapacity() {
-    final List<ArtifactInstrument> instruments =
-        java.util.stream.IntStream.range(0, 2_001)
+  void neverExceedsFiveOwnersOrFourHundredBooksPerOwner() {
+    final var instruments =
+        java.util.stream.IntStream.range(0, 2_000)
             .mapToObj(index -> eligible("XTAI", "%04d".formatted(index)))
             .toList();
-
-    assertThatThrownBy(() -> allocator.allocate(instruments, null))
+    final var result = allocator.allocate(instruments);
+    assertThat(result.partitionCount()).isEqualTo(5);
+    for (int owner = 0; owner < 5; owner++) {
+      final int partition = owner;
+      assertThat(result.assignments()).filteredOn(route -> route.partitionId() == partition)
+          .hasSize(400);
+    }
+    assertThatThrownBy(() -> allocator.allocate(
+        java.util.stream.IntStream.range(0, 2_001)
+            .mapToObj(index -> eligible("XTAI", "%04d".formatted(index)))
+            .toList()))
         .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("2,000")
-        .hasMessageContaining("2,001");
+        .hasMessageContaining("2,000");
   }
 
   private ArtifactInstrument eligible(String venueMic, String symbol) {

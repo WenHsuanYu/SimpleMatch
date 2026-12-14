@@ -1,7 +1,6 @@
 package com.simplematch.queryservice.store;
 
 import java.net.URI;
-import java.util.Map;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -82,16 +81,6 @@ public final class QueryProjectionTestDatabase {
       throw new IllegalStateException("query JDBC scratch database ownership marker is missing");
     }
     return dataSource;
-  }
-
-  /** Migrates the shared fixture and supplies the existing Python collector environment. */
-  static Map<String, String> collectorEnvironment() {
-    final DriverManagerDataSource dataSource = open();
-    return Map.of(
-        "QUERY_SERVICE_JDBC_TEST_URL", dataSource.getUrl(),
-        "QUERY_SERVICE_JDBC_TEST_DATABASE", PostgresFixture.CONTAINER.getDatabaseName(),
-        "QUERY_SERVICE_JDBC_TEST_USER", dataSource.getUsername(),
-        "QUERY_SERVICE_JDBC_TEST_PASSWORD", dataSource.getPassword());
   }
 
   /** Starts one container for all PostgreSQL test classes. Ryuk removes it at JVM exit. */

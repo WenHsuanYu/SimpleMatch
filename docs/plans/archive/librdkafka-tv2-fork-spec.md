@@ -628,9 +628,7 @@ references。現有 L2 和 ADR 仍為 safety contract；本規格的 candidate �
 
 - [ADR-0009 — Kafka-journaled native single-writer Matching](../../adr/0009-kafka-journaled-lmax-matching.md)
 - [ADR-0010 — Fixed Matching fleet and admission](../../adr/0010-fixed-matching-fleet-and-admission.md)
-- [Existing Strict P0/L2 execution gates](../matching-l2-execution-gates-20261124.md), especially global invariants and L2-F.
-- [Lease deadline and clock safety](../matching-lease-deadline-and-clock-safety-20261120.md)
-- [P0 practical risk decision tree](../matching-p0-practical-risk-decision-tree-20261125.md)
+- [Current Matching Local safety, verification and promotion boundary](../matching-local-safety-and-verification.md); earlier strict-P0/L2/Lease plans are historical Git revisions, not parallel active acceptance authorities.
 - Local ignored historical evidence: `out/verification/g0-tv2-deferred-20261125/result.md`,
   `out/verification/g0-composition-20261125/result.md`,
   `out/verification/g0-rollover-wire-20261125/result.md`,

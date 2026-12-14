@@ -79,8 +79,11 @@ overlay 已指定 `LOCAL_5_400`，focused tests 亦覆蓋五 owner。
 但真實部署的 fail-closed readiness 與必須手動 `open`，仍須
 以現行 Local runtime／完整驗收證據確認，不能把 source 測試當作 PASS。
 **CURRENT — isolated PostgreSQL/Kafka integration:** fresh `quickfix_gateway`
-Flyway V1 已由獨立 migrator 安裝，非 owner Runtime 的實際 JDBC
+Flyway V1/V2 已由獨立 migrator 安裝，非 owner Runtime 的實際 JDBC
 Store/Log、交付 ledger、交易回滾及 commit-before-ACK 均有整合測試。
+Live ingestion 綁定完整五 partition 的 Kafka topic instance，以 verified
+read-committed cursor 證明可見位置及 durable predecessor；不允許 raw
+history 接管已綁定的 checkpoint。此項並不代表 admission readiness 已切換。
 QuickFIX/J 中斷於 message 持久化與 sender sequence 更新之間時，
 重試需要 `messages.UPDATE`；其他 inbox、audit 與 log 權限維持原政策。
 部署時的 restricted principal wiring、live FIX session restart、

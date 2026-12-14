@@ -1,5 +1,6 @@
 package com.simplematch.queryservice.config;
 
+import com.simplematch.config.delivery.KafkaMatchingReadCursor;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.queryservice.kafka.QueryProjectionKafkaConsumer;
 import com.simplematch.queryservice.runtime.QueryProjectionApplicationService;
@@ -8,13 +9,13 @@ import com.simplematch.queryservice.store.QueryProjectionStore;
 import java.time.Clock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.annotation.EnableKafka;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.ConsumerFactory;
-import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
 import org.springframework.kafka.listener.MessageListenerContainer;
 
 /** Wires the two asynchronous query consumers and their shared rebuild lifecycle. */
@@ -27,20 +28,31 @@ public class QueryProjectionConsumerConfiguration {
       QueryProjectionApplicationService projectionService,
       QueryProjectionStore projectionStore,
       Clock queryServiceClock,
-      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile,
+      KafkaMatchingReadCursor cursor) {
     return new QueryProjectionKafkaConsumer(
-        projectionService, projectionStore, queryServiceClock, topologyProfile);
+        projectionService, projectionStore, queryServiceClock, topologyProfile, cursor);
+  }
+
+  /** Creates the required ordered read authority for Query's canonical Matching source. */
+  @Bean
+  KafkaMatchingReadCursor queryMatchingReadCursor(
+      KafkaProperties kafkaProperties, QueryProjectionApplicationService projectionService,
+      @Value("${simplematch.matching.topology-profile}") MatchingTopologyProfile topologyProfile) {
+    return new KafkaMatchingReadCursor(kafkaProperties.buildAdminProperties(),
+        "matching.events", topologyProfile.partitionCount(), projectionService::pinMatching);
   }
 
   /** Stops only the Matching listener on any unverified event instead of skipping it. */
   @Bean("queryMatchingKafkaListenerContainerFactory")
   ConcurrentKafkaListenerContainerFactory<Object, Object> matchingListenerContainerFactory(
       ConcurrentKafkaListenerContainerFactoryConfigurer configurer,
-      ConsumerFactory<Object, Object> consumerFactory) {
+      ConsumerFactory<Object, Object> consumerFactory,
+      KafkaMatchingReadCursor cursor) {
     final ConcurrentKafkaListenerContainerFactory<Object, Object> factory =
         new ConcurrentKafkaListenerContainerFactory<>();
     configurer.configure(factory, consumerFactory);
-    factory.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+    cursor.configure(factory);
     return factory;
   }
 

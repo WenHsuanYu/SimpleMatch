@@ -311,6 +311,58 @@ PartitionReplayCoordinator::PartitionPublicationLifecycle::next_commit_offset(
                           : std::nullopt;
 }
 
+std::optional<PartitionReplayCoordinator::AtomicCommandBatch>
+PartitionReplayCoordinator::PartitionPublicationLifecycle::sealed_atomic_command(
+    const PartitionReplayCoordinator& owner) const {
+  if (!owner.ownership_permitted() ||
+      owner.state_ == PartitionSessionState::kFailedClosed ||
+      owner.active_command_ || pending_inputs_.size() != 1) {
+    return std::nullopt;
+  }
+  const auto& [offset, input] = *pending_inputs_.begin();
+  if (!input->processed) {
+    return std::nullopt;
+  }
+  AtomicCommandBatch batch{offset, {}};
+  batch.outputs.reserve(input->expected_output_count);
+  for (const auto& publication : pending_publications_) {
+    if (publication.record.source_input_offset != offset ||
+        publication.state != PublicationState::kPending ||
+        !std::cmp_equal(publication.record.output_index, batch.outputs.size())) {
+      return std::nullopt;
+    }
+    batch.outputs.push_back(publication.record);
+  }
+  if (batch.outputs.size() != input->expected_output_count) {
+    return std::nullopt;
+  }
+  return batch;
+}
+
+bool PartitionReplayCoordinator::PartitionPublicationLifecycle::acknowledge_atomic_batch(
+    PartitionReplayCoordinator& owner, std::int64_t source_offset) {
+  if (!owner.ownership_permitted() || owner.active_command_ ||
+      owner.state_ == PartitionSessionState::kFailedClosed || pending_inputs_.size() != 1) {
+    return false;
+  }
+  const auto pending = pending_inputs_.find(source_offset);
+  if (pending == pending_inputs_.end() || !pending->second->processed ||
+      pending->second->expected_output_count != pending_publications_.size()) {
+    return false;
+  }
+  std::size_t expected_index = 0;
+  for (const auto& publication : pending_publications_) {
+    if (publication.state != PublicationState::kPending ||
+        publication.record.source_input_offset != source_offset ||
+        !std::cmp_equal(publication.record.output_index, expected_index++)) {
+      return false;
+    }
+  }
+  pending_publications_.clear();
+  mark_completed(owner, source_offset);
+  return owner.state_ != PartitionSessionState::kFailedClosed;
+}
+
 bool PartitionReplayCoordinator::PartitionPublicationLifecycle::
     acknowledge_commit(PartitionReplayCoordinator& owner,
                        KafkaNextOffset next_offset) {

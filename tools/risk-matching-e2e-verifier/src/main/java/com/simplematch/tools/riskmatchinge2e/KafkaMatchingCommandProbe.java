@@ -26,7 +26,7 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     this(bootstrapServers, topic, runId, MatchingTopologyProfile.LOCAL_5_400);
   }
 
-  /** Creates an explicitly selected five- or fifteen-partition probe. */
+  /** Creates a probe for the explicitly selected five-partition topology. */
   public KafkaMatchingCommandProbe(String bootstrapServers, String topic, String runId,
       MatchingTopologyProfile profile) {
     observer = new KafkaRecordObserver(bootstrapServers, topic, runId, profile);

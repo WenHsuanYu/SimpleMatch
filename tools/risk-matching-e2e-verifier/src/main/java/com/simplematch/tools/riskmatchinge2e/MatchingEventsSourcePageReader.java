@@ -19,7 +19,7 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 
-/** Reads bounded physical Matching Event pages with an independent raw-byte Kafka consumer. */
+/** Reads bounded visible Matching Events with an independent raw-byte Kafka Consumer. */
 final class MatchingEventsSourcePageReader {
   private static final String TOPIC = "matching.events";
   private static final int LOCAL_PARTITIONS = KafkaObservationSession.LOCAL_PARTITION_COUNT;
@@ -69,9 +69,9 @@ final class MatchingEventsSourcePageReader {
       throw new IllegalStateException(
           "The observer did not get a beginning offset of 0 for matching.events");
     }
-    final Long highWatermark = consumer.endOffsets(List.of(partition), metadataTimeout)
+    final Long lastStableOffset = consumer.endOffsets(List.of(partition), metadataTimeout)
         .get(partition);
-    if (highWatermark == null || frozenEnd > highWatermark) {
+    if (lastStableOffset == null || frozenEnd > lastStableOffset) {
       throw new IllegalStateException(
           "The observer did not get an end offset that covers "
               + "the requested matching.events offset");
@@ -80,25 +80,32 @@ final class MatchingEventsSourcePageReader {
 
   private RawEventPage collectPage(KafkaConsumer<byte[], byte[]> consumer,
       TopicPartition partition, RawEventPageRequest request) {
-    final long pageEnd = request.startOffset()
-        + Math.min((long) request.maxRecords(), request.endOffset() - request.startOffset());
     final var records = new ArrayList<RawEventRecord>(request.maxRecords());
     long nextOffset = request.startOffset();
-    final long deadline = System.nanoTime() + PAGE_TIMEOUT.toNanos();
-    while (nextOffset < pageEnd) {
-      final long remaining = deadline - System.nanoTime();
-      if (remaining <= 0L) {
-        throw new IllegalStateException(
-            "The matching.events page did not reach the page boundary before the deadline");
-      }
-      final Duration poll = Duration.ofNanos(Math.min(PAGE_POLL.toNanos(), remaining));
-      for (ConsumerRecord<byte[], byte[]> record : consumer.poll(poll)) {
+    final var deadline = new KafkaRecordObserver.CommandDeadline(
+        System.nanoTime() + PAGE_TIMEOUT.toNanos(), System::nanoTime);
+    while (nextOffset < request.endOffset() && records.size() < request.maxRecords()) {
+      for (ConsumerRecord<byte[], byte[]> record :
+          consumer.poll(deadline.requireRemaining(PAGE_POLL))) {
         requirePosition(record, partition, nextOffset);
-        records.add(rawRecord(record));
-        nextOffset++;
-        if (nextOffset == pageEnd) {
+        if (record.offset() >= request.endOffset()) {
           break;
         }
+        records.add(rawRecord(record));
+        nextOffset = Math.addExact(record.offset(), 1L);
+        if (records.size() == request.maxRecords()) {
+          break;
+        }
+      }
+      // Poll can advance across control markers and aborted records without returning a record.
+      // If the page is full, unreturned records may remain in the batch; resume at last visible+1.
+      if (records.size() < request.maxRecords()) {
+        final long scanned = consumer.position(partition,
+            deadline.requireRemaining(PAGE_TIMEOUT));
+        if (scanned < nextOffset) {
+          throw new IllegalStateException("The matching.events scan position regressed");
+        }
+        nextOffset = Math.min(request.endOffset(), scanned);
       }
     }
     return new RawEventPage(topic, request.partition(), request.startOffset(),
@@ -106,9 +113,9 @@ final class MatchingEventsSourcePageReader {
   }
 
   private void requirePosition(ConsumerRecord<byte[], byte[]> record,
-      TopicPartition partition, long expectedOffset) {
+      TopicPartition partition, long previousNextOffset) {
     if (!record.topic().equals(topic) || record.partition() != partition.partition()
-        || record.offset() != expectedOffset) {
+        || record.offset() < previousNextOffset) {
       throw new IllegalStateException(
           "The matching.events record topic, partition, or offset differs from "
               + "the requested source position");

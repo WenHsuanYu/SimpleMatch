@@ -217,7 +217,7 @@ CREATE TABLE account_service.matching_event_consumer_progress
     updated_at_unix_ms    BIGINT      NOT NULL,
     PRIMARY KEY (consumer_name, partition_id),
     CONSTRAINT ck_account_matching_event_progress_partition CHECK (
-        partition_id >= 0 AND partition_id <= 14),
+        partition_id >= 0 AND partition_id <= 4),
     CONSTRAINT ck_account_matching_event_progress_offset CHECK (last_processed_offset >= 0),
     CONSTRAINT ck_account_matching_event_progress_updated_at CHECK (updated_at_unix_ms >= 0)
 );
@@ -236,7 +236,7 @@ CREATE TABLE account_service.matching_event_consumer_quarantines
     recovered_at_unix_ms   BIGINT,
     PRIMARY KEY (consumer_name, topic, partition_id, offset_value),
     CONSTRAINT ck_account_matching_event_quarantine_partition CHECK (
-        partition_id >= 0 AND partition_id <= 14),
+        partition_id >= 0 AND partition_id <= 4),
     CONSTRAINT ck_account_matching_event_quarantine_offset CHECK (offset_value >= 0),
     CONSTRAINT ck_account_matching_event_quarantine_event_id CHECK (
         event_id IS NULL OR OCTET_LENGTH(event_id) = 32),

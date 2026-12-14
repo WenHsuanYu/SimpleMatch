@@ -32,14 +32,13 @@ public final class LiveTradingSystemObservationCollector
         CompletableFuture.supplyAsync(statusClient::riskStatus, executor);
     final CompletableFuture<KafkaAdmissionSnapshot> kafkaPending =
         CompletableFuture.supplyAsync(kafkaClient::observe, executor);
+    final var sources = join(statusClient.consumerSources());
     final RiskStatus risk = join(riskPending);
     final KafkaAdmissionSnapshot kafka = join(kafkaPending);
     final CompletableFuture<MatchingFleetStatus> matchingPending =
-        CompletableFuture.supplyAsync(
-            () -> statusClient.matchingFleet(kafka), executor);
-    final var consumersPending =
-        CompletableFuture.supplyAsync(
-            () -> statusClient.criticalConsumers(kafka), executor);
+        CompletableFuture.supplyAsync(() -> statusClient.matchingFleet(kafka), executor);
+    final var consumersPending = CompletableFuture.supplyAsync(
+        () -> statusClient.criticalConsumersFromSources(kafka, sources), executor);
     final MatchingFleetStatus matching = join(matchingPending);
     final KafkaStatus kafkaStatus =
         new KafkaStatus(
@@ -49,11 +48,7 @@ public final class LiveTradingSystemObservationCollector
             false,
             kafka.observedAt(),
             "READY");
-    return new TradingSystemObservation(
-        risk,
-        matching,
-        join(consumersPending),
-        kafkaStatus);
+    return new TradingSystemObservation(risk, matching, join(consumersPending), kafkaStatus);
   }
 
   private static <T> T join(CompletableFuture<T> pending) {

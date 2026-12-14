@@ -17,15 +17,15 @@ final class OfficialCompanySourceParser {
     this.rows = rows;
   }
 
-  OfficialSourceParser.CompanySource parseTwse(RetrievedOfficialSource source) {
+  CompanySource parseTwse(RetrievedOfficialSource source) {
     return parse(source, TWSE);
   }
 
-  OfficialSourceParser.CompanySource parseTpex(RetrievedOfficialSource source) {
+  CompanySource parseTpex(RetrievedOfficialSource source) {
     return parse(source, TPEX);
   }
 
-  private OfficialSourceParser.CompanySource parse(
+  private CompanySource parse(
       RetrievedOfficialSource source, CompanySpec specification) {
     LocalDate sourceDate = null;
     final Set<String> symbols = new HashSet<>();
@@ -38,7 +38,7 @@ final class OfficialCompanySourceParser {
             specification.label() + " contains a duplicate company instrument");
       }
     }
-    return new OfficialSourceParser.CompanySource(
+    return new CompanySource(
         specification.venueMic(), requireSourceDate(sourceDate, specification), symbols);
   }
 
@@ -63,4 +63,10 @@ final class OfficialCompanySourceParser {
   }
 
   private record CompanySpec(String venueMic, String dateField, String symbolField, String label) {}
+
+  record CompanySource(String venueMic, LocalDate sourceDate, Set<String> symbols) {
+    CompanySource {
+      symbols = Set.copyOf(symbols);
+    }
+  }
 }

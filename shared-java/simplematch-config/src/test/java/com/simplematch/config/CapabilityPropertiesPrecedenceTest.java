@@ -17,6 +17,13 @@ class CapabilityPropertiesPrecedenceTest {
           + "postgres-tls/ca.crt";
 
   @Test
+  void omittedKafkaPartitionSettingsDefaultToCurrentFiveOwnerTopology() {
+    final var partitions = new KafkaProperties.PartitionsProperties(null, null);
+    assertThat(partitions.matchingCommands()).isEqualTo(5);
+    assertThat(partitions.matchingEvents()).isEqualTo(5);
+  }
+
+  @Test
   void profileYamlOverridesBaseYaml() {
     try (ConfigurableApplicationContext context = start(Map.of())) {
       assertThat(context.getBean(EnvironmentProperties.class).environment()).isEqualTo("test");
@@ -57,14 +64,6 @@ class CapabilityPropertiesPrecedenceTest {
       assertThat(context.getBean(PostgresProperties.class).dsn())
           .isEqualTo("jdbc:postgresql://localhost:5432/simplematch");
       assertThat(context.getBean(MarketProperties.class).currency()).isEqualTo("TWD");
-    }
-  }
-
-  @Test
-  void legacyJsonDiscoveryDoesNotParticipateInSpringConfiguration() {
-    try (ConfigurableApplicationContext context =
-        start(Map.of("SIMPLEMATCH_CONFIG", "/does-not-exist/simplematch.json"))) {
-      assertThat(context.getBean(EnvironmentProperties.class).environment()).isEqualTo("test");
     }
   }
 

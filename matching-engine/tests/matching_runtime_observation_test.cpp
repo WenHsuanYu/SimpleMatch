@@ -143,5 +143,15 @@ TEST(MatchingRuntimeObservationTest, RejectsMalformedPinnedIdentity) {
       std::invalid_argument);
 }
 
+TEST(MatchingRuntimeObservationTest, RejectsRetiredMatchingPartitions) {
+  for (const auto partition : {5, 14}) {
+    auto observation = valid_observation();
+    observation.partition_id = partition;
+    EXPECT_THROW(
+        static_cast<void>(encode_matching_runtime_observation(observation)),
+        std::invalid_argument);
+  }
+}
+
 } // namespace
 } // namespace simplematch::matching

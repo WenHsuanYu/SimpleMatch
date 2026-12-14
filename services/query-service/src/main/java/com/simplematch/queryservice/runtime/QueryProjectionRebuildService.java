@@ -22,7 +22,7 @@ public final class QueryProjectionRebuildService {
   }
 
   /**
-   * Clears reconstructible projections and checkpoints before an operator resets Kafka offsets.
+   * Clears reconstructible projections and resets checkpoints without discarding source identity.
    *
    * <p>The durable PostgreSQL reset commits before the disposable Redis namespace is cleared.
    * Redis failure is propagated after that commit so the operator can retry cache reconciliation

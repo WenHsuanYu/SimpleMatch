@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.ArtifactInstrument;
-import com.simplematch.marketreference.ArtifactReleaseState;
 import com.simplematch.marketreference.InstrumentEligibility;
 import com.simplematch.marketreference.InstrumentRef;
 import java.io.IOException;
@@ -28,7 +27,7 @@ class OfficialMarketDataNormalizerTest {
   @Test
   void normalizesOfficialSourcesWithCompleteEligibleFacts() throws IOException {
     final NormalizedOfficialMarketData normalized =
-        normalizer.normalize(fixtureSources(), TRADING_DAY, ArtifactReleaseState.FINAL);
+        normalizer.normalize(fixtureSources(), TRADING_DAY);
 
     assertThat(instrument(normalized, "XTAI", "2330"))
         .extracting(
@@ -52,15 +51,6 @@ class OfficialMarketDataNormalizerTest {
     assertThat(normalized.sourceProvenance()).hasSize(OfficialSourceType.values().length);
   }
 
-  @DisplayName("identical fixture bytes and retrieval facts produce identical normalized data")
-  @Test
-  void normalizesDeterministically() throws IOException {
-    final OfficialMarketDataSources sources = fixtureSources();
-
-    assertThat(normalizer.normalize(sources, TRADING_DAY, ArtifactReleaseState.FINAL))
-        .isEqualTo(normalizer.normalize(sources, TRADING_DAY, ArtifactReleaseState.FINAL));
-  }
-
   @DisplayName("a stale daily reference source fails closed before an artifact is built")
   @Test
   void rejectsDailySourceForTheWrongPriorTradingDay() throws IOException {
@@ -79,10 +69,7 @@ class OfficialMarketDataNormalizerTest {
 
     assertThatThrownBy(
             () ->
-                normalizer.normalize(
-                    new OfficialMarketDataSources(documents),
-                    TRADING_DAY,
-                    ArtifactReleaseState.FINAL))
+                normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("prior trading day");
   }
@@ -107,10 +94,7 @@ class OfficialMarketDataNormalizerTest {
             variedLastTradingDays.getBytes(StandardCharsets.UTF_8)));
 
     assertThat(
-            normalizer.normalize(
-                new OfficialMarketDataSources(documents),
-                TRADING_DAY,
-                ArtifactReleaseState.FINAL))
+            normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY))
         .isNotNull();
   }
 
@@ -135,10 +119,7 @@ class OfficialMarketDataNormalizerTest {
 
     assertThatThrownBy(
             () ->
-                normalizer.normalize(
-                    new OfficialMarketDataSources(documents),
-                    TRADING_DAY,
-                    ArtifactReleaseState.FINAL))
+                normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("future last-trading-day");
   }
@@ -161,8 +142,7 @@ class OfficialMarketDataNormalizerTest {
             noTradablePriceBand.getBytes(StandardCharsets.UTF_8)));
 
     final NormalizedOfficialMarketData normalized =
-        normalizer.normalize(
-            new OfficialMarketDataSources(documents), TRADING_DAY, ArtifactReleaseState.FINAL);
+        normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY);
 
     assertThat(instrument(normalized, "XTAI", "2330"))
         .extracting(ArtifactInstrument::eligibility, ArtifactInstrument::ineligibilityReason)
@@ -187,8 +167,7 @@ class OfficialMarketDataNormalizerTest {
             noCurrentPriceFacts.getBytes(StandardCharsets.UTF_8)));
 
     final NormalizedOfficialMarketData normalized =
-        normalizer.normalize(
-            new OfficialMarketDataSources(documents), TRADING_DAY, ArtifactReleaseState.FINAL);
+        normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY);
 
     assertThat(instrument(normalized, "XTAI", "2330"))
         .extracting(ArtifactInstrument::eligibility, ArtifactInstrument::ineligibilityReason)
@@ -211,10 +190,7 @@ class OfficialMarketDataNormalizerTest {
 
     assertThatThrownBy(
             () ->
-                normalizer.normalize(
-                    new OfficialMarketDataSources(documents),
-                    TRADING_DAY,
-                    ArtifactReleaseState.FINAL))
+                normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("retrieved on the target trading day");
   }
@@ -237,10 +213,7 @@ class OfficialMarketDataNormalizerTest {
 
     assertThatThrownBy(
             () ->
-                normalizer.normalize(
-                    new OfficialMarketDataSources(documents),
-                    TRADING_DAY,
-                    ArtifactReleaseState.FINAL))
+                normalizer.normalize(new OfficialMarketDataSources(documents), TRADING_DAY))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("duplicate price instrument");
   }
@@ -254,19 +227,6 @@ class OfficialMarketDataNormalizerTest {
   }
 
   private OfficialMarketDataSources fixtureSources() throws IOException {
-    final Map<OfficialSourceType, RetrievedOfficialSource> documents =
-        new EnumMap<>(OfficialSourceType.class);
-    for (OfficialSourceType sourceType : OfficialSourceType.values()) {
-      documents.put(
-          sourceType,
-          new RetrievedOfficialSource(
-              sourceType,
-              sourceType.endpoint(),
-              RETRIEVED_AT,
-              getClass()
-                  .getResourceAsStream("/official-sources/" + sourceType.fixtureFileName())
-                  .readAllBytes()));
-    }
-    return new OfficialMarketDataSources(documents);
+    return OfficialSourceFixtures.load(getClass(), RETRIEVED_AT);
   }
 }

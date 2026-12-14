@@ -212,6 +212,16 @@ public:
       std::uint64_t publication_id, MatchingPublicationDelivery delivery);
   [[nodiscard]] std::optional<std::int64_t> next_commit_offset() const;
   [[nodiscard]] bool acknowledge_commit(std::int64_t next_offset);
+  /** Selects a complete EOI-sealed command for atomic Kafka publication. */
+  struct AtomicCommandBatch {
+    std::int64_t source_offset;
+    std::vector<MatchingEventRecord> outputs;
+  };
+  /** Enables commit-only completion before any command is admitted. */
+  void enable_atomic_publication();
+  [[nodiscard]] std::optional<AtomicCommandBatch> sealed_atomic_command() const;
+  /** Must be called only after Kafka confirms outputs and source next committed. */
+  [[nodiscard]] bool acknowledge_atomic_commit(std::int64_t source_offset);
   [[nodiscard]] std::optional<PartitionBaselineMetadata> baseline_metadata() const;
   [[nodiscard]] PartitionReplayStatus status() const;
 
@@ -324,6 +334,11 @@ private:
         MatchingPublicationDelivery delivery);
     [[nodiscard]] std::optional<KafkaNextOffset> next_commit_offset(
         const PartitionReplayCoordinator& owner) const;
+    [[nodiscard]] std::optional<AtomicCommandBatch> sealed_atomic_command(
+        const PartitionReplayCoordinator& owner) const;
+    /** Completes the already broker-committed command without copying its output bytes. */
+    [[nodiscard]] bool acknowledge_atomic_batch(PartitionReplayCoordinator& owner,
+                                                 std::int64_t source_offset);
     [[nodiscard]] bool acknowledge_commit(PartitionReplayCoordinator& owner,
                                           KafkaNextOffset next_offset);
     [[nodiscard]] std::optional<std::int64_t> committed_offset() const noexcept;
@@ -467,7 +482,8 @@ private:
 
   [[nodiscard]] RecoveryPreparation prepare_recovery(
       DirectPartitionKafkaConsumer& consumer,
-      const PvcBaselineMetadataStore* baseline_store) const;
+      const PvcBaselineMetadataStore* baseline_store,
+      bool allow_missing_baseline_store = false) const;
   [[nodiscard]] RecoveryExecution execute_recovery(
       DirectPartitionKafkaConsumer& consumer, const ReplayPlan& plan,
       const ThreadedRecoveryStep& execution_step);
@@ -519,6 +535,8 @@ private:
   std::optional<std::int64_t> open_barrier_offset_;
   std::map<CommandIdentity, CommandFingerprint> command_fingerprints_;
   std::optional<ActiveCommand> active_command_;
+  bool atomic_publication_{};
+  std::optional<CoreCommandType> pending_atomic_barrier_;
 };
 
 /** Minimal adapter loop that proves direct assignment and synchronous contiguous commits. */

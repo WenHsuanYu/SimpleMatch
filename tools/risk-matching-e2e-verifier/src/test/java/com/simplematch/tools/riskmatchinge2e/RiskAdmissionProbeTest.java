@@ -43,7 +43,7 @@ class RiskAdmissionProbeTest {
       UUID.fromString("00000000-0000-0000-0000-000000000002");
   private static final UUID ACCOUNT_ID =
       UUID.fromString("00000000-0000-0000-0000-000000000003");
-  private static final int PARTITION = 7;
+  private static final int PARTITION = 4;
 
   @Test
   void acceptsSynchronousAdmissionWithoutReconciliation() {

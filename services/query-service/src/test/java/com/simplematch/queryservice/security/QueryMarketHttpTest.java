@@ -199,6 +199,9 @@ class QueryMarketHttpTest {
 
   @Test
   void recordedKafkaDiagnosticsDoNotChangeInstalledArtifactFactsOrProveCurrency() throws Exception {
+    jdbc.update("INSERT INTO query_service.projection_checkpoint "
+        + "(source_topic, partition_id, last_processed_offset, recovery_state, updated_at_unix_ms)"
+        + " VALUES ('matching.events', 0, 6, 'READY', 1999)");
     store.markRecoveryRequired(new QueryProjectionSource("matching.events", 0, 7, 2000));
     http.perform(get("/api/v1/market-reference/{day}/XTAI/2330", QueryMarketHttpFixtures.DAY)
         .header("Authorization", "Bearer " + QueryAccountHttpFixtures.POLICY.token("client-d")))

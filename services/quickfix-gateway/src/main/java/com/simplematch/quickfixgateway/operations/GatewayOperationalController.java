@@ -2,7 +2,9 @@ package com.simplematch.quickfixgateway.operations;
 
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 
 /**
  * Application authority for one Gateway's trading-day admission operations.
@@ -22,6 +24,7 @@ public class GatewayOperationalController {
   private final GatewayAdmissionAutomation automation;
   private final GatewayOperationAuditRecorder auditRecorder;
   private final Clock clock;
+  private final Duration riskIdentityMaxAge;
 
   /** Creates the single-process Gateway operational authority. */
   public GatewayOperationalController(
@@ -39,6 +42,7 @@ public class GatewayOperationalController {
         new GatewayAdmissionAutomation(
             admissionGate, policy, auditRecorder, tradingSessionClosePort);
     this.clock = clock;
+    this.riskIdentityMaxAge = policy.staleStatusAfter();
   }
 
   /**
@@ -51,6 +55,36 @@ public class GatewayOperationalController {
     final TradingSystemStatus status = operationalState.report(observation, statusEvaluator, now);
     automation.apply(status, now);
     return status;
+  }
+
+  /** Interrupts on confirmed durable quarantine even when other observations have failed. */
+  public synchronized void interruptForDurableQuarantine(CriticalConsumer component) {
+    Objects.requireNonNull(component, "component");
+    operationalState.markDurableQuarantine(component, clock.instant());
+    final GatewayAdmissionGate.State previous = admissionGate.state();
+    if (previous == GatewayAdmissionGate.State.CLOSED) {
+      return;
+    }
+    admissionGate.interruptMarket();
+    if (previous != GatewayAdmissionGate.State.MARKET_INTERRUPTED) {
+      final Instant now = clock.instant();
+      final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
+      auditRecorder.recordAutomatic(
+          GatewayOperation.INTERRUPT_MARKET, status.reasons().getFirst(),
+          admissionGate.state(), status, now);
+    }
+  }
+
+  /** Records a fresh Risk-owned close target without granting new-order admission. */
+  synchronized void rememberRiskStatusForClose(RiskStatus risk) {
+    Objects.requireNonNull(risk, "risk");
+    final Instant now = clock.instant();
+    if (risk.state() != OperationalComponentState.READY
+        || risk.observedAt().isAfter(now)
+        || risk.observedAt().isBefore(now.minus(riskIdentityMaxAge))) {
+      throw new IllegalStateException("Risk close identity is not fresh and ready");
+    }
+    operationalState.rememberRiskIdentityForClose(risk.identity());
   }
 
   /**

@@ -4,8 +4,8 @@ This vocabulary distinguishes partition authority, publication consistency, and 
 
 ## Authority and publication
 
-**Strict Matching Owner Authority (P0)**:
-The requirement that, after a partition's authority passes to a successor, a superseded Matching owner cannot produce newly visible authoritative results, regress the authoritative input progress, or reverse-fence the successor.
+**Matching Owner Authority (historical research name: Strict P0)**:
+The stronger cross-owner safety target that, after a partition's authority passes to a successor, a superseded Matching owner cannot produce newly visible authoritative results, regress authoritative input progress, or reverse-fence the successor. It is **not an extra current Local verification gate** or a certified guarantee; the Local requirements, acceptance checks and current evidence are defined only in [Matching Local safety and verification](docs/plans/matching-local-safety-and-verification.md).
 _Avoid_: Lease ownership alone, Kafka group membership alone
 
 **Matching Process Incarnation**:
@@ -17,7 +17,7 @@ The permission for a contender to attempt conditional acquisition of a Matching 
 _Avoid_: Confirmed ownership, successful acquisition
 
 **Local Partition Ownership Permission**:
-The infrastructure-derived authority for a Matching runtime to admit local partition processing and external effects, distinct from **Strict Matching Owner Authority (P0)**.
+The infrastructure-derived authority for a Matching runtime to admit local partition processing and external effects, distinct from **Matching Owner Authority** across old and new process incarnations.
 _Avoid_: Broker fencing, readiness
 
 **Lease Readiness Confirmation**:
@@ -47,8 +47,8 @@ Verified completion of a distinct Matching command's execution and its complete 
 _Avoid_: Input acceptance, publication acknowledgment, offset commit
 
 **Matching Publication Completion**:
-Completion of a live Matching command after its output set is established and all required Kafka output deliveries are acknowledged. A command requiring no external output needs no delivery acknowledgment.
-_Avoid_: Execution completion alone, downstream convergence, Kafka offset commit
+Completion of a live Matching command under the active publication contract: the current nontransactional implementation requires the complete output set and all necessary delivery acknowledgments, distinct from source commit. Under the accepted **Atomic Matching Publication** design, completion requires confirmed atomic commitment of the complete output set (including zero outputs) and source progress.
+_Avoid_: Execution completion alone, Produce ACK alone under atomic publication, downstream convergence, standalone offset commit
 
 ## Matching recovery
 

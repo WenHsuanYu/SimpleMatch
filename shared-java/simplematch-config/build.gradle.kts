@@ -11,6 +11,7 @@ dependencies {
     api("org.springframework.boot:spring-boot-autoconfigure")
     api("org.springframework.boot:spring-boot-jdbc")
     api("io.micrometer:micrometer-core")
+    compileOnly("org.springframework.kafka:spring-kafka")
     compileOnly("com.zaxxer:HikariCP")
     implementation(libs.uuid.creator)
     compileOnly(libs.errorprone.annotations)

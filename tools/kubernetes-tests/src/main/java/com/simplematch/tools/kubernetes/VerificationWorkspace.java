@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -19,11 +20,14 @@ public final class VerificationWorkspace implements AutoCloseable {
   private final Path evidence;
   private final String runId;
   private final FileChannel lease;
+  private final Object evidenceIdentity;
 
-  private VerificationWorkspace(Path evidence, String runId, FileChannel lease) {
+  private VerificationWorkspace(Path evidence, String runId, FileChannel lease,
+      Object evidenceIdentity) {
     this.evidence = evidence;
     this.runId = runId;
     this.lease = lease;
+    this.evidenceIdentity = evidenceIdentity;
   }
 
   /** Claims fresh evidence and a cross-process lease keyed by the observed environment identity. */
@@ -42,7 +46,7 @@ public final class VerificationWorkspace implements AutoCloseable {
     try {
       claimLease(channel);
       final String run = createEvidence(destination);
-      return new VerificationWorkspace(destination, run, channel);
+      return new VerificationWorkspace(destination, run, channel, directoryIdentity(destination));
     } catch (IOException | RuntimeException | Error failure) {
       try {
         channel.close();
@@ -61,6 +65,14 @@ public final class VerificationWorkspace implements AutoCloseable {
   /** Returns the newly generated run identity; prior runtime results are never adopted. */
   public String runId() {
     return runId;
+  }
+
+  /** Fails closed if the original evidence root or any parent was redirected. */
+  public void requireEvidenceIdentity() throws IOException {
+    rejectSymlinks(evidence);
+    if (!evidenceIdentity.equals(directoryIdentity(evidence))) {
+      throw new IOException("Verification evidence root changed; manual cleanup is required");
+    }
   }
 
   /** Closes the channel, releasing its operating-system lease while preserving evidence. */
@@ -101,6 +113,15 @@ public final class VerificationWorkspace implements AutoCloseable {
     } catch (NoSuchAlgorithmException impossible) {
       throw new IllegalStateException("SHA-256 is unavailable", impossible);
     }
+  }
+
+  private static Object directoryIdentity(Path directory) throws IOException {
+    final var attributes = Files.readAttributes(
+        directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    if (!attributes.isDirectory() || attributes.fileKey() == null) {
+      throw new IOException("Cannot identify the original verification evidence directory");
+    }
+    return attributes.fileKey();
   }
 
   private static void rejectSymlinks(Path path) {

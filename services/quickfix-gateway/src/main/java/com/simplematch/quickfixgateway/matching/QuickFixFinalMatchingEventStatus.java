@@ -8,12 +8,6 @@ import java.util.Optional;
 
 /** Holds Gateway final-event consumer state without treating an idle market as unhealthy. */
 public final class QuickFixFinalMatchingEventStatus {
-  /** The critical final-event consumer state used by Gateway readiness and admission adapters. */
-  public enum State {
-    READY,
-    QUARANTINED
-  }
-
   private final CriticalConsumerProgressTracker progress;
 
   /** Creates status using the system UTC clock. */
@@ -26,19 +20,14 @@ public final class QuickFixFinalMatchingEventStatus {
     progress = new CriticalConsumerProgressTracker(clock);
   }
 
-  /** Returns whether the Gateway critical final-event consumer is able to continue safely. */
-  public State state() {
-    return progress.quarantinePosition().isPresent() ? State.QUARANTINED : State.READY;
-  }
-
   /** Returns the next Kafka position to consume for each Matching partition. */
   public Map<Integer, Long> committedOffsets() {
     return progress.committedPositions();
   }
 
-  /** Returns the age of the oldest currently unprocessed record in each partition. */
-  public Map<Integer, Long> oldestUnprocessedAgeMillis() {
-    return progress.oldestUnprocessedAgeMillis();
+  /** Returns pending ages only for work at or beyond the verified durable next offsets. */
+  public Map<Integer, Long> oldestUnprocessedAgeMillis(Map<Integer, Long> durableNext) {
+    return progress.oldestUnprocessedAgeMillis(durableNext);
   }
 
   /** Returns the exact record requiring an operator recovery, if the consumer is quarantined. */
@@ -47,8 +36,9 @@ public final class QuickFixFinalMatchingEventStatus {
   }
 
   /** Marks one Kafka record pending before the Gateway plans durable FIX delivery. */
-  public void recordPending(int partition, long offset, long recordTimestampUnixMs) {
-    progress.recordPending(partition, offset, recordTimestampUnixMs);
+  public void recordPending(int partition, long offset, long recordTimestampUnixMs,
+      long priorNext) {
+    progress.recordPending(partition, offset, recordTimestampUnixMs, priorNext);
   }
 
   /** Records the processed record offset as the next Kafka position after acknowledgement. */

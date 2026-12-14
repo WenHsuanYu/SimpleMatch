@@ -144,7 +144,12 @@ final class UnifiedGenerationRebuild {
         source.matchingImageDigest(), source.openBarrierOffsets(), source.commandsTopicId(),
         source.eventsTopicId(), source.openBarriersSha256()));
     final var book = new UnifiedBookApplication();
-    replay.replay(record -> book.apply(transaction, book.validate(record, replacement)));
+    final long[] nextVisibleFrom = new long[5];
+    replay.replay(record -> {
+      final int partition = record.partition();
+      book.apply(transaction, book.validate(record, replacement), nextVisibleFrom[partition]);
+      nextVisibleFrom[partition] = Math.addExact(record.offset(), 1L);
+    });
     requireReconstructedHistory(transaction, replay, replacement, ledger);
     return replacement;
   }

@@ -6,6 +6,9 @@ statefulset_name="${SIMPLEMATCH_MATCHING_STATEFULSET:-matching}"
 kubectl_bin="${KUBECTL:-kubectl}"
 allow_shared_node=false
 local_image_reference=""
+kubeconfig=""
+kube_context=""
+kubectl_args=()
 
 usage() {
   printf '%s\n' \
@@ -14,11 +17,13 @@ usage() {
     '  --namespace NAME       Kubernetes namespace (default: SIMPLEMATCH_NAMESPACE or production).' \
     '  --statefulset NAME     Matching StatefulSet (default: SIMPLEMATCH_MATCHING_STATEFULSET or matching).' \
     '  --kubectl PATH         kubectl executable (default: KUBECTL or kubectl).' \
-    '  --allow-shared-node    For this 15-owner Matching gate, permit shared Local nodes.' \
+    '  --kubeconfig PATH      Explicit kubeconfig; requires --context.' \
+    '  --context NAME        Explicit kube-context; requires --kubeconfig.' \
+    '  --allow-shared-node    Permit the five Local owners to share worker nodes.' \
     '  --allow-local-image IMAGE' \
     '                         kind-load fallback. Require this exact non-digest local image.' \
     '' \
-    'The gate requires 15 Ready pods, 15 current Lease holders and 15 Bound' \
+    'The gate requires five Ready pods, five current incarnation Lease holders and five Bound' \
     'ReadWriteOncePod PVCs. Registry mode requires real digest-pinned images.' \
     'The explicit kind-load fallback may require one exact local image reference.'
 }
@@ -28,12 +33,22 @@ while [[ $# -gt 0 ]]; do
     --namespace) namespace="$2"; shift 2 ;;
     --statefulset) statefulset_name="$2"; shift 2 ;;
     --kubectl) kubectl_bin="$2"; shift 2 ;;
+    --kubeconfig) kubeconfig="${2:?--kubeconfig requires a path}"; shift 2 ;;
+    --context) kube_context="${2:?--context requires a name}"; shift 2 ;;
     --allow-shared-node) allow_shared_node=true; shift ;;
     --allow-local-image) local_image_reference="${2:?--allow-local-image requires an image reference}"; shift 2 ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
+
+if [[ -n "$kubeconfig" || -n "$kube_context" ]]; then
+  if [[ -z "$kubeconfig" || -z "$kube_context" ]]; then
+    printf '%s\n' '--kubeconfig and --context must be supplied together.' >&2
+    exit 2
+  fi
+  kubectl_args=(--kubeconfig "$kubeconfig" --context "$kube_context" --request-timeout=20s)
+fi
 
 command -v "$kubectl_bin" >/dev/null 2>&1 || {
   printf 'Cannot find kubectl executable: %s\n' "$kubectl_bin" >&2
@@ -47,15 +62,15 @@ command -v jq >/dev/null 2>&1 || {
 temporary_directory="$(mktemp -d)"
 trap 'rm -rf "$temporary_directory"' EXIT
 
-"$kubectl_bin" -n "$namespace" get statefulset "$statefulset_name" -o json \
+"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get statefulset "$statefulset_name" -o json \
   > "$temporary_directory/statefulset.json"
-"$kubectl_bin" -n "$namespace" get pods \
+"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get pods \
   -l app.kubernetes.io/name=matching -o json \
   > "$temporary_directory/pods.json"
-"$kubectl_bin" -n "$namespace" get leases \
+"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get leases \
   -l app.kubernetes.io/name=matching -o json \
   > "$temporary_directory/leases.json"
-"$kubectl_bin" -n "$namespace" get pvc -o json \
+"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get pvc -o json \
   > "$temporary_directory/pvcs.json"
 
 jq --exit-status --null-input \
@@ -81,25 +96,25 @@ jq --exit-status --null-input \
               + ($value.zone[4:6] | tonumber) * 60)
             * (if $value.zone[0:1] == "+" then 1 else -1 end)
           end);
-    [range(0;15)] as $ordinals
+    [range(0;5)] as $ordinals
     | ($pods[0].items // [] | map(select(.metadata.labels["app.kubernetes.io/name"] == "matching"))) as $matching
     | ($leases[0].items // []) as $fleetLeases
     | ($pvcs[0].items // []) as $fleetPvcs
     | [
       require(([$sts,$pods,$leases,$pvcs] | all(.[]; length == 1)); "kubectl must return one JSON document per resource"),
-      require(($sts[0].spec.replicas == 15);
-        ($namespace + "/" + $stsName + " must declare 15 replicas")),
-      require(($matching | length) == 15; "expected exactly 15 Matching pods"),
+      require(($sts[0].spec.replicas == 5);
+        ($namespace + "/" + $stsName + " must declare 5 replicas")),
+      require(($matching | length) == 5; "expected exactly 5 Matching pods"),
       require(([$matching[] | .metadata.name] | sort)
-        == ($ordinals | map(pod_name(.)) | sort); "Matching pod ordinals differ from 0-14"),
+        == ($ordinals | map(pod_name(.)) | sort); "Matching pod ordinals differ from 0-4"),
       require(all($matching[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"));
         "every Matching pod must have Ready=True"),
       require(all($matching[]; (.spec.nodeName | type == "string" and length > 0));
         "every Matching pod must have a named node"),
-      require(($allowShared == "true") or ([$matching[].spec.nodeName] | unique | length) == 15;
-        "the 15 Matching pods must use distinct nodes"),
+      require(($allowShared == "true") or ([$matching[].spec.nodeName] | unique | length) == 5;
+        "the five Matching pods must use distinct nodes unless shared nodes are selected"),
       require(([$matching[] | .metadata.labels["apps.kubernetes.io/pod-index"]] | sort)
-        == ($ordinals | map(tostring) | sort); "Matching pod-index labels must cover 0-14"),
+        == ($ordinals | map(tostring) | sort); "Matching pod-index labels must cover 0-4"),
       require(all($matching[];
         (.spec.containers[0].image // "") as $image
         | if $localImage != "" then $image == $localImage
@@ -107,7 +122,7 @@ jq --exit-status --null-input \
             and (test("@sha256:a{64}\\z"; "i") | not)) end);
         "Matching image is not the exact selected image or a real digest"),
       require(([$fleetLeases[] | .metadata.name] | sort)
-        == ($ordinals | map(lease_name(.)) | sort); "expected the 15 fixed Matching Leases"),
+        == ($ordinals | map(lease_name(.)) | sort); "expected the five fixed Matching Leases"),
       ($ordinals[] as $i
         | ([$matching[] | select(.metadata.name == pod_name($i))] | .[0]) as $pod
         | ([$fleetLeases[] | select(.metadata.name == lease_name($i))] | .[0]) as $lease
@@ -116,8 +131,10 @@ jq --exit-status --null-input \
             (pod_name($i) + " lacks a Pod UID")),
           require($lease.spec.leaseDurationSeconds == 15;
             (lease_name($i) + " must use a 15-second Lease")),
-          require($lease.spec.holderIdentity == (pod_name($i) + ":" + $pod.metadata.uid);
-            (lease_name($i) + " has a different Lease holder or Pod UID")),
+          require((pod_name($i) + ":" + $pod.metadata.uid + ":") as $prefix
+            | ($lease.spec.holderIdentity // "")
+            | startswith($prefix) and (ltrimstr($prefix) | test("^[0-9a-f]{32}\\z"));
+            (lease_name($i) + " has a different Lease holder, Pod UID or invalid incarnation")),
           require((try (($lease.spec.renewTime | epoch) + 15 > now) catch false);
             (lease_name($i) + " is expired or has an invalid renewTime")),
           require(($pvc | length) == 1; ("missing or duplicate PVC " + pvc_name($i))),
@@ -131,12 +148,12 @@ jq --exit-status --null-input \
 if [[ "$allow_shared_node" == true ]]; then
   node_summary='logical owners may share nodes'
 else
-  node_summary='15 distinct nodes'
+  node_summary='five distinct nodes'
 fi
 if [[ -n "$local_image_reference" ]]; then
   image_summary="exact kind-load image $local_image_reference"
 else
   image_summary='digest-pinned images'
 fi
-printf 'Matching fleet certification passed: 15 Ready pods, 15 Lease holders, 15 RWOP PVCs, %s, and %s in %s.\n' \
+printf 'Matching fleet check passed: five Ready pods, five Lease holders, five RWOP PVCs, %s, and %s in %s.\n' \
   "$image_summary" "$node_summary" "$namespace"

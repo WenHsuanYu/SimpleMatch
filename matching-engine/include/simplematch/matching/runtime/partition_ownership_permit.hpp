@@ -159,6 +159,10 @@ public:
   [[nodiscard]] std::optional<ExternalAdmission> try_begin_external_admission()
       const override;
 
+  /** Permanently denies local admission before a controlled Lease release.
+   * A later stale renewal cannot restore this process's authority. */
+  void revoke_for_shutdown();
+
  private:
   // The public clock seam uses steady_clock::time_point for both domains.
   // Keep elapsed BOOTTIME and observer ordering distinct inside the policy.
@@ -200,6 +204,7 @@ public:
     [[nodiscard]] bool allows_admission() const;
     [[nodiscard]] PartitionOwnershipStatus status() const;
     [[nodiscard]] std::int32_t partition_id() const;
+    void revoke_for_shutdown();
 
    private:
     [[nodiscard]] static std::optional<BootTimePoint> sample_boot_time(

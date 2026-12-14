@@ -1,7 +1,9 @@
 #include <spdlog/common.h>
 #include <spdlog/spdlog.h>
 
+#include <array>
 #include <atomic>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -26,6 +28,9 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <sys/random.h>
+#include <unistd.h>
 
 #include "simplematch/matching/config/market_reference_artifact.hpp"
 #include "simplematch/matching/config/matching_topology_profile.hpp"
@@ -89,7 +94,6 @@ struct RuntimeConfiguration {
   std::chrono::milliseconds lease_request_timeout{};
   std::chrono::seconds lease_uncertainty_deadline{};
   std::chrono::seconds lease_renew_interval{};
-  std::optional<std::chrono::milliseconds> certified_takeover_margin;
   std::string lease_mode;
   bool static_ownership_confirmed{};
   std::string environment;
@@ -192,6 +196,55 @@ std::string trim_text(std::string value) {
   return value.substr(first);
 }
 
+std::string process_incarnation_hex() {
+  std::array<unsigned char, 16> random{};
+  std::size_t filled = 0;
+  while (filled < random.size()) {
+    const auto count = ::getrandom(random.data() + filled, random.size() - filled, 0);
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count <= 0) {
+      throw std::runtime_error("Matching cannot obtain a secure process incarnation");
+    }
+    filled += static_cast<std::size_t>(count);
+  }
+  constexpr char hex[] = "0123456789abcdef";
+  std::string identity;
+  identity.reserve(random.size() * 2);
+  for (const auto byte : random) {
+    identity.push_back(hex[byte >> 4]);
+    identity.push_back(hex[byte & 0x0f]);
+  }
+  return identity;
+}
+
+std::string process_holder_identity(const RuntimeConfiguration& configuration) {
+  std::string holder = required_environment("MATCHING_POD_NAME") + ":" +
+                       required_environment("MATCHING_POD_UID");
+  if (configuration.lease_mode != "kubernetes") {
+    return holder;
+  }
+  // The StatefulSet executes this binary directly as the container's PID 1.
+  // An exec'd helper or shared-process Pod cannot claim a new incarnation.
+  if (::getpid() != 1) {
+    throw std::runtime_error("Kubernetes Matching ownership requires container PID 1");
+  }
+  holder += ":" + process_incarnation_hex();
+  // Kubelet copies this per-container file into lastState.terminated.message,
+  // even after SIGKILL. Publish before touching the Lease or Kafka.
+  std::ofstream message("/dev/termination-log", std::ios::trunc);
+  if (!message) {
+    throw std::runtime_error("Kubernetes process incarnation file is unavailable");
+  }
+  message << holder;
+  message.flush();
+  if (!message) {
+    throw std::runtime_error("Kubernetes process incarnation cannot be published");
+  }
+  return holder;
+}
+
 RuntimeConfiguration load_configuration() {
   const auto profile = parse_matching_topology_profile(
       required_environment("MATCHING_TOPOLOGY_PROFILE"));
@@ -253,13 +306,6 @@ RuntimeConfiguration load_configuration() {
       .lease_renew_interval =
           std::chrono::seconds(positive_environment<std::int64_t>(
               "MATCHING_LEASE_RENEW_INTERVAL_SECONDS", kDefaultLeaseRenewIntervalSeconds)),
-      .certified_takeover_margin =
-          environment_value("MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS")
-                  .empty()
-              ? std::nullopt
-              : std::optional(std::chrono::milliseconds(
-                    positive_environment<std::int64_t>(
-                        "MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS", 0))),
       .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
       .static_ownership_confirmed =
           boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false),
@@ -453,8 +499,7 @@ std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
   return std::make_unique<KubernetesLeaseOwnershipAdapter>(
       permit, identity, lease_name.str(), namespace_name,
       "https://" + connection.host + ":" + connection.port, token, connection.ca_path,
-      configuration.lease_request_timeout,
-      configuration.certified_takeover_margin);
+      configuration.lease_request_timeout);
 }
 
 void log_failure(const char* summary, const std::exception& failure) noexcept {
@@ -523,8 +568,8 @@ std::optional<int> await_partition_ownership(
   if (ownership.lease_adapter == nullptr) {
     return std::nullopt;
   }
-  // The same candidate must observe every attempt. Restarting the Pod on
-  // each foreign Lease would reset the conservative takeover interval.
+  // Keep polling until Kubelet's predecessor evidence becomes observable.
+  // An inconclusive Pod status never authorizes a time-based takeover.
   while (!ownership.lease_adapter->refresh()) {
     if (ownership.permit->status().state == PartitionOwnershipState::kSelfFenced) {
       report_failure("Matching NOT_READY metrics reporting failed", [&] {
@@ -561,6 +606,9 @@ int run_live_partition(
     MatchingPartitionRuntimeDriver& driver,
     const PartitionReplayCoordinator& coordinator,
     const PartitionOwnershipPermit& permit,
+    RdkafkaDirectPartitionKafkaConsumer& consumer,
+    RdkafkaAtomicCommandPublisher& publisher,
+    KubernetesLeaseOwnershipAdapter* lease_adapter,
     const PvcBaselineMetadataStore& baseline_store,
     const auto& write_metrics) {
   const auto report_terminal_state = [&](std::string_view state) noexcept {
@@ -582,11 +630,24 @@ int run_live_partition(
   write_status(configuration.status_path, "RUNNING");
   for (;;) {
     if (shutdown_requested.load(std::memory_order_relaxed)) {
-      const bool stopped = driver.shutdown(configuration.flush_timeout);
+      // Stop advertising readiness while the old Owner is still draining.
+      write_metrics("RUNNING");
+      write_status(configuration.status_path, "RUNNING");
+      const bool stopped = lease_adapter == nullptr
+                               ? driver.shutdown(configuration.flush_timeout)
+                               : driver.shutdown_for_handover(configuration.flush_timeout);
       if (const auto baseline = coordinator.baseline_metadata(); stopped) {
         save_changed_baseline(baseline_store, baseline, last_saved_baseline);
       }
       if (!stopped) {
+        report_terminal_state("FAILED");
+        return kRuntimeFailureExitCode;
+      }
+      if (lease_adapter != nullptr &&
+          (!publisher.finish_for_handover() || !consumer.finish_for_handover() ||
+           !lease_adapter->release_after_handover())) {
+        // A failed or uncertain broker result cannot authorize Lease release.
+        // Both clients must be closed before B may acquire the unheld Lease.
         report_terminal_state("FAILED");
         return kRuntimeFailureExitCode;
       }
@@ -635,8 +696,7 @@ int run_runtime() {
     const std::string artifact_id = "market-reference-" + configuration.trading_day;
     const PartitionOwnershipIdentity ownership_identity{
         .partition_id = configuration.partition_id,
-        .holder_identity = required_environment("MATCHING_POD_NAME") + ":" +
-                           required_environment("MATCHING_POD_UID"),
+        .holder_identity = process_holder_identity(configuration),
         .trading_session_id = configuration.trading_session_id};
     const auto ownership = create_runtime_ownership(configuration, ownership_identity);
     if (const auto terminal_exit = await_partition_ownership(configuration, ownership)) {
@@ -663,9 +723,9 @@ int run_runtime() {
         configuration.brokers,
         configuration.consumer_group + "-" + std::to_string(configuration.partition_id),
         configuration.poll_timeout);
-    RdkafkaMatchingEventPublisher publisher(
-        configuration.brokers, configuration.events_topic, configuration.flush_timeout,
-        configuration.profile);
+    RdkafkaAtomicCommandPublisher publisher(
+        configuration.brokers, configuration.events_topic, consumer,
+        ownership.permit);
     PartitionReplayCoordinator coordinator(
         assignment,
         pinned_identity,
@@ -702,6 +762,7 @@ int run_runtime() {
           state);
     };
     return run_live_partition(configuration, driver, coordinator, *ownership.permit,
+                              consumer, publisher, ownership.lease_adapter.get(),
                               baseline_store, write_metrics);
   } catch (const std::exception &failure) {
     report_failure("Matching FAILED metrics reporting failed", [&] {

@@ -8,12 +8,6 @@ import java.util.Optional;
 
 /** Holds the compact critical-consumer status consumed by readiness adapters. */
 public final class PersistenceMatchingEventStatus {
-  /** The durable-consumer state that affects trading admission. */
-  public enum State {
-    READY,
-    QUARANTINED
-  }
-
   private final CriticalConsumerProgressTracker progress;
 
   /** Creates status using the system UTC clock. */
@@ -26,19 +20,14 @@ public final class PersistenceMatchingEventStatus {
     progress = new CriticalConsumerProgressTracker(clock);
   }
 
-  /** Returns whether the critical Persistence consumer can continue receiving final events. */
-  public State state() {
-    return progress.quarantinePosition().isPresent() ? State.QUARANTINED : State.READY;
-  }
-
   /** Returns the next Kafka position to consume for each Matching partition. */
   public Map<Integer, Long> committedOffsets() {
     return progress.committedPositions();
   }
 
-  /** Returns the age of the oldest currently unprocessed record in each partition. */
-  public Map<Integer, Long> oldestUnprocessedAgeMillis() {
-    return progress.oldestUnprocessedAgeMillis();
+  /** Returns pending ages only for work at or beyond the verified durable next offsets. */
+  public Map<Integer, Long> oldestUnprocessedAgeMillis(Map<Integer, Long> durableNext) {
+    return progress.oldestUnprocessedAgeMillis(durableNext);
   }
 
   /** Returns the exact blocked location when an operator must resolve a quarantine. */
@@ -47,8 +36,9 @@ public final class PersistenceMatchingEventStatus {
   }
 
   /** Marks one Kafka record pending before Persistence applies it. */
-  public void recordPending(int partition, long offset, long recordTimestampUnixMs) {
-    progress.recordPending(partition, offset, recordTimestampUnixMs);
+  public void recordPending(int partition, long offset, long recordTimestampUnixMs,
+      long priorNext) {
+    progress.recordPending(partition, offset, recordTimestampUnixMs, priorNext);
   }
 
   /** Records the processed record offset as the next Kafka position after acknowledgement. */

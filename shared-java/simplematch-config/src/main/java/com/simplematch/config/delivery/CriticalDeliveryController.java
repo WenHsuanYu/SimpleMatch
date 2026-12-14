@@ -81,7 +81,7 @@ public final class CriticalDeliveryController {
     final FailureState failure = failures.get(record.position().topicPartition());
     if (failure != null
         && failure.failedOffset != null
-        && failure.failedOffset <= record.position().offset()) {
+        && failure.failedOffset.longValue() != record.position().offset()) {
       return DeliveryDecision.BLOCKED;
     }
     failures.remove(record.position().topicPartition());
@@ -157,6 +157,19 @@ public final class CriticalDeliveryController {
       DeliveryPosition.TopicPartition topicPartition) {
     final Long offset = pausedOffsets.get(topicPartition);
     return offset == null ? OptionalLong.empty() : OptionalLong.of(offset);
+  }
+
+  /** Returns the earliest unresolved retry or quarantine offset for this partition. */
+  public synchronized OptionalLong blockingOffset(
+      DeliveryPosition.TopicPartition topicPartition) {
+    Objects.requireNonNull(topicPartition, "topic partition");
+    final Long paused = pausedOffsets.get(topicPartition);
+    final FailureState failure = failures.get(topicPartition);
+    final Long failed = failure == null ? null : failure.failedOffset;
+    if (paused == null) {
+      return failed == null ? OptionalLong.empty() : OptionalLong.of(failed);
+    }
+    return OptionalLong.of(failed == null ? paused : Math.min(paused, failed));
   }
 
   private String failureMessage(Throwable failure) {

@@ -35,8 +35,8 @@ class RiskMatchingScenarioTest {
 
   private static final LocalDate TRADING_DAY = LocalDate.of(2026, 8, 17);
 
-  private static final int EXPECTED_PARTITION = 7;
-  private static final int OTHER_PARTITION = 6;
+  private static final int EXPECTED_PARTITION = 4;
+  private static final int OTHER_PARTITION = 3;
 
   private static final UUID COMMAND_ID = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
@@ -94,6 +94,16 @@ class RiskMatchingScenarioTest {
 
     assertDoesNotThrow(() -> RiskMatchingScenario.validateMatchingCommand(scenario,
         matchingCommand(scenario, HASH, scenario.market().expectedPartition())));
+  }
+
+  @Test
+  void rejectsRetiredPartitionsFromScenarioExpectations() {
+    final var market = scenario().market();
+    for (int partition : new int[] {5, 14}) {
+      assertThrows(IllegalArgumentException.class, () ->
+          new MarketExpectation(market.artifactContentSha256(),
+              market.routingAlgorithmVersion(), partition, market.instrument(), market.rule()));
+    }
   }
 
   /**

@@ -22,33 +22,6 @@ class KafkaObservationHttpServerTest {
   private final ObjectMapper mapper = new ObjectMapper();
 
   @Test
-  void legacySessionRemainsSourceCompatibleAndRejectsUnsupportedPhysicalPages() {
-    final KafkaObservationSession legacy = new KafkaObservationSession() {
-      @Override
-      public LogEndPositions captureLogEndPositions() {
-        return new StubSession().captureLogEndPositions();
-      }
-
-      @Override
-      public MatchingCommittedPositions captureMatchingCommittedPositions() {
-        return new StubSession().captureMatchingCommittedPositions();
-      }
-
-      @Override
-      public CloseBarrierEvidence verifyCloseBarriers(CloseBarrierExpectation expectation) {
-        return new StubSession().verifyCloseBarriers(expectation);
-      }
-
-      @Override
-      public void close() {}
-    };
-    assertThatThrownBy(() -> legacy.captureRawEventPage(
-        new KafkaObservationSession.RawEventPageRequest(0, 0, 0, 64)))
-        .isInstanceOf(UnsupportedOperationException.class)
-        .hasMessageContaining("does not support physical source pages");
-  }
-
-  @Test
   void servesFreshSnapshotsThroughOneSession() throws Exception {
     final StubSession session = new StubSession();
     final HttpClient client = HttpClient.newHttpClient();
@@ -66,13 +39,15 @@ class KafkaObservationHttpServerTest {
       final JsonNode logEnds = post(client, base.resolve("/log-end-positions"));
       assertThat(logEnds.path("matchingCommands").path("topic").asText())
           .isEqualTo("matching.commands");
-      assertThat(logEnds.path("matchingEvents").path("partitions").size()).isEqualTo(15);
+      assertThat(logEnds.path("matchingEvents").path("partitions").size()).isEqualTo(5);
+      assertThat(logEnds.path("matchingEventsTopicId").asText())
+          .isEqualTo("AAAAAAAAAAAAAAAAAAAAAQ");
       assertThat(session.logEndCaptures).isEqualTo(1);
 
       final JsonNode committed = post(client, base.resolve("/matching-committed-positions"));
       assertThat(committed.path("topic").asText()).isEqualTo("matching.commands");
-      assertThat(committed.path("partitions").get(14).path("committedOffset").asLong())
-          .isEqualTo(114L);
+      assertThat(committed.path("partitions").get(4).path("committedOffset").asLong())
+          .isEqualTo(104L);
       assertThat(session.committedCaptures).isEqualTo(1);
 
       final String expectation =
@@ -87,7 +62,7 @@ class KafkaObservationHttpServerTest {
                   new KafkaObservationSession.TopicEndPositions(
                       "matching.commands", StubSession.endOffsets(11L))));
       final JsonNode barriers = post(client, base.resolve("/close-barriers"), expectation);
-      assertThat(barriers.path("records").size()).isEqualTo(15);
+      assertThat(barriers.path("records").size()).isEqualTo(5);
       assertThat(session.barrierCaptures).isEqualTo(1);
     }
 
@@ -123,7 +98,7 @@ class KafkaObservationHttpServerTest {
   @Test
   void validatesEveryDecodedCloseBarrierAgainstTheExpectedDailyIdentity() {
     final KafkaObservationSession.CloseBarrierExpectation expectation = expectation();
-    final List<ObservedRecord> valid = IntStream.range(0, 15)
+    final List<ObservedRecord> valid = IntStream.range(0, 5)
         .mapToObj(partition -> closeBarrierRecord(partition, "2026-08-27"))
         .toList();
 
@@ -131,13 +106,13 @@ class KafkaObservationHttpServerTest {
         KafkaMatchingCommandProbe.validateCloseBarriers(
             "matching.commands", expectation, valid);
 
-    assertThat(evidence.records()).hasSize(15);
-    assertThat(evidence.records().get(14).partition()).isEqualTo(14);
+    assertThat(evidence.records()).hasSize(5);
+    assertThat(evidence.records().get(4).partition()).isEqualTo(4);
 
-    final List<ObservedRecord> wrongDay = IntStream.range(0, 15)
+    final List<ObservedRecord> wrongDay = IntStream.range(0, 5)
         .mapToObj(
             partition ->
-                closeBarrierRecord(partition, partition == 7 ? "2026-08-28" : "2026-08-27"))
+                closeBarrierRecord(partition, partition == 3 ? "2026-08-28" : "2026-08-27"))
         .toList();
     assertThatThrownBy(
             () -> KafkaMatchingCommandProbe.validateCloseBarriers(
@@ -145,7 +120,7 @@ class KafkaObservationHttpServerTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("artifact trading day");
 
-    final List<ObservedRecord> wrongOffset = IntStream.range(0, 15)
+    final List<ObservedRecord> wrongOffset = IntStream.range(0, 5)
         .mapToObj(partition -> closeBarrierRecord(partition, "2026-08-27"))
         .map(record -> record.partition() == 4
             ? new ObservedRecord(record.partition(), record.offset() + 1, record.timestamp(),
@@ -177,7 +152,7 @@ class KafkaObservationHttpServerTest {
         .isInstanceOf(IllegalStateException.class);
     assertThatThrownBy(() -> new KafkaObservationSession.CloseBarrierExpectation(
         "2026-08-27-regular", "2026-08-27", "abcdef", "price-time-v1",
-        before, new KafkaObservationSession.TopicEndPositions("matching.commands",
+        before, new KafkaObservationSession.TopicEndPositions("matching.events",
             StubSession.endOffsets(11L))))
         .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> new KafkaObservationSession.TopicEndPositions(
@@ -196,6 +171,17 @@ class KafkaObservationHttpServerTest {
             .mapToObj(i -> new KafkaObservationSession.PartitionCommittedOffset(i, i + 1L))
             .toList());
     assertThat(localCommitted.partitions()).hasSize(5);
+  }
+
+  @Test
+  void rejectsRetiredFifteenPartitionObservationSnapshots() {
+    assertThatThrownBy(() -> new KafkaObservationSession.TopicEndPositions(
+        "matching.commands", StubSession.endOffsets(10L, 15)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new KafkaObservationSession.PartitionEndOffset(5, 0))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new KafkaObservationSession.PartitionCommittedOffset(14, 0))
+        .isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
@@ -268,13 +254,13 @@ class KafkaObservationHttpServerTest {
       logEndCaptures++;
       return new LogEndPositions(
           new TopicEndPositions("matching.commands", endOffsets(10L)),
-          new TopicEndPositions("matching.events", endOffsets(20L)));
+          new TopicEndPositions("matching.events", endOffsets(20L)), "AAAAAAAAAAAAAAAAAAAAAQ");
     }
 
     @Override
     public MatchingCommittedPositions captureMatchingCommittedPositions() {
       committedCaptures++;
-      final List<PartitionCommittedOffset> partitions = IntStream.range(0, 15)
+      final List<PartitionCommittedOffset> partitions = IntStream.range(0, 5)
           .mapToObj(partition -> new PartitionCommittedOffset(partition, 100L + partition))
           .toList();
       return new MatchingCommittedPositions("matching.commands", partitions);
@@ -283,7 +269,7 @@ class KafkaObservationHttpServerTest {
     @Override
     public CloseBarrierEvidence verifyCloseBarriers(CloseBarrierExpectation expectation) {
       barrierCaptures++;
-      final List<CloseBarrierRecord> records = IntStream.range(0, 15)
+      final List<CloseBarrierRecord> records = IntStream.range(0, 5)
           .mapToObj(
               partition -> new CloseBarrierRecord(partition, 10L + partition, "close-" + partition))
           .toList();
@@ -303,7 +289,7 @@ class KafkaObservationHttpServerTest {
     }
 
     private static List<PartitionEndOffset> endOffsets(long base) {
-      return endOffsets(base, 15);
+      return endOffsets(base, 5);
     }
 
     private static List<PartitionEndOffset> endOffsets(long base, int count) {

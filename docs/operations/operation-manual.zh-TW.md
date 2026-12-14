@@ -230,7 +230,7 @@ ctest --preset full-native-dev --output-on-failure
 
 ## 6. Market Reference artifact
 
-Risk 與 Matching 必須使用同一份核准的 Market Reference identity。Local production-like certification 也需要對應 trading day 的 delivery manifest。
+Risk 與 Matching 必須使用同一份當日 Market Reference identity。Local production-like certification 也需要對應 trading day 的 delivery manifest。
 
 Builder entry point：
 
@@ -238,46 +238,26 @@ Builder entry point：
 ./gradlew :tools:market-reference-builder:run --args='...'
 ```
 
-### 6.1 建立 review-only candidate
+### 6.1 建立唯一的當日 FINAL Artifact
 
-使用已捕捉的官方來源：
-
-```bash
-./gradlew :tools:market-reference-builder:run \
-  --args='candidate \
-    --trading-day 2026-08-11 \
-    --source-dir /secure/captures/2026-08-11 \
-    --output-dir /secure/market-reference-review'
-```
-
-Candidate 只供 review，不是可部署 artifact。
-
-### 6.2 建立 final artifact
-
-以下為重建 **2026-08-11 歷史交易日** 的範例，前提是已保存該交易日完整的官方
-來源及擷取時間。不能使用 `--fetch-live` 取得今天的資料，卻將
-`--trading-day` 指定為歷史日期；FINAL 的 TWSE 擷取日期必須等於目標交易日。
-若要取得當日即時官方來源，須改用實際當日交易日與 `--fetch-live`，並完成來源
-新鮮度及人工核准檢查。
+以下示範使用指定日期的已捕捉官方來源。只有交易日與官方來源日期一致時
+才能成功；當日即時來源改用 `--fetch-live`。不再需要前日 Artifact、
+人工核准或獨立的 SHA 輸入：
 
 ```bash
 ./gradlew :tools:market-reference-builder:run \
-  --args='final \
+  --args='build \
     --trading-day 2026-08-11 \
     --source-dir /secure/captures/2026-08-11 \
-    --approved-root /secure/market-reference/approved \
-    --approved-by trading-operator'
+    --output-root /absolute/path/to/SimpleMatch/config/market-reference/approved/local'
 ```
 
-有前一個核准 artifact 時，加入：
+Builder 將當日 symbol 獨立分配給五個 Owner，輸出 canonical JSON、
+自動計算的 runtime fingerprint（SHA-256）與 delivery manifest。
+已存在的當日輸出不可覆寫。Builder 不會自行 apply Kubernetes resource，
+也不會打開交易 session。
 
-```text
---previous-artifact /secure/market-reference/approved/YYYY-MM-DD/market_reference.json
-```
-
-Final artifact 會產生 canonical JSON、checksum、approval report 與 delivery plan。Builder 不會自行 apply Kubernetes resource，也不會打開交易 session。
-
-### 6.3 Certification 明確指定 trading day
+### 6.2 Certification 明確指定 trading day
 
 目前 Local `verifyKubernetes` 的 trading day 透過 Gradle property
 `-PkubernetesTradingDay=YYYY-MM-DD` 選擇，並須與核准的 FINAL artifact 一致。

@@ -3,8 +3,6 @@ package com.simplematch.persistence.store;
 import com.simplematch.contracts.matching.runtime.v1.DeterministicEventConflictException;
 import java.util.Arrays;
 import java.util.HexFormat;
-import java.util.List;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Stores exact final-event identity evidence for Persistence's critical consumer. */
@@ -17,46 +15,26 @@ final class MatchingEventInboxStore {
   }
 
   boolean claim(byte[] eventId, byte[] payloadSha256, long receivedAtUnixMs) {
-    final List<byte[]> existing =
-        jdbcTemplate.query(
-            """
-            SELECT payload_sha256
-            FROM persistence.matching_event_inbox
-            WHERE consumer_name = ? AND event_id = ?
-            """,
-            (resultSet, rowNumber) -> resultSet.getBytes("payload_sha256"),
-            CONSUMER_NAME,
-            eventId);
-    if (!existing.isEmpty()) {
-      assertMatchingHash(eventId, existing.getFirst(), payloadSha256);
-      return false;
-    }
-    try {
-      jdbcTemplate.update(
-          """
-          INSERT INTO persistence.matching_event_inbox (
-            consumer_name, event_id, payload_sha256, received_at_unix_ms
-          ) VALUES (?, ?, ?, ?)
-          """,
-          CONSUMER_NAME,
-          eventId,
-          payloadSha256,
-          receivedAtUnixMs);
+    final int inserted = jdbcTemplate.update(
+        """
+        INSERT INTO persistence.matching_event_inbox (
+          consumer_name, event_id, payload_sha256, received_at_unix_ms
+        ) VALUES (?, ?, ?, ?)
+        ON CONFLICT (consumer_name, event_id) DO NOTHING
+        """,
+        CONSUMER_NAME, eventId, payloadSha256, receivedAtUnixMs);
+    if (inserted == 1) {
       return true;
-    } catch (DuplicateKeyException duplicate) {
-      final byte[] racedHash =
-          jdbcTemplate.queryForObject(
-              """
-              SELECT payload_sha256
-              FROM persistence.matching_event_inbox
-              WHERE consumer_name = ? AND event_id = ?
-              """,
-              byte[].class,
-              CONSUMER_NAME,
-              eventId);
-      assertMatchingHash(eventId, racedHash, payloadSha256);
-      return false;
     }
+    final byte[] existingHash = jdbcTemplate.queryForObject(
+        """
+        SELECT payload_sha256
+        FROM persistence.matching_event_inbox
+        WHERE consumer_name = ? AND event_id = ?
+        """,
+        byte[].class, CONSUMER_NAME, eventId);
+    assertMatchingHash(eventId, existingHash, payloadSha256);
+    return false;
   }
 
   private void assertMatchingHash(byte[] eventId, byte[] existing, byte[] observed) {

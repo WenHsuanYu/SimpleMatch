@@ -180,9 +180,10 @@ migrations (#277/#278) as their dedicated nonprivileged migrators. It applies
 privileged publication phase and authenticated readiness check. No elevated
 database authority is granted to CDC roles; Connect registers only their
 dedicated credentials. Both critical RF1/RF3 recovery fixtures use this same
-restricted provisioning path. The separate Market Data capture fixture remains
-historical until #284 retires that path. These disposable tests prove the
-module-level migration and capture path, not deployed Local orchestration.
+restricted provisioning path. The critical CDC suite does not invoke the
+retired Market Data capture fixture; #284 owns cleanup of remaining legacy
+callers outside this suite. These disposable tests prove the module-level
+migration and capture path, not deployed Local orchestration.
 
 If publication provisioning or verification fails, preserve the original
 failure and report cleanup failures separately using SQLSTATE-only diagnostics.

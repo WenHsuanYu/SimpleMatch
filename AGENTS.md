@@ -7,6 +7,9 @@ These instructions apply to the whole repository.
 - Before any change, read the [development workflow](docs/development/development-workflow.md).
   Apply the steps and checks for the type of change.
 - Write acceptance criteria first. Then choose the smallest safe slice.
+- **Subtractive design.** Prefer removing code and interfaces when equivalent correctness, safety,
+  performance, and maintainability can be demonstrated. Build mature, stable architectures from
+  testable deep modules with high cohesion, low coupling, and least privilege.
 - Keep code, tests, documentation, the owning GitHub Issue, and configuration aligned in the same change. Use `tasks.md` only for historical
   navigation.
 - Do not widen scope without a concrete reason.
@@ -22,14 +25,9 @@ These instructions apply to the whole repository.
   Use `scripts/simplematch-clean-local-disk.sh` for routine cluster-wide CRI pruning under the documented ownership and namespace/PV checks.
   Keep daemon-wide Docker prune, broad selectors outside that workflow, and direct containerd snapshot deletion out of agent cleanup.
   Get separate explicit approval for registry manifest deletion and actual garbage collection.
-- For every project verification involving Kafka, first preserve existing
-  options with `export KAFKA_OPTS="${KAFKA_OPTS:-} -XX:NativeMemoryTracking=summary"`
-  in the invoking shell. The default expansion also works when the shell
-  enables `set -u` and `KAFKA_OPTS` was previously unset.
-  A host export does not propagate into Pods. Local Kafka broker and critical Connect
-  verification containers do not require NMT or jcmd. Local memory acceptance still requires
-  run-owned RSS, cgroup current/peak/limits/OOM and resource-limit evidence, failing closed
-  on missing or inconsistent core metrics. Host-side NMT is a separate diagnostic.
+- For Kafka-backed project verification, follow the
+  [Kafka verification diagnostics](docs/agents/kafka-verification-diagnostics.md)
+  before launching the run.
 - Before a deployment test applies resources or injects a fault, follow the
   [preflight for the selected runtime](docs/development/development-workflow.md#deployment-tests).
   [Record each deployment-test failure](docs/development/development-workflow.md#deployment-test-failures) before you close the run.
@@ -38,56 +36,57 @@ These instructions apply to the whole repository.
   Report a complete-local PASS only after the task succeeds with current run evidence and successful cleanup.
 - For current CDC transport and publication contracts, run `./gradlew verifyCdc`.
   Report results within the scope of the [CDC verification guide](docs/verification/cdc-publication-verification.md#evidence-layers).
+- For #315, remove custom implementation added under `tools/` since the issue began,
+  including code in already committed changes. Replace its duties with native,
+  maintained facilities such as Kubernetes/kubectl, Kafka CLI, PostgreSQL/psql,
+  Gradle and CTest, rather than relocating it to other custom tools or wrappers.
+  Preserve independent correctness and fail-closed acceptance criteria; when native
+  facilities cannot prove a contract, record an explicit blocker instead of keeping
+  the new custom verifier or silently removing the assertion. Do not remove unrelated
+  pre-existing tests or code. Follow the
+  [Local safety specification](docs/plans/matching-local-safety-and-verification.md).
 - Apply [PostgreSQL schema changes](docs/development/development-workflow.md#postgresql-migration-conventions)
   through versioned Flyway migrations with `simplematch.flyway-service`.
 - For Native C++ changes, follow [Native static analysis](docs/reference/native-static-analysis.md).
   Review ownership, protocol behavior, and hot-path costs.
+- **Clang-tidy findings.** Treat warnings, especially every `readability-function-size` threshold,
+  as design feedback. Analyze architecture, then module boundaries, then functions before choosing
+  a fix. Obtain an independent peer review of cross-module or architectural changes before
+  finalizing the implementation plan; preserve the analyzer and domain verification contracts.
 - For dependency lock issues, use [`--update-locks`](docs/development/dependencies.md#updating-dependency-locks) for the affected dependencies.
   Treat catalog or BOM version changes as separate dependency changes.
-- Checkstyle, PMD and clang-tidy rules are not frozen. Obtain explicit authorization from the responsible
-  human developer for each proposed rule, setting, scope or severity change before editing; follow the
-  [PMD quality policy](docs/reference/pmd-quality-policy.md) and [Native static analysis](docs/reference/native-static-analysis.md).
-  Record the approval, rationale and positive/negative validation in the owning Issue or ADR.
-  Preserve existing required gates and coverage; never change a rule merely to make a failing build pass.
-- Turn confirmed, mechanically detectable anti-patterns and deprecated APIs into explicitly authorized,
-  project-wide custom linter rules (Checkstyle, PMD, clang-tidy or ast-grep, as appropriate). Use existing
-  checks where sufficient; test rejected and permitted examples, scan applicable handwritten sources,
-  wire blocking CI checks for the existing CI analyzers, and keep ast-grep as an explicit,
-  local-only check (not a dependency of CI `staticAnalysis` or `verifyAll`). Document coverage
-  limits. Use behavioral tests for semantic invariants
-  that static analysis cannot reliably prove.
-- Resolve static-analysis findings in source when feasible. Verify the fix with tests.
-  Use `@SuppressWarnings` only when no viable source fix exists and the user explicitly approves it.
-  Limit the annotation to the affected code and record the reason locally.
+- For static-analysis findings, rule or severity changes, custom lint rules, and suppressions,
+  follow the [static-analysis change policy](docs/agents/static-analysis-changes.md)
+  before editing the source or analyzer configuration.
 
-## Layer 2: Default development workflow
-
-The development workflow defines the sequence for design, implementation, validation, documentation, and review.
-If a change crosses a service, messaging, or deployment boundary, evaluate the relevant cloud design patterns before coding.
-
-## Layer 3: Skill routing
+## Skill routing
 
 Select only the skills needed for the task from the current session's skill list.
 Read each selected `SKILL.md` before use. Follow its invocation conditions, including any requirement for explicit user selection.
 Apply each skill within the repository rules and the scope the user authorized for this task.
 Follow the development workflow if no applicable skill is available or permitted.
 
-## Agent skills
+## Task-specific references
 
-### Issue tracker
-
-Track executable work and its status in GitHub Issues. See the [issue tracker guide](docs/agents/issue-tracker.md).
-
-### Triage labels
-
-Use the [triage label mapping](docs/agents/triage-labels.md) when classifying issues.
-
-### Domain docs
-
-One root context map describes the bounded contexts. See the [domain docs guide](docs/agents/domain.md) for terminology and ADRs.
+- For GitHub Issue creation, status changes or work tracking, use the
+  [issue tracker guide](docs/agents/issue-tracker.md).
+- For Issue triage, use the [triage label mapping](docs/agents/triage-labels.md).
+- For domain vocabulary, bounded-context changes or ADR decisions, use the
+  [domain docs guide](docs/agents/domain.md).
+- For changes crossing service, messaging or deployment boundaries, evaluate the
+  cloud design patterns in the [development workflow](docs/development/development-workflow.md#cloud-design-pattern-checklist)
+  before coding.
 
 ## Commit message conventions
 
+- Commit a meaningful, coherent, verified change with an identifiable behavior,
+  safety, architectural, or maintenance outcome, not a trivial checkpoint merely to
+  satisfy an artificial size limit. Keep ordinary commits at **500 changed lines or
+  fewer** (additions plus deletions); split larger work by behavior and dependencies,
+  never by arbitrary line ranges. Inspect the exact staged scope and do not mix
+  unrelated work. A specifically authorized history squash may exceed this limit.
+- Preserve unfinished work as explicitly identified checkpoints when the user requests WIP
+  commits; report missing verification without claiming acceptance. Push only when authorized.
 - Start the subject with a capitalized imperative verb. Limit the subject to 50 characters. Omit a final period.
 - If the message has a body, separate it from the subject with a blank line.
   Wrap the body at 72 characters. Explain what changed and why.

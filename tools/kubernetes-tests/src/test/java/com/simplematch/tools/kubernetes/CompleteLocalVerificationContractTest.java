@@ -62,6 +62,9 @@ class CompleteLocalVerificationContractTest {
     final List<String> command = new ArrayList<>();
     command.add(repository.resolve("gradlew").toString());
     command.add("--no-daemon");
+    // These tests check Gradle task contracts, not configuration-cache support.
+    // A globally enabled cache must not mask the contract's own rejection reason.
+    command.add("--no-configuration-cache");
     command.add("--console=plain");
     command.addAll(List.of(arguments));
     final Path output = temporary.resolve(label + ".log");

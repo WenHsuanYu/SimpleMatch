@@ -54,12 +54,12 @@ constexpr auto kIntermediateDistinctSampleCount = 500'000;
 constexpr std::uint64_t kKiB = 1024;
 constexpr std::uint64_t kMiB = kKiB * kKiB;
 constexpr std::uint64_t kTwoGiB = 2 * kMiB * kKiB;
-constexpr std::size_t kFullBooks = 150;
-constexpr std::size_t kFullRestingPerSide = 4096;
-constexpr std::size_t kFullInputSlots = 1024;
-constexpr std::size_t kFullOutputSlots = 2'097'152;
-constexpr std::size_t kFullMaximumPending = 1'500'000;
-constexpr std::size_t kFullMaximumDistinct = 4'000'000;
+constexpr std::size_t kFullBooks = kLocalFiveFourHundredLimits.maximum_books_per_owner;
+constexpr std::size_t kFullRestingPerSide = kLocalFiveFourHundredLimits.maximum_resting_orders_per_side;
+constexpr std::size_t kFullInputSlots = kLocalFiveFourHundredLimits.input_capacity;
+constexpr std::size_t kFullOutputSlots = kLocalFiveFourHundredLimits.output_capacity;
+constexpr std::size_t kFullMaximumPending = kLocalFiveFourHundredLimits.maximum_pending_publications;
+constexpr std::size_t kFullMaximumDistinct = kLocalFiveFourHundredLimits.maximum_distinct_commands;
 constexpr std::size_t kFullCoreEvents =
     (kFullBooks * 2 * kFullRestingPerSide) + 1;
 constexpr std::size_t kSmallRestingPerSide = 8;
@@ -67,8 +67,8 @@ constexpr std::size_t kSmallInputSlots = 8;
 constexpr std::size_t kSmallOutputSlots = 32;
 constexpr std::size_t kSmallMaximumPending = 32;
 constexpr std::size_t kSmallMaximumDistinct = 128;
-constexpr std::size_t kLocalBooks = 400;
-constexpr std::size_t kLocalRestingPerSide = 1024;
+constexpr std::size_t kLocalBooks = kFullBooks;
+constexpr std::size_t kLocalRestingPerSide = kFullRestingPerSide;
 constexpr std::size_t kLocalOrders = kLocalBooks * 2 * kLocalRestingPerSide;
 constexpr std::size_t kLocalUuidRoleIndex = 17;
 constexpr std::size_t kLocalUuidSerialDigits = 12;
@@ -467,7 +467,7 @@ struct Local400Summary {
   std::size_t acknowledged_events{};
   std::size_t committed_commands{};
   std::size_t pending_publication_peak{};
-  bool observed_output_backpressure{};
+  bool observed_input_backpressure{};
   bool resumed_same_input{};
   MatchingRuntimeMetrics ring_metrics{};
   std::uint64_t publication_checksum{1469598103934665603ULL};
@@ -512,41 +512,36 @@ void verify_retryable_local_backpressure(
       after_refusal.next_commit_offset == before.next_commit_offset &&
       after_refusal.highest_contiguous_completed_offset ==
           before.highest_contiguous_completed_offset;
-  if (refused != PartitionReplayResult::kOutputBackpressured ||
+  if (refused != PartitionReplayResult::kInputBackpressured ||
       !expected_pending || !unchanged) {
     throw std::runtime_error(
-        "Full-output reservation did not preserve a retryable offset 2");
+        "Atomic command reservation did not preserve a retryable offset 2");
   }
 }
 
 void acknowledge_local_output(PartitionReplayCoordinator* coordinator,
                               std::int64_t offset, Local400Summary* summary) {
-  const auto publication = coordinator->next_unacknowledged_publication();
-  if (!publication.has_value() ||
-      publication->source_input_offset != offset ||
-      publication->output_index != 0 || publication->partition_id != 0 ||
-      publication->key.empty() || publication->value.empty() ||
+  const auto batch = coordinator->sealed_atomic_command();
+  if (!batch.has_value() || batch->source_offset != offset ||
+      batch->outputs.size() != 1 ||
       coordinator->next_commit_offset().has_value()) {
-    throw std::runtime_error("Missing/unexpected publication or early commit at offset " +
+    throw std::runtime_error("Missing/unexpected sealed batch or early commit at offset " +
                              std::to_string(offset));
   }
-  checksum_local_publication(&summary->publication_checksum, *publication);
-  const auto publication_id = coordinator->publication_id_for(offset, 0);
-  if (!publication_id.has_value() ||
-      coordinator->mark_publication_submitted(offset, 0, *publication_id) !=
-          PartitionReplayResult::kAccepted ||
-      coordinator->acknowledge_published(
-          *publication_id, MatchingPublicationDelivery::kPersisted) !=
-          PartitionReplayResult::kAccepted) {
-    throw std::runtime_error("Publication was not submitted/ACKed at offset " +
+  const auto& publication = batch->outputs.front();
+  if (publication.source_input_offset != offset ||
+      publication.output_index != 0 || publication.partition_id != 0 ||
+      publication.key.empty() || publication.value.empty()) {
+    throw std::runtime_error("Unexpected sealed publication at offset " +
+                             std::to_string(offset));
+  }
+  checksum_local_publication(&summary->publication_checksum, publication);
+  // Offline simulation of an already committed Kafka transaction.
+  if (!coordinator->acknowledge_atomic_commit(offset)) {
+    throw std::runtime_error("Atomic completion failed at offset " +
                              std::to_string(offset));
   }
   ++summary->acknowledged_events;
-  if (coordinator->next_commit_offset() != offset + 1 ||
-      !coordinator->acknowledge_commit(offset + 1)) {
-    throw std::runtime_error("ACK-before-commit failed at offset " +
-                             std::to_string(offset));
-  }
   ++summary->committed_commands;
 }
 
@@ -556,7 +551,7 @@ void verify_completed_local_fill(const PartitionReplayCoordinator& coordinator,
   if (result.accepted_commands != kLocalOrders + 1 ||
       result.acknowledged_events != kLocalOrders ||
       result.committed_commands != kLocalOrders + 1 ||
-      !result.observed_output_backpressure || !result.resumed_same_input ||
+      !result.observed_input_backpressure || !result.resumed_same_input ||
       status.state != PartitionSessionState::kOpen ||
       status.pending_input_count != 0 || status.pending_publication_count != 0 ||
       status.highest_contiguous_completed_offset !=
@@ -586,7 +581,7 @@ void ingest_and_complete_local_order(
   if (offset == 1) {
     verify_retryable_local_backpressure(coordinator, blocked_retry, symbol,
                                         side);
-    result->observed_output_backpressure = true;
+    result->observed_input_backpressure = true;
   }
   acknowledge_local_output(coordinator, offset, result);
   if (offset == kSecondFixtureOffset) {
@@ -612,10 +607,17 @@ Local400Summary local_400_fill_once() {
       limits.maximum_distinct_commands, limits.maximum_pending_publications);
 
   Local400Summary result;
-  if (coordinator.ingest(local_open_record()) != PartitionReplayResult::kAccepted ||
+  coordinator.enable_atomic_publication();
+  if (coordinator.ingest(local_open_record()) != PartitionReplayResult::kAccepted) {
+    throw std::runtime_error("Local five-partition Open Barrier was not accepted");
+  }
+  const auto open_batch = coordinator.sealed_atomic_command();
+  if (coordinator.status().state != PartitionSessionState::kAwaitingOpen ||
+      !open_batch.has_value() || open_batch->source_offset != 0 ||
+      !open_batch->outputs.empty() || coordinator.next_commit_offset().has_value() ||
+      !coordinator.acknowledge_atomic_commit(0) ||
       coordinator.status().state != PartitionSessionState::kOpen ||
-      coordinator.next_commit_offset() != 1 ||
-      !coordinator.acknowledge_commit(1)) {
+      coordinator.next_commit_offset().has_value()) {
     throw std::runtime_error("Local five-partition Open Barrier was not completed and committed");
   }
   ++result.accepted_commands;
@@ -655,7 +657,7 @@ void print_local_400_summary(const Local400Summary& summary) {
     throw std::runtime_error("Incorrect Local filled workload or ring high-water measurement");
   }
   std::cout << "LOCAL_400_POPULATED accepted=" << summary.accepted_commands
-            << " output_persisted_acks=" << summary.acknowledged_events
+            << " simulated_atomic_committed_events=" << summary.acknowledged_events
             << " completed_and_committed=" << summary.committed_commands
             << " input_high_water=" << summary.ring_metrics.input_high_watermark
             << " output_high_water=" << summary.ring_metrics.output_high_watermark
@@ -717,15 +719,15 @@ void run_local_400_memory_measurement(const LocalMemoryAdmission& admission) {
   if (first.publication_checksum != replay.publication_checksum ||
       first.pending_publication_peak != 1 ||
       replay.pending_publication_peak != 1 ||
-      !first.observed_output_backpressure || !first.resumed_same_input ||
-      !replay.observed_output_backpressure || !replay.resumed_same_input) {
+      !first.observed_input_backpressure || !first.resumed_same_input ||
+      !replay.observed_input_backpressure || !replay.resumed_same_input) {
     throw std::runtime_error("Local publication replay or backpressure resume did not match");
   }
   std::cout << "LOCAL_400_BACKPRESSURE_RESUMED=PASS"
                " rejected_offset=2 retried_offset=2"
-               " after_persisted_ack_and_contiguous_commit\n";
+               " after_simulated_atomic_commit\n";
   std::cout << "LOCAL_400_FULL_PENDING_RESIDENT_RSS=UNVERIFIED"
-               " reason=conservative_full_output_reservation"
+               " reason=one_atomic_command_in_flight"
                " pending_limit=819201 actual_pending_peak="
             << first.pending_publication_peak
             << " process_peak_rss_kib=" << after->ru_maxrss_kib
@@ -747,7 +749,7 @@ void print_layout_projection() {
             << sizeof(FingerprintMapProxy::value_type)
             << " ring_slot_storage_bytes=" << ring_slots
             << " core_event_reserved_bytes=" << core_event_reserve
-            << " four_million_map_value_lower_bound_bytes="
+            << " one_million_map_value_lower_bound_bytes="
             << proxy_map_value_lower
             << " fingerprint_map_nodes_at_constructor=0"
             << " pending_publications_preallocated_to_limit=false\n";
@@ -760,8 +762,8 @@ void print_layout_projection() {
 
 TEST(MatchingMemoryEnvelopeTest,
      ReportsSourceBackedLayoutWithoutAllocatingFullEnvelope) {
-  EXPECT_EQ(kFullCoreEvents, 1'228'801U);
-  EXPECT_EQ(kFullOutputSlots, 1U << 21);
+  EXPECT_EQ(kFullCoreEvents, 819'201U);
+  EXPECT_EQ(kFullOutputSlots, 1U << 20);
   EXPECT_GE(kFullOutputSlots, kFullCoreEvents + 1);
   EXPECT_GE(kFullMaximumPending, kFullCoreEvents);
   EXPECT_EQ(sizeof(std::array<std::uint8_t, 16>), 16U);
@@ -771,7 +773,7 @@ TEST(MatchingMemoryEnvelopeTest,
 
 void exercise_small_runtime(MatchingRuntime& runtime) {
   ASSERT_TRUE(runtime.submit(CoreCommand::open(
-      bounded_memory_context(), uuid("0198a001-0000-7000-8000-000000000001"), 15)).has_value());
+      bounded_memory_context(), uuid("0198a001-0000-7000-8000-000000000001"), 5)).has_value());
   ASSERT_EQ(runtime.process_one(), MatchingRuntimeStep::kProcessed);
   ASSERT_TRUE(runtime.take_output().has_value());
   ASSERT_EQ(runtime.output_size(), 0U);
@@ -808,19 +810,11 @@ void sample_small_runtime(const MemorySample& baseline,
   expect_small_ring_high_water(runtime);
 }
 
-void sample_small_coordinator(const MemorySample& baseline,
-                              const std::shared_ptr<OfflinePermit>& permit) {
-  PartitionReplayCoordinator coordinator(
+void reject_small_coordinator(const std::shared_ptr<OfflinePermit>& permit) {
+  EXPECT_THROW((PartitionReplayCoordinator(
       {.topic = "matching.commands", .partition = 0}, identity(), permit,
       make_core(1, kSmallRestingPerSide), kSmallInputSlots, kSmallOutputSlots,
-      kSmallMaximumDistinct, kSmallMaximumPending);
-  EXPECT_EQ(coordinator.runtime().maximum_output_events(), 17U);
-  EXPECT_EQ(coordinator.runtime().metrics().output_capacity, kSmallOutputSlots);
-  EXPECT_EQ(coordinator.status().pending_publication_count, 0U);
-  const auto after_coordinator = memory_sample();
-  ASSERT_TRUE(after_coordinator.has_value());
-  print_sample("small_coordinator", baseline,
-               test_support::checked_optional(after_coordinator));
+      kSmallMaximumDistinct, kSmallMaximumPending)), std::invalid_argument);
 }
 
 TEST(MatchingMemoryEnvelopeTest,
@@ -836,12 +830,11 @@ TEST(MatchingMemoryEnvelopeTest,
   ASSERT_TRUE(after_runtime_destroy.has_value());
   print_sample("small_runtime_destroyed", test_support::checked_optional(baseline),
                test_support::checked_optional(after_runtime_destroy));
-  sample_small_coordinator(test_support::checked_optional(after_runtime_destroy),
-                           permit);
+  reject_small_coordinator(permit);
 }
 
 TEST(MatchingMemoryEnvelopeTest,
-     SamplesBoundedFingerprintMapProxyWithoutFourMillionNodes) {
+     SamplesBoundedFingerprintMapProxyWithoutOneMillionNodes) {
   const auto baseline = memory_sample();
   if (!baseline.has_value()) {
     GTEST_SKIP() << "Linux /proc/self/status and getrusage are required";
@@ -861,7 +854,7 @@ TEST(MatchingMemoryEnvelopeTest,
   print_sample("proxy_map_8192_nodes", *baseline, test_support::checked_optional(populated));
   std::cout
       << "MEMORY_CAVEAT proxy_map_delta_is_not_coordinator_fingerprint_usage"
-         " and_cannot_extrapolate_four_million_entries_exactly\n";
+         " and_cannot_extrapolate_one_million_entries_exactly\n";
 }
 
 #ifdef __linux__
@@ -912,13 +905,13 @@ TEST(MatchingMemoryEnvelopeTest, RestoresAddressSpaceLimitAfterFatalAssertion) {
 // This measures an equivalent key/value tree shape, not the private
 // coordinator map or its Kafka ingestion, and never runs without two opt-ins.
 TEST(MatchingMemoryEnvelopeTest,
-     DISABLED_ProfilesFourMillionFingerprintMapProxyNodes) {
+     DISABLED_ProfilesOneMillionFingerprintMapProxyNodes) {
   const char* acknowledgement =
       std::getenv("SIMPLEMATCH_MEMORY_PROXY_APPROVAL");
   if (acknowledgement == nullptr ||
-      std::string_view(acknowledgement) != "RUN_4000000_PROXY_NODES") {
+      std::string_view(acknowledgement) != "RUN_1000000_PROXY_NODES") {
     GTEST_SKIP()
-        << "Set SIMPLEMATCH_MEMORY_PROXY_APPROVAL=RUN_4000000_PROXY_NODES "
+        << "Set SIMPLEMATCH_MEMORY_PROXY_APPROVAL=RUN_1000000_PROXY_NODES "
            "and --gtest_also_run_disabled_tests with an exact filter";
   }
 #ifdef __linux__
@@ -951,7 +944,7 @@ TEST(MatchingMemoryEnvelopeTest,
       ASSERT_TRUE(current.has_value());
       print_sample(index + 1 == kIntermediateDistinctSampleCount
                        ? "proxy_map_500000"
-                       : "proxy_map_4000000",
+                       : "proxy_map_1000000",
                    test_support::checked_optional(baseline), test_support::checked_optional(current));
     }
   }
@@ -1037,7 +1030,7 @@ TEST(MatchingMemoryEnvelopeTest,
                  test_support::checked_optional(after_coordinator));
   }
   std::cout << "MEMORY_CAVEAT full_profile_measures_construction_only"
-               " map_four_million_nodes_and_pending_1_5m_are_NOT_populated"
+               " map_one_million_nodes_and_pending_819201_are_NOT_populated"
                " 4GiB_peak_is_NOT_certified\n";
 #else
   GTEST_SKIP() << "Full memory profiling requires Linux";

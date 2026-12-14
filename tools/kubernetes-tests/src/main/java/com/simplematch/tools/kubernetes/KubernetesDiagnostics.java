@@ -3,6 +3,8 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,6 +54,13 @@ final class KubernetesDiagnostics {
             && !(pod.path("metadata").path("name").asText().startsWith("image-probe-")
                 && "Succeeded".equals(pod.path("status").path("phase").asText()))) {
           attempt(() -> log(pod, "diagnostics-" + pod.path("metadata").path("name").asText()));
+          if (pod.path("metadata").path("name").asText().startsWith("matching-")
+              && java.util.stream.StreamSupport.stream(
+                  pod.path("status").path("conditions").spliterator(), false)
+                  .noneMatch(condition -> "Ready".equals(condition.path("type").asText())
+                      && "True".equals(condition.path("status").asText()))) {
+            attempt(() -> matchingRuntime(pod));
+          }
         }
       }
     });
@@ -68,6 +77,23 @@ final class KubernetesDiagnostics {
       failures.stream().skip(1).forEach(first::addSuppressed);
       throw first;
     }
+  }
+
+  /** Records the native recovery state even when the main container cannot serve exec. */
+  void matchingRuntime(JsonNode pod) throws Exception {
+    final var metadata = pod.path("metadata");
+    final String name = metadata.path("name").asText();
+    final String namespace = metadata.path("namespace").asText();
+    final String uid = metadata.path("uid").asText();
+    if (!run.runId().equals(metadata.path("labels").path(OwnedNamespace.OWNER_LABEL).asText())
+        || !name.matches("matching-[0-4]") || namespace.isBlank() || uid.isBlank()) {
+      throw new IllegalArgumentException("Matching runtime diagnostic requires run-owned Pod");
+    }
+    final String endpoint = "/api/v1/namespaces/" + namespace + "/pods/" + name
+        + ":8081/proxy/runtime-metrics.json";
+    final var runtime = query(List.of("get", "--raw", endpoint));
+    write("diagnostics-" + name + "-runtime.json",
+        json.valueToTree(Map.of("podUid", uid, "runtime", runtime)));
   }
 
   /** Retains control-plane exits and failing/restarted component logs before node removal. */
@@ -149,7 +175,7 @@ final class KubernetesDiagnostics {
     Files.writeString(run.evidence().resolve(file + ".log"),
         "container=" + container + " previous=" + previous + "\n"
             + DiagnosticText.redact(result.output() + result.error()),
-        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        StandardOpenOption.CREATE, StandardOpenOption.APPEND, LinkOption.NOFOLLOW_LINKS);
     result.checked();
   }
 
@@ -160,7 +186,9 @@ final class KubernetesDiagnostics {
 
   private void write(String file, JsonNode document) throws Exception {
     Files.writeString(run.evidence().resolve(file),
-        json.writeValueAsString(DiagnosticText.redact(document)));
+        json.writeValueAsString(DiagnosticText.redact(document)),
+        StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+        StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
   }
 
   private void attempt(Observation observation) {

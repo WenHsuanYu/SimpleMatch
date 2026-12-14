@@ -451,9 +451,9 @@ public final class RiskMatchingScenario {
       Objects.requireNonNull(instrument, "instrument is required");
       Objects.requireNonNull(rule, "market rule is required");
 
-      if (expectedPartition < 0 || expectedPartition >= 15) {
+      if (expectedPartition < 0 || expectedPartition >= 5) {
         throw new IllegalArgumentException(
-            "expected partition must be in [0, 14]");
+            "expected partition must be in [0, 4]");
       }
     }
   }

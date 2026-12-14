@@ -29,7 +29,7 @@ in the [archived Taiwan event-driven refactor plan](../../../docs/archive/taiwan
 - The **operational control plane** carries the approved daily artifact, Kubernetes ownership,
   readiness, session time, operator commands, and admission state. It stays outside the native
   Matching core.
-- **Market Reference** is an offline builder. It produces one approved immutable artifact per
+- **Market Reference** is an offline builder. It produces one immutable artifact per
   Asia/Taipei trading day and is not deployed as a runtime service.
 - `matching-engine` is the native C++ owner of deterministic price-time order books. Java services
   own protocol, admission, account, persistence, projection, and operational boundaries.
@@ -44,11 +44,8 @@ flowchart LR
   TWSE[TWSE official sources] --> Builder[offline Market Reference builder]
   TPEx[TPEx official sources] --> Builder
   Rules[versioned Phase 1 rules] --> Builder
-  Previous[previous approved artifact] --> Builder
-  Builder --> Candidate[D-1 candidate and diff]
-  Candidate --> Final[trading-day final artifact]
-  Final --> Approval[operator approval report]
-  Approval --> Delivery[immutable ConfigMap or OCI data image]
+  Builder --> Final[one independent daily FINAL]
+  Final --> Delivery[immutable ConfigMap or OCI data image]
   Delivery --> Risk[risk-service]
   Delivery --> Matching[matching-0 through matching-4]
 ```
@@ -89,7 +86,7 @@ rebuildable, source-backed, and non-critical for trading admission.
 
 | Capability | Runtime | Target responsibility |
 | --- | --- | --- |
-| Offline Market Reference builder | Repository CLI/tool | Official-source acquisition, validation, stable routing, canonical artifact, and approval evidence |
+| Offline Market Reference builder | Repository CLI/tool | Official-source acquisition, deterministic per-day routing, validation and canonical artifact |
 | `quickfix-gateway` | Java, Spring, QuickFIX/J; one Phase 1 replica | FIX sessions, durable ingress, synchronous Risk submission, durable execution delivery, and operational admission |
 | `risk-service` | Java, Spring | Artifact validation, order/cancel admission, Account reservation orchestration, and `matching.commands` outbox |
 | `account-service` | Java, Spring | Daily notional-limit, position and reservation authority, with critical Matching Event application; not a general cash-ledger or settlement owner |

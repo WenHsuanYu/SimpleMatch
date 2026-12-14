@@ -31,8 +31,7 @@ public final class FinalMatchingEventTransportValidator {
   /**
    * Requires an event to originate from a partition of the selected Matching topology.
    *
-   * <p>The common wire schema permits partition identifiers 0 through 14. Kafka consumers
-   * additionally enforce the selected deployment's narrower physical partition range.
+   * <p>The common wire schema and physical Kafka topic both use five partitions.
    *
    * @param recordKey raw Kafka record key
    * @param recordPartition physical Kafka partition
@@ -44,9 +43,9 @@ public final class FinalMatchingEventTransportValidator {
       int recordPartition,
       FinalMatchingEventEnvelope envelope,
       int expectedPartitionCount) {
-    if (expectedPartitionCount != 5 && expectedPartitionCount != 15) {
+    if (expectedPartitionCount != 5) {
       throw new IllegalArgumentException(
-          "The selected Matching topology requires exactly 5 or 15 Kafka partitions");
+          "The Matching topology requires exactly 5 Kafka partitions");
     }
     requireKafkaRecord(recordKey, recordPartition, envelope);
     if (recordPartition < 0 || recordPartition >= expectedPartitionCount) {

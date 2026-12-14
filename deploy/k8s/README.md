@@ -140,25 +140,12 @@ The earlier Local Streamer Flyway Job added a 1 GiB bootstrap request and
 provisioned the `marketdata_streamer` schema. This Job is absent from the
 current Local UMD manifest. Managed overlay rollout is not certified.
 
-The following fresh Local startup procedure documents the retained ADR-0013 Market Data
-Connect/Projection implementation. It is not the ADR-0018 Unified Market Data target
-and does not satisfy ADR-0019 Database Bootstrap and fresh Flyway V1 acceptance.
-In the legacy procedure, complete PostgreSQL migrations and Kafka topic
-provisioning, start the two `market-data-connect` workers, and register
-`market-data-projection-outbox` on that cluster only. The connector uses `snapshot.mode=no_data`;
-the fresh procedure requires an empty outbox and no previous slot or publication. The run-owned
-deployment tool requires an active pgoutput slot with non-null restart and confirmed-flush LSNs,
-the expected single-table publication, and a streaming replication connection before creating
-the projection Deployment. Start critical trading workloads independently of this Market Data
-gate. Applying every Local resource simultaneously does not establish this startup contract.
-
-The dedicated worker group is `simplematch-market-data-connect-local`, with its own compacted
-`simplematch-market-data-connect-{configs,offsets,status}` topics (one partition each,
-respectively). The producer uses acks=all, idempotence and one in-flight request per connection;
-this conservative Local configuration is not a measured throughput limit or fault-recovery proof.
-The Local Compose profiles supply two corresponding workers; registration and capture validation
-must precede starting any external projection process. Do not use fresh initialization to recover
-an existing lost slot or WAL.
+The ADR-0013 Market Data Connect/Projection procedure is retired. Local does
+not register a Market Data Outbox connector or provision a second Market Data
+Connect worker group. Unified Market Data consumes the final `matching.events`
+source directly and persists source-backed progress in its own PostgreSQL
+schema. A successful Local deployment still requires a source-aligned
+startup and replay verification, not merely a valid manifest.
 
 The Local overlay deploys exactly five Matching owners with 400 books per owner,
 1,024 orders per side, 1,048,576 output slots, 819,201 pending publication slots and
@@ -213,14 +200,11 @@ fully graceful shutdown. Keep the current grace period; a longer timeout cannot 
 quorum. Preserved-volume recovery passed in these isolated trials, not a Kubernetes lifecycle or
 power-loss certification.
 
-The following placement rules describe retained manifests and their original
-verification scope. ADR-0018 supersedes the fifteen-owner final topology but does
-not prove these legacy resources have been retired or safely deployed as five owners.
-The former Standard-profile Local Kustomize patch removed physical-node anti-affinity and
-lowered Matching resource requests for fifteen logical owners. That is historical
-placement context, not the current Local five-owner rendering. The base, staging,
-and production templates retain their legacy three-CPU, fifteen-node contract
-pending the separately gated ADR-0018 cutover.
+ADR-0018 selects five Matching owners. The current base, staging, and production templates
+declare five StatefulSet replicas, retain hostname anti-affinity and the static CPU Manager
+node selector, and request three CPUs per Matching container. The `local` overlay also
+uses five owners but relaxes the dedicated-CPU placement and reduces CPU/memory resources.
+These rendered configurations are not evidence of five-owner deployment or stress certification.
 
 The historical resilience overlay used five replicated Java workloads,
 two replicas per workload, hostname spreading and a `minAvailable: 1` PDB.
@@ -408,20 +392,19 @@ Java CI runs this gate explicitly. Docker or fixture failures fail the gate inst
 
 ## Fixed Matching fleet
 
-This section documents the retained 15-ordinal base/Standard manifests.
-The accepted ADR-0018 target has five fixed Matching owners, each with up to 400
-books. Do not use the retained configuration or its historical verification
-as evidence of global source retirement or five-owner certification.
+The current `LOCAL_5_400` manifests declare five Matching owners, each with at most 400
+books. This source configuration is not evidence of deployed five-owner certification.
 
-`matching-statefulset.yaml` defines the Phase 1 fleet: fifteen StatefulSet ordinals map directly to
-Kafka partitions `0` through `14`. The workload obtains the ordinal from the StatefulSet
-`apps.kubernetes.io/pod-index` label, so the production cluster must support that label. The native
-runtime derives `matching-partition-%02d` from that ordinal and will process only after its own Lease
-observation produces a valid `PartitionOwnershipPermit`.
+`matching-statefulset.yaml` defines five StatefulSet ordinals mapped directly to Kafka
+partitions `0` through `4`. The workload obtains the ordinal from the StatefulSet
+`apps.kubernetes.io/pod-index` label, so the target cluster must support that label. The native
+runtime derives `matching-partition-%02d` from that ordinal and will process only after its own
+Lease observation produces a valid `PartitionOwnershipPermit`.
 
 Apply `matching-headless-service.yaml`, `matching-lease-rbac.yaml`, and
 `matching-partition-leases.yaml` before the StatefulSet. The Role intentionally has no `create`
-verb: all fifteen Lease objects are pre-created, and a pod may only get, patch, or update their known
+verb: all five Lease objects (`matching-partition-00` through `matching-partition-04`) are
+pre-created, and a pod may only get, patch, or update their known
 names. A holder identity contains the Pod UID, partition, and trading session. The workload renews
 every two seconds, treats a renewal as uncertain immediately, and self-fences after five seconds of
 unconfirmed renewal. A replacement waits for the old Lease to expire, acquires it, replays, and then
@@ -438,37 +421,31 @@ label only after CPU Manager static-policy certification.
 
 ### Matching capacity envelopes
 
-The base owns the bounded local defaults. Staging and production share
-`overlays/matching-high-capacity-patch.yaml`. Kustomize must render these values:
+The base owns the single `LOCAL_5_400` capacity contract. Local scheduling
+changes resources but does not override Matching capacity.
 
-| Overlay | Orders per side per book | Output ring slots | Pending publications | Distinct commands | Matching Pod QoS |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Base (Standard) | 1,024 | 524,288 | 524,288 | 500,000 | Burstable |
-| Local `LOCAL_5_400` | 1,024 | 1,048,576 | 819,201 | 1,000,000 | Burstable |
-| Staging | 4,096 | 2,097,152 | 1,500,000 | 4,000,000 | Guaranteed |
-| Production | 4,096 | 2,097,152 | 1,500,000 | 4,000,000 | Guaranteed |
+| Orders per side per book | Output ring slots | Pending publications | Distinct commands |
+| ---: | ---: | ---: | ---: |
+| 1,024 | 1,048,576 | 819,201 | 1,000,000 |
 
 The Local design goal fills both sides of 400 books once: `400 × 2 × 1024 + 1 = 819201`
-distinct commands including the session barrier. The Standard 150-book capacity contract
-remains available as a separate profile. The promotion-template goal fills, cancels,
-and refills both sides once: `150 × 2 × 4096 × 3 + 1 = 3686401` distinct commands.
+distinct commands including the session barrier. There is no separate runtime
+Standard or high-capacity profile.
 The output ring must hold `book_count × 2 × orders_per_side + 2` slots, including the end marker.
 The pending-publication limit must be at least `book_count × 2 × orders_per_side + 1`.
-The Standard approved market-reference artifact assigns 1,928 instruments to 15 partitions,
-or 128/129 books per owner. The Local approved artifact uses five owners and a maximum
+The historical Standard approved market-reference artifact is retained as immutable
+first-day provenance only. The Local approved artifact uses five owners and a maximum
 of 400 books per owner; a session pins one matching topology profile.
 
-The staging and production entries are offline configuration templates. Their acceptance is
-limited to rendered manifest/schema consistency and capacity arithmetic; the Local
-400-book fill-once workload has its own measured Native Gate 3 acceptance. An additional
-Core-only high fill-cancel-refill run is retained as optional measurement evidence.
+The staging and production entries are offline configuration templates, not supported
+verification profiles. Native Core-only measurements do not establish deployed acceptance.
 
-The standard artifact source is the reviewed immutable `matching-daily-artifact` ConfigMap, whose
+The daily artifact is delivered through an immutable `matching-daily-artifact` ConfigMap, whose
 `market_reference.json` and external `market_reference.sha256` are mounted at
 `/etc/simplematch/market-reference/market_reference.json` and
 `/etc/simplematch/market-reference/market_reference.sha256`. Create the immutable session ConfigMap
 from `matching-session-config.example.yaml` only after replacing its trading-day, session-ID, and
-Matching image-digest placeholders. The daily artifact ConfigMap itself is generated from approved
+Matching image-digest placeholders. The daily artifact ConfigMap itself is generated from validated
 canonical bytes and is never changed during an open session. Risk and Matching must use the same
 artifact checksum, trading day, and image digest before the Gateway can open.
 
@@ -486,9 +463,11 @@ image digests before deployment.
 without a live cluster. See the [validation scope](../../docs/verification/manifest-validation.md). The normal recovery procedure is in
 [Matching fleet recovery](../../services/docs/platform/matching-fleet-recovery.md).
 
-The Standard 15-owner live check is `scripts/verify-matching-fleet-live.sh` and requires
-real digest-pinned images, current per-ordinal Lease holders, Bound ReadWriteOncePod PVCs,
-and 15 distinct nodes. It is not the five-owner Local Gate 4 verification owner. The complete Kafka, PostgreSQL, and external
+The five-owner live check is `scripts/verify-matching-fleet-live.sh` and requires
+real digest-pinned images or the exact selected Local image, current per-ordinal
+Lease holders with process incarnations, and Bound ReadWriteOncePod PVCs.
+Select `--allow-shared-node` for the three-worker Local cluster. This focused
+check is not a substitute for the full Gate 4 stress verification. The complete Kafka, PostgreSQL, and external
 QuickFIX sequence is recorded in
 [Production Live Certification](../../docs/verification/local-production-like-certification.md).
 
@@ -496,6 +475,6 @@ The current complete-local selection is `./gradlew --no-daemon verifyAll`.
 Its `verifyKubernetes` owner builds run-owned images and runs the selected
 Kubernetes `resting-buy` scenario against disposable infrastructure.
 The former Shell production-like aggregate and independent Compose phases retired
-under Issue #202 S5 P5b. This selected scenario does not certify 15 physical
-nodes or an external production runtime. The historical investigation is in
+under Issue #202 S5 P5b. This selected scenario does not certify an external
+production runtime. The historical investigation is in
 [Historical local production-like Kubernetes workload startup investigation](../../docs/archive/local-production-like-kubernetes-workload-startup.md).

@@ -42,7 +42,7 @@ CREATE TABLE quickfix_gateway.fix_delivery_intents
     CONSTRAINT ck_qfg_delivery_id CHECK (OCTET_LENGTH(delivery_id) = 32),
     CONSTRAINT ck_qfg_delivery_event_id CHECK (OCTET_LENGTH(event_id) = 32),
     CONSTRAINT ck_qfg_delivery_index CHECK (delivery_index >= 0 AND delivery_index <= 1),
-    CONSTRAINT ck_qfg_delivery_partition CHECK (source_partition BETWEEN 0 AND 14),
+    CONSTRAINT ck_qfg_delivery_partition CHECK (source_partition BETWEEN 0 AND 4),
     CONSTRAINT ck_qfg_delivery_offset CHECK (source_offset >= 0),
     CONSTRAINT ck_qfg_delivery_session CHECK (LENGTH(TRIM(session_id)) > 0),
     CONSTRAINT ck_qfg_delivery_identity CHECK (
@@ -79,7 +79,7 @@ CREATE TABLE quickfix_gateway.matching_consumer_progress
     last_processed_offset BIGINT     NOT NULL,
     updated_at_unix_ms   BIGINT      NOT NULL,
     PRIMARY KEY (consumer_name, partition_id),
-    CONSTRAINT ck_qfg_progress_partition CHECK (partition_id BETWEEN 0 AND 14),
+    CONSTRAINT ck_qfg_progress_partition CHECK (partition_id BETWEEN 0 AND 4),
     CONSTRAINT ck_qfg_progress_offset CHECK (last_processed_offset >= 0),
     CONSTRAINT ck_qfg_progress_updated_at CHECK (updated_at_unix_ms >= 0)
 );
@@ -97,7 +97,7 @@ CREATE TABLE quickfix_gateway.matching_consumer_quarantines
     quarantined_at_unix_ms BIGINT       NOT NULL,
     recovered_at_unix_ms   BIGINT,
     PRIMARY KEY (consumer_name, topic, partition_id, offset_value),
-    CONSTRAINT ck_qfg_quarantine_partition CHECK (partition_id BETWEEN 0 AND 14),
+    CONSTRAINT ck_qfg_quarantine_partition CHECK (partition_id BETWEEN 0 AND 4),
     CONSTRAINT ck_qfg_quarantine_offset CHECK (offset_value >= 0),
     CONSTRAINT ck_qfg_quarantine_event_id CHECK (event_id IS NULL OR OCTET_LENGTH(event_id) = 32),
     CONSTRAINT ck_qfg_quarantine_payload_hash CHECK (OCTET_LENGTH(payload_sha256) = 32),

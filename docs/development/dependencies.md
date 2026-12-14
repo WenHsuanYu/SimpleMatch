@@ -57,15 +57,13 @@ This repo's Java dependencies use an explicit ownership model.
   not manage the compiler artifact. The Flyway Gradle plugin remains an explicit build-tool
   artifact, aligned with Spring Boot 4.1's Flyway line, because the BOM has no constraint for that
   plugin artifact.
-- The retained legacy `services/marketdata-streamer` module uses the shared PostgreSQL datasource, Spring JDBC, and the
-  service-owned Flyway plugin. Its existing `test` task includes a disposable PostgreSQL 18.4
-  and Kafka 4.4.0 fixture for durable acceptance and listener retry. Docker is required for
-  that integration test; it does not substitute H2 or a mock broker. ADR-0018
-  retires this separate Streamer from the accepted runtime target. The module's
-  continued presence and historical tests are not global cutover evidence.
+- Unified Market Data is the sole Market Data service in the active Gradle
+  application. It owns its fresh PostgreSQL V1 and consumes `matching.events`
+  directly; the former Streamer and Projection are not build modules.
 - Database-backed service tests use isolated PostgreSQL databases through Testcontainers.
   Pure validation and dependency-error cases use mocks; configuration-only tests open no connection.
-  H2 dependencies and runtime compatibility are removed. Historical migration SQL remains versioned.
+  H2 dependencies and runtime compatibility are removed. Current service
+  owners install their fresh V1 schemas without historical upgrade migrations.
   The [cutover record](../plans/archive/h2-removal.md) distinguishes source changes from completed execution.
 
 
@@ -164,7 +162,7 @@ without moving unused capabilities or unrelated ports to a new baseline.
 OpenSSL uses the maintained 3.5 LTS branch; curl uses its supported security
 patch level. Neither requires a local overlay or an application-specific fork.
 
-The active `full-native-dev` Linux dependency closure resolves these direct
+The pinned `full-native-dev` Linux dependency closure selects these direct
 ports (a `#N` suffix identifies the vcpkg packaging revision):
 
 | Port | Resolved version |
@@ -233,8 +231,15 @@ The main configuration policies are:
 
 All presets inherit the common Ninja and vcpkg toolchain configuration from the hidden
 `vcpkg-base` preset. Before configuring locally, set `VCPKG_ROOT` to a bootstrapped
-checkout of the pinned vcpkg revision above. Keep existing build trees separate
-when evaluating different dependency closures.
+checkout of the pinned vcpkg revision above. Verify both the Git commit with
+`git -C "$VCPKG_ROOT" rev-parse HEAD` and the CLI with `"$VCPKG_ROOT/vcpkg" version`.
+An older checkout or CLI can fail version resolution even when the baseline
+commit is available locally. Bootstrap the pinned checkout again before retrying.
+After a successful configure, verify the resolved packages in the preset's
+`vcpkg_installed` directory. For Kafka runtime verification, check the linked
+client version as well; an earlier installation or this version table is not
+evidence of the current build. Keep existing build trees separate when evaluating
+different dependency closures.
 
 ## Notes
 

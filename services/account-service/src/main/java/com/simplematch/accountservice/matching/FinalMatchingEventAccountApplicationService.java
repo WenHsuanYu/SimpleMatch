@@ -3,6 +3,7 @@ package com.simplematch.accountservice.matching;
 import com.simplematch.accountservice.reservation.AccountMatchingExecutionHandler;
 import com.simplematch.accountservice.reservation.MatchingAccountEffect;
 import com.simplematch.accountservice.store.JdbcFinalMatchingEventAccountInbox;
+import com.simplematch.config.delivery.KafkaMatchingReadCursor.ReadPosition;
 import java.time.Clock;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
@@ -33,20 +34,43 @@ public class FinalMatchingEventAccountApplicationService
   @Transactional(timeout = TRANSACTION_TIMEOUT_SECONDS)
   public FinalMatchingEventAccountOutcome apply(
       FinalMatchingEventAccountCommand command, int kafkaPartition, long kafkaOffset) {
+    final long now = clock.millis();
+    final var outcome = applyEffects(command, now);
+    if (outcome == FinalMatchingEventAccountOutcome.DUPLICATE) {
+      inbox.recordRawDuplicateProgress(kafkaPartition, kafkaOffset, now);
+    } else {
+      inbox.recordProgress(kafkaPartition, kafkaOffset, now);
+    }
+    return outcome;
+  }
+
+  /** Persists one externally verified ordered Kafka record in the Account transaction. */
+  @Override
+  @Transactional(timeout = TRANSACTION_TIMEOUT_SECONDS)
+  public FinalMatchingEventAccountOutcome applyVerified(
+      FinalMatchingEventAccountCommand command, ReadPosition position) {
+    Objects.requireNonNull(position, "verified Kafka position");
+    final long now = clock.millis();
+    final var outcome = applyEffects(command, now);
+    inbox.recordVerifiedProgress(
+        position, command.eventId().bytes(), now,
+        outcome == FinalMatchingEventAccountOutcome.DUPLICATE);
+    return outcome;
+  }
+
+  private FinalMatchingEventAccountOutcome applyEffects(
+      FinalMatchingEventAccountCommand command, long now) {
     final FinalMatchingEventAccountCommand finalCommand =
         Objects.requireNonNull(command, "command");
-    final long now = clock.millis();
     if (!inbox.claim(
         finalCommand.eventId().bytes(),
         finalCommand.payloadFingerprint().bytes(),
         now)) {
-      inbox.recordProgress(kafkaPartition, kafkaOffset, now);
       return FinalMatchingEventAccountOutcome.DUPLICATE;
     }
     for (MatchingAccountEffect effect : finalCommand.effects()) {
       matchingExecutionHandler.apply(effect);
     }
-    inbox.recordProgress(kafkaPartition, kafkaOffset, now);
     return FinalMatchingEventAccountOutcome.APPLIED;
   }
 }

@@ -54,24 +54,18 @@ must fail verification rather than being replaced by an optimistic report.
 
 ## Additional transport regression scope
 
-`OutboxCdcIntegrationTest` still selects
-`MarketDataCdcPublication`, `MarketDataCdcRecovery` and
-`MarketDataCdcResourcePressure` regressions for the existing
-`market_data_projection.market_data_events_outbox` source. They verify
-the **legacy Projection CDC dependency seam**, including retained intents,
-worker/broker recovery, lost slot recovery and critical-capture isolation.
-Their RF3/15-partition fixture does not establish current five-owner
-Unified Market Data source integrity, public FIX continuity or deployed
-recovery. Do not remove these tests until replacement coverage is
-explicitly reviewed under the test lifecycle policy.
+`OutboxCdcIntegrationTest` now selects the two restricted critical Outbox
+publications and their failure/replay cases, including RF1/RF3 Kafka broker
+outages and actual Connect-process termination. Both Risk and Account are
+observed through real PostgreSQL, Debezium and Kafka; no legacy Market Data
+Projection or Streamer CDC scenario is part of this test owner. The RF3
+scenario retains exact broker topology and acknowledged-publication checks;
+unknown ACK or incomplete checkpoint recovery is a failure.
 
-The RF3 intact-WAL scenario independently waits for the dedicated probe
-partition's two surviving in-sync replicas, rather than assuming readiness
-from the output partition. It verifies their run-owned broker identities
-and port bindings before constructing the fresh producer. The stopped
-broker remains stopped; the probe still requires exactly one acknowledged
-record, and full publication/checkpoint recovery after broker restoration
-remains mandatory. An unknown probe ACK remains a test failure.
+This component suite does **not** prove current five-partition Unified Market
+Data history, public FIX continuity, or Kubernetes owner replacement. #282
+owns the UMD source/gRPC contract, #285 the Local startup boundary, and
+#268/#269/#286 the distinct deployed/final certification requirements.
 
 The current Unified Market Data source and Local contract belong to
 [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md),

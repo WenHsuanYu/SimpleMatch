@@ -13,6 +13,7 @@ import com.simplematch.quickfixgateway.operations.live.AdminKafkaAdmissionClient
 import com.simplematch.quickfixgateway.operations.live.GatewayLiveStatusClient;
 import com.simplematch.quickfixgateway.operations.live.JdkStatusDocumentClient;
 import com.simplematch.quickfixgateway.operations.live.KafkaAdmissionClient;
+import com.simplematch.quickfixgateway.operations.live.KafkaCommittedVisibleBacklogReader;
 import com.simplematch.quickfixgateway.operations.live.LiveTradingSystemObservationCollector;
 import com.simplematch.quickfixgateway.operations.live.StatusDocumentClient;
 import java.net.http.HttpClient;
@@ -63,16 +64,30 @@ public class QuickFixGatewayLiveObservationConfiguration {
       CriticalConsumerOperationalStatusProvider quickFixCriticalConsumerOperationalStatusProvider,
       QuickFixFinalMatchingEventStatus quickFixFinalMatchingEventStatus,
       ExecutorService gatewayLiveObservationExecutor,
-      MatchingTopologyProfile profile) {
+      MatchingTopologyProfile profile,
+      KafkaCommittedVisibleBacklogReader gatewayCommittedVisibleBacklogReader) {
     return new GatewayLiveStatusClient(
         documents,
         properties.endpoints(),
         () ->
             quickFixCriticalConsumerOperationalStatusProvider.current(
-                quickFixFinalMatchingEventStatus.committedOffsets(),
-                quickFixFinalMatchingEventStatus.oldestUnprocessedAgeMillis()),
+                quickFixFinalMatchingEventStatus::oldestUnprocessedAgeMillis),
         gatewayLiveObservationExecutor,
-        profile);
+        profile,
+        gatewayCommittedVisibleBacklogReader);
+  }
+
+  /** Creates the independent read-committed observer; it never joins or commits consumer groups. */
+  @Bean
+  KafkaCommittedVisibleBacklogReader gatewayCommittedVisibleBacklogReader(
+      Admin gatewayAdmissionKafkaAdmin,
+      org.springframework.boot.kafka.autoconfigure.KafkaProperties bootKafka,
+      KafkaProperties kafkaProperties,
+      GatewayLiveObservationProperties properties,
+      MatchingTopologyProfile profile) {
+    return new KafkaCommittedVisibleBacklogReader(gatewayAdmissionKafkaAdmin,
+        bootKafka.buildConsumerProperties(), kafkaProperties.topics().matchingEvents(),
+        profile.partitionCount(), properties.requestTimeout());
   }
 
   /** Creates a dedicated Kafka Admin connection for admission observation. */
@@ -96,7 +111,6 @@ public class QuickFixGatewayLiveObservationConfiguration {
         gatewayAdmissionKafkaAdmin,
         kafkaProperties.topics().matchingCommands(),
         kafkaProperties.topics().matchingEvents(),
-        properties.consumerGroups(),
         properties.requestTimeout(),
         quickFixGatewayClock,
         profile);
@@ -127,7 +141,9 @@ public class QuickFixGatewayLiveObservationConfiguration {
   /** Publishes complete observations on the bounded scheduler. */
   @Bean
   GatewayLiveObservationReporter gatewayLiveObservationReporter(
-      TradingSystemObservationCollector collector, GatewayOperationalController controller) {
-    return new GatewayLiveObservationReporter(collector, controller);
+      TradingSystemObservationCollector collector, GatewayOperationalController controller,
+      GatewayLiveStatusClient statusClient) {
+    return new GatewayLiveObservationReporter(
+        collector, controller, () -> java.util.Optional.of(statusClient.riskStatus()));
   }
 }

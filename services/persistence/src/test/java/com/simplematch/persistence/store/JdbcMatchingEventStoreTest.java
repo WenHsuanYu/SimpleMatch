@@ -57,7 +57,7 @@ class JdbcMatchingEventStoreTest {
   }
 
   @Test
-  void storesTheInboxTradeBothFillLegsAndOrderProjectionsAtomically() throws Exception {
+  void storesTheInboxTradeBothFillLegsAndOrderProjections() throws Exception {
     final FinalMatchingEventEnvelope envelope = envelope(1_000_000);
 
     assertThat(store.persist(envelope, 0, 0L, 1_000L))

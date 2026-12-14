@@ -3,6 +3,7 @@ package com.simplematch.quickfixgateway.fix;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -10,12 +11,16 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import quickfix.Application;
@@ -61,6 +66,101 @@ public class PreparedFixSubmission {
       DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS")
           .withLocale(Locale.ROOT)
           .withZone(ZoneOffset.UTC);
+
+  /** One immutable authenticated IOC order for the bounded multi-owner scenario. */
+  public record IocOrder(String clOrdId, UUID accountId, String symbol,
+      long quantity, long priceUnits) {
+    /** Rejects malformed inputs before any authenticated submission. */
+    public IocOrder {
+      Objects.requireNonNull(accountId);
+      if (clOrdId == null || !clOrdId.matches("[A-Za-z0-9-]{1,64}")
+          || symbol == null || symbol.isBlank() || quantity <= 0L || priceUnits <= 0L) {
+        throw new IllegalArgumentException("Invalid bounded IOC input");
+      }
+    }
+  }
+
+  /** Retains both physical FIX replies for the exact submitted ClOrdID. */
+  public record IocReceipt(String clOrdId, String orderId, String acceptedExecId,
+      int acceptedSequence, String terminalExecId, int terminalSequence) {}
+
+  /** Monotonic bounds of actual sends and replies, excluding logon and teardown. */
+  public record IocBatch(List<IocReceipt> receipts, long firstWaveNanos, long lastReplyNanos) {}
+
+  /**
+   * Sends each bounded wave before waiting for any of its replies, using one real TLS session.
+   * The caller selects genuine routed orders and independently verifies all durable effects.
+   */
+  public IocBatch runIocBatch(List<IocOrder> requested, int waveSize,
+      CountDownLatch firstWaveSent) throws Exception {
+    return runIocBatch(requested, waveSize, firstWaveSent, () -> null);
+  }
+
+  /** Requalifies admission between completed waves without splitting the real FIX session. */
+  public IocBatch runIocBatch(List<IocOrder> requested, int waveSize,
+      CountDownLatch firstWaveSent, Callable<Void> betweenWaves) throws Exception {
+    final var orders = List.copyOf(requested);
+    Objects.requireNonNull(firstWaveSent);
+    Objects.requireNonNull(betweenWaves);
+    if (orders.isEmpty() || orders.size() > 1000 || waveSize < 1 || waveSize > 25
+        || orders.stream().map(IocOrder::clOrdId).distinct().count() != orders.size()) {
+      throw new IllegalArgumentException("IOC batch must have unique IDs and bounded waves");
+    }
+    final int timeout = integerEnvironment("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS",
+        "300", 1, 300);
+    final var directory = requiredPath("SIMPLEMATCH_RETAINED_FIX_STATE_DIR");
+    Files.createDirectories(directory);
+    final var settings = new SessionSettings(writeInitiatorConfig(directory,
+        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_HOST"), positivePort("SIMPLEMATCH_LIVE_FIX_PORT"),
+        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SENDER_COMP_ID", "CLIENT"),
+        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TARGET_COMP_ID", "SIMPLEMATCH"),
+        dictionaryPath()).toString());
+    FixInitiatorSecurity.configure(settings, this::environmentValue);
+    final var application = new PreparedInitiatorApplication();
+    final var observer = new FixWireLogObserver(
+        new CredentialRedactingFixLogFactory(new FileLogFactory(settings)));
+    final var initiator = new SocketInitiator(application, new FileStoreFactory(settings),
+        settings, observer, new DefaultMessageFactory());
+    try {
+      initiator.start();
+      assertThat(application.awaitLogon(timeout)).as("batch FIX logon").isTrue();
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
+      final var receipts = new ArrayList<IocReceipt>(orders.size());
+      long firstWaveNanos = 0;
+      for (int start = 0; start < orders.size(); start += waveSize) {
+        final var wave = orders.subList(start, Math.min(orders.size(), start + waveSize));
+        for (var input : wave) {
+          remainingSeconds(deadline);
+          final var order = newOrder(input.clOrdId(), input.symbol(),
+              Long.toString(input.quantity()), BigDecimal.valueOf(input.priceUnits(), 4)
+                  .toPlainString(), input.accountId().toString(), "3");
+          order.setChar(Side.FIELD, '1');
+          assertThat(Session.sendToTarget(order, application.sessionId())).isTrue();
+        }
+        if (start == 0) {
+          firstWaveNanos = System.nanoTime();
+          firstWaveSent.countDown();
+        }
+        receipts.addAll(application.collectIocWave(wave, deadline));
+        if (start + wave.size() < orders.size()) {
+          betweenWaves.call();
+          remainingSeconds(deadline);
+        }
+      }
+      remainingSeconds(deadline);
+      return new IocBatch(List.copyOf(receipts), firstWaveNanos, System.nanoTime());
+    } finally {
+      initiator.stop(true);
+    }
+  }
+
+  private static int remainingSeconds(long deadline) throws TimeoutException {
+    final long nanos = deadline - System.nanoTime();
+    if (nanos <= 0L) {
+      throw new TimeoutException("Bounded IOC batch expired");
+    }
+    return Math.toIntExact(Math.ceilDiv(nanos, TimeUnit.SECONDS.toNanos(1)));
+  }
 
   /** Runs one prepared FIX submission using the configured endpoint and handoff files. */
   public void runPreparedSubmission() throws Exception {
@@ -453,6 +553,32 @@ public class PreparedFixSubmission {
 
     boolean awaitLogon(int timeoutSeconds) throws InterruptedException {
       return logonLatch.await(timeoutSeconds, TimeUnit.SECONDS);
+    }
+
+    List<IocReceipt> collectIocWave(List<IocOrder> orders, long deadline) throws Exception {
+      final var receipts = new ArrayList<IocReceipt>(orders.size());
+      for (var order : orders) {
+        final String id = order.clOrdId();
+        final var accepted = awaitExecutionReport(id, remainingSeconds(deadline));
+        assertThat(accepted.getChar(ExecType.FIELD))
+            .as("Expected pending-new IOC report for %s", id).isEqualTo('A');
+        final var terminal = awaitExecutionReport(id, remainingSeconds(deadline));
+        assertThat(terminal.getChar(ExecType.FIELD)).isEqualTo('4');
+        assertThat(terminal.getChar(OrdStatus.FIELD)).isEqualTo('4');
+        assertThat(accepted.getString(OrderID.FIELD)).isEqualTo("O-" + id);
+        assertThat(terminal.getString(OrderID.FIELD)).isEqualTo("O-" + id);
+        final String acceptedId = accepted.getString(ExecID.FIELD);
+        final String terminalId = terminal.getString(ExecID.FIELD);
+        assertThat(acceptedId).isNotBlank().isNotEqualTo(terminalId);
+        assertThat(terminalId).isNotBlank();
+        final int acceptedSeq = accepted.getHeader().getInt(MsgSeqNum.FIELD);
+        final int terminalSeq = terminal.getHeader().getInt(MsgSeqNum.FIELD);
+        assertThat(acceptedSeq).isPositive();
+        assertThat(terminalSeq).isGreaterThan(acceptedSeq);
+        receipts.add(new IocReceipt(id, "O-" + id, acceptedId, acceptedSeq,
+            terminalId, terminalSeq));
+      }
+      return List.copyOf(receipts);
     }
 
     ExecutionReport awaitExecutionReport(String clOrdId, int timeoutSeconds) throws Exception {

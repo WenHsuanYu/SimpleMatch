@@ -54,7 +54,7 @@ class AccountFreshSchemaAuthorizationTest {
       assertThat(PostgresMigration.install(administrator, database.ownership(),
           database.dataSource(Principal.ACCOUNT_MIGRATOR), runtime,
           PostgresMigration.Owner.ACCOUNT, "classpath:db/migration/account-service",
-          AccountRuntimeGrants.current())).isOne();
+          AccountRuntimeGrants.current())).isEqualTo(2);
       assertThat(PostgresMigration.install(administrator, database.ownership(),
           database.dataSource(Principal.ACCOUNT_MIGRATOR), runtime,
           PostgresMigration.Owner.ACCOUNT, "classpath:db/migration/account-service",
@@ -185,6 +185,9 @@ class AccountFreshSchemaAuthorizationTest {
       assertThat(auditor.queryForObject(
           "SELECT count(*) FROM account_service.matching_event_inbox", Integer.class)).isOne();
       assertThat(inbox.loadLastProcessedOffsets()).containsEntry(0, 1L);
+      assertThatThrownBy(() -> inbox.recordProgress(5, 2L, 100L))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("between 0 and 4");
     }
   }
 

@@ -74,7 +74,7 @@ public final class QuickFixGatewayTestDatabase implements AutoCloseable {
     return source;
   }
 
-  /** Installs or validates the fresh Gateway V1 and its exact Runtime policy. */
+  /** Installs or validates Gateway migrations and their exact Runtime policy. */
   public int install() throws SQLException {
     try (var admin = administrator(); var runtime = login(Principal.QUICKFIX_RUNTIME)) {
       return PostgresMigration.install(admin, ownership, source(Principal.QUICKFIX_MIGRATOR),

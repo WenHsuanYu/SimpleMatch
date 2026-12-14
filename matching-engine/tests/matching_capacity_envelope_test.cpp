@@ -33,9 +33,9 @@ constexpr auto kFinalPhaseChecksumIndex = 2;
 constexpr auto kRefillPhaseChecksumIndex = 2;
 constexpr auto kLocalFixturePartitionId = 4;
 
-constexpr std::size_t kInstrumentCount = 150;
-constexpr std::size_t kLocalBookCount = 400;
-constexpr std::size_t kRestingPerSide = 1024;
+constexpr std::size_t kInstrumentCount = kLocalFiveFourHundredLimits.maximum_books_per_owner;
+constexpr std::size_t kLocalBookCount = kInstrumentCount;
+constexpr std::size_t kRestingPerSide = kLocalFiveFourHundredLimits.maximum_resting_orders_per_side;
 constexpr std::size_t kRestingTotal = kInstrumentCount * 2 * kRestingPerSide;
 constexpr std::int64_t kQuantity = 1;
 constexpr std::int64_t kBuyPrice = 1'000'000;
@@ -216,7 +216,7 @@ class FillEnvelope {
 
   void run(ReplaySummary* result) {
     ASSERT_EQ(core_.maximum_output_events(), kRestingTotal + 1);
-    ASSERT_EQ(core_.process(CoreCommand::open(context_, uuid(0, 0x44), 15)),
+    ASSERT_EQ(core_.process(CoreCommand::open(context_, uuid(0, 0x44), 5)),
               MatchingProcessResult::kApplied);
     ASSERT_TRUE(core_.events().empty());
     for (const auto& instrument : keys_) {
@@ -310,7 +310,7 @@ class FillEnvelope {
     ASSERT_EQ(core_.resting_order_count(instrument), expected_resting);
     const auto extra = order(context_, instrument, side, ++serial_);
     // Full checks on both sides at the first and final book avoid quadratic
-    // rehashing of the entire growing book on all 300 rejection probes.
+    // rehashing of the entire growing book on every rejection probe.
     const auto before = check_state ? core_.deterministic_state_checksum() : 0;
     ASSERT_EQ(core_.process(extra), MatchingProcessResult::kOrderBookFull)
         << "overflow serial=" << serial_;
@@ -350,7 +350,7 @@ void fill_envelope(ReplaySummary* summary) {
                             .count();
 }
 
-constexpr std::size_t kHighRestingPerSide = 4096;
+constexpr std::size_t kHighRestingPerSide = kRestingPerSide;
 enum class StagedPhase : std::uint8_t { kFill, kCancel, kRefill };
 constexpr std::array kStagedPhases{StagedPhase::kFill, StagedPhase::kCancel,
                                    StagedPhase::kRefill};
@@ -439,7 +439,7 @@ class StagedEnvelope {
   void run(StagedSummary* result) {
     const std::size_t orders_per_phase = keys_.size() * 2 * kHighRestingPerSide;
     ASSERT_EQ(core_.maximum_output_events(), orders_per_phase + 1);
-    ASSERT_EQ(core_.process(CoreCommand::open(context_, uuid(0, 0x44), 15)),
+    ASSERT_EQ(core_.process(CoreCommand::open(context_, uuid(0, 0x44), 5)),
               MatchingProcessResult::kApplied);
     ASSERT_TRUE(core_.events().empty());
     summary_.commands = 1;
@@ -558,7 +558,7 @@ void expect_staged_replay_equal(const StagedSummary& first,
   EXPECT_EQ(first.trades, replay.trades);
 }
 
-TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter4096PerSideCancellation) {
+TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter1024PerSideCancellation) {
   StagedSummary first;
   ASSERT_NO_FATAL_FAILURE(run_staged_envelope(1, &first));
   StagedSummary replay;
@@ -570,7 +570,7 @@ TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter4096PerSideCancellation) {
   EXPECT_EQ(first.trades, 0U);
   EXPECT_EQ(first.expected_events.value(), first.observed_events.value());
   expect_staged_replay_equal(first, replay);
-  std::cout << "core_only_scaled_4096x3: first_ms=" << first.elapsed_ms
+  std::cout << "core_only_scaled_1024x3: first_ms=" << first.elapsed_ms
             << " replay_ms=" << replay.elapsed_ms
             << " commands=" << first.commands
             << " events_checksum=" << first.serialized_records.value()
@@ -579,13 +579,14 @@ TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter4096PerSideCancellation) {
 }
 
 // Explicit manual-only high profile. Both --gtest_also_run_disabled_tests and
-// the exact environment acknowledgement are needed to run 3,686,400 commands.
-TEST(MatchingCapacityEnvelopeTest, DISABLED_StagedHigh150Books4096PerSide) {
+// the exact environment acknowledgement are needed to run 2,457,600 orders
+// and cancellations. This core-only workload exceeds the daily distinct limit.
+TEST(MatchingCapacityEnvelopeTest, DISABLED_Staged400Books1024PerSide) {
   const char* approval = std::getenv("SIMPLEMATCH_HIGH_ENVELOPE_APPROVAL");
   if (approval == nullptr ||
-      std::string_view(approval) != "RUN_3686400_CORE_COMMANDS") {
+      std::string_view(approval) != "RUN_2457600_CORE_COMMANDS") {
     GTEST_SKIP()
-        << "Set SIMPLEMATCH_HIGH_ENVELOPE_APPROVAL=RUN_3686400_CORE_COMMANDS "
+        << "Set SIMPLEMATCH_HIGH_ENVELOPE_APPROVAL=RUN_2457600_CORE_COMMANDS "
            "and --gtest_also_run_disabled_tests with an exact test filter";
   }
 
@@ -599,7 +600,7 @@ TEST(MatchingCapacityEnvelopeTest, DISABLED_StagedHigh150Books4096PerSide) {
   EXPECT_EQ(summary.commands, 1 + (3 * kHighOrdersPerPhase));
   EXPECT_EQ(summary.trades, 0U);
   EXPECT_EQ(summary.expected_events.value(), summary.observed_events.value());
-  std::cout << "core_only_HIGH_4096x3: elapsed_ms=" << summary.elapsed_ms
+  std::cout << "core_only_400x1024x3: elapsed_ms=" << summary.elapsed_ms
             << " commands=" << summary.commands
             << " events_checksum=" << summary.serialized_records.value()
             << " fill_state_checksum=" << summary.phase_state_checksums[0]
@@ -632,6 +633,8 @@ TEST(MatchingCapacityEnvelopeTest, RejectsUnsupportedCoreCapacity) {
                std::invalid_argument);
   keys.pop_back();
   EXPECT_THROW((DeterministicMatchingCore(keys, 0, 0)), std::invalid_argument);
+  EXPECT_THROW((DeterministicMatchingCore(keys, kRestingPerSide + 1, 0)),
+               std::invalid_argument);
 }
 
 TEST(MatchingCapacityEnvelopeTest, LocalProfileAdmits400BooksButRejects401) {
@@ -665,19 +668,19 @@ TEST(MatchingCapacityEnvelopeTest,
     std::size_t maximum_events;
   };
   constexpr auto cases = std::to_array<Case>({
-      {.books = 128, .maximum_events = 1'048'577},
-      {.books = 129, .maximum_events = 1'056'769},
-      {.books = 150, .maximum_events = 1'228'801},
+      {.books = 1, .maximum_events = 2'049},
+      {.books = 399, .maximum_events = 817'153},
+      {.books = 400, .maximum_events = 819'201},
   });
   for (const Case& sample : cases) {
     SCOPED_TRACE(sample.books);
-    const DeterministicMatchingCore core(instruments(sample.books), 4096, 0);
+    const DeterministicMatchingCore core(instruments(sample.books), kRestingPerSide, 0);
     EXPECT_EQ(core.maximum_output_events(), sample.maximum_events);
   }
 }
 
 TEST(MatchingCapacityEnvelopeTest,
-     Saturates150InstrumentsAndReplaysIdentically) {
+     Saturates400InstrumentsAndReplaysIdentically) {
   ReplaySummary first;
   ASSERT_NO_FATAL_FAILURE(fill_envelope(&first));
   ReplaySummary replay;

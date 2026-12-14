@@ -75,8 +75,10 @@ requires that parent before reading and validating the collection; missing/denie
 day/venue/symbol against its installed artifact row without Account Grants. These paths
 bypass response-cache reads and writes; old keys are retained. Required PostgreSQL/transaction
 failures return an empty 503.
-`NO_GAP_RECORDED` means only a nonempty recorded checkpoint set is all READY; it does not claim
-source coverage or catch-up. Full checkpoints remain restricted to operations-read `/freshness`.
+`NO_GAP_RECORDED` means only a nonempty recorded freshness set is all READY; it does not claim
+source coverage or catch-up. Unprocessed READY Matching pins are not reported as processed offsets.
+An unprocessed checkpoint marked GAP_DETECTED reports offset -1.
+Full freshness remains restricted to operations-read `/freshness`.
 
 The shared v1 business envelope no longer contains raw checkpoint metadata. No business route reads
 or fills Redis responses. Historical keys cannot hide a PostgreSQL failure or restore absent data.
@@ -128,15 +130,23 @@ Test existence is not a new execution result or aggregate `verifyAll` PASS.
 ## Projection and rebuild contract
 
 `V1__create_query_read_models.sql` creates the inbox, per-source checkpoints, order, execution,
-Account summary, and active market-reference tables. The final reference routing partition
-is restricted to 0–4 for the accepted five-owner topology; PostgreSQL rejects partition 5.
-Each source fact claims its exact event
-identity and payload hash, applies the read-model update, and advances its partition checkpoint in
-one local transaction. A non-contiguous offset records `GAP_DETECTED`. The Matching listener
-stops without acknowledging the failed offset; the Account lifecycle listener acknowledges
-only after recording the gap. Operators reset the reconstructible state with
-`QueryProjectionRebuildService.resetForReplay()` and replay both consumer groups from the approved
-source offsets.
+Account summary, and active market-reference tables; V2 pins the retained Matching topic instance
+and records its last event identity. Matching and final reference routing partitions are restricted
+to 0–4 for the accepted five-owner topology. Matching assignment verifies delete-only retained
+history beginning at zero, atomically pins all five partitions, and seeks the assigned partition
+from its PostgreSQL next offset, not the Kafka group offset.
+Each source fact claims exact event identity and payload hash, applies the read model, and
+advances its checkpoint in one local transaction. The Matching listener accepts only ordered
+`read_committed` delivery with a typed predecessor proof and compare-and-set of the same topic ID
+and durable checkpoint. Physical offset holes from aborts and transaction markers are not lost
+visible business events; an equivalent duplicate advances only an independently verified
+predecessor or matches the exact committed retry identity. Direct unpinned Matching projection
+requires canonical topic/partition and dense offsets beginning at zero.
+The Matching listener stops on invalid authority or failed processing without acknowledging the
+failed offset; uncertain ACK after PostgreSQL commit also stops delivery. Account lifecycle keeps
+its existing gap policy. Operators reset reconstructible state with
+`QueryProjectionRebuildService.resetForReplay()`, retaining the Matching topic pin and resetting
+its local offsets for replay from zero. Same-name Kafka topic replacement is not a replay.
 
 The mounted market-reference artifact is checksum- and trading-day-verified through the shared
 artifact contract before `QueryProjectionRebuildService.installMarketReference` replaces the active
@@ -150,7 +160,7 @@ day. Production opts into that install after migrations; local and test profiles
 是 **HISTORICAL**，不是現行 Local 整體認證。Query 不得成為
 Risk admission 或 Matching 的同步前置依賴。
 
-**CURRENT — isolated Runtime verification:** fresh `query_service` Flyway V1
+**CURRENT — isolated Runtime verification:** fresh `query_service` Flyway V1/V2
 與 `QueryRuntimeGrants.current()` 由專屬 migrator 安裝。現有 JDBC
 projection suite 在實際 restricted Runtime 下驗證 Matching、Account、market
 reference、replay 與 rollback；rebuild service 以相同權限清除六張 reconstructible

@@ -32,21 +32,26 @@ import org.apache.kafka.common.serialization.ByteArrayDeserializer;
  * Cold restart/rebalance source proof. Verifies, but never applies, retained business events.
  *
  * <p>Each PostgreSQL snapshot is fully audited and closed before Kafka is polled. A broker
- * scan checks every physical record through a captured high watermark (including uncommitted
- * PostgreSQL backlog); no Kafka consumer offset is committed or acknowledged.
+ * scan checks every committed visible record through a captured last stable offset (including
+ * unapplied PostgreSQL backlog); no Kafka consumer offset is committed or acknowledged.
  */
 public final class KafkaRetainedHistoryVerifier {
   private static final int PARTITIONS = 5;
   private static final String COMMANDS = "matching.commands";
   private static final String EVENTS = "matching.events";
 
-  /** Reconciles all five broker-owned physical histories with an already pinned durable source. */
+  /** Reconciles all five broker-owned visible histories with an already pinned durable source. */
   public void verify(String bootstrapServers, DataSource database, Duration timeout)
       throws SQLException {
     scan(bootstrapServers, database, timeout, ignored -> {});
   }
 
-  /** Captures verified physical records for a separate, offline rebuild transaction. */
+  JdbcPinnedSourceSnapshot verifyAssignment(
+      String bootstrapServers, DataSource database, Duration timeout) throws SQLException {
+    return scan(bootstrapServers, database, timeout, ignored -> {}).original();
+  }
+
+  /** Captures verified visible records for a separate, offline rebuild transaction. */
   VerifiedRetainedReplay capture(String bootstrapServers, DataSource database,
       Duration timeout, Path directory, long maximumBytes) throws SQLException, IOException {
     try (var capture = new VerifiedRetainedReplay.Capture(directory, maximumBytes)) {
@@ -83,6 +88,7 @@ public final class KafkaRetainedHistoryVerifier {
     try (var admin = Admin.create(Map.of("bootstrap.servers", bootstrapServers));
         var consumer = new KafkaConsumer<byte[], byte[]>(settings)) {
       requireTopicIds(admin, source, timeout);
+      RetainedSourceBounds.requireDeleteOnlyEvents(admin, timeout);
       final List<TopicPartition> partitions =
           RetainedSourceBounds.physicalPartitions(consumer, EVENTS, timeout);
       final Map<TopicPartition, Long> begins = consumer.beginningOffsets(partitions, timeout);
@@ -98,6 +104,7 @@ public final class KafkaRetainedHistoryVerifier {
       }
       requireNotShortened(consumer.endOffsets(partitions, timeout), ends, partitions);
       requireTopicIds(admin, source, timeout);
+      RetainedSourceBounds.requireDeleteOnlyEvents(admin, timeout);
       RetainedSourceBounds.requireZeroCommandBeginnings(consumer, timeout);
     }
     // This is a new short transaction, not a PG lock held while scanning the broker.
@@ -122,9 +129,9 @@ public final class KafkaRetainedHistoryVerifier {
     final PartitionDigest[] digests = new PartitionDigest[PARTITIONS];
     for (int partition = 0; partition < PARTITIONS; partition++) {
       final var topicPartition = partitions.get(partition);
-      final long highWatermark = ends.getOrDefault(topicPartition, -1L);
+      final long lastStableOffset = ends.getOrDefault(topicPartition, -1L);
       final long expectedNext = pinned.checkpoint(partition).expectedNextOffset();
-      if (!Long.valueOf(0).equals(begins.get(topicPartition)) || highWatermark < expectedNext) {
+      if (!Long.valueOf(0).equals(begins.get(topicPartition)) || lastStableOffset < expectedNext) {
         throw new IllegalStateException(
             "Retained matching.events prefix is truncated or lacks PostgreSQL progress");
       }
@@ -137,13 +144,19 @@ public final class KafkaRetainedHistoryVerifier {
       JdbcPinnedSourceSnapshot pinned, List<TopicPartition> partitions,
       Map<TopicPartition, Long> ends, PartitionDigest[] digests, Duration timeout) {
     final long deadline = System.nanoTime() + timeout.toNanos();
-    while (!allComplete(partitions, ends, digests) && System.nanoTime() < deadline) {
-      for (ConsumerRecord<byte[], byte[]> record : consumer.poll(Duration.ofMillis(200))) {
+    while (!allComplete(consumer, partitions, ends, deadline) && System.nanoTime() < deadline) {
+      final Duration remaining = remainingTime(deadline);
+      final Duration pollTimeout =
+          remaining.compareTo(Duration.ofMillis(200)) < 0 ? remaining : Duration.ofMillis(200);
+      for (ConsumerRecord<byte[], byte[]> record : consumer.poll(pollTimeout)) {
         acceptRetainedRecord(record, pinned.boundary().generation(), partitions, ends, digests);
       }
     }
-    if (!allComplete(partitions, ends, digests)) {
-      throw new IllegalStateException("Retained Kafka physical history is incomplete");
+    if (!allComplete(consumer, partitions, ends, deadline)) {
+      throw new IllegalStateException("Retained Kafka visible history is incomplete");
+    }
+    for (var digest : digests) {
+      digest.requireVerifiedCheckpoint();
     }
   }
 
@@ -159,14 +172,18 @@ public final class KafkaRetainedHistoryVerifier {
     }
   }
 
-  private static boolean allComplete(List<TopicPartition> partitions,
-      Map<TopicPartition, Long> ends, PartitionDigest[] digests) {
-    for (int partition = 0; partition < PARTITIONS; partition++) {
-      if (digests[partition].nextOffset != ends.get(partitions.get(partition))) {
+  private static boolean allComplete(KafkaConsumer<byte[], byte[]> consumer,
+      List<TopicPartition> partitions, Map<TopicPartition, Long> ends, long deadline) {
+    for (var partition : partitions) {
+      if (consumer.position(partition, remainingTime(deadline)) < ends.get(partition)) {
         return false;
       }
     }
     return true;
+  }
+
+  private static Duration remainingTime(long deadline) {
+    return Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
   }
 
   private static void requireNotShortened(Map<TopicPartition, Long> current,
@@ -201,6 +218,7 @@ public final class KafkaRetainedHistoryVerifier {
     private final JdbcUnifiedSourceLedger.Checkpoint checkpoint;
     private final Consumer<ConsumerRecord<byte[], byte[]>> records;
     private long nextOffset;
+    private boolean checkpointVerified;
     private byte[] prefix = new byte[32];
     private byte[] provenance = new byte[32];
 
@@ -215,16 +233,20 @@ public final class KafkaRetainedHistoryVerifier {
 
     private void accept(ConsumerRecord<byte[], byte[]> record,
         JdbcUnifiedSourceLedger.Generation generation) {
-      if (record.offset() != nextOffset) {
-        throw new IllegalStateException("Retained physical Kafka event offset is not contiguous");
+      if (record.offset() < nextOffset) {
+        throw new IllegalStateException("Retained Kafka visible event order regressed");
+      }
+      if (record.offset() >= checkpoint.expectedNextOffset()) {
+        requireVerifiedCheckpoint();
       }
       final FinalMatchingEventEnvelope envelope = validatedEnvelope(record);
       requireEventGeneration(envelope, generation);
       final var event = envelope.event();
-      prefix = nextDigest(prefix, envelope.eventIdBytes(), envelope.payloadSha256(), null);
+      prefix = nextDigest(prefix, envelope.eventIdBytes(), envelope.payloadSha256(),
+          record.offset(), null);
       provenance = nextDigest(provenance, envelope.eventIdBytes(), envelope.payloadSha256(),
-          event.getSourceInputOffset());
-      nextOffset = Math.addExact(nextOffset, 1);
+          record.offset(), event.getSourceInputOffset());
+      nextOffset = Math.addExact(record.offset(), 1);
       if (nextOffset == checkpoint.expectedNextOffset()) {
         requireDurableMatch();
       }
@@ -267,10 +289,17 @@ public final class KafkaRetainedHistoryVerifier {
           || !Arrays.equals(checkpoint.sourceProvenanceSha256(), provenance)) {
         throw new IllegalStateException("Kafka retained prefix differs from PostgreSQL dual SHA");
       }
+      checkpointVerified = true;
+    }
+
+    private void requireVerifiedCheckpoint() {
+      if (!checkpointVerified) {
+        throw new IllegalStateException("Kafka retained prefix lacks durable checkpoint position");
+      }
     }
 
     private static byte[] nextDigest(
-        byte[] before, byte[] eventId, byte[] rawHash, Long inputOffset) {
+        byte[] before, byte[] eventId, byte[] rawHash, long offset, Long inputOffset) {
       final MessageDigest hash;
       try {
         hash = MessageDigest.getInstance("SHA-256");
@@ -278,6 +307,7 @@ public final class KafkaRetainedHistoryVerifier {
         throw new IllegalStateException("Retained source requires SHA-256", unavailable);
       }
       hash.update(before);
+      hash.update(ByteBuffer.allocate(Long.BYTES).putLong(offset).array());
       hash.update(eventId);
       hash.update(rawHash);
       if (inputOffset != null) {

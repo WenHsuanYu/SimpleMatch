@@ -1,8 +1,10 @@
 package com.simplematch.accountservice.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.simplematch.accountservice.matching.AccountFinalMatchingEventStatus;
+import com.simplematch.accountservice.matching.AccountFinalMatchingEventsHealthIndicator;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountHandler;
 import com.simplematch.accountservice.matching.FinalMatchingEventAccountOutcome;
 import com.simplematch.accountservice.store.JdbcFinalMatchingEventAccountInbox;
@@ -13,9 +15,14 @@ import java.time.Clock;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
+import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.core.ConsumerFactory;
 
 /** Verifies restart restoration of Account's durable critical-consumer state. */
 class AccountFinalMatchingEventProgressRestartTest {
@@ -46,7 +53,20 @@ class AccountFinalMatchingEventProgressRestartTest {
                           .getBean(AccountFinalMatchingEventStatus.class)
                           .committedOffsets())
                   .containsEntry(0, 43L);
+              final var health =
+                  context.getBean(AccountFinalMatchingEventsHealthIndicator.class).health();
+              assertThat(health.getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
+              assertThat(health.getDetails()).containsEntry("state", "SOURCE_UNVERIFIED");
             });
+    contextRunner(jdbcTemplate)
+        .withPropertyValues("simplematch.account-service.final-matching-events.enabled=false")
+        .run(context -> {
+          assertThat(context).hasNotFailed();
+          final var health =
+              context.getBean(AccountFinalMatchingEventsHealthIndicator.class).health();
+          assertThat(health.getStatus()).isEqualTo(Status.UP);
+          assertThat(health.getDetails()).containsEntry("state", "DISABLED");
+        });
   }
 
   @Test
@@ -86,8 +106,10 @@ class AccountFinalMatchingEventProgressRestartTest {
               final CriticalDeliveryController controller =
                   context.getBean(CriticalDeliveryController.class);
 
-              assertThat(status.state())
-                  .isEqualTo(AccountFinalMatchingEventStatus.State.QUARANTINED);
+              final var health =
+                  context.getBean(AccountFinalMatchingEventsHealthIndicator.class).health();
+              assertThat(health.getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
+              assertThat(health.getDetails()).containsEntry("state", "QUARANTINED");
               assertThat(status.quarantinePosition()).contains(blocked);
               assertThat(controller.isPaused(blocked.topicPartition())).isTrue();
               assertThat(controller.pausedOffset(blocked.topicPartition())).hasValue(42L);
@@ -106,6 +128,12 @@ class AccountFinalMatchingEventProgressRestartTest {
             "simplematch.matching.topology-profile=LOCAL_5_400")
         .withBean(JdbcTemplate.class, () -> jdbcTemplate)
         .withBean(Clock.class, Clock::systemUTC)
+        .withBean(KafkaProperties.class, KafkaProperties::new)
+        .withBean(ConcurrentKafkaListenerContainerFactoryConfigurer.class,
+            () -> mock(ConcurrentKafkaListenerContainerFactoryConfigurer.class))
+        .withBean(ConsumerFactory.class, () -> mock(ConsumerFactory.class))
+        .withBean(KafkaListenerEndpointRegistry.class,
+            () -> mock(KafkaListenerEndpointRegistry.class))
         .withBean(
             JdbcFinalMatchingEventAccountInbox.class,
             () -> new JdbcFinalMatchingEventAccountInbox(jdbcTemplate))

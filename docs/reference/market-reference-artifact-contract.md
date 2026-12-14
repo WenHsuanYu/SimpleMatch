@@ -12,10 +12,11 @@ artifactIdentity = YYYY-MM-DD + ":" + contentSha256
 contentSha256    = SHA-256(exact canonical UTF-8 JSON bytes)
 ```
 
-`contentSha256` is a lowercase 64-character value delivered in a separate
-`market_reference.sha256` file. It is deliberately not embedded in the JSON, which avoids a
-self-referential checksum. Java verifies the external checksum before parsing, and the native
-loader performs the same ordering before a Matching process can become ready.
+`contentSha256` is a lowercase 64-character value **computed automatically** by the builder,
+then delivered in a separate `market_reference.sha256` file. It identifies the exact
+session configuration across Risk, Matching and Kafka replay, not a human approval or an
+external source authority. It is not embedded in the JSON, avoiding a self-referential
+checksum. Java and Native verify it at startup.
 
 | Envelope section | Responsibility |
 | --- | --- |
@@ -24,29 +25,24 @@ loader performs the same ordering before a Matching process can become ready.
 | `marketSnapshot` | Complete company-registry instrument universe, eligibility/reason, market rule, and final price bands. |
 | `routingPolicy` | Fixed topology and the one eligible-instrument-to-partition assignment set. |
 
-`PRELIMINARY` candidates contain the same universe, eligibility, rules, and routing but no final
-reference/limit prices. They can never be mounted for startup. A `FINAL` artifact requires those
-price facts, one route for every eligible instrument, and no route for an unsupported one.
-The selected, environment-bound `STANDARD_15_150` profile requires 15 partitions and at most
-150 instruments per owner; `LOCAL_5_400` requires 5 partitions and at most 400 per owner.
-Incompatible artifact routing dimensions fail startup validation. The Standard approval and
-its exact bytes remain unchanged.
-This paragraph describes the present dual-profile validation and retained approvals.
-ADR-0018 supersedes the Standard target with one five-owner / 400-book architecture.
-Removal of the legacy profile is separate implementation work, not accomplished by this specification.
+`FINAL` requires all daily reference/limit prices, one route per eligible instrument,
+and no route for an unsupported one. `PRELIMINARY` remains rejected at runtime but is
+not emitted by the simplified daily builder.
+The sole runtime profile `LOCAL_5_400` requires 5 partitions and at most 400
+instruments per owner. Incompatible artifact routing dimensions fail startup
+validation. Historical Standard/Local artifacts remain unchanged as retained fixtures;
+they are not input dependencies for a new daily build.
 
-## Stable routing
+## Deterministic per-day routing
 
-The algorithm version is `stable-least-loaded-v1`. On a baseline build, eligible instruments sort
-by `(venueMic, symbol)` and go to the least-loaded partition; equal loads choose the lower partition
-ID. With a prior approved artifact, still-eligible instruments retain their original partition,
-removed instruments disappear, and only new eligible instruments use the least-loaded rule. More
-than 2,250 eligible instruments fails the retained Standard build rather than moving routes or growing
-partitions. The currently implemented Local profile has its own capacity envelope and independent approval process.
-
-The builder writes a bounded review summary containing partition loads and route changes. The
-canonical artifact itself keeps instrument facts and routing assignments in separate sections so a
-route cannot be duplicated or disagree in two places.
+The algorithm version stays `stable-least-loaded-v1` to preserve the existing runtime
+wire identity. For **every day independently**, eligible instruments sort by
+`(venueMic, symbol)` and go to the least-loaded partition; ties choose the lowest
+partition ID. No previous-day Artifact or routing state is consulted. At most
+2,000 eligible instruments can be assigned across the 5 × 400 Local topology.
+The artifact keeps facts and assignments in separate validated sections.
+During the same trading session the routes are immutable; a new session may use
+different assignments.
 
 ## Verification implementations
 
@@ -66,21 +62,19 @@ readiness. Source-specific implementation and verification evidence is indexed i
 
 ## Retention and delivery
 
-An approved final build writes one non-overwritable directory below:
+A daily build writes one non-overwritable directory below:
 
 ```text
-config/market-reference/approved/YYYY-MM-DD/
+config/market-reference/approved/local/YYYY-MM-DD/
 ├── market_reference.json
 ├── market_reference.sha256
-├── approval-report.json
 └── delivery/
     └── manifest.yaml
 ```
 
-Local FINAL artifacts use the separate non-overwritable
-`config/market-reference/approved/local/YYYY-MM-DD/` tree, retaining their own exact-byte
-checksum, derivation review, and independent operator approval. Risk and Matching load the
-same immutable approved profile-specific bytes at startup; neither derives routes at runtime.
+Risk and Matching load identical immutable daily bytes at startup; neither derives
+routes at runtime. Prior-day artifacts and human approval reports are not required
+by the current builder, although historical files remain preserved.
 
 The builder chooses delivery only after re-verifying the exact bytes and external checksum:
 

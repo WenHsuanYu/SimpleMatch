@@ -31,6 +31,11 @@ coverage into `bugprone-unused-return-value`. The effective set depends on
 the configured LLVM release; overlapping diagnostics are not independent defects.
 See [ADR-0021](../adr/0021-native-clang-tidy-baseline.md).
 
+`readability-function-size` is enabled for the Native sources with limits of
+200 lines, 120 statements, 10 branches, nesting depth 4, 20 local variables,
+and 4 parameters. Exceeding a limit produces a diagnostic for review; it does
+not by itself establish that extracting a function would improve the design.
+
 Direct clang-tidy invocations use `WarningsAsErrors: '*'`.
 `matching-engine/tests/.clang-tidy` inherits the root policy, except that
 `readability-function-cognitive-complexity` is excluded for test,

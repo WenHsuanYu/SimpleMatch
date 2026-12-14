@@ -20,10 +20,12 @@ transport types into the admission domain.
 
 The Gateway now collects production observations through the existing
 `TradingSystemObservation` seam. Risk exposes its startup-verified daily identity, every Matching
-owner atomically publishes a runtime document, Kafka Admin supplies required topology, log ends, and
-consumer-group commits, and each critical consumer exposes process-local pending ages plus durable
-quarantine state. Kafka group commits, not the process-local offset cache, are authoritative after a
-consumer restart. The Gateway normalizes those transport-specific facts and leaves all readiness
+owner atomically publishes a runtime document, Kafka Admin supplies required topology and Matching
+command-group commits, and each critical consumer exposes verified PostgreSQL durable source progress
+plus durable quarantine state. An independent `read_committed` scan compares the retained Matching
+event history with the critical consumers' durable next positions; critical consumer-group commits
+and process-local offset caches are not progress authorities after a restart. The Gateway normalizes
+those transport-specific facts and leaves all readiness
 policy in `TradingSystemStatusEvaluator`; there is still only one admission state machine.
 
 The Matching status sidecar serves only an `emptyDir` observation volume mounted read-only, not the

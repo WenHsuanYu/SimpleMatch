@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** Parses and groups the stable command-line contract for the deployed RM-1 verifier. */
@@ -18,6 +19,10 @@ record VerifierArguments(
     Side side,
     ExecutionOptions execution) {
   private static final Duration MAX_TIMEOUT = Duration.ofMinutes(5);
+  private static final Set<String> SUPPORTED_OPTIONS = Set.of(
+      "--artifact-path", "--checksum-path", "--trading-day", "--account-id", "--run-id",
+      "--evidence-dir", "--side", "--risk-target", "--kafka-bootstrap", "--topic",
+      "--timeout-seconds");
 
   VerifierArguments {
     Objects.requireNonNull(artifact, "artifact files are required");
@@ -50,10 +55,6 @@ record VerifierArguments(
     if (timeout.compareTo(MAX_TIMEOUT) > 0) {
       throw usage("--timeout-seconds must not exceed 300");
     }
-    if (values.containsKey("--mode")) {
-      throw usage("The --mode option is retired. "
-          + "Use the supported deployed command verification entry point.");
-    }
     final Side side = parseSide(values.getOrDefault("--side", "BUY"));
     final ExecutionOptions execution =
         new ExecutionOptions(timeout, Path.of(required(values, "--evidence-dir")));
@@ -77,6 +78,9 @@ record VerifierArguments(
       final String key = args[index];
       if (!key.startsWith("--") || index + 1 >= args.length) {
         throw usage("expected --option value pairs");
+      }
+      if (!SUPPORTED_OPTIONS.contains(key)) {
+        throw usage("unknown option: " + key);
       }
       if (values.put(key, args[++index]) != null) {
         throw usage("duplicate option: " + key);

@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.fix;
 
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.Objects;
 
 /**
@@ -24,7 +25,9 @@ public record FinalFixDeliveryIntent(
     Objects.requireNonNull(identity, "identity");
     Objects.requireNonNull(recipient, "recipient");
     Objects.requireNonNull(report, "report");
-    if (sourcePartition < 0 || sourcePartition > 14 || sourceOffset < 0 || createdAtUnixMs < 0) {
+    if (sourcePartition < 0
+        || sourcePartition >= MatchingTopologyProfile.LOCAL_5_400.partitionCount()
+        || sourceOffset < 0 || createdAtUnixMs < 0) {
       throw new IllegalArgumentException("final FIX delivery source position is invalid");
     }
   }

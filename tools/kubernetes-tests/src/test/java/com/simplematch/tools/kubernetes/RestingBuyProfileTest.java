@@ -80,6 +80,11 @@ class RestingBuyProfileTest {
         .asText());
     assertEquals("ReadWriteOncePod", matching.at(
         "/spec/volumeClaimTemplates/0/spec/accessModes/0").asText());
+    final var matchingContainer = matching.at("/spec/template/spec/containers/0");
+    assertEquals("matching", matchingContainer.at("/name").asText());
+    assertEquals("/app/simplematch-matching", matchingContainer.at("/command/0").asText());
+    assertEquals("/dev/termination-log", matchingContainer.at("/terminationMessagePath").asText());
+    assertEquals("File", matchingContainer.at("/terminationMessagePolicy").asText());
     final var role = profile.documents().stream().filter(document ->
         "Role".equals(document.path("kind").asText())
             && "matching-partition-lease-holder".equals(
@@ -91,6 +96,15 @@ class RestingBuyProfileTest {
     assertEquals(Set.of("get", "patch", "update"),
         StreamSupport.stream(role.at("/rules/0/verbs").spliterator(), false)
             .map(JsonNode::asText).collect(Collectors.toSet()));
+    assertEquals(Set.of("matching-0", "matching-1", "matching-2", "matching-3", "matching-4"),
+        StreamSupport.stream(role.at("/rules/1/resourceNames").spliterator(), false)
+            .map(JsonNode::asText).collect(Collectors.toSet()));
+    assertEquals(Set.of("pods"), StreamSupport.stream(
+        role.at("/rules/1/resources").spliterator(), false)
+        .map(JsonNode::asText).collect(Collectors.toSet()));
+    assertEquals(Set.of("get"), StreamSupport.stream(
+        role.at("/rules/1/verbs").spliterator(), false)
+        .map(JsonNode::asText).collect(Collectors.toSet()));
   }
 
   @Test

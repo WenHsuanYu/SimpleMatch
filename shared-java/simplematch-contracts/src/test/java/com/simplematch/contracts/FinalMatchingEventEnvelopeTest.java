@@ -105,7 +105,7 @@ class FinalMatchingEventEnvelopeTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"5,4,true", "5,5,false", "15,5,true", "15,14,true"})
+  @CsvSource({"5,4,true", "5,5,false"})
   void requiresTransportPartitionWithinTheSelectedTopology(
       int selectedPartitionCount, int partition, boolean accepted) throws IOException {
     final MatchingEvent original =
@@ -121,18 +121,16 @@ class FinalMatchingEventEnvelopeTest {
             .setPartitionId(partition)
             .setEventId(ByteString.copyFrom(eventId))
             .build();
-    final FinalMatchingEventEnvelope envelope =
-        FinalMatchingEventEnvelope.parse(event.toByteArray());
-
     if (accepted) {
+      final FinalMatchingEventEnvelope envelope =
+          FinalMatchingEventEnvelope.parse(event.toByteArray());
       assertDoesNotThrow(
           () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
               eventId, partition, envelope, selectedPartitionCount));
     } else {
       assertThrows(
           IllegalArgumentException.class,
-          () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
-              eventId, partition, envelope, selectedPartitionCount));
+          () -> FinalMatchingEventEnvelope.parse(event.toByteArray()));
     }
   }
 
@@ -145,6 +143,25 @@ class FinalMatchingEventEnvelopeTest {
         IllegalArgumentException.class,
         () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
             envelope.eventIdBytes(), envelope.event().getPartitionId(), envelope, 6));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> FinalMatchingEventTransportValidator.requireKafkaRecord(
+            envelope.eventIdBytes(), envelope.event().getPartitionId(), envelope, 15));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"5", "14"})
+  void rejectsRetiredPartitionsEvenWithValidDeterministicEventIds(int partition)
+      throws IOException {
+    final MatchingEvent original =
+        MatchingEvent.parseFrom(fixture("cpp-matching-order-rested-v1.hex"));
+    final byte[] eventId = MatchingEventIdentityV1.eventId(
+        original.getTradingSessionId(), partition,
+        UUID.fromString(original.getSourceCommandId()), original.getOutputIndex());
+    final MatchingEvent retired = original.toBuilder().setPartitionId(partition)
+        .setEventId(ByteString.copyFrom(eventId)).build();
+    assertThrows(IllegalArgumentException.class,
+        () -> FinalMatchingEventEnvelope.parse(retired.toByteArray()));
   }
 
   @Test

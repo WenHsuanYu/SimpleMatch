@@ -31,12 +31,13 @@ class QuickFixGatewayFlywayMigrationTest {
   }
 
   @Test
-  void packagedGatewayMigrationsContainOnlyTheCurrentV1() throws IOException {
+  void packagedGatewayMigrationsContainTheCurrentSchemaAndSourcePin() throws IOException {
     final var resources = new PathMatchingResourcePatternResolver().getResources(
         "classpath*:db/migration/quickfix-gateway/V*__*.sql");
 
     assertThat(Arrays.stream(resources).map(resource -> resource.getFilename()).toList())
-        .containsExactly("V1__create_current_quickfix_gateway_schema.sql");
+        .containsExactlyInAnyOrder("V1__create_current_quickfix_gateway_schema.sql",
+            "V2__pin_matching_event_source.sql");
   }
 
   @Test
@@ -106,7 +107,7 @@ class QuickFixGatewayFlywayMigrationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"status = 'SENT'", "sent_at_unix_ms = 11", "order_quantity = 0",
-      "status = 'SENT', sent_at_unix_ms = -1"})
+      "source_partition = 5", "status = 'SENT', sent_at_unix_ms = -1"})
   void deliveryRejectsContradictorySendFacts(String change) {
     final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
     migrate(jdbcTemplate.getDataSource());
@@ -130,7 +131,8 @@ class QuickFixGatewayFlywayMigrationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"quarantined_at_unix_ms = -1", "status = 'RECOVERED'",
-      "recovered_at_unix_ms = 11", "status = 'RECOVERED', recovered_at_unix_ms = -1"})
+      "partition_id = 5", "recovered_at_unix_ms = 11",
+      "status = 'RECOVERED', recovered_at_unix_ms = -1"})
   void quarantineRejectsInvalidLifecycleTimes(String change) {
     final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
     migrate(jdbcTemplate.getDataSource());

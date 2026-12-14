@@ -30,8 +30,10 @@ class PostgresIntegrationTest {
     source.setUsername(POSTGRES.getUsername());
     source.setPassword(POSTGRES.getPassword());
     try (var connection = source.getConnection()) {
-      FlywayTaskProbe.run(
-          POSTGRES, directory, "flywayMigrateAll", "flywayValidateAll");
+      // Gradle does not order independent tasks by their command-line position.
+      // Validate the installed schemas in a separate invocation after migration.
+      FlywayTaskProbe.run(POSTGRES, directory, "flywayMigrateAll");
+      FlywayTaskProbe.run(POSTGRES, directory, "flywayValidateAll");
       for (String owner : owners.keySet()) {
         assertTrue(FlywayOwners.connect(owner, source).info().applied().length > 0, owner);
         PostgresContracts.tables(connection, owner);

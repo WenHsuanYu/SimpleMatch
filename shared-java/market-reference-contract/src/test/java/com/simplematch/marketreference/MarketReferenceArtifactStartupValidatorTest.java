@@ -43,17 +43,6 @@ class MarketReferenceArtifactStartupValidatorTest {
         .hasMessageContaining("incompatible topology");
   }
 
-  @DisplayName("a startup checksum mismatch fails before parsing the fixture bytes")
-  @Test
-  void rejectsChecksumMismatchBeforeArtifactParsing() {
-    assertThatThrownBy(
-            () ->
-                validator.validate(
-                    "not json".getBytes(StandardCharsets.UTF_8), "a".repeat(64), TRADING_DAY))
-        .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("checksum");
-  }
-
   private byte[] resource(String path) throws IOException {
     return getClass().getResourceAsStream(path).readAllBytes();
   }

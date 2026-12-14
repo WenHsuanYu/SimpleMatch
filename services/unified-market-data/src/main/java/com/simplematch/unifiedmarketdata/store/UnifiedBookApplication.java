@@ -101,9 +101,14 @@ public final class UnifiedBookApplication {
   /** Appends source identity and applies Book/latest only when APPENDED; never commits or ACKs. */
   public ApplyResult apply(Connection transaction, ValidatedBookSource source)
       throws SQLException {
+    return apply(transaction, source, source.record.offset());
+  }
+
+  ApplyResult apply(Connection transaction, ValidatedBookSource source, long priorNextOffset)
+      throws SQLException {
     Objects.requireNonNull(transaction, "caller transaction");
     Objects.requireNonNull(source, "validated source");
-    final Outcome outcome = sourceLedger.append(transaction, source.record);
+    final Outcome outcome = sourceLedger.append(transaction, source.record, priorNextOffset);
     if (outcome != Outcome.APPENDED) {
       return new ApplyResult(outcome, Optional.empty());
     }

@@ -24,7 +24,6 @@ public final class PersistenceCriticalConsumerOperationalStatusController {
   /** Returns Persistence's current durable quarantine observation. */
   @GetMapping
   public CriticalConsumerOperationalStatus status() {
-    return provider.current(
-        consumerStatus.committedOffsets(), consumerStatus.oldestUnprocessedAgeMillis());
+    return provider.current(consumerStatus::oldestUnprocessedAgeMillis);
   }
 }

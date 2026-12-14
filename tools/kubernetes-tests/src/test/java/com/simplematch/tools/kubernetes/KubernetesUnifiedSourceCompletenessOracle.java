@@ -2,10 +2,12 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +31,7 @@ final class KubernetesUnifiedSourceCompletenessOracle {
   }
 
   interface PgReader {
-    void awaitCheckpoints(long[] ends) throws Exception;
+    void awaitCheckpoints(long[] expectedNexts) throws Exception;
 
     PgState state(int partition) throws Exception;
 
@@ -42,13 +44,46 @@ final class KubernetesUnifiedSourceCompletenessOracle {
   record PgRow(int partition, long offset, String eventIdHex, String payloadSha256,
       long sourceInputOffset, String generationId) {}
 
-  record PartitionProof(int partition, long endOffset, String generationId,
+  record PartitionProof(int partition, long endOffset, long lastVisibleNext, String generationId,
       String prefixSha256, String sourceProvenanceSha256) {}
 
   record Proof(List<PartitionProof> partitions) {
     Proof {
       partitions = List.copyOf(partitions);
     }
+  }
+
+  /** Independent frozen Kafka LSO and the next position after each last visible record. */
+  record VisibleBoundary(String topicId, Map<Integer, Long> ends, Map<Integer, Long> nexts) {
+    VisibleBoundary {
+      ends = Map.copyOf(ends);
+      nexts = Map.copyOf(nexts);
+    }
+
+    void requireUnchanged(JsonNode observation) {
+      final var current = FrozenSource.capture(observation);
+      if (!topicId.equals(current.topicId()) || !ends.equals(current.offsetMap())) {
+        throw invalid("matching.events topic instance or source end changed during frozen audit");
+      }
+    }
+  }
+
+  /** Derives a checkpoint boundary without trusting a projection or Kafka group offset. */
+  static VisibleBoundary visibleBoundary(KafkaPositionsReader positions, KafkaPageReader pages)
+      throws Exception {
+    final var frozen = FrozenSource.capture(positions.read());
+    final Map<Integer, Long> nexts = new HashMap<>();
+    for (int partition = 0; partition < PARTITIONS; partition++) {
+      final long end = frozen.ends().get(partition);
+      if (end == 0L) {
+        // Even an empty partition must prove that its retained beginning is zero.
+        PartitionAudit.readPage(pages, partition, 0L, 0L);
+      }
+      nexts.put(partition, PartitionAudit.expectedNext(pages, partition, end));
+    }
+    final var boundary = new VisibleBoundary(frozen.topicId(), frozen.offsetMap(), nexts);
+    boundary.requireUnchanged(positions.read());
+    return boundary;
   }
 
   private final KafkaPositionsReader positions;
@@ -71,11 +106,15 @@ final class KubernetesUnifiedSourceCompletenessOracle {
   Proof verify() throws Exception {
     final FrozenSource frozen = FrozenSource.capture(positions.read());
     final long[] ends = frozen.ends().stream().mapToLong(Long::longValue).toArray();
-    // A source ACK can precede the optional projection's PG catch-up after a fault.
-    // Wait once against the original frozen ends. Never widen the source boundary.
-    postgres.awaitCheckpoints(ends.clone());
-    final List<PgState> states = Checkpoints.capture(postgres, ends);
     final var partitionAudit = new PartitionAudit(pages, postgres);
+    final long[] expectedNexts = new long[PARTITIONS];
+    for (int partition = 0; partition < PARTITIONS; partition++) {
+      expectedNexts[partition] = PartitionAudit.expectedNext(pages, partition, ends[partition]);
+    }
+    // A source ACK can precede the optional projection's PG catch-up after a fault.
+    // Wait for the last visible record, not hidden positions up to the frozen LSO.
+    postgres.awaitCheckpoints(expectedNexts.clone());
+    final List<PgState> states = Checkpoints.capture(postgres, expectedNexts);
     final List<PartitionProof> evidence = new ArrayList<>(PARTITIONS);
     for (int partition = 0; partition < PARTITIONS; partition++) {
       evidence.add(partitionAudit.verify(
@@ -96,17 +135,38 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       this.postgres = postgres;
     }
 
+    private static long expectedNext(KafkaPageReader pages, int partition, long end)
+        throws Exception {
+      long scanned = 0L;
+      long lastVisibleNext = 0L;
+      while (scanned < end) {
+        final SourcePage page = readPage(pages, partition, scanned, end);
+        lastVisibleNext = page.lastVisibleNext(lastVisibleNext);
+        scanned = page.next();
+      }
+      return lastVisibleNext;
+    }
+
+    private static SourcePage readPage(KafkaPageReader pages, int partition, long start, long end)
+        throws Exception {
+      return SourcePage.parse(pages.read(partition, start, end, PAGE_SIZE), partition, start, end);
+    }
+
     private PartitionProof verify(int partition, long end, PgState state) throws Exception {
       long next = 0L;
+      long lastVisibleNext = 0L;
       final var digests = new SourceDigests();
       // Even an empty partition must prove that its retained beginning is zero.
       do {
-        final SourcePage page = SourcePage.parse(
-            pages.read(partition, next, end, PAGE_SIZE), partition, next, end);
+        final SourcePage page = readPage(pages, partition, next, end);
         reconcile(page, state.activeGenerationId(), digests);
+        lastVisibleNext = page.lastVisibleNext(lastVisibleNext);
         next = page.next();
       } while (next < end);
-      requireNoExtraRows(partition, end);
+      if (lastVisibleNext != state.expectedNext()) {
+        throw invalid("Kafka visible checkpoint differs from the frozen source scan");
+      }
+      requireNoExtraRows(partition, lastVisibleNext);
       final String calculated = HEX.formatHex(digests.eventPrefix);
       if (!calculated.equals(state.prefixSha256())) {
         throw invalid("PostgreSQL source prefix differs from independently hashed Kafka bytes");
@@ -114,7 +174,8 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       if (!HEX.formatHex(digests.sourceProvenance).equals(state.sourceProvenanceSha256())) {
         throw invalid("PostgreSQL source provenance differs from independently hashed Kafka bytes");
       }
-      return new PartitionProof(partition, end, state.activeGenerationId(), calculated,
+      return new PartitionProof(partition, end, lastVisibleNext, state.activeGenerationId(),
+          calculated,
           HEX.formatHex(digests.sourceProvenance));
     }
 
@@ -126,8 +187,7 @@ final class KubernetesUnifiedSourceCompletenessOracle {
         throw invalid("PostgreSQL inbox has missing or extra physical source rows");
       }
       for (int index = 0; index < page.size(); index++) {
-        final PhysicalEvent event = PhysicalEvent.parse(
-            page.record(index), page.partition(), page.start() + index);
+        final PhysicalEvent event = page.records().get(index);
         event.requireMatching(durable.get(index), generation);
         digests.advance(event);
       }
@@ -141,24 +201,26 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       private void advance(PhysicalEvent event) {
         final byte[] id = JsonFields.digest(event.eventIdHex());
         final byte[] payloadHash = JsonFields.digest(event.payloadSha256());
-        eventPrefix = KubernetesUnifiedSourceCompletenessOracle.advance(eventPrefix,
-            id, payloadHash);
-        sourceProvenance = advanceWithSourceInputOffset(sourceProvenance, id,
-            payloadHash, event.sourceInputOffset());
+        eventPrefix = prefixDigest(eventPrefix, id, payloadHash, event.offset()).digest();
+        final MessageDigest provenance =
+            prefixDigest(sourceProvenance, id, payloadHash, event.offset());
+        provenance.update(
+            ByteBuffer.allocate(Long.BYTES).putLong(event.sourceInputOffset()).array());
+        sourceProvenance = provenance.digest();
       }
     }
 
-    private void requireNoExtraRows(int partition, long end) throws Exception {
-      final List<PgRow> extra = postgres.page(partition, end, 1);
+    private void requireNoExtraRows(int partition, long lastVisibleNext) throws Exception {
+      final List<PgRow> extra = postgres.page(partition, lastVisibleNext, 1);
       if (extra == null || !extra.isEmpty()) {
-        throw invalid("PostgreSQL inbox scan after the frozen source end "
+        throw invalid("PostgreSQL inbox scan after the last visible source record "
             + "did not return an empty page");
       }
     }
   }
 
   /** Validates physical page boundaries before any corresponding PG row is read. */
-  private record SourcePage(JsonNode records, int partition, long start, long next) {
+  private record SourcePage(List<PhysicalEvent> records, int partition, long start, long next) {
     static SourcePage parse(JsonNode page, int partition, long start, long end) {
       Objects.requireNonNull(page, "Kafka physical source page");
       requireHeader(page, partition, start, end);
@@ -167,8 +229,15 @@ final class KubernetesUnifiedSourceCompletenessOracle {
         throw invalid("Kafka page records must be an array with no more than 64 entries");
       }
       final long next = JsonFields.number(page, "nextOffset");
-      requireProgress(start, end, next, records.size());
-      return new SourcePage(records, partition, start, next);
+      final List<PhysicalEvent> visible = new ArrayList<>(records.size());
+      long minimumOffset = start;
+      for (JsonNode record : records) {
+        final PhysicalEvent event = PhysicalEvent.parse(record, partition, minimumOffset, next);
+        visible.add(event);
+        minimumOffset = Math.addExact(event.offset(), 1L);
+      }
+      requireProgress(start, end, next, visible.size(), minimumOffset);
+      return new SourcePage(List.copyOf(visible), partition, start, next);
     }
 
     private static void requireHeader(JsonNode page, int partition, long start, long end) {
@@ -180,9 +249,12 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       }
     }
 
-    private static void requireProgress(long start, long end, long next, int count) {
-      if (next != start + count || next > end || (start < end && count == 0)) {
-        throw invalid("Kafka page is not contiguous or did not advance");
+    private static void requireProgress(long start, long end, long next, int count,
+        long lastVisibleNext) {
+      if (next < start || next > end || (start < end && next == start)
+          || (count < PAGE_SIZE && next != end)
+          || (count == PAGE_SIZE && next != lastVisibleNext)) {
+        throw invalid("Kafka visible page has invalid scan progress");
       }
     }
 
@@ -190,15 +262,16 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       return records.size();
     }
 
-    JsonNode record(int index) {
-      return records.get(index);
+    long lastVisibleNext(long previous) {
+      return records.isEmpty() ? previous : Math.addExact(records.getLast().offset(), 1L);
     }
   }
 
   /** Compares real Kafka wire identity with one exact physical PG inbox position. */
   private record PhysicalEvent(int partition, long offset, String eventIdHex,
       String payloadSha256, long sourceInputOffset) {
-    static PhysicalEvent parse(JsonNode record, int partition, long offset) {
+    static PhysicalEvent parse(JsonNode record, int partition, long minimumOffset, long next) {
+      final long offset = JsonFields.number(record, "offset");
       final String eventId = JsonFields.text(record, "eventIdHex");
       final String key = JsonFields.text(record, "recordKeyHex");
       final String hash = JsonFields.text(record, "payloadSha256");
@@ -206,17 +279,12 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       JsonFields.digest(eventId);
       JsonFields.digest(key);
       JsonFields.digest(hash);
-      requirePhysicalPosition(record, partition, offset, input, key, eventId);
-      return new PhysicalEvent(partition, offset, eventId, hash, input);
-    }
-
-    private static void requirePhysicalPosition(JsonNode record, int partition, long offset,
-        long input, String key, String eventId) {
       if (JsonFields.number(record, "partition") != partition
-          || JsonFields.number(record, "offset") != offset || input < 0
+          || offset < minimumOffset || offset >= next || input < 0
           || !key.equals(eventId)) {
         throw invalid("Kafka source has an invalid physical key, partition, or offset");
       }
+      return new PhysicalEvent(partition, offset, eventId, hash, input);
     }
 
     void requireMatching(PgRow row, String generation) {
@@ -240,11 +308,11 @@ final class KubernetesUnifiedSourceCompletenessOracle {
   private static final class Checkpoints {
     private Checkpoints() {}
 
-    static List<PgState> capture(PgReader postgres, long[] ends) throws Exception {
+    static List<PgState> capture(PgReader postgres, long[] expectedNexts) throws Exception {
       final List<PgState> states = new ArrayList<>(PARTITIONS);
       for (int partition = 0; partition < PARTITIONS; partition++) {
         final PgState state = Objects.requireNonNull(postgres.state(partition));
-        requireState(ends[partition], state);
+        requireState(expectedNexts[partition], state);
         states.add(state);
       }
       requireSameGeneration(states);
@@ -268,11 +336,12 @@ final class KubernetesUnifiedSourceCompletenessOracle {
       }
     }
 
-    private static void requireState(long end, PgState state) {
+    private static void requireState(long expectedNext, PgState state) {
       if (state.activeGenerationId() == null
           || !state.activeGenerationId().equals(state.progressGenerationId())
-          || state.expectedNext() == null || state.expectedNext() != end) {
-        throw invalid("PostgreSQL checkpoint or active generation differs from frozen Kafka end");
+          || state.expectedNext() == null || state.expectedNext() != expectedNext) {
+        throw invalid(
+            "PostgreSQL checkpoint or active generation differs from visible Kafka history");
       }
       JsonFields.digest(state.prefixSha256());
       JsonFields.digest(state.sourceProvenanceSha256());
@@ -280,7 +349,7 @@ final class KubernetesUnifiedSourceCompletenessOracle {
   }
 
   /** Only the initial five broker ends are authoritative for a complete audit. */
-  private record FrozenSource(JsonNode topic, List<Long> ends) {
+  private record FrozenSource(JsonNode topic, String topicId, List<Long> ends) {
     private FrozenSource {
       topic = Objects.requireNonNull(topic).deepCopy();
       ends = List.copyOf(ends);
@@ -288,13 +357,29 @@ final class KubernetesUnifiedSourceCompletenessOracle {
 
     static FrozenSource capture(JsonNode result) {
       final JsonNode topic = eventPositions(result);
-      return new FrozenSource(topic, sourceEnds(topic));
+      return new FrozenSource(topic, sourceTopicId(result), sourceEnds(topic));
     }
 
     void requireUnchanged(JsonNode current) {
-      if (!topic.equals(eventPositions(current))) {
+      if (!topic.equals(eventPositions(current)) || !topicId.equals(sourceTopicId(current))) {
         throw invalid("matching.events source end changed during frozen audit");
       }
+    }
+
+    Map<Integer, Long> offsetMap() {
+      final Map<Integer, Long> offsets = new HashMap<>();
+      for (int partition = 0; partition < PARTITIONS; partition++) {
+        offsets.put(partition, ends.get(partition));
+      }
+      return Map.copyOf(offsets);
+    }
+
+    private static String sourceTopicId(JsonNode result) {
+      final String id = JsonFields.text(result, "matchingEventsTopicId");
+      if (!id.matches("[A-Za-z0-9_-]{21}[AQgw]") || "AAAAAAAAAAAAAAAAAAAAAA".equals(id)) {
+        throw invalid("matching.events must have a nonzero canonical Kafka topic ID");
+      }
+      return id;
     }
 
     private static JsonNode eventPositions(JsonNode result) {
@@ -354,25 +439,15 @@ final class KubernetesUnifiedSourceCompletenessOracle {
     }
   }
 
-  private static byte[] advance(byte[] previous, byte[] id, byte[] payloadHash) {
+  /** Binds each digest to the actual physical record position, in canonical big-endian form. */
+  private static MessageDigest prefixDigest(
+      byte[] previous, byte[] id, byte[] payloadHash, long offset) {
     final MessageDigest sha = sha256();
     sha.update(previous);
+    sha.update(ByteBuffer.allocate(Long.BYTES).putLong(offset).array());
     sha.update(id);
     sha.update(payloadHash);
-    return sha.digest();
-  }
-
-  /** Includes the original Kafka input offset using the canonical big-endian eight-byte form. */
-  private static byte[] advanceWithSourceInputOffset(byte[] previous, byte[] id,
-      byte[] payloadHash, long sourceInputOffset) {
-    final MessageDigest sha = sha256();
-    sha.update(previous);
-    sha.update(id);
-    sha.update(payloadHash);
-    for (int shift = Long.SIZE - Byte.SIZE; shift >= 0; shift -= Byte.SIZE) {
-      sha.update((byte) (sourceInputOffset >>> shift));
-    }
-    return sha.digest();
+    return sha;
   }
 
   private static MessageDigest sha256() {
@@ -393,12 +468,12 @@ final class KubernetesUnifiedSourceCompletenessOracle {
         """
         SELECT json_build_object('ready', NOT EXISTS (
           SELECT 1 FROM (VALUES
-              (0, :'end0'::bigint), (1, :'end1'::bigint), (2, :'end2'::bigint),
-              (3, :'end3'::bigint), (4, :'end4'::bigint)
-            ) AS expected(partition_id, source_end)
+              (0, :'next0'::bigint), (1, :'next1'::bigint), (2, :'next2'::bigint),
+              (3, :'next3'::bigint), (4, :'next4'::bigint)
+            ) AS expected(partition_id, last_visible_next)
           LEFT JOIN unified_market_data.unified_partition_progress p
             ON p.partition_id = expected.partition_id
-          WHERE p.expected_next_offset IS DISTINCT FROM expected.source_end
+          WHERE p.expected_next_offset IS DISTINCT FROM expected.last_visible_next
         ))::text;
         """;
     private static final String STATE =
@@ -440,14 +515,14 @@ final class KubernetesUnifiedSourceCompletenessOracle {
     }
 
     @Override
-    public void awaitCheckpoints(long[] ends) throws Exception {
-      if (ends.length != PARTITIONS) {
+    public void awaitCheckpoints(long[] expectedNexts) throws Exception {
+      if (expectedNexts.length != PARTITIONS) {
         throw invalid("frozen Kafka topology is incomplete");
       }
       postgres.await(CHECKPOINTS,
-          Map.of("end0", Long.toString(ends[0]), "end1", Long.toString(ends[1]),
-              "end2", Long.toString(ends[2]), "end3", Long.toString(ends[3]),
-              "end4", Long.toString(ends[4])),
+          Map.of("next0", Long.toString(expectedNexts[0]), "next1", Long.toString(expectedNexts[1]),
+              "next2", Long.toString(expectedNexts[2]), "next3", Long.toString(expectedNexts[3]),
+              "next4", Long.toString(expectedNexts[4])),
           value -> value.path("ready").asBoolean(false), Duration.ofSeconds(60));
     }
 

@@ -1,12 +1,17 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.simplematch.marketreference.RoutingAssignment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +38,32 @@ class KubernetesInputTest {
     assertEquals(5, KubernetesInput.load(localManifest, LocalDate.parse("2026-08-17"),
         MatchingTopologyProfile.LOCAL_5_400).artifact().artifact()
         .routingPolicy().partitionCount());
+  }
+
+  @Test
+  void plansEveryActualOwnerInEachBoundedStressWaveWithoutTheRecoveryInstrument()
+      throws Exception {
+    final var artifact = KubernetesInput.load(localManifest, LocalDate.parse("2026-08-17"))
+        .artifact().artifact();
+    final var excluded = artifact.routingPolicy().assignments().stream()
+        .filter(value -> "XTAI".equals(value.instrument().venueMic()))
+        .findFirst().orElseThrow().instrument();
+    final UUID account = UUID.randomUUID();
+    final var orders = KubernetesFiveOwnerStress.plan(artifact, account, "fixture", excluded);
+    assertEquals(250, orders.size());
+    assertEquals(250L, orders.stream().map(value -> value.order().clOrdId()).distinct().count());
+    assertEquals(250L, orders.stream().map(value -> value.order().symbol()).distinct().count());
+    final var routes = artifact.routingPolicy().assignments().stream().collect(
+        Collectors.toMap(RoutingAssignment::instrument, RoutingAssignment::partitionId));
+    for (int index = 0; index < orders.size(); index++) {
+      final var selected = orders.get(index);
+      final var order = selected.order();
+      assertEquals(index % 5, selected.partition());
+      assertEquals(account, order.accountId());
+      assertNotEquals(excluded.symbol(), order.symbol());
+      assertEquals(selected.partition(), routes.get(
+          new InstrumentRef("XTAI", order.symbol())));
+    }
   }
 
   @Test

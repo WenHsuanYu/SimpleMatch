@@ -55,9 +55,14 @@ Spring listener 與 application transaction proxy，驗證後段 SQL 失敗時�
 PostgreSQL durable state 與 broker committed-next。
 此為隔離元件驗證，不代表 Local Pod 的 credential、pool 或部署啟動已驗收。
 
+**CURRENT — concurrent inbox claim:** 同 EventID 的競爭 INSERT 使用 PostgreSQL
+`ON CONFLICT DO NOTHING`，在同一個有效 transaction 內比對既有 payload
+fingerprint。不得捕捉唯一鍵違規後，於已 aborted 的 transaction 中繼續查詢；
+真實 PostgreSQL 併發測試驗證只保留一份 facts，且兩個 application transactions 均可完成。
+
 **TARGET — ADR-0018/0019：**將獨立 schema owner、非 owner Runtime、
 精確 grants 與跨 schema/PUBLIC 權限拒絕落實於 Local deployment；
-移除最終 source 的 Standard 15-partition selector，
-仍維持五分區來源身份、連續 checkpoint、重播與 fail-closed。
+已退役的 Standard 15-partition selector 不應重新引入；
+維持現行五分區來源身份、連續 checkpoint、重播與 fail-closed。
 通用 PostgreSQL 工具測試及歷史 consumer PASS 不能取代目前 Local 驗證。
 權威來源：`services/persistence/src/main/`、ADR-0018/0019。

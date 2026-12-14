@@ -355,7 +355,7 @@ Evidence: `out/verification/lease-l2-lab-20261124/`
 This is deliberately a **negative architecture validation**:
 selection of L2 remains the chosen direction, but the current plan
 has an empirically demonstrated safety hole. See
-[`matching-kafka-transactions-l2-20261124.md`](../../plans/matching-kafka-transactions-l2-20261124.md)
-for required additional cross-system admission, group assignment and
-recovery design. Do not implement or deploy L2 by adding only stable
+[Matching Local safety and future certification plan](../../plans/matching-local-safety-and-verification.md)
+for the current requirements and proportionate future cross-system design.
+Do not implement or deploy L2 by adding only stable
 `transactional.id` and `send_offsets_to_transaction`.

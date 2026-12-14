@@ -365,6 +365,20 @@ TEST(LeaseFencedPartitionOwnershipPermitTest, RefusesALeaseHeldByAnotherRuntimeI
 }
 
 TEST(LeaseFencedPartitionOwnershipPermitTest,
+     ControlledReleasePermanentlyRevokesLocalAdmission) {
+  ManualLeaseClock clock;
+  LeaseFencedPartitionOwnershipPermit permit(expected_identity(), 5s, clock);
+  ASSERT_TRUE(permit.confirm_renewal(expected_identity(), {}));
+  ASSERT_TRUE(permit.try_begin_external_admission().has_value());
+
+  permit.revoke_for_shutdown();
+  EXPECT_FALSE(permit.allows_processing());
+  EXPECT_FALSE(permit.try_begin_external_admission().has_value());
+  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_FALSE(permit.confirm_renewal(expected_identity(), {}));
+}
+
+TEST(LeaseFencedPartitionOwnershipPermitTest,
      ExternalAdmissionSerializesWithSelfFenceWithoutHoldingKafkaIo) {
   const std::chrono::steady_clock::time_point started_at{};
   ManualLeaseClock clock;

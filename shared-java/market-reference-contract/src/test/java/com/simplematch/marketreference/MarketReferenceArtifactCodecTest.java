@@ -125,8 +125,8 @@ class MarketReferenceArtifactCodecTest {
                     null))),
         new RoutingPolicy(
             "stable-least-loaded-v1",
-            15,
-            150,
+            5,
+            400,
             List.of(new RoutingAssignment(eligible, 0))));
   }
 }

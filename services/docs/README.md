@@ -72,11 +72,11 @@ domain has an independent owner, recovery procedure, or unverified gate.
 | Local transaction and phase-gate policy | [Transaction policy](../../docs/reference/transaction-and-consistency-policy.md) | Database commit/rollback/concurrency proof is separate from gRPC outcome and Gateway recovery rules |
 | Deployment and verification | [Deployment](platform/deployment.md), [test-layer policy](platform/testing.md) and [complete Local runbook](../../docs/verification/local-production-like-certification.md) | [Gradle verifyAll selection](../../gradle/complete-verification.gradle.kts); rendered manifests and focused tests cannot establish a current full Local PASS |
 
-The [Matching P0–P5 design/gates](../../docs/plans/matching-l2-execution-gates-20261124.md),
+The [Matching Local safety and verification plan](../../docs/plans/matching-local-safety-and-verification.md),
 [Query phased plan](../../docs/plans/query-security-cache-implementation.md),
 [ADR-0018 topology decision](../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md)
 and [ADR-0019 PostgreSQL bootstrap](../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md)
-retain their design and source-specific evidence. Only applicable Local gates
+retain their respective scopes. Only applicable Local gates
 block Local completion; optional external Query phases, historical Kafka/Market
 Data alternatives and Staging/Production promotion do not. Neither this index
 nor a service README closes any still-applicable gate. Query replay must not reset a

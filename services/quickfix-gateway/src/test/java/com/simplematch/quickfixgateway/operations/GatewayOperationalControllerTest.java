@@ -64,6 +64,82 @@ class GatewayOperationalControllerTest {
   }
 
   @Test
+  void oldReadyObservationsCannotClearDurableQuarantineAfterInterruption() {
+    final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
+    final GatewayAdmissionGate gate = new GatewayAdmissionGate();
+    final GatewayOperationalController controller =
+        controller(gate, new TestAuditStore(), clock);
+    final TradingSystemObservation oldReady =
+        TradingSystemStatusFixtures.readyObservation(clock.instant());
+    for (int index = 0; index < 3; index++) {
+      controller.report(oldReady);
+    }
+    assertThat(controller.open("operator", "initial open").accepted()).isTrue();
+
+    clock.advance(Duration.ofSeconds(1));
+    controller.interruptForDurableQuarantine(CriticalConsumer.ACCOUNT);
+    for (int index = 0; index < 3; index++) {
+      controller.report(oldReady);
+    }
+    assertThat(controller.status().tradingSystemStatus().readiness())
+        .isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
+    assertThat(controller.open("operator", "old ready evidence").accepted()).isFalse();
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+
+    clock.advance(Duration.ofSeconds(1));
+    final TradingSystemObservation freshReady =
+        TradingSystemStatusFixtures.readyObservation(clock.instant());
+    controller.report(freshReady);
+    controller.report(oldReady);
+    controller.report(oldReady);
+    assertThat(controller.open("operator", "interleaved old evidence").accepted()).isFalse();
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+
+    clock.advance(Duration.ofSeconds(1));
+    final TradingSystemObservation requalified =
+        TradingSystemStatusFixtures.readyObservation(clock.instant());
+    for (int index = 0; index < 3; index++) {
+      controller.report(requalified);
+    }
+    assertThat(controller.open("operator", "fresh verified recovery").accepted()).isTrue();
+  }
+
+  @Test
+  void quarantineRecoveryRejectsOldIndividualMatchingOwnerObservation() {
+    final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
+    final GatewayAdmissionGate gate = new GatewayAdmissionGate();
+    final GatewayOperationalController controller = controller(gate, new TestAuditStore(), clock);
+    final TradingSystemObservation oldReady =
+        TradingSystemStatusFixtures.readyObservation(clock.instant());
+    controller.report(oldReady);
+    controller.report(oldReady);
+    controller.report(oldReady);
+    assertThat(controller.open("operator", "initial open").accepted()).isTrue();
+    clock.advance(Duration.ofSeconds(1));
+    controller.interruptForDurableQuarantine(CriticalConsumer.ACCOUNT);
+
+    clock.advance(Duration.ofSeconds(1));
+    final TradingSystemObservation fresh =
+        TradingSystemStatusFixtures.readyObservation(clock.instant());
+    final var partitions = new ArrayList<>(fresh.matchingFleet().partitions());
+    final var owner = partitions.get(4);
+    partitions.set(4, new MatchingPartitionStatus(
+        owner.partitionId(), owner.ownerId(), owner.state(), owner.identity(),
+        owner.ownershipPermit(), owner.recoveryComplete(), owner.committedOffset(),
+        owner.endOffset(), oldReady.matchingFleet().partitions().get(4).observedAt(),
+        owner.reason()));
+    final TradingSystemObservation inconsistent = new TradingSystemObservation(
+        fresh.riskStatus(), new MatchingFleetStatus(partitions, fresh.matchingFleet().observedAt()),
+        fresh.criticalConsumers(), fresh.kafkaStatus());
+
+    controller.report(inconsistent);
+    controller.report(inconsistent);
+    controller.report(inconsistent);
+    assertThat(controller.open("operator", "owner-4 old observation").accepted()).isFalse();
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+  }
+
+  @Test
   void statusSilenceAutomaticallyPausesAnOpenGateway() {
     final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
     final GatewayAdmissionGate gate = new GatewayAdmissionGate();

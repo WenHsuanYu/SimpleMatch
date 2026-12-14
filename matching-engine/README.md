@@ -55,14 +55,13 @@ Neither these hot-path boundaries nor a component benchmark proves the
 unimplemented atomic Kafka publication and strict owner fencing requirements
 of ADR-0012 and the active Matching L2 gates.
 
-## TARGET — unfinished accepted ADR obligations
+## Current topology and unfinished deployment obligations
 
 ADR-0018 selects **one five-owner topology**, 400 instrument Order Books per
-owner and five physical command/event partitions across the eventual
-project-wide source and configuration. `LOCAL_5_400` in the Local overlay is
-not proof that `STANDARD_15_150` selectors in C++, Java, tests, artifacts and
-other configuration have been removed. No Staging/Production deployment is
-authorized by this documentation. The global retirement must preserve
+owner and five physical command/event partitions. The current C++ and Java
+Matching contracts reject the retired fifteen-partition topology; the Native
+Open Barrier fixture and startup tests also select five. This source-level
+cutover does not authorize or certify a Staging/Production deployment. It preserves
 deterministic journal bytes, exact EventID derivation, Lease fail-closed,
 single writer, output completion and input offset ordering.
 

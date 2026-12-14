@@ -99,12 +99,15 @@ PartitionReplayCoordinator::RecoveryRange::from_inclusive(
 PartitionReplayCoordinator::RecoveryPreparation
 PartitionReplayCoordinator::prepare_recovery(
     DirectPartitionKafkaConsumer& consumer,
-    const PvcBaselineMetadataStore* baseline_store) const {
-  if (baseline_store == nullptr) {
+    const PvcBaselineMetadataStore* baseline_store,
+    bool allow_missing_baseline_store) const {
+  if (baseline_store == nullptr && !allow_missing_baseline_store) {
     return NoReplay{};
   }
   const auto offsets = consumer.offsets();
-  const auto baseline = baseline_store->load();
+  const auto baseline = baseline_store == nullptr
+                            ? std::optional<PartitionBaselineMetadata>{}
+                            : baseline_store->load();
   if (!offsets.committed_offset || *offsets.committed_offset <= 0) {
     return NoReplay{};
   }
@@ -129,6 +132,22 @@ PartitionReplayCoordinator::prepare_recovery(
     }
     return ReplayPlan{selected, earliest, *range};
   };
+  if (allow_missing_baseline_store) {
+    // Atomic publication pins one immutable Local session to offset zero.
+    // Later identical Open Barrier deliveries are duplicates, not snapshots;
+    // selecting the latest would silently discard prior resting orders.
+    if (earliest.value != 0 ||
+        (baseline && baseline->open_barrier_offset != 0)) {
+      return PreparationFailure{};
+    }
+    const auto opening = reader(0, 1, 1);
+    if (opening.size() != 1 || opening.front().offset != 0 ||
+        !is_recovery_open_barrier(opening.front())) {
+      return PreparationFailure{};
+    }
+    return make_plan(baseline.value_or(PartitionBaselineMetadata{
+        assignment_, identity_, 0, committed.value - 1}));
+  }
   if (baseline) {
     return make_plan(*baseline);
   }

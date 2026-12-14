@@ -27,10 +27,10 @@ class UnifiedMarketDataIsolationAuditTest {
          {"id":"pause","operation":"PAUSE_NEW_ORDERS","outcome":"ACCEPTED",
           "gateState":"NEW_ORDERS_PAUSED","actor":"system","readiness":"PAUSE_REQUIRED"}]
         """);
-    KubernetesMarketDataPressureAdmissionHistory.requireUnchanged(baseline, baseline);
+    KubernetesGatewayAdmissionAudit.requireUnchanged(baseline, baseline);
     UnifiedMarketDataIsolationAssertions.requireSingleCriticalPause(baseline, critical);
     assertThrows(AssertionError.class, () ->
-        KubernetesMarketDataPressureAdmissionHistory.requireUnchanged(baseline, critical));
+        KubernetesGatewayAdmissionAudit.requireUnchanged(baseline, critical));
   }
 
   @Test

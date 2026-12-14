@@ -3,8 +3,7 @@ package com.simplematch.queryservice.security;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.ArtifactChecksum;
-import com.simplematch.marketreference.ArtifactIdentity;
-import com.simplematch.marketreference.MarketReferenceArtifactCodec;
+import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
 import com.simplematch.queryservice.runtime.QueryProjectionRebuildService;
 import java.io.IOException;
@@ -37,15 +36,14 @@ final class QueryMarketHttpFixtures {
 
   private static byte[] bytes() throws IOException {
     try (var resource = Objects.requireNonNull(QueryMarketHttpFixtures.class.getResourceAsStream(
-        "/market-reference-fixtures/market_reference.json"))) {
+        "/market-reference-fixtures/local_market_reference.json"))) {
       return resource.readAllBytes();
     }
   }
 
   private static VerifiedMarketReferenceArtifact verified(byte[] bytes) {
     final String checksum = ArtifactChecksum.sha256(bytes);
-    final var artifact = new MarketReferenceArtifactCodec(new ObjectMapper())
-        .readVerified(bytes, checksum, DAY);
-    return new VerifiedMarketReferenceArtifact(artifact, ArtifactIdentity.of(DAY, checksum));
+    return new MarketReferenceArtifactStartupValidator(new ObjectMapper())
+        .validate(bytes, checksum, DAY);
   }
 }

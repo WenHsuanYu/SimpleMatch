@@ -33,6 +33,7 @@ The presence of SQL files does not certify the complete Local topology.
 | [persistence V1](../../services/persistence/src/main/resources/db/migration/persistence/V1__create_matching_event_projections.sql)                                        | Creates the six active Matching Event relations directly from an empty schema.                                       |
 | [query-service V1](../../services/query-service/src/main/resources/db/migration/query-service/V1__create_query_read_models.sql)                                         | Creates inbox/checkpoints and query-owned order, execution, account, and active-reference models.                    |
 | [quickfix-gateway V1](../../services/quickfix-gateway/src/main/resources/db/migration/quickfix-gateway/V1__create_current_quickfix_gateway_schema.sql) | Creates durable FIX sessions, MessageStore, final-event delivery and operator audit state. |
+| [quickfix-gateway V2](../../services/quickfix-gateway/src/main/resources/db/migration/quickfix-gateway/V2__pin_matching_event_source.sql) | Pins Kafka topic identity and exact final-event checkpoint; unpinned history requires explicit recovery. |
 | [unified-market-data V1](../../services/unified-market-data/src/main/resources/db/migration/unified-market-data/V1__create_unified_market_data.sql) | Creates Unified source inbox, partition progress, generation and book projection tables. |
 
 Use current V1 SQL for fresh-install column and constraint authority; historical

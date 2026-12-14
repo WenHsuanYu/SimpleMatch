@@ -17,7 +17,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 final class FlywayTaskProbe {
   private FlywayTaskProbe() {}
 
-  static void run(PostgreSQLContainer postgres, Path directory, String... tasks) throws Exception {
+  static void run(PostgreSQLContainer postgres, Path directory, String task) throws Exception {
     final List<String> arguments =
         new ArrayList<>(
             List.of(
@@ -28,7 +28,7 @@ final class FlywayTaskProbe {
                 "--stacktrace",
                 "--project-cache-dir",
                 directory.resolve("cache").toString()));
-    arguments.addAll(List.of(tasks));
+    arguments.add(task);
     final Path log = Files.createTempFile(directory, "flyway-tasks-", ".log");
     final ProcessBuilder command =
         new ProcessBuilder(arguments)

@@ -30,13 +30,17 @@ public final class CriticalConsumerProgressTracker {
     return Map.copyOf(committedPositions);
   }
 
-  /** Returns the age of the oldest currently unprocessed record in each partition. */
-  public Map<Integer, Long> oldestUnprocessedAgeMillis() {
+  /** Excludes work already committed durably or outside the verified assignment. */
+  public Map<Integer, Long> oldestUnprocessedAgeMillis(Map<Integer, Long> durableNext) {
     final long now = clock.millis();
     final Map<Integer, Long> ages = new HashMap<>();
     pendingRecords.forEach(
-        (partition, pending) ->
-            ages.put(partition, ageMillis(now, pending.firstObservedAtUnixMs())));
+        (partition, pending) -> {
+          final Long next = durableNext.get(partition);
+          if (next != null && pending.offset() >= next) {
+            ages.put(partition, ageMillis(now, pending.firstObservedAtUnixMs()));
+          }
+        });
     return Map.copyOf(ages);
   }
 
@@ -46,14 +50,19 @@ public final class CriticalConsumerProgressTracker {
   }
 
   /** Marks one Kafka record pending before parsing, validation, or durable application begins. */
-  public void recordPending(int partition, long offset, long recordTimestampUnixMs) {
+  public void recordPending(int partition, long offset, long recordTimestampUnixMs,
+      long priorNext) {
     requirePosition(partition, offset);
+    if (priorNext < 0 || priorNext > offset) {
+      throw new IllegalArgumentException("Invalid durable Matching predecessor");
+    }
     final long observedAtUnixMs =
         recordTimestampUnixMs >= 0 ? recordTimestampUnixMs : clock.millis();
     final PendingRecord candidate = new PendingRecord(offset, observedAtUnixMs);
     pendingRecords.compute(
         partition,
-        (ignored, current) -> current == null ? candidate : earlier(current, candidate));
+        (ignored, current) -> current == null || current.offset() < priorNext
+            ? candidate : earlier(current, candidate));
   }
 
   /** Records a successfully acknowledged record and clears completed pending work. */
