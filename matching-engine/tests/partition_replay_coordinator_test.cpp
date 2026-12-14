@@ -1031,6 +1031,12 @@ TEST(PartitionReplayCoordinatorTest, RejectsUndersizedLocalPendingPublicationCap
                std::invalid_argument);
 }
 
+TEST(PartitionReplayCoordinatorTest, ReportsConfiguredLocalPendingPublicationCapacity) {
+  const auto local = local_coordinator();
+  EXPECT_EQ(local.status().maximum_pending_publications,
+            kLocalPendingPublicationCapacity);
+}
+
 std::vector<AssignedCommandRecord> local_retained_records() {
   auto local_open = open_record(kLocalOpenOffset);
   local_open.assignment = local_assignment();

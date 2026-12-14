@@ -23,6 +23,8 @@ import com.simplematch.persistence.matching.MatchingEventPersistenceOutcome;
 import com.simplematch.persistence.store.JdbcMatchingEventStore;
 import com.simplematch.persistence.support.PersistenceTestDatabase;
 import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -56,6 +58,10 @@ import org.springframework.boot.convert.ApplicationConversionService;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
+import org.springframework.boot.micrometer.observation.autoconfigure.ObservationAutoConfiguration;
+import org.springframework.boot.micrometer.tracing.autoconfigure.MicrometerTracingAutoConfiguration;
+import org.springframework.boot.micrometer.tracing.opentelemetry.autoconfigure.OpenTelemetryTracingAutoConfiguration;
+import org.springframework.boot.opentelemetry.autoconfigure.OpenTelemetrySdkAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
@@ -79,6 +85,9 @@ class PersistenceMatchingEventConsumerTest {
   private static final String EVENT_ID_HEX =
       "436c95c15c97744324aaaf0cfd6cd27b371839e944df9ae40ebab37a207cbb6f";
   private static final byte[] EVENT_ID = HexFormat.of().parseHex(EVENT_ID_HEX);
+  private static final String ABORTED_TRACE = "abcdef1234567890abcdef1234567890";
+  private static final String COMMITTED_TRACE = "1234567890abcdef1234567890abcdef";
+  private static final String PARENT_SPAN = "1234567890abcdef";
 
   @Test
   @Timeout(120)
@@ -103,17 +112,24 @@ class PersistenceMatchingEventConsumerTest {
           .build().toByteArray();
       producer.initTransactions();
       producer.beginTransaction();
-      assertThat(producer.send(new ProducerRecord<>(topic, 0, EVENT_ID, aborted))
+      assertThat(producer.send(tracedRecord(topic, aborted, ABORTED_TRACE))
           .get(10, TimeUnit.SECONDS).offset()).isZero();
       producer.abortTransaction();
       for (long offset : new long[] {2L, 4L}) {
         producer.beginTransaction();
-        assertThat(producer.send(new ProducerRecord<>(topic, 0, EVENT_ID, nativeTradePayload()))
+        assertThat(producer.send(tracedRecord(topic, nativeTradePayload(), COMMITTED_TRACE))
             .get(10, TimeUnit.SECONDS).offset()).isEqualTo(offset);
         producer.commitTransaction();
       }
       listenerContext(broker, group, runtime, new DataSourceTransactionManager(runtime))
-          .withPropertyValues("simplematch.persistence.matching-events.topic=" + topic)
+          .withConfiguration(AutoConfigurations.of(ObservationAutoConfiguration.class,
+              MicrometerTracingAutoConfiguration.class, OpenTelemetrySdkAutoConfiguration.class,
+              OpenTelemetryTracingAutoConfiguration.class))
+          .withBean(InMemorySpanExporter.class, InMemorySpanExporter::create)
+          .withPropertyValues("simplematch.persistence.matching-events.topic=" + topic,
+              "SIMPLEMATCH_OTEL_ENABLED=true", "management.opentelemetry.enabled=true",
+              "management.tracing.sampling.probability=1.0",
+              "management.tracing.export.otlp.enabled=false")
           .run(context -> {
             assertThat(context).hasNotFailed();
             await(() -> committedOffset(inspector, partition) == 5L);
@@ -130,6 +146,21 @@ class PersistenceMatchingEventConsumerTest {
             assertThat(health.health().getStatus()).isEqualTo(Status.UP);
             assertThat(provider.current(status::oldestUnprocessedAgeMillis).sourceTopicId())
                 .isNotBlank();
+            final var exporter = context.getBean(InMemorySpanExporter.class);
+            await(() -> exporter.getFinishedSpanItems().stream()
+                .anyMatch(span -> COMMITTED_TRACE.equals(span.getTraceId())));
+            assertThat(context.getBean(SdkTracerProvider.class).forceFlush()
+                .join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+            assertThat(exporter.getFinishedSpanItems())
+                .noneMatch(span -> ABORTED_TRACE.equals(span.getTraceId()))
+                .anySatisfy(span -> {
+                  assertThat(span.getTraceId()).isEqualTo(COMMITTED_TRACE);
+                  assertThat(span.getParentSpanId()).isEqualTo(PARENT_SPAN);
+                  assertThat(span.getKind().name()).isEqualTo("CONSUMER");
+                  assertThat(span.getName()).contains(topic);
+                })
+                .allSatisfy(span -> assertThat(span.getName() + span.getAttributes()
+                    + span.getEvents()).doesNotContain(EVENT_ID_HEX));
             final var container = context.getBean(KafkaListenerEndpointRegistry.class)
                 .getListenerContainer(PersistenceMatchingEventConsumer.MATCHING_LISTENER_ID);
             container.stop();
@@ -318,6 +349,14 @@ class PersistenceMatchingEventConsumerTest {
         .withBean(JdbcTemplate.class, () -> new JdbcTemplate(runtime))
         .withBean(Clock.class, () -> CLOCK)
         .withBean(PlatformTransactionManager.class, () -> transactions);
+  }
+
+  private static ProducerRecord<byte[], byte[]> tracedRecord(
+      String topic, byte[] value, String traceId) {
+    final var record = new ProducerRecord<>(topic, 0, EVENT_ID, value);
+    record.headers().add("traceparent", ("00-" + traceId + "-" + PARENT_SPAN + "-01")
+        .getBytes(StandardCharsets.US_ASCII));
+    return record;
   }
 
   @Configuration(proxyBeanMethods = false)

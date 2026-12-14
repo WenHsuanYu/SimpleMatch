@@ -161,6 +161,7 @@ struct PartitionReplayStatus {
   std::optional<std::int64_t> next_commit_offset;
   std::size_t pending_input_count;
   std::size_t pending_publication_count;
+  std::size_t maximum_pending_publications;
   std::string reason;
 };
 
@@ -346,6 +347,7 @@ private:
     highest_contiguous_completed_offset() const;
     [[nodiscard]] std::size_t pending_input_count() const noexcept;
     [[nodiscard]] std::size_t pending_publication_count() const noexcept;
+    [[nodiscard]] std::size_t maximum_pending_publications() const noexcept;
     void reset_committed() noexcept;
     [[nodiscard]] bool restore_committed(std::int64_t last_offset);
     [[nodiscard]] PublicationProgress progress(

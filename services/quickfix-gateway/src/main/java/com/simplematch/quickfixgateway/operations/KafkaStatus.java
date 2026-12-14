@@ -9,7 +9,21 @@ public record KafkaStatus(
     int eventPartitionCount,
     boolean sameEventIdDifferentPayload,
     Instant observedAt,
-    String reason) {
+    String reason,
+    String commandTopicId,
+    String eventTopicId) {
+  /** Allows legacy status reports to decode but does not certify their source identity. */
+  public KafkaStatus(
+      OperationalComponentState state,
+      int commandPartitionCount,
+      int eventPartitionCount,
+      boolean sameEventIdDifferentPayload,
+      Instant observedAt,
+      String reason) {
+    this(state, commandPartitionCount, eventPartitionCount,
+        sameEventIdDifferentPayload, observedAt, reason, null, null);
+  }
+
   /** Validates normalized Kafka topology and integrity facts. */
   public KafkaStatus {
     state = OperationalStatusValidation.required(state, "state");
@@ -19,5 +33,9 @@ public record KafkaStatus(
         OperationalStatusValidation.positive(eventPartitionCount, "eventPartitionCount");
     observedAt = OperationalStatusValidation.required(observedAt, "observedAt");
     reason = OperationalStatusValidation.requiredText(reason, "reason");
+    if (commandTopicId != null || eventTopicId != null) {
+      commandTopicId = OperationalStatusValidation.requiredText(commandTopicId, "commandTopicId");
+      eventTopicId = OperationalStatusValidation.requiredText(eventTopicId, "eventTopicId");
+    }
   }
 }

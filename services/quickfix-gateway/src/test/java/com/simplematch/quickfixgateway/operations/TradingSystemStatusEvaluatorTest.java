@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -68,6 +69,55 @@ class TradingSystemStatusEvaluatorTest {
     assertThat(status.readiness()).isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
     assertThat(status.reasons()).isEmpty();
     assertThat(status.warnings()).isEmpty();
+  }
+
+  @Test
+  void matchingStallDeadlineUsesKafkaSampleStartRatherThanCollectionCompletion() {
+    final var localEvaluator = new TradingSystemStatusEvaluator(
+        MatchingTopologyProfile.LOCAL_5_400, Duration.ofSeconds(8),
+        Duration.ofSeconds(30), Duration.ofMinutes(2));
+    final var matching = new MatchingSourceProgressHistory(5, Duration.ofSeconds(8));
+    final var critical = new CriticalConsumerProgressHistory(5, Duration.ofSeconds(8));
+    final var policy = GatewayBacklogPolicy.local();
+    final var first = sampledBacklog(NOW, NOW.plusSeconds(3));
+    matching.observe(first, NOW.plusSeconds(3));
+    critical.observe(first.kafkaStatus().eventTopicId(), first.criticalConsumers(),
+        NOW.plusSeconds(3));
+    final Instant secondCompleted = NOW.plusSeconds(7);
+    final var second = sampledBacklog(NOW.plusSeconds(4), secondCompleted);
+    matching.observe(second, secondCompleted);
+    critical.observe(second.kafkaStatus().eventTopicId(), second.criticalConsumers(),
+        secondCompleted);
+
+    assertThat(matching.snapshot(secondCompleted).partitions().getFirst()
+        .firstObservedBacklogAt()).contains(NOW);
+    assertThat(localEvaluator.evaluate(second, secondCompleted).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+    assertThat(localEvaluator.evaluateWhileOpen(second, secondCompleted,
+        matching.snapshot(secondCompleted), critical.snapshot(secondCompleted), policy)
+        .readiness()).isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
+    final Instant deadline = NOW.plusSeconds(8);
+    final var expired = localEvaluator.evaluateWhileOpen(second, deadline,
+        matching.snapshot(deadline), critical.snapshot(deadline), policy);
+    assertThat(expired.readiness()).isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+    assertThat(expired.reasons()).containsExactly("MATCHING_PARTITION_0_BACKLOG_STALLED");
+  }
+
+  private static TradingSystemObservation sampledBacklog(Instant startedAt, Instant completedAt) {
+    final var ready = TradingSystemStatusFixtures.readyObservation(completedAt);
+    final var capacity = new MatchingNativeCapacity(
+        new MatchingNativeCapacity.Ring(1024, 0, 0),
+        new MatchingNativeCapacity.Ring(1048576, 0, 0), 0, 0, 819201);
+    final var partitions = ready.matchingFleet().partitions().stream()
+        .map(partition -> new MatchingPartitionStatus(partition.partitionId(), partition.ownerId(),
+            partition.state(), partition.identity(), partition.ownershipPermit(),
+            partition.recoveryComplete(), 500, partition.partitionId() == 0 ? 505 : 500,
+            completedAt, partition.reason(), Optional.of(capacity))).toList();
+    final var kafka = ready.kafkaStatus();
+    return new TradingSystemObservation(ready.riskStatus(),
+        new MatchingFleetStatus(partitions, completedAt), ready.criticalConsumers(),
+        new KafkaStatus(kafka.state(), kafka.commandPartitionCount(), kafka.eventPartitionCount(),
+            false, startedAt, kafka.reason(), kafka.commandTopicId(), kafka.eventTopicId()));
   }
 
   @Test

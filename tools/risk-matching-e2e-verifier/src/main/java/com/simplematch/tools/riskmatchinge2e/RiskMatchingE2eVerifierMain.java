@@ -7,6 +7,8 @@ import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionObserva
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.SubmissionObservation;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,17 +24,24 @@ import java.util.concurrent.TimeUnit;
  * with that operator. This entry now verifies only the command-topic boundary.
  */
 public final class RiskMatchingE2eVerifierMain {
+  private static final System.Logger LOGGER =
+      System.getLogger(RiskMatchingE2eVerifierMain.class.getName());
+
   private RiskMatchingE2eVerifierMain() {}
 
-  /** Runs one bounded deployed verification and writes cross-process business observations. */
+  /** Runs one bounded deployed verification and emits its business observation. */
   public static void main(String[] args) throws Exception {
     final VerifierArguments arguments = VerifierArguments.parse(args);
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
-    final var evidenceDir = arguments.execution().evidenceDir();
-    VerificationEvidenceDirectory.prepare(evidenceDir);
-    final VerificationEvidenceWriter evidence = new VerificationEvidenceWriter(json, evidenceDir);
+    final VerificationEvidenceWriter evidence = new VerificationEvidenceWriter(json);
 
     run(arguments, json, evidence);
+    // The native Job log is the CLI's output transport, not diagnostic logging.
+    final var output = System.out;
+    output.write((evidence.encode() + "\n").getBytes(StandardCharsets.UTF_8));
+    if (output.checkError()) {
+      throw new IOException("Could not emit the Risk command observation");
+    }
   }
 
   private static void run(
@@ -40,7 +49,7 @@ public final class RiskMatchingE2eVerifierMain {
       ObjectMapper json,
       VerificationEvidenceWriter evidence) throws Exception {
     final VerificationDeadline deadline =
-        VerificationDeadline.start(arguments.execution().timeout());
+        VerificationDeadline.start(arguments.timeout());
     final byte[] artifactBytes = Files.readAllBytes(arguments.artifact().artifactPath());
     final String checksum = Files.readString(arguments.artifact().checksumPath()).trim();
     final VerifiedMarketReferenceArtifact verified =
@@ -70,7 +79,8 @@ public final class RiskMatchingE2eVerifierMain {
 
       final RiskAdmissionProbe admissionProbe = new RiskAdmissionProbe(channel);
       final SubmissionObservation submission = admissionProbe.submit(scenario, deadline);
-      evidence.writeSubmission(submission);
+      LOGGER.log(System.Logger.Level.INFO, "RM-1 Risk submission transport status {0}",
+          submission.grpcCode());
       final AdmissionObservation admission =
           admissionProbe.awaitAccepted(scenario, submission, deadline);
       evidence.writeAdmissionOutcome(admission);

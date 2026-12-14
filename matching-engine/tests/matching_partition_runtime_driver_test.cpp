@@ -1,5 +1,6 @@
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 #include "matching_test_support.hpp"
+#include "native_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -9,7 +10,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -778,8 +778,8 @@ struct DriverLeaseFixture {
 
   static DriverLeaseFixture load() {
     const auto required = [](const char* name) -> std::string {
-      const char* value = std::getenv(name);
-      if (value == nullptr || *value == '\0') {
+      auto value = test_support::native_fixture_value(name);
+      if (value.empty()) {
         throw std::runtime_error(std::string("Missing isolated Lease fixture: ") + name);
       }
       return value;
@@ -853,12 +853,12 @@ struct LeasedBrokerDriver {
 };
 
 TEST(RdkafkaDriverBrokerTest, AtomicRuntimeCommitsCompleteCommandsOnRealBroker) {
-  const char* bootstrap = std::getenv("SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS");
-  if (bootstrap == nullptr || *bootstrap == '\0') {
+  const auto bootstrap = test_support::NativeBrokerFixture::load().bootstrap;
+  if (bootstrap.empty()) {
     FAIL() << "The production Driver requires a run-owned Kafka Broker";
   }
-  const char* isolated = std::getenv("SIMPLEMATCH_NATIVE_DRIVER_ISOLATED");
-  ASSERT_TRUE(isolated != nullptr && std::string_view(isolated) == "1")
+  const auto isolated = test_support::native_fixture_value("SIMPLEMATCH_NATIVE_DRIVER_ISOLATED");
+  ASSERT_EQ(isolated, "1")
       << "The Driver test requires explicit run-owned Broker authorization";
   const auto fixture = DriverLeaseFixture::load();
   // These canonical topic names are required by the production Coordinator.

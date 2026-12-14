@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.security.autoconfigure.actuate.web.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -25,6 +26,7 @@ import org.springframework.security.web.authentication.AuthenticationEntryPointF
 import org.springframework.security.web.authentication.AuthenticationFilter;
 import org.springframework.security.web.context.NullSecurityContextRepository;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
 import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -85,10 +87,15 @@ public class QueryHttpSecurityConfiguration {
       throws Exception {
     final var paths = PathPatternRequestMatcher.withDefaults();
     final RequestMatcher rebuild = paths.matcher(HttpMethod.POST, "/internal/query/rebuild");
+    final RequestMatcher scrape =
+        new AndRequestMatcher(
+            EndpointRequest.to("prometheus").withHttpMethod(HttpMethod.GET),
+            paths.matcher(HttpMethod.GET, "/actuator/prometheus"));
     final RequestMatcher probes =
         new OrRequestMatcher(
             paths.matcher(HttpMethod.GET, "/actuator/health/liveness"),
-            paths.matcher(HttpMethod.GET, "/actuator/health/readiness"));
+            paths.matcher(HttpMethod.GET, "/actuator/health/readiness"),
+            scrape);
     final AuthenticationFilter bearer =
         new AuthenticationFilter(
             queryAuthenticationManager, new QueryBearerAuthenticationConverter());

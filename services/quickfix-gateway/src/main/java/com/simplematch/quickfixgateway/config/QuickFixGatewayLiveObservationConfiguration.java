@@ -1,6 +1,7 @@
 package com.simplematch.quickfixgateway.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.simplematch.config.EnvironmentProperties;
 import com.simplematch.config.KafkaProperties;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatusProvider;
 import com.simplematch.marketreference.MatchingTopologyProfile;
@@ -18,6 +19,7 @@ import com.simplematch.quickfixgateway.operations.live.LiveTradingSystemObservat
 import com.simplematch.quickfixgateway.operations.live.StatusDocumentClient;
 import java.net.http.HttpClient;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -123,11 +125,14 @@ public class QuickFixGatewayLiveObservationConfiguration {
       KafkaAdmissionClient kafkaClient,
       GatewayLiveObservationProperties liveProperties,
       QuickFixGatewayOperationsProperties operationsProperties,
+      EnvironmentProperties environmentProperties,
       ExecutorService gatewayLiveObservationExecutor) {
-    if (liveProperties
-            .collectionTimeout()
-            .compareTo(operationsProperties.staleStatusAfter())
-        >= 0) {
+    if ("local".equals(environmentProperties.environment())) {
+      GatewayOperationalController.validateLocalObservationTiming(
+          liveProperties.collectionTimeout(), Duration.ofMillis(liveProperties.intervalMillis()),
+          liveProperties.requestTimeout(), operationsProperties.staleStatusAfter());
+    } else if (liveProperties.collectionTimeout()
+        .compareTo(operationsProperties.staleStatusAfter()) >= 0) {
       throw new IllegalArgumentException(
           "live observation collection timeout must be shorter than stale-status-after");
     }

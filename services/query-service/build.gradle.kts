@@ -9,10 +9,13 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
+    implementation("io.micrometer:micrometer-registry-prometheus")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.security:spring-security-oauth2-resource-server")
 
     testImplementation("org.springframework.security:spring-security-test")
+    testImplementation("io.opentelemetry:opentelemetry-sdk-testing")
     testImplementation("org.springframework.kafka:spring-kafka-test")
     testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation(libs.flyway.core)

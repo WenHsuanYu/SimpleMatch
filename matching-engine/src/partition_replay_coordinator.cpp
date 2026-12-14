@@ -672,6 +672,7 @@ PartitionReplayStatus PartitionReplayCoordinator::status() const {
           .next_commit_offset = next_commit_offset(),
           .pending_input_count = publication_.pending_input_count(),
           .pending_publication_count = publication_.pending_publication_count(),
+          .maximum_pending_publications = publication_.maximum_pending_publications(),
           .reason = failure_reason_};
 }
 

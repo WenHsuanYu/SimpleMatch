@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Delegates selected image export and import to Docker and kind. */
+/** Delegates selected image acquisition to Docker, kind and the node runtime. */
 final class KubernetesImages {
   private static final String ARTIFACT_PLACEHOLDER =
       "simplematch-market-reference-data@sha256:" + "a".repeat(64);
@@ -20,6 +20,11 @@ final class KubernetesImages {
   private final List<String> references;
   private final Map<String, String> replacements;
   private final String matchingDigest;
+
+  static List<String> hostPullReferences(KubernetesProfile profile) {
+    return profile.platformImages().stream()
+        .filter(image -> !requiresNodePull(image)).sorted().toList();
+  }
 
   private KubernetesImages(BoundedCommand commands, DockerContext context,
       List<String> references, Map<String, String> replacements, String matchingDigest) {
@@ -50,13 +55,12 @@ final class KubernetesImages {
 
   void load(KindEnvironment kind, VerificationContext run)
       throws Exception {
-    final var client = kind.client();
+    final List<String> workers = workerNodes(kind.client(), kind.nodeNames());
     final var selected = new ArrayList<>(references);
     final String helper = pullHelper(kind);
     if (!selected.contains(helper)) {
       selected.add(helper);
     }
-    final List<String> workers = workerNodes(client);
     importImages(kind, run, workers, selected);
   }
 
@@ -66,22 +70,30 @@ final class KubernetesImages {
     final var helper = new ObjectMapper(new YAMLFactory()).readTree(
         config.path("data").path("helperPod.yaml").asText());
     final String reference = helper.path("spec").path("containers").get(0).path("image").asText();
-    commands.run(context.command("pull", "--platform", "linux/amd64", reference), "",
-        Duration.ofMinutes(5)).checked();
+    if (!requiresNodePull(reference)) {
+      commands.run(context.command("pull", "--platform", "linux/amd64", reference), "",
+          Duration.ofMinutes(5)).checked();
+    }
     return reference;
   }
 
-  static List<String> workerNodes(KubernetesClient client) throws Exception {
+  static List<String> workerNodes(KubernetesClient client, List<String> nativeNodes)
+      throws Exception {
     final var nodes = client.read("get", "nodes", "-o", "json").required("items");
     final var workers = new ArrayList<String>();
     final var slots = new HashSet<String>();
+    final var apiNames = new HashSet<String>();
     int controls = 0;
     for (var node : nodes) {
+      final String name = node.path("metadata").path("name").asText();
+      if (name.isBlank() || !apiNames.add(name)) {
+        throw new IllegalStateException("Kubernetes node names must be unique and nonblank");
+      }
       final var labels = node.path("metadata").path("labels");
       final String pool = labels.path("simplematch.io/node-pool").asText();
       if ("local-resilience".equals(pool)
           && !labels.has("node-role.kubernetes.io/control-plane")) {
-        workers.add(node.path("metadata").path("name").asText());
+        workers.add(name);
         slots.add(labels.path("simplematch.io/worker-slot").asText());
       } else if ("control-plane".equals(pool)
           && labels.has("node-role.kubernetes.io/control-plane")) {
@@ -89,9 +101,11 @@ final class KubernetesImages {
       }
     }
     if (nodes.size() != 4 || controls != 1 || workers.size() != 3
-        || workers.stream().anyMatch(String::isBlank)
-        || new HashSet<>(workers).size() != 3 || !slots.equals(Set.of("0", "1", "2"))) {
+        || !slots.equals(Set.of("0", "1", "2"))) {
       throw new IllegalStateException("Local topology requires one control plane and three slots");
+    }
+    if (nativeNodes.size() != 4 || !apiNames.equals(Set.copyOf(nativeNodes))) {
+      throw new IllegalStateException("Kubernetes node names do not match the owned kind cluster");
     }
     return workers.stream().sorted().toList();
   }
@@ -99,6 +113,17 @@ final class KubernetesImages {
   private void importImages(KindEnvironment kind, VerificationContext run, List<String> workers,
       List<String> selected) throws Exception {
     for (String image : selected) {
+      // A digest-only Docker archive can lose the repository name. Let CRI pull
+      // the exact pinned registry reference instead of importing an anonymous alias.
+      if (requiresNodePull(image)) {
+        for (String node : workers) {
+          final var pulled = commands.run(context.command("exec", node, "crictl", "pull", image),
+              "", Duration.ofMinutes(3));
+          recordAcquisition(run, image, node, pulled);
+          pulled.checked();
+        }
+        continue;
+      }
       final var archive = kind.temporaryImageArchive();
       try {
         commands.run(context.command("image", "save", "--platform", "linux/amd64", "--output",
@@ -108,16 +133,25 @@ final class KubernetesImages {
           final var imported = commands.run(List.of("kind", "load", "image-archive",
               archive.toString(), "--name", kind.cluster(), "--nodes", node), "",
               Duration.ofMinutes(3));
-          Files.writeString(run.evidence().resolve("image-import.log"),
-              "image=" + image + " node=" + node + "\n"
-                  + DiagnosticText.redact(imported.output() + imported.error()),
-              java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+          recordAcquisition(run, image, node, imported);
           imported.checked();
         }
       } finally {
         Files.deleteIfExists(archive);
       }
     }
+  }
+
+  private static boolean requiresNodePull(String image) {
+    return image.contains("@sha256:");
+  }
+
+  private static void recordAcquisition(VerificationContext run, String image, String node,
+      BoundedCommand.Result result) throws Exception {
+    Files.writeString(run.evidence().resolve("image-import.log"),
+        "image=" + image + " node=" + node + "\n"
+            + DiagnosticText.redact(result.output() + result.error()),
+        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
   }
 
   String matchingDigest() {

@@ -1,5 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -8,7 +9,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.TimeoutException;
 
 /** Runs the existing typed verifier and observes storage facts for Jupiter's cross-layer checks. */
 final class RiskCommandProbe {
@@ -40,19 +40,12 @@ final class RiskCommandProbe {
       throw new IllegalStateException("expected one Risk verifier Job");
     }
     target.create(jobs.getFirst());
-    final String pod = awaitVerifierPod();
-    awaitHandoff(pod);
+    final var observation = completedObservation(
+        target.client(), "risk-matching-e2e-verifier", target.run());
     final Path evidence = Files.createDirectory(
         target.run().evidence().resolve("verifier"));
-    target.client().execute("", Duration.ofMinutes(1), "cp",
-        pod + ":/tmp/evidence/.", evidence.toString()).checked();
-    target.client().run("", "exec", pod, "--", "touch", "/tmp/evidence/.collected");
-    KubernetesJobs.awaitComplete(
-        target.client(), "risk-matching-e2e-verifier", target.run());
-    if (!"0".equals(Files.readString(evidence.resolve(".exit-code")).trim())) {
-      throw new IllegalStateException("typed verifier did not exit successfully");
-    }
-    final JsonNode request = read(evidence, "request.json");
+    Files.writeString(evidence.resolve("observation.json"), json.writeValueAsString(observation));
+    final JsonNode request = observation.required("request");
     final var command = Map.of("command_id", UUID.fromString(
         request.path("commandId").asText()).toString());
     final JsonNode admission = json.readTree(sql(postgres, "admission.sql", command));
@@ -60,10 +53,37 @@ final class RiskCommandProbe {
     final var expected = json.valueToTree(Map.of("accountId", accountId.toString(),
         "tradingDay", settings.day().toString(), "runId", target.run().runId(),
         "artifactContentSha256", inputs.input().artifact().identity().contentSha256()));
-    return new Facts(expected, read(evidence, "selected-instrument.json"),
-        admission, outbox,
-        read(evidence, "admission-outcome.json"), request,
-        read(evidence, "matching-command-record.json"));
+    return new Facts(expected, observation.required("selected"), admission, outbox,
+        observation.required("outcome"), request, observation.required("record"));
+  }
+
+  /** Reads business facts only after the native non-retrying Job completes successfully. */
+  static JsonNode completedObservation(KubernetesClient client, String job,
+      VerificationContext run) throws Exception {
+    final var pods = KubernetesJobs.awaitComplete(client, job, run).required("items");
+    if (!pods.isArray() || pods.size() != 1) {
+      throw new IllegalStateException("Risk verifier Job must have exactly one completed Pod");
+    }
+    final var pod = pods.get(0);
+    final String name = pod.at("/metadata/name").asText();
+    if (name.isBlank() || !"Succeeded".equals(pod.at("/status/phase").asText())) {
+      throw new IllegalStateException("Risk verifier Pod did not complete successfully");
+    }
+    final String logs = client.execute("", Duration.ofSeconds(30),
+        "logs", name, "--container", "verifier").checked();
+    final var lines = logs.lines().filter(line -> line.startsWith("{\"rm1Observation\":")).toList();
+    if (lines.size() != 1) {
+      throw new IllegalStateException("Risk verifier must emit exactly one business observation");
+    }
+    final JsonNode envelope = new ObjectMapper()
+        .reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(lines.getFirst());
+    final var observation = envelope.required("rm1Observation");
+    for (String field : java.util.List.of("selected", "request", "outcome", "record")) {
+      if (!observation.path(field).isObject()) {
+        throw new IllegalStateException("Risk verifier observation lacks " + field);
+      }
+    }
+    return observation;
   }
 
   private String sql(KubernetesPostgres postgres, String resource,
@@ -74,44 +94,6 @@ final class RiskCommandProbe {
       statement = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
     }
     return postgres.execute(statement, variables);
-  }
-
-  private String awaitVerifierPod() throws Exception {
-    final long deadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
-    do {
-      final var pods = target.client().read("get", "pods", "-l",
-          "job-name=risk-matching-e2e-verifier", "-o", "json").path("items");
-      if (pods.size() == 1) {
-        return pods.get(0).path("metadata").path("name").asText();
-      }
-      if (pods.size() > 1) {
-        throw new IllegalStateException("verifier Pod identity is ambiguous");
-      }
-      Thread.sleep(Duration.ofSeconds(1));
-    } while (System.nanoTime() < deadline);
-    throw new TimeoutException("verifier Job did not create its Pod");
-  }
-
-  private void awaitHandoff(String pod) throws Exception {
-    final long deadline = System.nanoTime() + Duration.ofSeconds(330).toNanos();
-    do {
-      final var ready = target.client().execute("", Duration.ofSeconds(20), "exec", pod, "--",
-          "test", "-f", "/tmp/evidence/.ready");
-      if (ready.exitCode() == 0) {
-        return;
-      }
-      final String phase = target.client().read("get", "pod", pod, "-o", "json")
-          .path("status").path("phase").asText();
-      if (java.util.Set.of("Failed", "Succeeded").contains(phase)) {
-        throw new IllegalStateException("verifier became terminal before evidence handoff");
-      }
-      Thread.sleep(Duration.ofSeconds(2));
-    } while (System.nanoTime() < deadline);
-    throw new TimeoutException("verifier evidence handoff exceeded its deadline");
-  }
-
-  private JsonNode read(Path directory, String name) throws Exception {
-    return json.readTree(directory.resolve(name).toFile());
   }
 
   record Facts(JsonNode expected, JsonNode selected, JsonNode admission, JsonNode outbox,

@@ -1,6 +1,8 @@
 package com.simplematch.config.delivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -60,6 +62,29 @@ class CriticalConsumerOperationalStatusProviderTest {
   }
 
   @Test
+  void slowSourceReadsCannotMakeOldCriticalEvidenceAppearFresh() {
+    final var now = new AtomicReference<>(NOW);
+    final Clock clock = mock(Clock.class);
+    when(clock.instant()).thenAnswer(ignored -> now.get());
+    final MutableQuarantineStore store = new MutableQuarantineStore();
+    store.onLoad = () -> now.set(NOW.plusSeconds(7));
+    final CriticalConsumerOperationalStatusProvider provider =
+        new CriticalConsumerOperationalStatusProvider(
+            "account-matching-events", store, clock, () -> {
+              now.set(NOW.plusSeconds(11));
+              return Optional.of(new MatchingReadProgress("source-topic-id", Map.of(0, 7L)));
+            });
+
+    final CriticalConsumerOperationalStatus status = provider.current(offsets -> {
+      now.set(NOW.plusSeconds(15));
+      return Map.of();
+    });
+
+    assertThat(status.observedAt()).isEqualTo(NOW);
+    assertThat(status.committedOffsets()).containsEntry(0, 7L);
+  }
+
+  @Test
   void pendingAgeExcludesDurablyCompletedWorkAndRebasesAfterUncertainAck() {
     final var tracker = new CriticalConsumerProgressTracker(Clock.fixed(NOW, ZoneOffset.UTC));
     tracker.recordPending(0, 1L, NOW.minusMillis(100).toEpochMilli(), 0L);
@@ -71,12 +96,14 @@ class CriticalConsumerOperationalStatusProviderTest {
 
   private static final class MutableQuarantineStore implements QuarantineStore {
     private List<DeliveryPosition> positions = List.of();
+    private Runnable onLoad = () -> {};
 
     @Override
     public void save(QuarantineEvidence evidence) {}
 
     @Override
     public List<DeliveryPosition> loadOpenPositions(String consumerName) {
+      onLoad.run();
       return positions;
     }
 

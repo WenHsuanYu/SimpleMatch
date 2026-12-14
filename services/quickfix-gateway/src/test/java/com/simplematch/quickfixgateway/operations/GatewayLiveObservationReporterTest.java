@@ -3,7 +3,6 @@ package com.simplematch.quickfixgateway.operations;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
@@ -16,7 +15,7 @@ import org.slf4j.LoggerFactory;
 
 class GatewayLiveObservationReporterTest {
   @Test
-  void collectorFailureKeepsWarningNeutralAndPreservesTheCause() {
+  void collectorFailureInvalidatesReadinessWithoutHidingTheCause() {
     final TradingSystemObservationCollector collector =
         mock(TradingSystemObservationCollector.class);
     final GatewayOperationalController controller = mock(GatewayOperationalController.class);
@@ -25,7 +24,7 @@ class GatewayLiveObservationReporterTest {
 
     assertWarning(
         () -> new GatewayLiveObservationReporter(collector, controller).report(), failure);
-    verifyNoInteractions(controller);
+    verify(controller).reportCollectionFailure();
   }
 
   @Test
@@ -41,6 +40,7 @@ class GatewayLiveObservationReporterTest {
     assertWarning(
         () -> new GatewayLiveObservationReporter(collector, controller).report(), failure);
     verify(controller).report(observation);
+    verify(controller).reportCollectionFailure();
   }
 
   private static void assertWarning(Runnable report, RuntimeException failure) {

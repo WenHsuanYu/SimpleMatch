@@ -46,6 +46,15 @@ spring:
       ack-mode: manual_immediate
 
 management:
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  opentelemetry:
+    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
   endpoint:
     health:
       probes:
@@ -65,7 +74,7 @@ management:
     web:
       base-path: /
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
       path-mapping:
         health: healthz
         metrics: metrics

@@ -39,9 +39,8 @@ spec:
         - name: verifier
           image: simplematch/risk-matching-e2e-verifier:local
           imagePullPolicy: IfNotPresent
-          # The dedicated image already contains the built application. Its small image-owned
-          # entrypoint only coordinates evidence hand-off; it never copies the repository or runs
-          # Gradle inside the deployed verifier Pod.
+          # The dedicated image runs the typed verifier directly; native Job completion
+          # and the single business observation in its log replace file hand-off.
           args:
             - --artifact-path
             - /etc/simplematch/market-reference/market_reference.json
@@ -55,8 +54,6 @@ spec:
             - $(SIMPLEMATCH_RM1_SIDE)
             - --run-id
             - $(SIMPLEMATCH_RM1_RUN_ID)
-            - --evidence-dir
-            - /tmp/evidence
             - --timeout-seconds
             - $(SIMPLEMATCH_RM1_TIMEOUT_SECONDS)
           envFrom:

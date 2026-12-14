@@ -92,6 +92,19 @@ class GatewayOperationalHttpControllerTest {
       assertThat(controller.report(observation, TOKEN).readiness())
           .isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
     }
+    assertThat(controller.execute(
+        "open", new GatewayOperationalHttpController.OperatorCommandRequest("ops", "replayed"),
+        TOKEN).accepted()).isFalse();
+    for (int check = 1; check <= 3; check++) {
+      final ObjectNode fresh = mapper.valueToTree(
+          TradingSystemStatusFixtures.readyObservation(NOW.plusSeconds(check)));
+      ((ObjectNode) fresh.get("kafkaStatus")).remove("identity");
+      fresh.get("criticalConsumers")
+          .forEach(consumer -> ((ObjectNode) consumer).remove("identity"));
+      assertThat(controller.report(
+          mapper.treeToValue(fresh, TradingSystemObservation.class), TOKEN).readiness())
+          .isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
+    }
     assertThat(controller.status(TOKEN).gateState()).isEqualTo(GatewayAdmissionGate.State.PRE_OPEN);
     final GatewayOperationResult opened =
         controller.execute(
@@ -130,7 +143,7 @@ class GatewayOperationalHttpControllerTest {
                 true),
             new TestAuditStore(),
             tradingSessionId -> {},
-            Clock.fixed(NOW, ZoneId.of("UTC")));
+            Clock.fixed(NOW.plusSeconds(4), ZoneId.of("UTC")));
     final QuickFixGatewayOperationsProperties properties =
         new QuickFixGatewayOperationsProperties(
             3,

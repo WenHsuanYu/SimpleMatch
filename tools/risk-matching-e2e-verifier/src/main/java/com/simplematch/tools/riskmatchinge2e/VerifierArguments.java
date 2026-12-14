@@ -17,11 +17,11 @@ record VerifierArguments(
     RiskMatchingScenario.RunIdentity run,
     ServiceEndpoints services,
     Side side,
-    ExecutionOptions execution) {
+    Duration timeout) {
   private static final Duration MAX_TIMEOUT = Duration.ofMinutes(5);
   private static final Set<String> SUPPORTED_OPTIONS = Set.of(
       "--artifact-path", "--checksum-path", "--trading-day", "--account-id", "--run-id",
-      "--evidence-dir", "--side", "--risk-target", "--kafka-bootstrap", "--topic",
+      "--side", "--risk-target", "--kafka-bootstrap", "--topic",
       "--timeout-seconds");
 
   VerifierArguments {
@@ -31,7 +31,10 @@ record VerifierArguments(
     if (side != Side.SIDE_BUY && side != Side.SIDE_SELL) {
       throw new IllegalArgumentException("side must be BUY or SELL");
     }
-    Objects.requireNonNull(execution, "execution options are required");
+    Objects.requireNonNull(timeout, "timeout is required");
+    if (timeout.isZero() || timeout.isNegative() || timeout.compareTo(MAX_TIMEOUT) > 0) {
+      throw new IllegalArgumentException("timeout must be positive and at most 300 seconds");
+    }
   }
 
   static VerifierArguments parse(String[] args) {
@@ -56,9 +59,7 @@ record VerifierArguments(
       throw usage("--timeout-seconds must not exceed 300");
     }
     final Side side = parseSide(values.getOrDefault("--side", "BUY"));
-    final ExecutionOptions execution =
-        new ExecutionOptions(timeout, Path.of(required(values, "--evidence-dir")));
-    return new VerifierArguments(artifact, run, services, side, execution);
+    return new VerifierArguments(artifact, run, services, side, timeout);
   }
 
   private static Side parseSide(String value) {
@@ -103,7 +104,7 @@ record VerifierArguments(
             + System.lineSeparator()
             + "Usage: --artifact-path PATH --checksum-path PATH "
             + "--trading-day YYYY-MM-DD --account-id UUID "
-            + "--run-id ID --evidence-dir PATH "
+            + "--run-id ID "
             + "[--side BUY|SELL] "
             + "[--risk-target HOST:PORT] "
             + "[--kafka-bootstrap HOST:PORT] "
@@ -129,17 +130,6 @@ record VerifierArguments(
       requireText(riskTarget, "Risk target");
       requireText(kafkaBootstrap, "Kafka bootstrap");
       requireText(topic, "topic");
-    }
-  }
-
-  /** One end-to-end timeout budget and evidence directory. */
-  record ExecutionOptions(Duration timeout, Path evidenceDir) {
-    ExecutionOptions {
-      Objects.requireNonNull(timeout, "timeout is required");
-      Objects.requireNonNull(evidenceDir, "evidence directory is required");
-      if (timeout.isZero() || timeout.isNegative()) {
-        throw new IllegalArgumentException("timeout must be positive");
-      }
     }
   }
 

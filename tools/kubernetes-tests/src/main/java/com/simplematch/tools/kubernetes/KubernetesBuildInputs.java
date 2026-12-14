@@ -8,7 +8,7 @@ import java.nio.file.StandardOpenOption;
 public final class KubernetesBuildInputs {
   private KubernetesBuildInputs() {}
 
-  /** Pulls platform images and builds the approved artifact image. */
+  /** Pulls tagged platform images for Kind import and builds the approved artifact image. */
   public static void main(String[] arguments) throws Exception {
     final var settings = KubernetesSettings.selected();
     final var observed = KubernetesPrerequisites.observe(settings);
@@ -40,7 +40,7 @@ public final class KubernetesBuildInputs {
   private static void pull(KubernetesSettings settings, KubernetesPrerequisites inputs)
       throws Exception {
     final var commands = settings.dockerContext().commands(settings.root());
-    for (String reference : inputs.profile().platformImages()) {
+    for (String reference : KubernetesImages.hostPullReferences(inputs.profile())) {
       commands.run(settings.dockerContext().command("pull", "--platform", "linux/amd64", reference),
           "", java.time.Duration.ofMinutes(5)).checked();
     }

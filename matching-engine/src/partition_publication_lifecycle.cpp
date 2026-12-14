@@ -104,6 +104,11 @@ std::size_t PartitionReplayCoordinator::PartitionPublicationLifecycle::
   return pending_publications_.size();
 }
 
+std::size_t PartitionReplayCoordinator::PartitionPublicationLifecycle::
+    maximum_pending_publications() const noexcept {
+  return maximum_pending_publications_;
+}
+
 void PartitionReplayCoordinator::PartitionPublicationLifecycle::
     reset_committed() noexcept {
   committed_offset_.reset();

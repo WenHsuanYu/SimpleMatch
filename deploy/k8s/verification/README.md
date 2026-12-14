@@ -22,7 +22,7 @@ The manifest owns:
 - Pod/container security contexts;
 - resource requests and limits;
 - Market Reference mounts;
-- the writable `/tmp` volume used for verifier evidence;
+- the writable `/tmp` volume for the JVM;
 - the exact Java CLI argument wiring.
 
 Run-specific facts are not templated into this file. The environment adapter creates one immutable
@@ -37,6 +37,11 @@ Run-specific facts are not templated into this file. The environment adapter cre
 The Job consumes that ConfigMap through `envFrom`, and its argument list references those variables.
 This keeps deployment policy reviewable while preserving a strict boundary between static Kubernetes
 configuration and per-run test data.
+
+The image runs the typed verifier directly. The host reads one structured business
+observation from the successful Job Pod's native log after completion, and compares
+it with the durable admission and Outbox records. No file hand-off or custom verdict
+is required.
 
 For formal acceptance, the operator records the clean committed revision
 and keeps source and approved inputs unchanged. Gradle builds the selected

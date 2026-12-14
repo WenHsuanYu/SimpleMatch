@@ -17,7 +17,8 @@ final class CriticalConsumerReadinessAssessment {
     this.componentAssessment = componentAssessment;
   }
 
-  void assess(List<CriticalConsumerStatus> consumers, TradingSystemAssessment assessment) {
+  void assess(List<CriticalConsumerStatus> consumers, TradingSystemAssessment assessment,
+      boolean requireCaughtUp) {
     final EnumSet<CriticalConsumer> observedConsumers = EnumSet.noneOf(CriticalConsumer.class);
     for (CriticalConsumerStatus consumer : consumers) {
       final String prefix = "CRITICAL_CONSUMER_" + consumer.component();
@@ -27,7 +28,7 @@ final class CriticalConsumerReadinessAssessment {
       }
       componentAssessment.assessComponentState(prefix, consumer.state(), assessment);
       componentAssessment.assessFreshness(prefix, consumer.observedAt(), assessment);
-      assessProgress(prefix, consumer.partitionProgress(), assessment);
+      assessProgress(prefix, consumer.partitionProgress(), assessment, requireCaughtUp);
     }
     for (CriticalConsumer consumer : CriticalConsumer.values()) {
       if (!observedConsumers.contains(consumer)) {
@@ -39,7 +40,8 @@ final class CriticalConsumerReadinessAssessment {
   private void assessProgress(
       String componentPrefix,
       List<ConsumerPartitionProgress> progress,
-      TradingSystemAssessment assessment) {
+      TradingSystemAssessment assessment,
+      boolean requireCaughtUp) {
     final Set<Integer> observedPartitions = new HashSet<>();
     for (ConsumerPartitionProgress partition : progress) {
       final String prefix = componentPrefix + "_PARTITION_" + partition.partitionId();
@@ -51,8 +53,10 @@ final class CriticalConsumerReadinessAssessment {
         assessment.pause(prefix + "_DUPLICATE_PROGRESS");
         continue;
       }
-      componentAssessment.assessOffsets(
-          prefix, partition.committedOffset(), partition.endOffset(), assessment);
+      if (requireCaughtUp || partition.committedOffset() > partition.endOffset()) {
+        componentAssessment.assessOffsets(
+            prefix, partition.committedOffset(), partition.endOffset(), assessment);
+      }
       componentAssessment.assessOldestUnprocessedAge(
           prefix, partition.oldestUnprocessedAge(), assessment);
     }

@@ -49,6 +49,11 @@ public final class GatewayLiveObservationReporter {
       }
       LOGGER.warn("Gateway observation incomplete after confirmed durable quarantine", failure);
     } catch (RuntimeException failure) {
+      try {
+        controller.reportCollectionFailure();
+      } catch (RuntimeException protectionFailure) {
+        failure.addSuppressed(protectionFailure);
+      }
       LOGGER.warn("Gateway did not complete live trading-system observation processing", failure);
     }
   }

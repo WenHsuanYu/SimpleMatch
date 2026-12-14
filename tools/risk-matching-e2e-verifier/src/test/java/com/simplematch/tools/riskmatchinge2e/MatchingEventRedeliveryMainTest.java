@@ -35,9 +35,12 @@ class MatchingEventRedeliveryMainTest {
     final Consumer<byte[], byte[]> consumer = mock();
     final Producer<byte[], byte[]> producer = mock();
     final var original = record(1);
+    final var repeated = record(2);
+    addHeaders(original);
+    addHeaders(repeated);
     when(consumer.poll(any(Duration.class)))
         .thenReturn(records(original))
-        .thenReturn(records(record(2)));
+        .thenReturn(records(repeated));
     when(producer.send(any())).thenReturn(CompletableFuture.completedFuture(metadata(2)));
 
     final var evidence = MatchingEventRedeliveryMain.redeliver(arguments(), consumer, producer);
@@ -46,9 +49,30 @@ class MatchingEventRedeliveryMainTest {
     assertThat(sent.getValue().partition()).isEqualTo(4);
     assertThat(sent.getValue().key()).containsExactly(original.key());
     assertThat(sent.getValue().value()).containsExactly(original.value());
+    assertThat(sent.getValue().headers().toArray()).containsExactly(original.headers().toArray());
     assertThat(evidence).containsEntry("originalOffset", 1L).containsEntry("observedOffset", 2L)
         .containsEntry("keyBytesEqual", true).containsEntry("valueBytesEqual", true)
         .doesNotContainKeys("rawPayload", "payloadBase64");
+  }
+
+  @Test
+  void redeliveryWithMissingHeadersFailsDespiteIdenticalKeyAndValue() {
+    final Consumer<byte[], byte[]> consumer = mock();
+    final Producer<byte[], byte[]> producer = mock();
+    final var original = record(1);
+    addHeaders(original);
+    when(consumer.poll(any(Duration.class)))
+        .thenReturn(records(original))
+        .thenReturn(records(record(2)));
+    when(producer.send(any())).thenReturn(CompletableFuture.completedFuture(metadata(2)));
+    assertThatThrownBy(() -> MatchingEventRedeliveryMain.redeliver(arguments(), consumer, producer))
+        .isInstanceOf(IllegalStateException.class);
+  }
+
+  private static void addHeaders(ConsumerRecord<byte[], byte[]> record) {
+    record.headers().add("trace", new byte[]{0, -1, 10});
+    record.headers().add("trace", null);
+    record.headers().add("trace", new byte[0]);
   }
 
   @Test

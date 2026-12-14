@@ -2,12 +2,14 @@ package com.simplematch.quickfixgateway.operations.live;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatus;
+import com.simplematch.quickfixgateway.operations.MatchingNativeCapacity;
 import com.simplematch.quickfixgateway.operations.MatchingPartitionStatus;
 import com.simplematch.quickfixgateway.operations.OperationalComponentState;
 import com.simplematch.quickfixgateway.operations.RiskStatus;
 import com.simplematch.quickfixgateway.operations.TradingIdentity;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 /** Strictly decodes the internal status documents at the Gateway boundary. */
 final class StatusDocumentDecoder {
@@ -30,24 +32,61 @@ final class StatusDocumentDecoder {
     if (partition != expectedPartition) {
       throw new IllegalStateException("Matching partition identity does not match endpoint");
     }
-    final long updatedAt = StatusDocumentFields.requiredLong(root, "updated_at_epoch_ms");
+    final long updatedAt = nativeIntegralLong(root, "updated_at_epoch_ms");
     final boolean permitted =
         StatusDocumentFields.requiredBoolean(admission, "ownership_permitted");
     final boolean recovered = StatusDocumentFields.requiredBoolean(admission, "recovery_complete");
     final String runtimeState = StatusDocumentFields.requiredText(root, "runtime_state");
     final String partitionState = StatusDocumentFields.requiredText(root, "partition_state");
     final boolean ready = "READY".equals(runtimeState) && "OPEN".equals(partitionState);
+    // Preserve one Native-owned observation, validating every dimension before readiness.
+    final MatchingNativeCapacity capacity = new MatchingNativeCapacity(
+        nativeRing(root, "input_ring"), nativeRing(root, "output_ring"),
+        requireNonNegative(root, "pending_inputs"),
+        requireNonNegative(root, "pending_publications"),
+        nativeIntegralLong(root, "pending_publications_capacity"));
+    final boolean saturated = !capacity.hasHeadroom();
+    final OperationalComponentState state = ready && !saturated
+        ? OperationalComponentState.READY : OperationalComponentState.DEGRADED;
+    final String reason = ready
+        ? saturated ? "NATIVE_CAPACITY_SATURATED" : "READY"
+        : runtimeState + "/" + partitionState;
     return new MatchingPartitionStatus(
         partition,
         StatusDocumentFields.requiredText(admission, "owner_id"),
-        ready ? OperationalComponentState.READY : OperationalComponentState.DEGRADED,
+        state,
         snakeCaseIdentity(StatusDocumentFields.requiredObject(admission, "identity")),
         permitted,
         recovered,
         committedOffset,
         endOffset,
         Instant.ofEpochMilli(updatedAt),
-        ready ? "READY" : runtimeState + "/" + partitionState);
+        reason,
+        Optional.of(capacity));
+  }
+
+  private static MatchingNativeCapacity.Ring nativeRing(JsonNode document, String field) {
+    final JsonNode ring = StatusDocumentFields.requiredObject(document, field);
+    return new MatchingNativeCapacity.Ring(
+        nativeIntegralLong(ring, "capacity"),
+        nativeIntegralLong(ring, "occupancy"),
+        nativeIntegralLong(ring, "high_watermark"));
+  }
+
+  private static long requireNonNegative(JsonNode document, String field) {
+    final long value = nativeIntegralLong(document, field);
+    if (value < 0) {
+      throw new IllegalStateException("Negative Native pending metric: " + field);
+    }
+    return value;
+  }
+
+  private static long nativeIntegralLong(JsonNode document, String field) {
+    final JsonNode value = document.get(field);
+    if (value == null || !value.isIntegralNumber()) {
+      throw new IllegalStateException("Native status field must be a JSON integer: " + field);
+    }
+    return StatusDocumentFields.requiredLong(document, field);
   }
 
   static CriticalConsumerOperationalStatus consumerObservation(JsonNode root) {

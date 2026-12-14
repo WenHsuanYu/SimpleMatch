@@ -339,7 +339,7 @@ RuntimeConfiguration load_configuration() {
   return configuration;
 }
 
-void write_atomic_file(const std::string &path, std::string_view content) {
+auto stage_atomic_file(const std::string &path, std::string_view content) {
   const std::filesystem::path destination(path);
   if (!destination.parent_path().empty()) {
     std::filesystem::create_directories(destination.parent_path());
@@ -357,7 +357,15 @@ void write_atomic_file(const std::string &path, std::string_view content) {
   if (!output) {
     throw std::runtime_error("The Matching runtime could not flush its output file");
   }
-  std::filesystem::rename(temporary, destination);
+  output.close();
+  if (!output) {
+    throw std::runtime_error("The Matching runtime could not close its output file");
+  }
+  return [temporary, destination] { std::filesystem::rename(temporary, destination); };
+}
+
+void write_atomic_file(const std::string &path, std::string_view content) {
+  stage_atomic_file(path, content)();
 }
 
 void write_status(const std::string &path, std::string_view status) {
@@ -379,24 +387,86 @@ void write_runtime_state_metrics(const std::string &path, std::string_view runti
   write_atomic_file(path, encoded.dump());
 }
 
-void write_runtime_metrics(
-    const std::string &path,
-    const PartitionOwnershipIdentity &ownership_identity,
-    const std::string &artifact_id,
-    const PinnedMatchingIdentity &pinned_identity,
-    const PartitionReplayCoordinator &coordinator,
-    std::string_view runtime_state) {
-  const MatchingRuntimeObservation observation{
-      .partition_id = ownership_identity.partition_id,
-      .owner_id = ownership_identity.holder_identity,
-      .artifact_id = artifact_id,
-      .identity = pinned_identity,
-      .metrics = coordinator.runtime().metrics(),
-      .replay = coordinator.status(),
-      .runtime_state = std::string(runtime_state),
-      .updated_at_epoch_ms = current_epoch_millis()};
-  write_atomic_file(path, encode_matching_runtime_observation(observation));
-}
+struct ObservationSource {
+  const PartitionOwnershipIdentity& ownership;
+  const std::string& artifact_id;
+  const PinnedMatchingIdentity& identity;
+  const PartitionReplayCoordinator& coordinator;
+};
+
+/** The coordinator is sampled only by its owning thread, never by the writer. */
+class RuntimeObservationOutput {
+ public:
+  RuntimeObservationOutput(std::string path, std::string status_path, ObservationSource source)
+      : source_(source),
+        status_path_(std::move(status_path)),
+        publisher_([path = std::move(path)](const MatchingRuntimeObservation& observation) {
+          return stage_atomic_file(path, encode_matching_runtime_observation(observation));
+        }) {}
+
+  void check_failure() { publisher_.check_failure(); }
+
+  void invalidate() { publisher_.invalidate(); }
+
+  int run_owner(const std::function<int()>& run, const std::function<void()>& revoke) {
+    return publisher_.run_owner(run, revoke);
+  }
+
+  void boundary(std::string_view state) {
+    publisher_.invalidate();
+    const auto sampled_at = current_epoch_millis();
+    offer(state, source_.coordinator.status(), sampled_at);
+    publisher_.flush();
+  }
+
+  void observe(const PartitionOwnershipPermit& permit) {
+    const auto sampled_at = current_epoch_millis();
+    auto replay = source_.coordinator.status();
+    const bool can_serve = replay.state == PartitionSessionState::kOpen &&
+                           permit.allows_processing();
+    const bool confirmed = can_serve &&
+                           replay.ownership.state == PartitionOwnershipState::kPermitted;
+    const bool boundary = can_serve != runtime_ready_ || (safety_ready_ && !confirmed);
+    if (boundary) {
+      publisher_.invalidate();
+    }
+    if (runtime_ready_ && !can_serve) {
+      write_status(status_path_, "RUNNING");
+    }
+    if (boundary || std::chrono::steady_clock::now() >= next_snapshot_) {
+      offer(can_serve ? "READY" : "RUNNING", std::move(replay), sampled_at);
+      next_snapshot_ = std::chrono::steady_clock::now() + 1s;
+    }
+    if (boundary) {
+      publisher_.flush();
+    }
+    if (!runtime_ready_ && can_serve) {
+      write_status(status_path_, "READY");
+    }
+    runtime_ready_ = can_serve;
+    safety_ready_ = confirmed;
+  }
+
+ private:
+  void offer(std::string_view state, PartitionReplayStatus replay, std::int64_t sampled_at) {
+    publisher_.offer({
+        .partition_id = source_.ownership.partition_id,
+        .owner_id = source_.ownership.holder_identity,
+        .artifact_id = source_.artifact_id,
+        .identity = source_.identity,
+        .metrics = source_.coordinator.runtime().metrics(),
+        .replay = std::move(replay),
+        .runtime_state = std::string(state),
+        .updated_at_epoch_ms = sampled_at});
+  }
+
+  ObservationSource source_;
+  std::string status_path_;
+  bool runtime_ready_{};
+  bool safety_ready_{};
+  std::chrono::steady_clock::time_point next_snapshot_{std::chrono::steady_clock::now()};
+  MatchingRuntimeObservationPublisher publisher_;
+};
 
 bool status_is(const std::string &path, std::string_view expected) {
   try {
@@ -421,12 +491,17 @@ int run_probe(std::string_view mode) {
     const auto heartbeat_path =
         environment_value("MATCHING_METRICS_PATH", std::string(kDefaultMetricsPath));
     try {
-      return std::chrono::duration_cast<std::chrono::seconds>(
-                     std::filesystem::file_time_type::clock::now() -
-                     std::filesystem::last_write_time(heartbeat_path)) <= 30s
-                 ? 0
-                 : 1;
-    } catch (const std::filesystem::filesystem_error &) {
+      const auto observation = Json::parse(read_file(heartbeat_path));
+      const auto& timestamp = observation.at("updated_at_epoch_ms");
+      if (!timestamp.is_number_integer()) {
+        return 1;
+      }
+      const auto sampled_at = timestamp.get<std::int64_t>();
+      const auto now = current_epoch_millis();
+      return sampled_at > 0 && sampled_at <= now &&
+                     std::chrono::milliseconds(now - sampled_at) <= 30s
+                 ? 0 : 1;
+    } catch (const std::exception &) {
       return 1;
     }
   }
@@ -610,29 +685,27 @@ int run_live_partition(
     RdkafkaAtomicCommandPublisher& publisher,
     KubernetesLeaseOwnershipAdapter* lease_adapter,
     const PvcBaselineMetadataStore& baseline_store,
-    const auto& write_metrics) {
-  const auto report_terminal_state = [&](std::string_view state) noexcept {
-    report_failure("Matching terminal metrics reporting failed", [&] {
-      write_metrics(state);
-    });
-    report_failure("Matching terminal status reporting failed", [&] {
-      write_status(configuration.status_path, state);
-    });
+    RuntimeObservationOutput& observations) {
+  const auto report_terminal_state = [&](std::string_view state) {
+    publisher.revoke_runtime_permission();
+    observations.invalidate();
+    write_status(configuration.status_path, state);
+    observations.boundary(state);
   };
   if (!driver.start(&baseline_store)) {
     report_terminal_state("NOT_READY");
     return kStartupNotReadyExitCode;
   }
   std::optional<PartitionBaselineMetadata> last_saved_baseline;
-  bool runtime_ready = false;
-  auto next_metrics_snapshot = std::chrono::steady_clock::now();
-  write_metrics("RUNNING");
+  observations.boundary("RUNNING");
   write_status(configuration.status_path, "RUNNING");
   for (;;) {
+    observations.check_failure();
     if (shutdown_requested.load(std::memory_order_relaxed)) {
       // Stop advertising readiness while the old Owner is still draining.
-      write_metrics("RUNNING");
+      observations.invalidate();
       write_status(configuration.status_path, "RUNNING");
+      observations.boundary("RUNNING");
       const bool stopped = lease_adapter == nullptr
                                ? driver.shutdown(configuration.flush_timeout)
                                : driver.shutdown_for_handover(configuration.flush_timeout);
@@ -651,7 +724,7 @@ int run_live_partition(
         report_terminal_state("FAILED");
         return kRuntimeFailureExitCode;
       }
-      write_metrics("STOPPED");
+      observations.boundary("STOPPED");
       write_status(configuration.status_path, "STOPPED");
       return 0;
     }
@@ -663,16 +736,7 @@ int run_live_partition(
     }
     save_changed_baseline(baseline_store, coordinator.baseline_metadata(),
                           last_saved_baseline);
-    const bool can_serve = coordinator.status().state == PartitionSessionState::kOpen &&
-                           permit.allows_processing();
-    if (can_serve != runtime_ready) {
-      write_status(configuration.status_path, can_serve ? "READY" : "RUNNING");
-      runtime_ready = can_serve;
-    }
-    if (std::chrono::steady_clock::now() >= next_metrics_snapshot) {
-      write_metrics(runtime_ready ? "READY" : "RUNNING");
-      next_metrics_snapshot = std::chrono::steady_clock::now() + 1s;
-    }
+    observations.observe(permit);
   }
 }
 
@@ -750,20 +814,22 @@ int run_runtime() {
         return ownership.lease_adapter->refresh();
       };
     }
+    // Unwind the business driver before joining the diagnostic writer on failure.
+    RuntimeObservationOutput observations(
+        configuration.metrics_path, configuration.status_path,
+        {.ownership = ownership_identity, .artifact_id = artifact_id,
+         .identity = pinned_identity, .coordinator = coordinator});
     MatchingPartitionRuntimeDriver driver(
         consumer,
         coordinator,
         publisher,
         std::move(cpu_affinity),
         std::move(supervisor_options));
-    const auto write_metrics = [&](std::string_view state) {
-      write_runtime_metrics(
-          configuration.metrics_path, ownership_identity, artifact_id, pinned_identity, coordinator,
-          state);
-    };
-    return run_live_partition(configuration, driver, coordinator, *ownership.permit,
-                              consumer, publisher, ownership.lease_adapter.get(),
-                              baseline_store, write_metrics);
+    return observations.run_owner([&] {
+      return run_live_partition(configuration, driver, coordinator, *ownership.permit,
+                                consumer, publisher, ownership.lease_adapter.get(),
+                                baseline_store, observations);
+    }, [&] { publisher.revoke_runtime_permission(); });
   } catch (const std::exception &failure) {
     report_failure("Matching FAILED metrics reporting failed", [&] {
       write_runtime_state_metrics(configuration.metrics_path, "FAILED");

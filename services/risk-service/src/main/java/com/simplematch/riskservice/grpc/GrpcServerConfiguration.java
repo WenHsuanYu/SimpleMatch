@@ -8,9 +8,12 @@ import io.grpc.ServerBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.instrumentation.grpc.v1_6.GrpcTelemetry;
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
@@ -28,7 +31,8 @@ public class GrpcServerConfiguration {
       RiskServiceRuntime runtime,
       GrpcProperties grpcProperties,
       OrderAdmissionGrpcService admissionService,
-      TradingSessionOperationsGrpcService tradingSessionOperationsService) {
+      TradingSessionOperationsGrpcService tradingSessionOperationsService,
+      ObjectProvider<GrpcTelemetry> tracing) {
     return new SmartLifecycle() {
       private Server server;
       private final AtomicBoolean running = new AtomicBoolean();
@@ -40,6 +44,7 @@ public class GrpcServerConfiguration {
         }
         try {
           final ServerBuilder<?> builder = serverBuilder(runtime.grpcPort(), grpcProperties);
+          tracing.ifAvailable(telemetry -> builder.intercept(telemetry.createServerInterceptor()));
           server =
               builder
                   .addService((BindableService) admissionService)
@@ -65,6 +70,12 @@ public class GrpcServerConfiguration {
         return running.get();
       }
     };
+  }
+
+  @Bean
+  @ConditionalOnProperty(name = "simplematch.otel.grpc.enabled", havingValue = "true")
+  GrpcTelemetry riskGrpcTelemetry(OpenTelemetry openTelemetry) {
+    return GrpcTelemetry.create(openTelemetry);
   }
 
   private ServerBuilder<?> serverBuilder(int port, GrpcProperties properties) throws IOException {

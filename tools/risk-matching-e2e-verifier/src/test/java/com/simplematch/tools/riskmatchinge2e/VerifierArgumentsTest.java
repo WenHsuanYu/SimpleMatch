@@ -67,8 +67,7 @@ class VerifierArgumentsTest {
       "--checksum-path", "/tmp/market_reference.sha256",
       "--trading-day", "2026-08-17",
       "--account-id", "00000000-0000-0000-0000-000000000001",
-      "--run-id", "rm1-verifier-test",
-      "--evidence-dir", "/tmp/evidence"
+      "--run-id", "rm1-verifier-test"
     };
   }
 }

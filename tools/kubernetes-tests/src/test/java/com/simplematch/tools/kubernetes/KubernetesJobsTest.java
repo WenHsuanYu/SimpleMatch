@@ -1,10 +1,12 @@
 package com.simplematch.tools.kubernetes;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -49,6 +51,34 @@ class KubernetesJobsTest {
       final String logs = Files.readString(temporary.resolve("migration-failed.log"));
       assertTrue(logs.contains("retry cause"));
       Assertions.assertFalse(logs.contains("fixture-secret"));
+    }
+  }
+
+  @Test
+  void riskObservationUsesCompletedJobWithoutFileHandoff() throws Exception {
+    try (var api = new KubernetesApiFixture(temporary)) {
+      configure(api, "Complete");
+      final var succeeded = new ObjectMapper().valueToTree(pod("succeeded", "Succeeded", 0));
+      ((ObjectNode) succeeded.at("/spec/containers/0")).put("name", "verifier");
+      ((ObjectNode) succeeded.at("/status/containerStatuses/0")).put("name", "verifier");
+      api.put("/api/v1/namespaces/scenario/pods", Map.of("apiVersion", "v1", "kind", "PodList",
+          "items", List.of(succeeded)));
+      api.put("/api/v1/namespaces/scenario/pods/succeeded", succeeded);
+      final String observation =
+          "{\"rm1Observation\":{\"selected\":{},\"request\":{\"commandId\":\"command\"},"
+              + "\"outcome\":{},\"record\":{}}}";
+      api.log("succeeded", "Kafka diagnostic\n" + observation + "\n");
+      final var client = api.client();
+      final var run = new VerificationContext("run", temporary);
+      assertEquals("command", RiskCommandProbe.completedObservation(client, "migration", run)
+          .at("/request/commandId").asText());
+      assertTrue(api.requests.stream().anyMatch(uri -> uri.contains("/pods/succeeded/log")));
+      api.log("succeeded", observation + "\n" + observation + "\n");
+      assertThrows(IllegalStateException.class,
+          () -> RiskCommandProbe.completedObservation(client, "migration", run));
+      api.log("succeeded", "Kafka diagnostic only\n");
+      assertThrows(IllegalStateException.class,
+          () -> RiskCommandProbe.completedObservation(client, "migration", run));
     }
   }
 

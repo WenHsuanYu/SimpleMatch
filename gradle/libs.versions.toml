@@ -20,6 +20,8 @@ asm = "9.10.1"
 uuid-creator = "6.1.1"
 quickfixj = "3.0.1"
 grpc = "1.80.0"
+# Match Spring Boot 4.1.0's OpenTelemetry SDK 1.62.0, not the latest agent line.
+otel-grpc = "2.28.1-alpha"
 
 [libraries]
 checker-qual = { module = "org.checkerframework:checker-qual", version.ref = "checker-qual" }
@@ -34,6 +36,7 @@ flyway-gradle-plugin = { module = "org.flywaydb:flyway-gradle-plugin", version.r
 grpc-netty-shaded = { module = "io.grpc:grpc-netty-shaded" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf" }
 grpc-stub = { module = "io.grpc:grpc-stub" }
+otel-grpc = { module = "io.opentelemetry.instrumentation:opentelemetry-grpc-1.6", version.ref = "otel-grpc" }
 grpc-protoc-gen-java = { module = "io.grpc:protoc-gen-grpc-java", version.ref = "grpc" }
 jakarta-annotation-api = { module = "jakarta.annotation:jakarta.annotation-api" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind" }

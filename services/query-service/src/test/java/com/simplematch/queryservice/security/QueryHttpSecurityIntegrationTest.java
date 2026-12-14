@@ -44,7 +44,8 @@ import org.springframework.web.context.WebApplicationContext;
     webEnvironment = SpringBootTest.WebEnvironment.MOCK,
     properties = {
       "spring.main.web-application-type=servlet",
-      "simplematch.query-service.rebuild.http-enabled=true"
+      "simplematch.query-service.rebuild.http-enabled=true",
+      "management.endpoints.web.exposure.include=health,prometheus"
     })
 @ActiveProfiles("test")
 @Import(QueryHttpSecurityIntegrationTest.DatabaseConfiguration.class)
@@ -215,6 +216,18 @@ class QueryHttpSecurityIntegrationTest {
         .andExpect(jsonPath("$.status").value("UP"))
         .andExpect(jsonPath("$.components").doesNotExist())
         .andExpect(jsonPath("$.details").doesNotExist());
+  }
+
+  @Test
+  void permitsOnlyReadOnlyExposedPrometheusScrape() throws Exception {
+    http.perform(get("/actuator/prometheus"))
+        .andExpect(status().isOk())
+        .andDo(result -> assertThat(result.getResponse().getContentAsString())
+            .contains("jvm_memory_used_bytes"));
+    http.perform(authenticated(post("/actuator/prometheus"), "operations"))
+        .andExpect(status().isForbidden());
+    http.perform(authenticated(get("/actuator/prometheus/extra"), "operations"))
+        .andExpect(status().isForbidden());
   }
 
   @Test

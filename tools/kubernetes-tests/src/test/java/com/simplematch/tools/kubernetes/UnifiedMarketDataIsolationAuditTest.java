@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,26 @@ class UnifiedMarketDataIsolationAuditTest {
     UnifiedMarketDataIsolationAssertions.requireSingleCriticalPause(baseline, critical);
     assertThrows(AssertionError.class, () ->
         KubernetesGatewayAdmissionAudit.requireUnchanged(baseline, critical));
+    final var reopened = (ArrayNode) critical.deepCopy();
+    reopened.addObject().put("id", "retry").put("operation", "OPEN")
+        .put("outcome", "REJECTED").put("gateState", "NEW_ORDERS_PAUSED")
+        .put("actor", "gradle-certification").put("readiness", "OPEN_ELIGIBLE");
+    reopened.addObject().put("id", "reopen").put("operation", "OPEN")
+        .put("outcome", "ACCEPTED").put("gateState", "OPEN")
+        .put("actor", "gradle-certification").put("readiness", "OPEN_ELIGIBLE");
+    UnifiedMarketDataIsolationAssertions.requireOperatorReopen(critical, reopened);
+    final var duplicateAcceptance = reopened.deepCopy();
+    ((ObjectNode) duplicateAcceptance.get(critical.size()))
+        .put("outcome", "ACCEPTED").put("gateState", "OPEN");
+    assertThrows(AssertionError.class, () ->
+        UnifiedMarketDataIsolationAssertions.requireOperatorReopen(critical, duplicateAcceptance));
+    final var unsafeRetry = reopened.deepCopy();
+    ((ObjectNode) unsafeRetry.get(critical.size())).put("gateState", "OPEN");
+    assertThrows(AssertionError.class, () ->
+        UnifiedMarketDataIsolationAssertions.requireOperatorReopen(critical, unsafeRetry));
+    ((ObjectNode) reopened.get(reopened.size() - 1)).put("actor", "system");
+    assertThrows(AssertionError.class,
+        () -> UnifiedMarketDataIsolationAssertions.requireOperatorReopen(critical, reopened));
   }
 
   @Test

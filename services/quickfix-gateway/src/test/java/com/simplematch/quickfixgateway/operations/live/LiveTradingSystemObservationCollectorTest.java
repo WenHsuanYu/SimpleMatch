@@ -16,11 +16,13 @@ import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.config.GatewayLiveObservationProperties;
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
+import com.simplematch.quickfixgateway.operations.CriticalConsumerStatus;
 import com.simplematch.quickfixgateway.operations.DeadlineTradingSystemObservationCollector;
 import com.simplematch.quickfixgateway.operations.GatewayLiveObservationReporter;
 import com.simplematch.quickfixgateway.operations.GatewayOperationalController;
 import com.simplematch.quickfixgateway.operations.GatewayOperationalPolicy;
 import com.simplematch.quickfixgateway.operations.KnownCriticalConsumerQuarantineException;
+import com.simplematch.quickfixgateway.operations.OperationalComponentState;
 import com.simplematch.quickfixgateway.operations.TradingReadiness;
 import com.simplematch.quickfixgateway.operations.TradingSystemObservation;
 import com.simplematch.quickfixgateway.operations.TradingSystemStatus;
@@ -39,6 +41,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -114,6 +117,184 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
+  void physicallyFullNativeInputRingPausesDespiteCaughtUpDurableKafkaOffsets() {
+    final Fixture fixture = fixture(NOW);
+    final ObjectNode fullRing = (ObjectNode) fixture.documents().get("matching-0")
+        .get("input_ring");
+    fullRing.put("occupancy", 1024);
+    fullRing.put("high_watermark", 1024);
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+
+    assertThat(observation.matchingFleet().partitions().getFirst().state())
+        .isEqualTo(OperationalComponentState.DEGRADED);
+    assertThat(evaluate(observation, NOW).readiness()).isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+  }
+
+  @Test
+  void matchingObservationPreservesSourceOwnedNativeCapacityWithoutGrantingAdmission() {
+    final Fixture fixture = fixture(NOW);
+    final ObjectNode ring = (ObjectNode) fixture.documents().get("matching-0")
+        .get("input_ring");
+    ring.put("occupancy", 37);
+    ring.put("high_watermark", 41);
+    ((ObjectNode) fixture.documents().get("matching-0"))
+        .put("pending_publications", 12);
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+    final var partition = observation.matchingFleet().partitions().getFirst();
+    final var capacity = partition.nativeCapacity().orElseThrow();
+
+    assertThat(capacity.inputRing().capacity()).isEqualTo(1024);
+    assertThat(capacity.inputRing().occupancy()).isEqualTo(37);
+    assertThat(capacity.inputRing().highWatermark()).isEqualTo(41);
+    assertThat(capacity.outputRing().capacity()).isEqualTo(1048576);
+    assertThat(capacity.pendingPublications()).isEqualTo(12);
+    assertThat(capacity.pendingPublicationsCapacity()).isEqualTo(819201);
+    assertThat(evaluate(observation, NOW).readiness())
+        .isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
+  }
+
+  @Test
+  void physicallyFullNativeOutputRingPausesDespiteCaughtUpDurableKafkaOffsets() {
+    final Fixture fixture = fixture(NOW);
+    final ObjectNode fullRing = (ObjectNode) fixture.documents().get("matching-3")
+        .get("output_ring");
+    fullRing.put("occupancy", 1048576);
+    fullRing.put("high_watermark", 1048576);
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+
+    assertThat(observation.matchingFleet().partitions().get(3).state())
+        .isEqualTo(OperationalComponentState.DEGRADED);
+    assertThat(evaluate(observation, NOW).readiness()).isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+  }
+
+  @Test
+  void fullyReservedNativePublicationsPauseEvenWithAvailableRingsAndCaughtUpKafka() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("matching-2"))
+        .put("pending_publications", 819201);
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+
+    assertThat(observation.matchingFleet().partitions().get(2).state())
+        .isEqualTo(OperationalComponentState.DEGRADED);
+    assertThat(evaluate(observation, NOW).readiness()).isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+  }
+
+  @Test
+  void fullNativePendingInputCountPausesEvenWhenTheRingHasHeadroom() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("matching-2"))
+        .put("pending_inputs", 1024);
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+
+    assertThat(observation.matchingFleet().partitions().get(2).state())
+        .isEqualTo(OperationalComponentState.DEGRADED);
+    assertThat(evaluate(observation, NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+  }
+
+  @Test
+  void oversizedNativePendingInputCountFailsClosed() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("matching-2"))
+        .put("pending_inputs", 1025);
+
+    assertThatThrownBy(() -> fixture.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Invalid Native pending input capacity");
+  }
+
+  @Test
+  void fractionalNativeCountsAndCapacitiesNeverBecomeIntegerReadinessEvidence() {
+    final Fixture fractionalPublications = fixture(NOW);
+    ((ObjectNode) fractionalPublications.documents().get("matching-2"))
+        .put("pending_publications", -0.5);
+    assertThatThrownBy(() -> fractionalPublications.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("pending_publications");
+
+    final Fixture fractionalCapacity = fixture(NOW);
+    ((ObjectNode) fractionalCapacity.documents().get("matching-2"))
+        .put("pending_publications_capacity", 819201.9);
+    assertThatThrownBy(() -> fractionalCapacity.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("pending_publications_capacity");
+
+    final Fixture fractionalRing = fixture(NOW);
+    ((ObjectNode) fractionalRing.documents().get("matching-2").get("input_ring"))
+        .put("occupancy", 0.5);
+    assertThatThrownBy(() -> fractionalRing.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("occupancy");
+  }
+
+  @Test
+  void impossiblePublicationOccupancyOrMissingCapacityFailsClosed() {
+    final Fixture overflow = fixture(NOW);
+    ((ObjectNode) overflow.documents().get("matching-2"))
+        .put("pending_publications", 819202);
+    assertThatThrownBy(() -> overflow.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Invalid Native pending publication capacity");
+
+    final Fixture missing = fixture(NOW);
+    ((ObjectNode) missing.documents().get("matching-2"))
+        .remove("pending_publications_capacity");
+    assertThatThrownBy(() -> missing.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("pending_publications_capacity");
+  }
+
+  @Test
+  void globalGatePausesOnNativeRingSaturationAndCannotAutomaticallyReopen() {
+    final Fixture fixture = fixture(NOW.minusSeconds(2));
+    final var gate = new GatewayAdmissionGate();
+    final var controller = controller(gate, ignored -> {},
+        Clock.fixed(NOW.plusSeconds(2), ZoneOffset.UTC));
+    for (int second = -2; second <= 0; second++) {
+      fixture.observeAt(NOW.plusSeconds(second));
+      controller.report(fixture.collector().collect());
+    }
+    assertThat(controller.open("operator", "three verified independent sources").accepted())
+        .isTrue();
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.OPEN);
+
+    final ObjectNode ring = (ObjectNode) fixture.documents().get("matching-4")
+        .get("input_ring");
+    ring.put("occupancy", 1024);
+    ring.put("high_watermark", 1024);
+    fixture.observeAt(NOW.plusSeconds(1));
+    controller.report(fixture.collector().collect());
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.NEW_ORDERS_PAUSED);
+
+    ring.put("occupancy", 0);
+    fixture.observeAt(NOW.plusSeconds(2));
+    controller.report(fixture.collector().collect());
+    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.NEW_ORDERS_PAUSED);
+  }
+
+  @Test
+  void malformedNativeCapacityAndPendingCannotProduceReadyObservations() {
+    final Fixture invalidRing = fixture(NOW);
+    ((ObjectNode) invalidRing.documents().get("matching-1").get("input_ring"))
+        .put("occupancy", 1025);
+    assertThatThrownBy(() -> invalidRing.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Invalid Native Ring capacity or occupancy");
+
+    final Fixture invalidPending = fixture(NOW);
+    ((ObjectNode) invalidPending.documents().get("matching-1"))
+        .put("pending_publications", -1);
+    assertThatThrownBy(() -> invalidPending.collector().collect())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Negative Native pending metric");
+  }
+
+  @Test
   void missingMatchingCommitForNonEmptyCommandLogFailsClosed() {
     final Fixture fixture = fixture(NOW);
     fixture.commandEndOffsets().put(0, 2L);
@@ -122,6 +303,18 @@ class LiveTradingSystemObservationCollectorTest {
     assertThatThrownBy(() -> fixture.collector().collect())
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("Kafka committed offset is missing for nonempty partition");
+  }
+
+  @Test
+  void kafkaCollectionCompletionCannotRenewAnExpiredSamplingStart() {
+    final Fixture fixture = fixture(NOW);
+    fixture.kafkaStartedAt().set(NOW.minusSeconds(6));
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+
+    assertThat(observation.kafkaStatus().observedAt()).isEqualTo(NOW.minusSeconds(6));
+    assertThat(evaluate(observation, NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
   }
 
   @Test
@@ -188,8 +381,10 @@ class LiveTradingSystemObservationCollectorTest {
     final Fixture fixture = fixture(NOW);
     final var gate = new GatewayAdmissionGate();
     final List<String> closedSessions = new ArrayList<>();
-    final var controller = controller(gate, closedSessions::add);
+    final var controller = controller(gate, closedSessions::add,
+        Clock.fixed(NOW.plusSeconds(3), ZoneOffset.UTC));
     for (int index = 0; index < 3; index++) {
+      fixture.observeAt(NOW.plusSeconds(index));
       controller.report(fixture.collector().collect());
     }
     assertThat(controller.open("operator", "initial open").accepted()).isTrue();
@@ -311,6 +506,34 @@ class LiveTradingSystemObservationCollectorTest {
   }
 
   @Test
+  void consumerFromAnotherKafkaTopicGenerationCannotQualifyTheGateway() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("account"))
+        .put("sourceTopicId", "recreated-unrelated-matching-events");
+
+    final TradingSystemObservation observed = fixture.collector().collect();
+    assertThat(evaluate(observed, NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+    verifyNoInteractions(fixture.visibleReader());
+  }
+
+  @Test
+  void futureDatedCriticalConsumerSourceIsNotClampedToKafkaSamplingTime() {
+    final Fixture fixture = fixture(NOW);
+    ((ObjectNode) fixture.documents().get("account"))
+        .put("observedAt", NOW.plusSeconds(10).toString());
+
+    final TradingSystemObservation observation = fixture.collector().collect();
+    final CriticalConsumerStatus account = observation.criticalConsumers().stream()
+        .filter(consumer -> consumer.component() == CriticalConsumer.ACCOUNT)
+        .findFirst().orElseThrow();
+
+    assertThat(account.observedAt()).isEqualTo(NOW.plusSeconds(10));
+    assertThat(evaluate(observation, NOW).readiness())
+        .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
+  }
+
+  @Test
   void missingCriticalConsumerProgressFailsClosed() {
     final Fixture fixture = fixture(NOW);
     fixture.eventEndOffsets().put(0, 1L);
@@ -336,6 +559,11 @@ class LiveTradingSystemObservationCollectorTest {
 
   private static GatewayOperationalController controller(
       GatewayAdmissionGate gate, Consumer<String> closeSession) {
+    return controller(gate, closeSession, Clock.fixed(NOW, ZoneOffset.UTC));
+  }
+
+  private static GatewayOperationalController controller(
+      GatewayAdmissionGate gate, Consumer<String> closeSession, Clock clock) {
     return new GatewayOperationalController(
         gate,
         new TradingSystemStatusEvaluator(
@@ -344,7 +572,7 @@ class LiveTradingSystemObservationCollectorTest {
         new GatewayOperationalPolicy(
             3, Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(2),
             ZoneOffset.UTC, LocalTime.NOON, false),
-        audit -> {}, closeSession::accept, Clock.fixed(NOW, ZoneOffset.UTC));
+        audit -> {}, closeSession::accept, clock);
   }
 
   private Fixture fixture(Instant observedAt) {
@@ -357,6 +585,8 @@ class LiveTradingSystemObservationCollectorTest {
 
   private Fixture fixture(Instant observedAt, MatchingTopologyProfile profile,
       Executor executor, Consumer<String> beforeRead) {
+    final AtomicReference<Instant> sampleAt = new AtomicReference<>(observedAt);
+    final AtomicReference<Instant> kafkaStartedAt = new AtomicReference<>(observedAt);
     final Map<String, JsonNode> documents = new HashMap<>();
     documents.put("risk", riskStatus(observedAt));
     documents.put("account", consumerStatus(observedAt, profile));
@@ -405,7 +635,7 @@ class LiveTradingSystemObservationCollectorTest {
             endpoints,
             () ->
                 new CriticalConsumerOperationalStatus(
-                    false, zeroOffsets(profile), Map.of(), observedAt, "source-topic-id"),
+                    false, zeroOffsets(profile), Map.of(), sampleAt.get(), "source-topic-id"),
             executor,
             profile,
             visibleReader);
@@ -419,8 +649,9 @@ class LiveTradingSystemObservationCollectorTest {
             statusClient,
             () -> new KafkaAdmissionSnapshot(
                 profile.partitionCount(), profile.partitionCount(),
-                commandEndOffsets, matchingCommits, observedAt),
-            executor));
+                commandEndOffsets, matchingCommits, sampleAt.get(),
+                "command-topic-id", "source-topic-id", kafkaStartedAt.get()),
+            executor), sampleAt, kafkaStartedAt);
   }
 
   private ObjectNode riskStatus(Instant observedAt) {
@@ -461,6 +692,19 @@ class LiveTradingSystemObservationCollectorTest {
     root.put("updated_at_epoch_ms", observedAt.toEpochMilli());
     root.put("runtime_state", recovered ? "READY" : "RUNNING");
     root.put("partition_state", recovered ? "OPEN" : "AWAITING_OPEN");
+    final ObjectNode inputRing = mapper.createObjectNode();
+    inputRing.put("capacity", 1024);
+    inputRing.put("occupancy", 0);
+    inputRing.put("high_watermark", 0);
+    root.set("input_ring", inputRing);
+    final ObjectNode outputRing = mapper.createObjectNode();
+    outputRing.put("capacity", 1048576);
+    outputRing.put("occupancy", 0);
+    outputRing.put("high_watermark", 0);
+    root.set("output_ring", outputRing);
+    root.put("pending_inputs", 0);
+    root.put("pending_publications", 0);
+    root.put("pending_publications_capacity", 819201);
     root.put("next_commit_offset", 0);
     root.set("admission", admission);
     return root;
@@ -502,5 +746,20 @@ class LiveTradingSystemObservationCollectorTest {
       Map<Integer, Long> matchingCommits,
       Map<Integer, Long> eventEndOffsets,
       KafkaCommittedVisibleBacklogReader visibleReader,
-      LiveTradingSystemObservationCollector collector) {}
+      LiveTradingSystemObservationCollector collector,
+      AtomicReference<Instant> sampleAt,
+      AtomicReference<Instant> kafkaStartedAt) {
+    void observeAt(Instant instant) {
+      sampleAt.set(instant);
+      kafkaStartedAt.set(instant);
+      documents.values().forEach(source -> {
+        if (source.has("observedAt")) {
+          ((ObjectNode) source).put("observedAt", instant.toString());
+        }
+        if (source.has("updated_at_epoch_ms")) {
+          ((ObjectNode) source).put("updated_at_epoch_ms", instant.toEpochMilli());
+        }
+      });
+    }
+  }
 }

@@ -140,11 +140,110 @@ std::string encode_matching_runtime_observation(
         {"high_watermark", observation.metrics.output_high_watermark}}},
       {"pending_inputs", observation.replay.pending_input_count},
       {"pending_publications", observation.replay.pending_publication_count},
+      {"pending_publications_capacity", observation.replay.maximum_pending_publications},
       {"highest_contiguous_completed_offset",
        optional_offset(observation.replay.highest_contiguous_completed_offset)},
       {"next_commit_offset", optional_offset(observation.replay.next_commit_offset)},
       {"admission", admission_json(observation, artifact_checksum)}};
   return encoded.dump();
+}
+
+MatchingRuntimeObservationPublisher::MatchingRuntimeObservationPublisher(Prepare prepare)
+    : prepare_(std::move(prepare)), worker_([this] { run(); }) {}
+
+MatchingRuntimeObservationPublisher::~MatchingRuntimeObservationPublisher() {
+  {
+    const std::scoped_lock lock(commit_mutex_, mailbox_mutex_);
+    stopping_ = true;
+    pending_.reset();
+    ++generation_;
+  }
+  condition_.notify_all();
+}
+
+void MatchingRuntimeObservationPublisher::offer(MatchingRuntimeObservation observation) {
+  {
+    const std::scoped_lock lock(mailbox_mutex_);
+    if (failure_) {
+      std::rethrow_exception(failure_);
+    }
+    pending_ = Pending{std::move(observation), generation_};
+  }
+  condition_.notify_one();
+}
+
+void MatchingRuntimeObservationPublisher::invalidate() {
+  const std::scoped_lock lock(commit_mutex_, mailbox_mutex_);
+  pending_.reset();
+  ++generation_;
+}
+
+void MatchingRuntimeObservationPublisher::flush() {
+  std::unique_lock lock(mailbox_mutex_);
+  condition_.wait(lock, [this] { return failure_ || (!writing_ && !pending_); });
+  if (failure_) {
+    std::rethrow_exception(failure_);
+  }
+}
+
+void MatchingRuntimeObservationPublisher::check_failure() {
+  const std::scoped_lock lock(mailbox_mutex_);
+  if (failure_) {
+    std::rethrow_exception(failure_);
+  }
+}
+
+int MatchingRuntimeObservationPublisher::run_owner(
+    const std::function<int()>& run, const std::function<void()>& revoke) {
+  try {
+    return run();
+  } catch (...) {
+    revoke();
+    invalidate();
+    throw;
+  }
+}
+
+std::optional<MatchingRuntimeObservationPublisher::Pending>
+MatchingRuntimeObservationPublisher::take() {
+  std::unique_lock lock(mailbox_mutex_);
+  condition_.wait(lock, [this] { return stopping_ || pending_.has_value(); });
+  if (stopping_) {
+    return std::nullopt;
+  }
+  writing_ = true;
+  return std::exchange(pending_, std::nullopt);
+}
+
+void MatchingRuntimeObservationPublisher::publish(const Pending& pending) {
+  const auto commit = prepare_(pending.observation);
+  const std::scoped_lock lock(commit_mutex_);
+  if (pending.generation == generation_) {
+    commit();
+  }
+}
+
+void MatchingRuntimeObservationPublisher::finish(std::exception_ptr failure) {
+  {
+    const std::scoped_lock lock(mailbox_mutex_);
+    writing_ = false;
+    if (failure) {
+      failure_ = std::move(failure);
+      pending_.reset();
+    }
+  }
+  condition_.notify_all();
+}
+
+void MatchingRuntimeObservationPublisher::run() {
+  try {
+    while (auto pending = take()) {
+      publish(*pending);
+      finish(nullptr);
+    }
+  } catch (...) {
+    finish(std::current_exception());
+  }
 }
 
 } // namespace simplematch::matching

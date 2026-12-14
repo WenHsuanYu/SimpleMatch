@@ -46,8 +46,10 @@ public final class LiveTradingSystemObservationCollector
             kafka.commandPartitionCount(),
             kafka.eventPartitionCount(),
             false,
-            kafka.observedAt(),
-            "READY");
+            kafka.startedAt(),
+            "READY",
+            kafka.commandTopicId(),
+            kafka.eventsTopicId());
     return new TradingSystemObservation(risk, matching, join(consumersPending), kafkaStatus);
   }
 

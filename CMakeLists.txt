@@ -211,9 +211,23 @@ if(BUILD_TESTING)
       PROPERTIES LABELS "approved-local-artifact")
   if(SIMPLEMATCH_ENABLE_MESSAGING)
     # Broker tests share the fixture topics and must not race on their offsets.
+    set(native_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/native-broker-fixture")
+    set(native_fixture_script "${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/tests/native_fixture.cmake")
+    add_test(NAME native_broker_fixture_setup
+        COMMAND ${CMAKE_COMMAND} "-DFIXTURE_DIR=${native_fixture_dir}"
+                -DACTION=setup -P "${native_fixture_script}")
+    add_test(NAME native_broker_fixture_cleanup
+        COMMAND ${CMAKE_COMMAND} "-DFIXTURE_DIR=${native_fixture_dir}"
+                -DACTION=cleanup -P "${native_fixture_script}")
+    set_tests_properties(native_broker_fixture_setup PROPERTIES
+        LABELS "kafka-integration" FIXTURES_SETUP native_broker TIMEOUT 420)
+    set_tests_properties(native_broker_fixture_cleanup PROPERTIES
+        LABELS "kafka-integration" FIXTURES_CLEANUP native_broker TIMEOUT 60)
     gtest_discover_tests(simplematch_matching_ingress_tests
         TEST_FILTER "RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*"
         PROPERTIES LABELS "kafka-integration"
+                   FIXTURES_REQUIRED native_broker
+                   ENVIRONMENT "SIMPLEMATCH_NATIVE_FIXTURE_DIR=${native_fixture_dir}"
                    RESOURCE_LOCK "simplematch_kafka_cpp_api")
   endif()
   gtest_discover_tests(simplematch_matching_core_allocation_tests)

@@ -187,10 +187,12 @@ business assertions, operational safety and cleanup. No run-level `summary.json`
 run-owned business cross-check inputs and bounded failure diagnostics; these are not a
 second PASS/FAIL gate.
 
-The `verifier/` subdirectory contains `selected-instrument.json`, `request.json`,
-`admission-submit.json`, `admission-outcome.json`,
-`matching-command-record.json`. The original Kafka payload is retained in the record
-evidence; the typed verifier checks its decoded command directly. The partition end
+The verifier emits one compact `rm1Observation` JSON record containing selected
+instrument, request, terminal admission outcome and the physical Kafka record.
+After native Job completion, the host requires exactly one such observation from
+its single successful Pod and retains it in `verifier/observation.json`. The original
+Kafka payload is retained in the record evidence; the typed verifier checks its decoded
+command directly. The partition end
 offsets captured before submission remain the in-memory observation boundary,
 not a separate receipt. Explicit seeks must reject an expired baseline rather
 than reset to a later offset. The observer drains every partition to the
@@ -198,14 +200,14 @@ first-match frozen end offsets before accepting the command; an incomplete
 range or elapsed observation deadline cannot produce a successful receipt.
 The Kubernetes caller supplies its command boundary directly as a JSON argument
 to the observer, without a remote file-transfer adapter.
-Submission diagnostics remain available when terminal
-reconciliation or command observation fails.
+The submission transport status and any terminal failure remain in the native Job log.
 The existing in-Job typed verifier must pass its own domain checks, and its normalized
 outcome must be terminal `ACCEPTED`; outer Jupiter assertions and teardown remain required.
 
-The image wrapper writes `.exit-code` and `.ready`, waits while the host copies `/tmp/evidence`,
-and exits with the verifier status after `.collected`. This bounded hand-off exists because
-`kubectl cp` requires a running container. The Job deadline remains a separate upper bound.
+The image runs the typed verifier directly. There is no file hand-off, side verdict
+or collection acknowledgement. Native Job failure, absent/duplicate/malformed
+business observations and failed durable assertions all fail the existing Jupiter test.
+The Job deadline remains unchanged.
 
 Before deletion, diagnostics preserve bounded inventory, events, owned Job/Pod termination state
 and available logs, including failed attempts of retryable migration Jobs. A successful retry

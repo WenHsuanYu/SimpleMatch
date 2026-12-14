@@ -9,7 +9,10 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("io.micrometer:micrometer-registry-prometheus")
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
 
+    testImplementation("io.opentelemetry:opentelemetry-sdk-testing")
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
     testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation(libs.testcontainers.postgresql)

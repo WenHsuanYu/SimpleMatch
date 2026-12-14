@@ -57,13 +57,14 @@ public final class MatchingEventRedeliveryMain {
     final var original = readExact(consumer, partition, arguments.startOffset(), deadline);
     final var observation = requireCancellation(original, arguments);
     final var repeatedRecord = new ProducerRecord<>(arguments.topic(), arguments.partition(),
-        original.key(), original.value());
+        original.key(), original.value(), original.headers());
     final var published = producer.send(repeatedRecord)
         .get(remainingNanos(deadline), TimeUnit.NANOSECONDS);
     requireNewPhysicalRecord(original, published);
     final var repeated = readExact(consumer, partition, published.offset(), deadline);
     if (!Arrays.equals(original.key(), repeated.key())
-        || !Arrays.equals(original.value(), repeated.value())) {
+        || !Arrays.equals(original.value(), repeated.value())
+        || !Arrays.equals(original.headers().toArray(), repeated.headers().toArray())) {
       throw new IllegalStateException("independently read redelivery contains conflicting bytes");
     }
     return redeliveryEvidence(original, repeated, observation);

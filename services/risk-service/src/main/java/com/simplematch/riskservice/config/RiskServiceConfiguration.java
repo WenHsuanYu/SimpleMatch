@@ -15,7 +15,9 @@ import com.simplematch.riskservice.admission.GrpcAccountReservationClient;
 import com.simplematch.riskservice.admission.NoopAdmissionBackpressurePolicy;
 import com.simplematch.riskservice.outbox.OutboxRepository;
 import com.simplematch.riskservice.store.JdbcOutboxRepository;
+import io.opentelemetry.instrumentation.grpc.v1_6.GrpcTelemetry;
 import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -30,8 +32,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Import(RiskServicePersistenceConfiguration.class)
 public class RiskServiceConfiguration {
   @Bean
-  AccountReservationClient accountReservationClient(GrpcProperties properties) {
-    return new GrpcAccountReservationClient(properties);
+  AccountReservationClient accountReservationClient(
+      GrpcProperties properties, ObjectProvider<GrpcTelemetry> tracing) {
+    return new GrpcAccountReservationClient(properties, tracing.getIfAvailable());
   }
 
   @Bean

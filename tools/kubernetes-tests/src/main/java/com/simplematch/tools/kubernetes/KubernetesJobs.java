@@ -8,7 +8,7 @@ import java.util.concurrent.TimeoutException;
 final class KubernetesJobs {
   private KubernetesJobs() {}
 
-  static void awaitComplete(KubernetesClient client, String name, VerificationContext run)
+  static JsonNode awaitComplete(KubernetesClient client, String name, VerificationContext run)
       throws Exception {
     final JsonNode terminal;
     try {
@@ -21,6 +21,7 @@ final class KubernetesJobs {
     if (condition(terminal, "Failed") || !hasSuccessfulAttempt(pods)) {
       throw new IllegalStateException("Kubernetes Job did not execute successfully: " + name);
     }
+    return pods;
   }
 
   private static JsonNode awaitTerminal(KubernetesClient client, String name) throws Exception {

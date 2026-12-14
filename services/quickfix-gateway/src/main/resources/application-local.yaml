@@ -1,2 +1,5 @@
 simplematch:
   environment: local
+  quickfix-gateway:
+    operations:
+      stale-status-after: 8s

@@ -1,28 +1,25 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.contracts.orders.v2.NewOrderCommand;
-import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionObservation;
-import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.SubmissionObservation;
-import io.grpc.Status;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** Writes business observations consumed across the RM-1 verifier process boundary. */
+/** Encodes one business observation for the native RM-1 Job log. */
 final class VerificationEvidenceWriter {
   private final ObjectMapper json;
-  private final Path evidenceDir;
+  private final ObjectNode observation;
 
-  VerificationEvidenceWriter(ObjectMapper json, Path evidenceDir) {
+  VerificationEvidenceWriter(ObjectMapper json) {
     this.json = Objects.requireNonNull(json, "JSON mapper is required");
-    this.evidenceDir = Objects.requireNonNull(evidenceDir, "evidence directory is required");
+    observation = json.createObjectNode();
   }
 
-  void writeSelectedInstrument(RiskMatchingScenario.Scenario scenario) throws IOException {
+  void writeSelectedInstrument(RiskMatchingScenario.Scenario scenario) {
     final RiskMatchingScenario.RunIdentity run = scenario.run();
     final RiskMatchingScenario.MarketExpectation market = scenario.market();
     final RiskMatchingScenario.CommandIdentity command = scenario.command();
@@ -42,10 +39,10 @@ final class VerificationEvidenceWriter {
     evidence.put("commandId", command.commandId().toString());
     evidence.put("orderId", command.orderId().toString());
     evidence.put("accountId", run.accountId().toString());
-    write("selected-instrument.json", evidence);
+    write("selected", evidence);
   }
 
-  void writeRequest(NewOrderCommand request) throws IOException {
+  void writeRequest(NewOrderCommand request) {
     final Map<String, Object> evidence = new LinkedHashMap<>();
     evidence.put("commandId", request.getCommandId());
     evidence.put("orderId", request.getOrderId());
@@ -63,45 +60,10 @@ final class VerificationEvidenceWriter {
     evidence.put("senderCompId", request.getSenderCompId());
     evidence.put("targetCompId", request.getTargetCompId());
     evidence.put("clOrdId", request.getClOrdId());
-    write("request.json", evidence);
+    write("request", evidence);
   }
 
-  void writeSubmission(SubmissionObservation submission) throws IOException {
-    final Map<String, Object> evidence = new LinkedHashMap<>();
-    evidence.put("grpcCode", submission.grpcCode().name());
-    evidence.put("elapsedMs", submission.elapsedMillis());
-    final OrderAdmissionResponse response = submission.response().orElse(null);
-    final String synchronousOutcome;
-    if (submission.grpcCode() != Status.Code.OK) {
-      synchronousOutcome = "UNCERTAIN";
-    } else if (response == null) {
-      synchronousOutcome = "MISSING";
-    } else if (response.hasAccepted()) {
-      synchronousOutcome = "ACCEPTED";
-    } else if (response.hasRejected()) {
-      synchronousOutcome = "REJECTED";
-    } else {
-      synchronousOutcome = "MISSING";
-    }
-    evidence.put("synchronousOutcome", synchronousOutcome);
-    if (response != null && response.hasAccepted()) {
-      final var accepted = response.getAccepted();
-      evidence.put("commandId", accepted.getCommandId());
-      evidence.put("orderId", accepted.getOrderId());
-      evidence.put("accountId", accepted.getAccountId());
-      evidence.put("routingPartition", accepted.getRoutingPartition());
-    } else if (response != null && response.hasRejected()) {
-      final var rejected = response.getRejected();
-      evidence.put("commandId", rejected.getCommandId());
-      evidence.put("orderId", rejected.getOrderId());
-      evidence.put("accountId", rejected.getAccountId());
-      evidence.put("reasonCode", rejected.getReason().name());
-      evidence.put("reasonDetail", rejected.getReasonDetail());
-    }
-    write("admission-submit.json", evidence);
-  }
-
-  void writeAdmissionOutcome(AdmissionObservation outcome) throws IOException {
+  void writeAdmissionOutcome(AdmissionObservation outcome) {
     final Map<String, Object> evidence = new LinkedHashMap<>();
     evidence.put("path", outcome.path().name());
     evidence.put("commandId", outcome.commandId());
@@ -112,10 +74,10 @@ final class VerificationEvidenceWriter {
     evidence.put("elapsedMs", outcome.elapsedMillis());
     evidence.put("initialGrpcCode", outcome.initialGrpcCode().name());
     evidence.put("terminalStatus", outcome.terminalStatus());
-    write("admission-outcome.json", evidence);
+    write("outcome", evidence);
   }
 
-  void writeRecord(KafkaMatchingCommandProbe.ProbeResult observed) throws IOException {
+  void writeRecord(KafkaMatchingCommandProbe.ProbeResult observed) {
     final Map<String, Object> evidence = new LinkedHashMap<>();
     evidence.put("partition", observed.partition());
     evidence.put("offset", observed.offset());
@@ -124,10 +86,14 @@ final class VerificationEvidenceWriter {
     evidence.put("key", observed.key());
     evidence.put("payloadSha256", observed.payloadSha256());
     evidence.put("payloadBase64", observed.payloadBase64());
-    write("matching-command-record.json", evidence);
+    write("record", evidence);
   }
 
-  private void write(String fileName, Object value) throws IOException {
-    json.writerWithDefaultPrettyPrinter().writeValue(evidenceDir.resolve(fileName).toFile(), value);
+  String encode() throws IOException {
+    return json.writeValueAsString(Map.of("rm1Observation", observation));
+  }
+
+  private void write(String field, Object value) {
+    observation.set(field, json.valueToTree(value));
   }
 }

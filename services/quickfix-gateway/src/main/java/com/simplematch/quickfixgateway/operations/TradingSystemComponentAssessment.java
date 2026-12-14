@@ -26,6 +26,9 @@ final class TradingSystemComponentAssessment {
     if (status.eventPartitionCount() != thresholds.expectedPartitionCount()) {
       assessment.interrupt("KAFKA_EVENT_TOPIC_TOPOLOGY_MISMATCH");
     }
+    if (status.commandTopicId() == null || status.eventTopicId() == null) {
+      assessment.pause("KAFKA_TOPIC_GENERATION_UNVERIFIED");
+    }
     if (status.sameEventIdDifferentPayload()) {
       assessment.interrupt("EVENT_ID_PAYLOAD_CONFLICT");
     }
@@ -48,8 +51,10 @@ final class TradingSystemComponentAssessment {
   }
 
   void assessFreshness(String component, Instant observedAt, TradingSystemAssessment assessment) {
-    if (Duration.between(observedAt, assessment.now()).compareTo(thresholds.staleStatusAfter())
-        > 0) {
+    if (observedAt.isAfter(assessment.now())) {
+      assessment.pause(component + "_STATUS_FUTURE");
+    } else if (Duration.between(observedAt, assessment.now())
+        .compareTo(thresholds.staleStatusAfter()) > 0) {
       assessment.pause(component + "_STATUS_STALE");
     }
   }

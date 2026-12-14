@@ -13,7 +13,10 @@ public record KafkaAdmissionSnapshot(
     int eventPartitionCount,
     Map<Integer, Long> commandEndOffsets,
     Map<Integer, Long> matchingCommittedOffsets,
-    Instant observedAt) {
+    Instant observedAt,
+    String commandTopicId,
+    String eventsTopicId,
+    Instant startedAt) {
   /** Defensively owns all topology and progress maps. */
   public KafkaAdmissionSnapshot {
     if (commandPartitionCount <= 0 || eventPartitionCount <= 0) {
@@ -22,5 +25,18 @@ public record KafkaAdmissionSnapshot(
     commandEndOffsets = Map.copyOf(commandEndOffsets);
     matchingCommittedOffsets = Map.copyOf(matchingCommittedOffsets);
     Objects.requireNonNull(observedAt, "observedAt");
+    commandTopicId = requiredTopicId(commandTopicId, "commandTopicId");
+    eventsTopicId = requiredTopicId(eventsTopicId, "eventsTopicId");
+    Objects.requireNonNull(startedAt, "startedAt");
+    if (observedAt.isBefore(startedAt)) {
+      throw new IllegalArgumentException("Kafka observation completed before it started");
+    }
+  }
+
+  private static String requiredTopicId(String topicId, String name) {
+    if (topicId == null || topicId.isBlank()) {
+      throw new IllegalArgumentException(name + " must identify a Kafka topic generation");
+    }
+    return topicId;
   }
 }

@@ -160,18 +160,25 @@ public final class GatewayLiveStatusClient {
   /** Reads durable facts without scanning when quarantine already denies admission. */
   List<CriticalConsumerStatus> criticalConsumersFromSources(KafkaAdmissionSnapshot kafka,
       Map<CriticalConsumer, CriticalConsumerOperationalStatus> sources) {
-    sources.values().forEach(source -> requireProfileRange(source.committedOffsets()));
-    final boolean quarantined = sources.values().stream()
-        .anyMatch(CriticalConsumerOperationalStatus::quarantined);
+    for (CriticalConsumer component : CriticalConsumer.values()) {
+      final var source = Objects.requireNonNull(sources.get(component), "critical consumer source");
+      requireProfileRange(source.committedOffsets());
+      // The source collector already interrupts on known quarantine. Keep the
+      // normalization boundary equally strict if it is invoked independently.
+      if (source.quarantined()) {
+        throw new KnownCriticalConsumerQuarantineException(component, null);
+      }
+    }
     final boolean allVerified = sources.values().stream().allMatch(source ->
         source.sourceTopicId() != null
+            && source.sourceTopicId().equals(kafka.eventsTopicId())
             && source.committedOffsets().size() == profile.partitionCount());
     final Map<CriticalConsumer, Map<Integer, Long>> visibleEnds =
-        !quarantined && allVerified ? visibleBacklog.visibleEnds(sources) : Map.of();
+        allVerified ? visibleBacklog.visibleEnds(sources) : Map.of();
     final List<CriticalConsumerStatus> results = new ArrayList<>(CriticalConsumer.values().length);
     for (CriticalConsumer component : CriticalConsumer.values()) {
       results.add(criticalConsumer(component, sources.get(component),
-          visibleEnds.get(component), kafka.observedAt()));
+          visibleEnds.get(component)));
     }
     return List.copyOf(results);
   }
@@ -204,16 +211,13 @@ public final class GatewayLiveStatusClient {
   private CriticalConsumerStatus criticalConsumer(
       CriticalConsumer component,
       CriticalConsumerOperationalStatus source,
-      Map<Integer, Long> visibleEnds,
-      Instant kafkaObservedAt) {
-    final boolean quarantined = source.quarantined();
-    final Instant serviceObservedAt = source.observedAt();
-    final Instant observedAt =
-        serviceObservedAt.isBefore(kafkaObservedAt) ? serviceObservedAt : kafkaObservedAt;
+      Map<Integer, Long> visibleEnds) {
+    // Never hide a future-dated source by clamping to an independently sampled Kafka timestamp.
+    final Instant observedAt = source.observedAt();
     if (visibleEnds == null) {
       return new CriticalConsumerStatus(component,
-          quarantined ? OperationalComponentState.QUARANTINED : OperationalComponentState.DEGRADED,
-          List.of(), observedAt, quarantined ? "QUARANTINED" : "SOURCE_UNVERIFIED");
+          OperationalComponentState.DEGRADED,
+          List.of(), observedAt, "SOURCE_UNVERIFIED");
     }
     final Map<Integer, Long> ages = source.oldestUnprocessedAgeMillis();
     requireProfileRange(source.committedOffsets());
@@ -235,10 +239,10 @@ public final class GatewayLiveStatusClient {
     }
     return new CriticalConsumerStatus(
         component,
-        quarantined ? OperationalComponentState.QUARANTINED : OperationalComponentState.READY,
+        OperationalComponentState.READY,
         progress,
         observedAt,
-        quarantined ? "QUARANTINED" : "READY");
+        "READY");
   }
 
   private void requireProfileRange(Map<Integer, ?> values) {

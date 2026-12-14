@@ -51,7 +51,7 @@ final class TradingSystemStatusFixtures {
             partitionCount,
             false,
             observedAt,
-            "READY"));
+            "READY", "command-topic-id", "events-topic-id"));
   }
 
   static TradingSystemObservation withMatchingState(
@@ -142,7 +142,8 @@ final class TradingSystemStatusFixtures {
             kafka.eventPartitionCount(),
             true,
             kafka.observedAt(),
-            "EVENT_ID_PAYLOAD_CONFLICT"));
+            "EVENT_ID_PAYLOAD_CONFLICT",
+            kafka.commandTopicId(), kafka.eventTopicId()));
   }
 
   static TradingIdentity identity() {

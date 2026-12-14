@@ -13,6 +13,9 @@ dependencies {
     implementation(libs.grpc.netty.shaded)
     implementation(libs.grpc.protobuf)
     implementation(libs.grpc.stub)
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
+    implementation("io.micrometer:micrometer-registry-prometheus")
+    implementation(libs.otel.grpc)
 
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
     testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))

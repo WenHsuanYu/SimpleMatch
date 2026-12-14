@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.config;
 
+import com.simplematch.config.EnvironmentProperties;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
 import com.simplematch.quickfixgateway.operations.GatewayOperationAuditStore;
@@ -7,12 +8,18 @@ import com.simplematch.quickfixgateway.operations.GatewayOperationalCommandHandl
 import com.simplematch.quickfixgateway.operations.GatewayOperationalController;
 import com.simplematch.quickfixgateway.operations.GatewayOperationalMonitor;
 import com.simplematch.quickfixgateway.operations.GatewayOperationalPolicy;
+import com.simplematch.quickfixgateway.operations.MeteredGatewayOperationAuditStore;
 import com.simplematch.quickfixgateway.operations.TradingSessionClosePort;
 import com.simplematch.quickfixgateway.operations.TradingSystemStatusEvaluator;
 import com.simplematch.quickfixgateway.store.JdbcGatewayOperationAuditStore;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import java.time.Clock;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.Locale;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -26,8 +33,29 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 public class QuickFixGatewayOperationsConfiguration {
   /** Creates the Gateway-owned durable audit adapter for admission operations. */
   @Bean
-  GatewayOperationAuditStore gatewayOperationAuditStore(JdbcTemplate jdbcTemplate) {
-    return new JdbcGatewayOperationAuditStore(jdbcTemplate);
+  GatewayOperationAuditStore gatewayOperationAuditStore(
+      JdbcTemplate jdbcTemplate, ObjectProvider<MeterRegistry> registryProvider) {
+    final GatewayOperationAuditStore durable = new JdbcGatewayOperationAuditStore(jdbcTemplate);
+    final MeterRegistry registry = registryProvider.getIfAvailable();
+    return registry == null ? durable : new MeteredGatewayOperationAuditStore(durable, registry);
+  }
+
+  /** Shows the current global admission state without influencing its decisions. */
+  @Bean
+  MeterBinder gatewayAdmissionMeterBinder(GatewayAdmissionGate admissionGate) {
+    return registry -> {
+      for (GatewayAdmissionGate.State state : GatewayAdmissionGate.State.values()) {
+        try {
+          Gauge.builder("simplematch.gateway.admission.state", admissionGate,
+              gate -> gate.state() == state ? 1.0 : 0.0)
+              .description("One if the global Gateway gate is currently in this state")
+              .tag("state", state.name().toLowerCase(Locale.ROOT))
+              .register(registry);
+        } catch (RuntimeException telemetryFailure) {
+          // The actual Gate remains available even when optional registration fails.
+        }
+      }
+    };
   }
 
   /** Creates the immutable policy used by the domain evaluator and controller. */
@@ -70,8 +98,13 @@ public class QuickFixGatewayOperationsConfiguration {
       GatewayOperationalPolicy policy,
       GatewayOperationAuditStore auditStore,
       TradingSessionClosePort tradingSessionClosePort,
-      Clock quickFixGatewayClock) {
-    return new GatewayOperationalController(
+      Clock quickFixGatewayClock,
+      EnvironmentProperties environmentProperties) {
+    if (!"local".equals(environmentProperties.environment())) {
+      return new GatewayOperationalController(admissionGate, statusEvaluator, policy, auditStore,
+          tradingSessionClosePort, quickFixGatewayClock);
+    }
+    return GatewayOperationalController.local(
         admissionGate,
         statusEvaluator,
         policy,

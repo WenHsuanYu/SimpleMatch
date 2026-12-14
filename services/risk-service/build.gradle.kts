@@ -8,10 +8,13 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-kafka")
     implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("io.micrometer:micrometer-registry-prometheus")
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation(libs.grpc.netty.shaded)
     implementation(libs.grpc.protobuf)
     implementation(libs.grpc.stub)
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
+    implementation(libs.otel.grpc)
     compileOnly(libs.errorprone.annotations)
 
     testImplementation(project(":services:account-service"))

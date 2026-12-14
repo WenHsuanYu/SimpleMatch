@@ -125,6 +125,14 @@ final class KindEnvironment {
     return cluster;
   }
 
+  List<String> nodeNames() throws Exception {
+    if (!created) {
+      throw new IllegalStateException("The disposable kind cluster is not owned by this run");
+    }
+    return commands.run(List.of("kind", "get", "nodes", "--name", cluster), "",
+        Duration.ofSeconds(30)).checked().lines().toList();
+  }
+
   void diagnoseSetup() throws Exception {
     if (!created) {
       Files.writeString(
@@ -132,10 +140,7 @@ final class KindEnvironment {
           "Cluster creation did not complete. Inspect any partial disposable cluster manually.\n");
       return;
     }
-    final String nodeNames =
-        commands.run(List.of("kind", "get", "nodes", "--name", cluster), "",
-            Duration.ofSeconds(30)).checked();
-    for (String node : nodeNames.lines().toList()) {
+    for (String node : nodeNames()) {
       final var logs = commands.run(settings.dockerContext().command("logs", "--tail", "200", node),
           "", Duration.ofSeconds(15));
       Files.writeString(run.evidence().resolve("setup-node-" + node + ".log"),

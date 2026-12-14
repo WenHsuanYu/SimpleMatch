@@ -12,6 +12,7 @@ import java.time.Instant;
  * effects.
  */
 public final class TradingSystemStatusEvaluator {
+  private final int expectedPartitionCount;
   private final TradingSystemComponentAssessment componentAssessment;
   private final MatchingFleetReadinessAssessment matchingFleetAssessment;
   private final CriticalConsumerReadinessAssessment criticalConsumerAssessment;
@@ -22,9 +23,11 @@ public final class TradingSystemStatusEvaluator {
       Duration staleStatusAfter,
       Duration warningOldestEventAfter,
       Duration pauseOldestEventAfter) {
+    expectedPartitionCount =
+        OperationalStatusValidation.required(profile, "profile").partitionCount();
     final TradingSystemReadinessThresholds thresholds =
         new TradingSystemReadinessThresholds(
-            OperationalStatusValidation.required(profile, "profile").partitionCount(),
+            expectedPartitionCount,
             staleStatusAfter,
             warningOldestEventAfter,
             pauseOldestEventAfter);
@@ -34,8 +37,26 @@ public final class TradingSystemStatusEvaluator {
         new CriticalConsumerReadinessAssessment(thresholds, componentAssessment);
   }
 
+  int expectedPartitionCount() {
+    return expectedPartitionCount;
+  }
+
   /** Evaluates one complete status observation at a caller-supplied time. */
   public TradingSystemStatus evaluate(TradingSystemObservation observation, Instant now) {
+    return assessComponents(observation, now, true).toStatus();
+  }
+
+  TradingSystemStatus evaluateWhileOpen(TradingSystemObservation observation, Instant now,
+      MatchingSourceProgressHistory.Snapshot progress,
+      CriticalConsumerProgressHistory.Snapshot criticalProgress, GatewayBacklogPolicy policy) {
+    final TradingSystemAssessment assessment = assessComponents(observation, now, false);
+    policy.assess(progress, assessment);
+    policy.assessCriticalConsumers(criticalProgress, assessment);
+    return assessment.toStatus();
+  }
+
+  private TradingSystemAssessment assessComponents(
+      TradingSystemObservation observation, Instant now, boolean requireCaughtUp) {
     final TradingSystemObservation requiredObservation =
         OperationalStatusValidation.required(observation, "observation");
     final TradingSystemAssessment assessment =
@@ -44,9 +65,11 @@ public final class TradingSystemStatusEvaluator {
             OperationalStatusValidation.required(now, "now"));
 
     componentAssessment.assessRisk(requiredObservation.riskStatus(), assessment);
-    matchingFleetAssessment.assess(requiredObservation.matchingFleet(), assessment);
-    criticalConsumerAssessment.assess(requiredObservation.criticalConsumers(), assessment);
+    matchingFleetAssessment.assess(
+        requiredObservation.matchingFleet(), assessment, requireCaughtUp);
+    criticalConsumerAssessment.assess(
+        requiredObservation.criticalConsumers(), assessment, requireCaughtUp);
     componentAssessment.assessKafka(requiredObservation.kafkaStatus(), assessment);
-    return assessment.toStatus();
+    return assessment;
   }
 }

@@ -15,12 +15,13 @@ final class MatchingFleetReadinessAssessment {
     this.componentAssessment = componentAssessment;
   }
 
-  void assess(MatchingFleetStatus fleet, TradingSystemAssessment assessment) {
+  void assess(MatchingFleetStatus fleet, TradingSystemAssessment assessment,
+      boolean requireCaughtUp) {
     componentAssessment.assessFreshness("MATCHING_FLEET", fleet.observedAt(), assessment);
     final Set<Integer> observedPartitions = new HashSet<>();
     final Set<String> observedOwners = new HashSet<>();
     for (MatchingPartitionStatus partition : fleet.partitions()) {
-      assessPartition(partition, observedPartitions, observedOwners, assessment);
+      assessPartition(partition, observedPartitions, observedOwners, assessment, requireCaughtUp);
     }
     for (int partitionId = 0; partitionId < thresholds.expectedPartitionCount(); partitionId++) {
       if (!observedPartitions.contains(partitionId)) {
@@ -36,7 +37,8 @@ final class MatchingFleetReadinessAssessment {
       MatchingPartitionStatus partition,
       Set<Integer> observedPartitions,
       Set<String> observedOwners,
-      TradingSystemAssessment assessment) {
+      TradingSystemAssessment assessment,
+      boolean requireCaughtUp) {
     final String prefix = "MATCHING_PARTITION_" + partition.partitionId();
     if (partition.partitionId() >= thresholds.expectedPartitionCount()) {
       assessment.interrupt(prefix + "_OUT_OF_RANGE");
@@ -59,7 +61,15 @@ final class MatchingFleetReadinessAssessment {
     if (!partition.recoveryComplete()) {
       assessment.pause(prefix + "_RECOVERY_INCOMPLETE");
     }
-    componentAssessment.assessOffsets(
-        prefix, partition.committedOffset(), partition.endOffset(), assessment);
+    partition.nativeCapacity().filter(capacity -> !capacity.hasHeadroom())
+        .ifPresent(ignored -> assessment.pause(prefix + "_NATIVE_CAPACITY_SATURATED"));
+    if (partition.committedOffset() > partition.endOffset()) {
+      // Independently sampled command-end and group commit may cross.
+      // Deny admission without claiming source-confirmed corruption.
+      assessment.pause(prefix + "_OFFSET_SAMPLE_INCONSISTENT");
+    } else if (requireCaughtUp) {
+      componentAssessment.assessOffsets(
+          prefix, partition.committedOffset(), partition.endOffset(), assessment);
+    }
   }
 }

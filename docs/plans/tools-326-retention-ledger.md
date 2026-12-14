@@ -8,6 +8,287 @@ selection; required business fixtures must fail their selected tests when
 absent. CI changes necessary for this retirement are authorized. Historical
 KEEP entries below do not override this decision or establish new PASS results.
 
+**2026-12-12 continuation: B2, recovery and Gateway telemetry source.**
+Following `cdf4825c`, independently reviewed slices were committed locally.
+Each slice passed both scoped Standards and Spec review with no outstanding
+P0/P1; optional P2 coverage suggestions are not deployed acceptance.
+
+| Commit | Slice | Actual focused evidence |
+| --- | --- | --- |
+| `8f9f2e4a` | Pure bounded Local backlog policy | 85967, 8/8 |
+| `b879e856` | Explicit UMD operator recovery audit | 21149, 7/7 |
+| `2033cc16` | OPEN-only bounded admission | 28156, 55/55 |
+| `e0ad71ca` | State locking and deadline regression | 41637, 60/60 |
+| `3b68bc0f` | Protection diagnostic isolation and reason cap | 12024, 62/62; 46527 PASS |
+| `d21ca1a7` | Local policy activation | 37155, 36/36 |
+| `4c1949ec` | Capacity and fault boundaries | 57921, 42/42; 82773, 4/4 |
+| `c6b32639` | Pinned RF1/RF3 trace fixtures | SHA-256 verified |
+| `cfe4fd76` | A0-A3 replay | 71381, 44/44 |
+| `a50cc843` | Real Kafka visibility and Prometheus | 5977, 10/10; 55801, 1/1 |
+| `9a103531` | Authority-independent metric accounting | 35496, 10/10 |
+| `372872ca` | Optional Boot OpenTelemetry | 62276, 2/2 |
+| `50a72ca6` | Optional Gateway gRPC context propagation | 66400 PASS |
+| `956a4433` | Post-quarantine recovery regressions | included in 88466 |
+
+RED 7005 reproduced the uncapped diagnostic reason list. RED 80932 reproduced
+blocked registry callback and gauge-registration failure with the prior code.
+Both were corrected and re-reviewed. FunctionCounter registration happens
+outside the authority lock; durable operation acceptance precedes local
+counter increment. The gRPC test now guards partial startup and bounded
+termination and waits for both successful and failed export completions.
+Its synthetic RPC success is not a deployed durable admission witness.
+
+Native Gradle lock generation (41255, 79796, 89384) exited zero. The final
+module/version keys match the pinned candidate; the baseline-compatible
+generated lock omits 275 testPmdAuxClasspath and 13
+testFixturesPmdAuxClasspath memberships found in the pinned lock. Ordinary
+pmdTest/pmdTestFixtures passed (13660). No manual lockfile padding.
+
+At candidate source 88466: Gateway check and root staticAnalysis exit zero;
+XML52656 = 469/469, zero failures/errors/skips. Native exporter 11263 = 9/9;
+offline resting-buy render succeeded; manifestCheck 83868 exit zero,
+XML25435 = 27/27 clean. These are worktree results, not final clean HEAD
+qualification. FinalMatchingEventFixConsumerTest's inherited candidate
+timeout-observation change is still uncommitted and requires separate review;
+no production or gate timeout/retry setting was changed. Shared profile,
+telemetry overlays/witness and associated documentation remain uncommitted.
+No official Fresh Kind, cold full campaign or unfiltered verifyAll ran.
+
+The tracked tools delta relative to 1c6cdff3 is 231 files, +2586/-17417
+(net -14831 lines), not a final whole-repository metric. Original index
+blobs 8b861c370e653720277fdfc6f3466e5823d83df3 (runbook) and
+1ff7d5c40ec79f16e979f4f8384ba430b227a79d (Kubernetes Gradle) are unchanged.
+The owner's staged-path preservation and formal verification deferral remain
+in force; no clean final acceptance commit is asserted. Readback 46134:
+all eight prioritized issues remain OPEN. Reuse existing source-aligned
+Postgres, CDC and immutable-artifact evidence; no redundant live campaigns.
+
+**2026-12-12 Gateway strict-admission convergence for #333/#325.**
+Six independently reviewed local commits after `f85b37cb`:
+
+| Commit | Slice | Changed lines | Actual verification |
+| --- | --- | ---: | --- |
+| `675464bc` | Three fresh observations and quarantine recovery | 466 | 52207, 338/338, staticAnalysis PASS |
+| `f808b35a` | Failed collection and scoped offset classification | 148 | 65641, 343/343 |
+| `4ac83c2a` | Native capacity cannot grant or retain OPEN when saturated | 341 | 55748, 354/354, staticAnalysis PASS |
+| `e23dd743` | Bounded Matching source progress diagnostics | 482 | 25919, 364/364 |
+| `f95fe2bc` | Independent source replay baselines | 428 | 60504, 52/52 focused |
+| `eb064a6e` | Pinned opened topic pair and Risk close authority | 441 | 35441, 392/392, staticAnalysis PASS |
+
+All listed final Gradle executions and commit hooks exited zero.
+Standards worker-13 and Spec worker-10 independently reviewed each slice.
+Resolved blocking findings: common offset classification had incorrectly
+downgraded normalized critical contradictions; normalized saturated READY
+could qualify; expired Matching windows could resurrect old backlog times;
+equal-time Kafka generation or Risk identity changes could renew trust.
+Actual intended REDs: 3855, 2167, 9451 and 99413. Matching independently
+sampled crossed offsets PAUSE; normalized critical contradictions still
+INTERRUPT. The final test-only capacity correction (35441) was independently
+re-reviewed GO 0/0/0 by both axes. Nonblocking Standards suggestions remain:
+additional collection failure/reopen sequencing and mixed sample-start versus
+completion-clock coverage. Source pinning is process-local, not proof of
+cross-restart durability. These commits retain strict zero-lag admission.
+
+All 41 original Gateway candidate files were byte/hash verified and restored
+(80594); retained the reviewed history, critical contradiction, Matching
+crossed-offset classification, capacity reason, saturating streak and tests.
+The exact original backup is retained under
+`out/verification/gateway-326-ready-slice/` until candidate convergence.
+Both original staged Gradle/runbook blobs remain unchanged. The restored B2,
+dependency/lock, telemetry and shared profile changes are still candidate
+worktree changes, not part of the six strict-source commits. No deployed
+admission witness, new Fresh Kind or unfiltered verifyAll was executed.
+
+The restored candidate passed 70650 (Gateway check and staticAnalysis),
+but independent core reviews found two remaining issues: expired or invalid
+critical-consumer history reused a previous backlog window (Standards P1),
+and a caught-up owner replacement PAUSE counted as one of the three recovery
+reports (Spec P1). Focused RED 94713 failed all five intended regressions.
+Expire only the observation window, retain the cursor comparison baseline,
+require fresh complete recovery samples and reset the streak before returning
+the authority-change PAUSE. Both reviewers re-reviewed these fixes GO 0/0/0.
+After correcting test formatting (51033 failed Checkstyle only), final 85938
+exited zero: 464 Gateway tests, zero failures/errors/skips, root staticAnalysis
+PASS. `0f5d17ca` commits the critical-consumer history and its four direct
+regressions (220 lines, hook12341 exit zero); production B2 activation and
+its caught-up owner recovery regression remain in the candidate worktree.
+This is integrated candidate verification, not a clean final-source Gate
+or a deployment/calibration verdict. Broader telemetry, dependency locks and
+profile changes were not covered by the scoped core GO. Readback 67286:
+all eight prioritized child issues remain OPEN; no actual campaign performed.
+
+**2026-12-11 continuation (fresh independent reviewers authorized):**
+`fb79c098` commits #334 exact-header redelivery (+28/-3), Standards
+worker-1 and fresh Spec worker-11 GO 0/0/0. `8f618211` commits #330
+native Job log handoff (+138/-252), prior Standards worker-1 and fresh
+Spec worker-10 GO 0/0/0. The reviewed scope matches check22153 and
+XML23061 (67 verifier, 167 Kubernetes, 27 manifest, all clean). Actual
+deployed Risk acceptance/rejection and redelivery remain UNVERIFIED.
+
+#332 native Docker component build 79720 exit 0 on the approved 541137
+bytes and current Dockerfile, explicit default context, AMD64, --no-cache:
+RUN and COPY executed, pinned upstream base content reused. The untagged
+result sha256:f30c1d46568a25d951fa7ab18b329ba7133e2d9270bce9bed26f72d56298d356
+copied and verified the approved SHA as nonroot in private tmpfs (77071).
+Appending one newline to the copied payload with unchanged expected
+checksum caused sha256sum to fail (26030, exit 1). No remaining containers;
+exact new untagged image removed (57779), original verification-local
+image ID f794145a52fc unchanged. No cluster or registry mutation.
+This is not actual Kubernetes mounting or a formal campaign build.
+
+#333 candidate native task graph negative 56958: mixed shared and focused
+entry points rejected before any image/live action (dry-run, exit 1).
+Positive 72033: separate shared resting-buy and focused Unified dry-runs
+both exit 0, each selecting its own live test task. No live execution.
+Worker-12 source audit: #329 scoped source GO, #333 final acceptance
+NO-GO 0/3/1, pending Gateway source closure, shared profile/telemetry
+closure, actual lifecycle and shared evidence. The #267 owner-approved
+50 IOC supersedes stale 250 wording in #325; no extra stress campaign.
+No active memory attribution gate references found in tools/scripts/
+build-logic/workflows (15112); existing #310 live proof remains pending.
+
+`96949f69` integrates the Gateway source-identity sampling slice required
+by #333/#325, eight paths +377/-47. Actual Gateway check 25697 exit 0,
+XML56970 329/329 clean, root staticAnalysis1568 exit 0, pre-commit98122
+exit 0. Independent Spec worker-10 GO 0/0/0; Standards worker-13 GO
+0/0/1 (nonblocking direct cumulative-deadline and ZERO_UUID test gap).
+READ_COMMITTED, bounded shared deadline, before/after generation and
+topology, earliest timestamp and consumer source checks are preserved.
+Strict zero-lag remains; no B2 activation or dependency/lock changes.
+All 47 original Gateway candidate files restored and hash-verified
+(21088); temporary backup and scripts removed. Both original staged
+blobs unchanged. Remaining candidate is not committed or qualified.
+At this source checkpoint tools/ reduction versus 1c6cdff3 is 229 files,
++2519/-17406 (net -14887 lines), not an acceptance verdict.
+
+**2026-12-11 owner priority: eight OPEN #326 children.** Focus on
+#329/#330/#332/#333/#334/#338/#339/#340. Other tickets are dependencies
+only where necessary; formal unfiltered verifyAll remains deferred.
+At committed HEAD `50abaf9d`, native `git diff --shortstat` against the
+initial clean integration `1c6cdff3683be2aa45d4de6e82b7c545b52e1952`
+for `tools/` reports 222 changed files, +2378/-17222 (net -14844 lines).
+This is a source reduction receipt, not an acceptance verdict. The original
+staged Gradle/runbook blobs remain unchanged.
+
+**#332 current OCI component witness:** approved 2026-08-17 Local FINAL,
+541137 bytes, SHA-256
+`3107a01e84724fc0742b6648ceeb158409d7bea69f2179a5a35769613ee0295c`.
+Existing immutable linux/amd64 image ID
+`sha256:f794145a52fc3a4624697e075603dc281fa288387c06446d5e5a9b93652cc3c5`.
+Native Docker session 68659 read the payload checksum; 49796 copied the
+actual payload and checksum using the OCI init command into a private tmpfs
+as UID/GID 10001, verified the expected SHA and exact size, exit 0.
+14795 repeated the copy with a wrong expected SHA, exit 1. Containers
+were ephemeral (--rm, no pull/network, read-only root); no image tag or
+cluster was changed. Earlier 921601-byte synthetic OCI witness remains
+historical; this is not a fresh cold build or mounted Kubernetes workload.
+
+**#338/#339 alignment:** native PostgreSQL bootstrap/publication SQL,
+`tools/postgresql-bootstrap` and `tools/dependency-tests` have no committed
+delta from `aa8c45ec` through `50abaf9d`. Reuse the real `verifyPostgres`
+2/2 and `verifyCdc` 8/8 receipts (38665/41586); final integrated readiness
+and shared run evidence remain open. #329 native lifecycle and #334
+minimal observer source receipts remain applicable, but no new actual Kind
+lifecycle or deployed raw observer parity was executed in this slice.
+
+**#330 native Job handoff candidate:** replace private `.ready`,
+`.collected`, `.exit-code`, `kubectl cp` and evidence-directory negotiation
+with the run-owned successful Job/Pod result and one compact typed JSON
+business observation in the native verifier log. Keep the actual Risk
+admission/reconciliation, Kafka command identity/bytes and independent
+PostgreSQL admission/Outbox comparison; no second PASS verdict. Remove
+the exclusive shell wrapper and evidence-directory helper. Scoped diff
+14 files +138/-252 (390 changed lines). RED 80390, subsequent compile,
+PMD and Checkstyle findings corrected; 89177 exit 0, 178 tasks
+(7 executed, 171 up-to-date), XML 167 Kubernetes, 27 manifest and 66
+Risk verifier tests, zero failures/errors/skips; staticAnalysis PASS.
+Standards reviewer worker-1 GO 0/0/0. Independent Spec review not yet
+received. Actual cold-built image, deployed accepted/rejected outcomes
+and native Job log handoff remain UNVERIFIED. Preserve the active #334
+raw Kafka observers needed for real source/offset/transaction oracles.
+
+**#334 current retention and redelivery checkpoint:** all eight prioritized
+children were read back OPEN; #312 is CLOSED with a reviewed RETAIN DOMAIN
+ORACLE decision (not native CLI parity). Its pinned Kafka 4.4.0 evidence
+shows an aborted-only range advancing to physical offset 2 despite CLI exit
+0 with no continuation; binary/header framing and read_committed LSO also
+prevent equivalent CLI replacement. Retain the warm observer, physical
+Matching event observation and intentional cancellation redelivery callers.
+The remaining mTLS snapshot API is used by KubernetesUnifiedMarketData;
+RecoveryEvidenceVerifier is still invoked by local-resilience.sh, and
+CdcPublicationVerifier has live verifyCdc Java callers. Historical
+Market Reference delivery YAML is not an active builder and is preserved.
+PostgresPrincipals and native CDC provisioner retain real fixture callers;
+do not retire required authenticated privilege or publication assertions.
+
+The redelivery candidate at base `7ae3b9a9` preserves ordered Kafka
+headers alongside the existing exact key/value and physical offset checks.
+RED 98107: two of five tests failed (outgoing headers absent; missing
+read-back headers accepted). GREEN 45471: five of five passed using the
+native ProducerRecord headers and ordered Header equality, including
+repeated keys, binary, null and empty values. No new observer or receipt.
+Affected full checks 22153 exit 0 (177 tasks, 16 executed), XML 23061:
+67 verifier, 167 Kubernetes and 27 manifest tests, zero failures/errors/
+skips, root staticAnalysis PASS. Two code paths +28/-3; Standards worker-1
+GO 0/0/0; independent Spec verdict pending. Actual deployed redelivery
+remains UNVERIFIED. #330 component evidence is still valid; its separate
+Spec reviewer wake attempts did not produce a verdict. No new Kind run,
+verifyAll, protected-resource action, or ticket closure.
+
+**2026-12-11 independent AC continuation (owner defers verifyAll):**
+the source commits `a553b9cd` (Query, 183 changed lines), `2f0abafe`
+(Persistence, 94), and `0387dee6` (Native, 486) supersede earlier WIP
+receipts for those paths. Query strict bootJar/check 84839, 345/345;
+Standards and Spec GO 0/0/0. The Query HTTP trace regression proves
+authorized 200, denied 401, exact W3C parent, and no raw URI/UUID/token.
+Persistence RED 57776 lacked the listener CONSUMER span; GREEN 31232
+28/28 and strict bootJar/staticAnalysis 53857 passed. Native Boot listener
+observation retains read_committed/manual_immediate and proves committed
+offsets 2/4, aborted offset 0 excluded, durable next 5, trace parent,
+and no event-ID hex in span fields. Both reviews GO 0/0/0.
+Native RED 24430 lacked the production run_owner seam; GREEN 65958 build
+and 89833 non-live CTest 248/248 (14 live/artifact cases excluded).
+The actual owner guard invalidates and revokes before driver teardown;
+the latch regression proves no stale READY publication after invalidation.
+Standards and Spec source GO 0/0/0, with direct sticky-terminal-to-FAILED
+fallback evidence still limited. Pinned clang-tidy, real fixture,
+deployment, and hot-path cost remain UNVERIFIED.
+
+**#324 retained evidence, not a fresh workload:** exact RF1 and RF3
+fixture SHA-256 respectively
+`6eced4bbc812c47cc721cfd1e0b52b59dd2ba65e21c2e323fbe422e9a1f7a861`
+and `ebfd29f9654ef270e14374536b31661995e092f61bda78a83fd42be1844ce514`.
+Existing MatchingBacklogAdmissionTest XML has 42/42 (no failures, errors
+or skips). RF3 healthy rounds: A0/A1 one false pause each, A2/A3 zero;
+strict detection 513/507 ms and pause 34124/34109 ms; A3 max gap 5
+and final next 51 then 101 on each owner. Idle remains OPEN for all.
+RF3 A3 stall detection 3503 ms, overload 2508 ms; max gaps 5/41,
+respectively. RF1 A3 stall 2004 ms and continuous backlog 4043 ms,
+max gaps 5/41; healthy A0/A1 pause 53236 ms, A2/A3 zero.
+Historical replay thresholds 2s/4s/5s and synthetic pressure controls
+are not deployed policy or production latency. Current Local OPEN
+candidate uses 8s freshness/stall and 12s continuous backlog; outside
+OPEN and non-Local retain strict admission. Gateway 452/452 is earlier
+candidate evidence, not a final committed source receipt. The lockfile
+and controller test deltas exceed 500 changed lines individually;
+semantic integration and current exact-source reviews remain outstanding.
+
+**#341 E witness continuation:** the shared manifest enables Persistence
+tracing only in the diagnostic overlay. RED 87686 missing env, GREEN
+9678 check/manifestCheck. Spec configuration GO 0/0/0; witness P1/P2
+required Query/Persistence positive spans and accurate documentation.
+The uncommitted follow-up adds an authorized Query freshness HTTP
+request with unique W3C trace/parent and a matching Persistence CONSUMER
+span from the existing stress window, separately from RPC ancestry.
+RED 46285 missing trace predicates; 59595 failed Checkstyle text-block
+formatting; GREEN 54965 check/manifestCheck exit 0, ordinary 166/166,
+manifest 27/27, zero failures/errors/skips, affected static checks passed.
+No new stress workload, no trace as durable business authority.
+UMD telemetry, Native SDK/export qualification, infrastructure metrics,
+exact final witness dual review and live proof remain outstanding.
+The original staged cold-build/runbook blobs remain protected. No
+formal Fresh Kind campaign or verifyAll launched in this continuation.
+
 **2026-12-11 convergence receipt (#326/#338/#339):** the three-way
 merge-tree of committed tools HEAD `efcfb1c7` and Solution B
 `164e0c7d` equals the latter's tree `7b600ff3c5dca160441c497a0ffc1714610d9548`.
@@ -103,8 +384,133 @@ dual GO 0/0/0: RED 44943 selected both live tasks; GREEN 78537 rejected the
 mixed graph and accepted each valid single-lifecycle graph in dry-run only.
 The guard remains unstaged above the protected original staged cold-build
 and runbook WIP. Component receipts used a mixed working tree, not a clean
-final-source image-bound campaign. Production bounded backlog policy and
+final-source image-bound campaign. Local bounded backlog policy and
 telemetry convergence from #319 remain prerequisites; no shared live PASS.
+
+**2026-12-11 Solution B source convergence:** retain `cbcd8144` and the
+previous source-aligned PostgreSQL, CDC, Query and retirement receipts.
+`1e79d2b5` ports the conservative observation timestamp: RED 90400,
+GREEN 45817 (shared-config 53/53). `63939b0f` and `b76ddde9` integrate
+the reviewed native publication capacity and CTest fixture lifecycle;
+the non-live native suite passed 244/244 (61266), not the live fixtures
+or pinned clang-tidy. `ae7214a0` ports native Kind membership and digest
+acquisition (foreign-worker RED 45793, GREEN 91115 ordinary 159/159).
+Reuse the exact prior #319 source review of 57b916b2; no debug-retain
+lifecycle was imported. `0bc7bfb6`, `317236ec` and `538445c3` integrate
+Account tracing and Risk Prometheus/gRPC tracing with native Boot dependencies.
+Account/Risk XML 171/171 and 249/249; all counts here exclude failures,
+errors and skips. The combined Java source checks ran before these commits;
+the pre-commit checks also succeeded for those scopes.
+
+The Gateway candidate imports #319 `164e0c7d` B2 and telemetry. Its
+environment regression RED 19244 rejected the global eight-second change;
+Local uses the approved 8s freshness/stall and 12s backlog windows, while
+non-Local retains 5s freshness, collection strictly shorter than freshness,
+and strict zero-lag admission. GREEN 19095 Gateway check 452/452 after
+explicit Local fixture configuration; the initial fixture compilation
+failure was resolved by recompiling the unchanged test fixture (57616).
+No new timeouts, retries, gates or production B2 permission.
+
+The shared-campaign diagnostic candidate reuses the existing #319 optional
+stack, metrics/trace/outage witness and recovery counters; focused Unified
+keeps the core-only profile. RED 96555 lacked the five diagnostics;
+GREEN 33613 ordinary 164/164, manifest 26/26, affected static checks;
+the retained bounded exporter unit tests passed 9/9. The initial
+Checkstyle line-length warning was corrected. No second live campaign.
+Do not treat these mixed-working-tree results as a clean final source.
+The latest #341 E amendment still requires all seven runtime diagnostics,
+infra metrics and Native off-loop coherent safety observation/terminal
+invalidation plus qualified native SDK/export isolation. The baseline
+fallback is not a substitute for that proof. Final integrated dual review
+is pending: worker wake requests returned PRIME_TRANSFER_IN_PROGRESS.
+Gateway and diagnostic-stack integration remain uncommitted candidates;
+the Gateway lock delta alone exceeds the ordinary 500-line commit limit.
+Do not squash or partially stage an incoherent source closure to evade it.
+The original staged cold-build/runbook blobs are preserved; the additive
+focused-profile property remains unstaged. #329/#330/#332/#333/#334/
+#338/#339/#340 and #325 remain open; no new Fresh Kind or formal unfiltered
+verifyAll ran, and Hosted is UNVERIFIED.
+
+**2026-12-11 additional convergence and independent review receipt:**
+The #327 read-only audit was pinned to
+`08a72093e37e0b08d9409170933ef26c0272b22d`, tree
+`5104271e23367fc3d67cd9eb535a54eabadc3745`.
+Worker-8 Standards found no effective CI/CDC source regression; worker-9
+Spec NO-GO 0/0/2 for historical ledger lines 192 and 397 of that tree.
+Both documentation findings were corrected by `80b5b12b`, tree
+`c2a4c03b30b349ec265bdf06f43ff66c4672753b`. #327 remains CLOSED on
+its existing corrected-source receipt. The rejected `6740524c`,
+`9d740ee8`, `7fc627c6` changes and dependent fixture remain reverted;
+only approved retired artifact uploads differ in the affected comparison.
+Do not reuse reverted-source PASS; 50674 covers seven injected cases,
+91963 fresh CDC 8 and recovery 80 (ordinary 47 cached), 62107 cached.
+Hosted CI remains UNVERIFIED; #310/#312/#340 are separate acceptance scopes.
+
+Account metrics `b50583cb` is integrated (34 changed lines, previous
+dual GO). Query analysis lock normalization `ff321667` is 480 changed
+lines: only existing PMD configuration memberships, native lock task
+32983 exit 0, Standards GO; no separate Spec verdict for this metadata
+slice. Persistence metrics `525a3c44` is 490 changed lines: native
+Prometheus registry, existing PMD memberships, real HTTP scrape test
+2/2; worker-8 Standards and worker-7 Spec GO 0/0/0.
+
+At integration HEAD `525a3c44`, Query telemetry remains an uncommitted
+candidate. Worker-8 prior NO-GO 0/1/0 identified the production runtime
+lock gap; worker-9 NO-GO 0/1/1 identified raw HTTP URI identifiers
+and trace identity evidence. Native bootJar lock resolution 34122
+corrected packaging. Privacy RED 45521 reproduced the raw UUID;
+the native ServerRequestObservationConvention suppresses high-cardinality
+request identifiers, preserving route observations. Authorized/denied
+HTTP, exact W3C trace and parent identity, and privacy tests pass.
+Strict bootJar, Query check and affected Kubernetes checks 84839 exit 0,
+Query XML 345/345, no failures/errors/skips. These are source-candidate
+receipts, not a deployed trace qualification.
+
+Native off-loop candidate: RED 43417 missing publisher; builds 32756
+and 64969 completed. Owner-only typed snapshots, one pending latest value,
+one in-flight writer, generation invalidation, atomic publication and
+failure propagation. Original observation timestamp drives liveness;
+stale/future/missing values cannot gain freshness from a rewritten file.
+Existing probe test initially failed without the required timestamp,
+then passed after the fixture and negative assertions were corrected.
+Non-live CTest 30853 exit 0, 247/247, explicitly excluding kafka-integration
+and approved-local-artifact labels. No pinned LLVM 21.1.6 qualification
+(installed 21.1.8), live broker/Lease proof, cold image or hot-path cost
+claim. Safety boundaries may still wait for filesystem publication.
+
+Kubernetes diagnostics candidate: bounded 2 MiB HTTP body; RED 57426,
+72968 for oversized response and missing Java metrics. Five Boot targets
+and five matching owners, fresh UP and runtime metric evidence; Query
+metrics/traces opt-in only in the shared diagnostics profile.
+Manifest RED 72276 exposed absent Query tracing env, GREEN 17703 passed
+ordinary 165/165 and manifest 27/27, including Checkstyle/PMD/SpotBugs
+tasks; zero failures/errors/skips in XML. No live scrape or trace result.
+UMD, Persistence tracing, Native metrics/tracing SDK qualification and
+Kafka/Connect/Debezium/PG minimum metrics remain incomplete #341 E scope.
+Existing diagnostic stack and fallback exporter are not final qualification.
+
+Gateway B2 scoped 452/452 at 19095 remains valid only for that source.
+No new production B2 permission; strict zero-lag outside Local OPEN,
+manual OPEN and bounded Local backlog policy. A0/A3 deterministic
+ablation is not live load calibration or recovery acceptance. Gateway
+lockfile delta 517 lines and controller test delta 760 lines still need
+dependency-coherent decomposition; baseline native dependency reporting
+66860 did not normalize PMD locks. Original candidate restored exactly.
+No arbitrary split, squash, pin change or rejected CI change.
+The final integrated independent GO and clean commit closure are pending;
+original staged blobs `8b861c37` and `1ff7d5c4` are unchanged.
+Worker-9 re-reviewed Query as Spec GO 0/0/0; Native NO-GO 0/1/0:
+matching_main.cpp exception unwinding could precede invalidation and
+terminal writer failure could be swallowed. Corrected the inner exception
+boundary to revoke effects and invalidate before driver teardown, and
+propagate terminal publication errors to the post-join FAILED fallback.
+Build 73791 and non-live CTest 75319 exit 0, 247/247. Owner-level
+failure-path regression and independent re-review remain required.
+Worker-8 re-review was requested but browser revival failed; previous
+Standards findings are not a final GO. Query and Native remain unstaged.
+No formal Fresh Kind or unfiltered verifyAll; Hosted UNVERIFIED.
+Do not close #319/#326/#329/#330/#332/#333/#334/#338/#339/#340/#341
+or downstream acceptance on these scoped results.
 
 **Retro:** compare committed merge trees before replaying reviewed fixes;
 then establish a failing current-contract regression in the destination.

@@ -18,6 +18,7 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.opentelemetry.instrumentation.grpc.v1_6.GrpcTelemetry;
 import java.io.File;
 import java.io.IOException;
 import java.util.UUID;
@@ -36,7 +37,12 @@ public final class GrpcAccountReservationClient implements AccountReservationCli
 
   /** Creates a local plaintext or production mTLS channel using the configured account target. */
   public GrpcAccountReservationClient(GrpcProperties properties) {
-    this.channel = channel(properties);
+    this(properties, null);
+  }
+
+  /** Adds optional OTel propagation without changing Account RPC or reservation semantics. */
+  public GrpcAccountReservationClient(GrpcProperties properties, GrpcTelemetry tracing) {
+    this.channel = channel(properties, tracing);
     this.account = AccountReservationServiceGrpc.newBlockingStub(channel);
   }
 
@@ -146,22 +152,29 @@ public final class GrpcAccountReservationClient implements AccountReservationCli
     }
   }
 
-  private ManagedChannel channel(GrpcProperties properties) {
+  private ManagedChannel channel(GrpcProperties properties, GrpcTelemetry tracing) {
     final String target = properties.targets().accountService();
     final GrpcProperties.SecurityProperties security = properties.security();
     if (!security.tlsEnabled()) {
-      return ManagedChannelBuilder.forTarget(target).usePlaintext().build();
+      final var builder = ManagedChannelBuilder.forTarget(target).usePlaintext();
+      if (tracing != null) {
+        builder.intercept(tracing.createClientInterceptor());
+      }
+      return builder.build();
     }
     try {
-      return NettyChannelBuilder.forTarget(target)
+      final var builder = NettyChannelBuilder.forTarget(target)
           .sslContext(
               GrpcSslContexts.forClient()
                   .trustManager(new File(security.trustCertificatePath()))
                   .keyManager(
                       new File(security.certificatePath()), new File(security.privateKeyPath()))
                   .build())
-          .useTransportSecurity()
-          .build();
+          .useTransportSecurity();
+      if (tracing != null) {
+        builder.intercept(tracing.createClientInterceptor());
+      }
+      return builder.build();
     } catch (IOException failure) {
       throw new IllegalStateException("Cannot configure gRPC TLS for Account Service.", failure);
     }

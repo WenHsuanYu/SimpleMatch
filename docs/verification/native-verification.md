@@ -4,7 +4,8 @@ Run `./gradlew nativeTest` from the repository root.
 The task configures and builds `dev-debug`, then executes the existing CTest suite.
 Install the normal CMake, Ninja, compiler, and vcpkg prerequisites first.
 Set `VCPKG_ROOT` to the existing vcpkg installation.
-This task does not install host tools or start Docker resources.
+This task does not install host tools. The messaging-enabled full preset uses
+CTest-owned disposable Docker and kind fixtures; the ordinary core presets do not.
 
 CMake and CTest remain the native build and assertion owners.
 Gradle calls them directly without a Shell launcher or a Java copy of their tests.
@@ -41,7 +42,8 @@ separately verify bounded Kafka producer/consumer and offset behavior.
 ## Isolated Kafka Broker tests
 
 The messaging-enabled CTest suite includes seven tests that require a real Kafka Broker.
-None starts a Broker. Do not connect these tests to a shared or canonical Kafka installation.
+CTest's `FIXTURES_SETUP`, `FIXTURES_REQUIRED` and `FIXTURES_CLEANUP` schedule
+the shared fixture lifecycle. Do not connect these tests to a shared or canonical Kafka installation.
 
 `RdkafkaCppApiBrokerTest.PreservesBinaryRecordAndCommittedOffsetAcrossAdapters`
 checks the Native C++ producer and consumer against Kafka. It checks binary
@@ -87,56 +89,47 @@ and releases it normally. The former separate Lease API test is redundant with
 this stronger witness. This is not a deployed SIGKILL-to-READY/FIX or downstream
 convergence certification.
 
-Use these steps for a dedicated integration run:
-
-1. Create an isolated, disposable Broker. Do not use the canonical kind cluster.
-2. Create two distinct run-owned Kafka topics (commands and events), each with one partition. Check that the Group and Transaction coordinators are ready.
-3. Run the tests with the isolated Broker and topics:
+Use the full preset for a dedicated integration run. A focused CTest selection
+also inserts the required setup and cleanup automatically:
 
 ```sh
-SIMPLEMATCH_KAFKA_CPP_API_SMOKE_BROKERS=127.0.0.1:39092 \
-SIMPLEMATCH_KAFKA_CPP_API_SMOKE_TOPIC=your-disposable-commands-topic \
-SIMPLEMATCH_KAFKA_CPP_API_SMOKE_EVENTS_TOPIC=your-disposable-events-topic \
-ctest --test-dir out/build/full-native-dev --output-on-failure \
-  -R '^RdkafkaCppApiBrokerTest\.'
+ctest --preset full-native-dev --output-on-failure -L kafka-integration
 ```
 
-Use the actual address of your isolated Broker. The example address is not a running service.
-Keep both test topics private to this run. Dispose of the fixture even if a test
-fails while a transaction is pending. Check container identity and ownership before cleanup.
+Setup creates a uniquely named `apache/kafka:4.4.0` Broker on the local Docker
+default context, publishes a loopback port and creates two private single-partition
+smoke topics plus the five-partition `matching.commands` and `matching.events`
+journals. It checks fresh offsets and Broker readiness through Kafka's own CLI.
+It creates a separate single-node `kindest/node:v1.36.1` Lease API fixture, not
+the later business Kind campaign. The private test directory conveys the
+fixture values to the existing test executables; no environment exports are
+needed. Direct executable diagnostics retain the previous explicit environment
+interface, but are not complete CTest acceptance. Missing inputs fail closed.
 
-Broker tests require their fixture variables and fail if they are missing.
 For a focused non-integration run in an already built full Native directory,
 use CTest's `-LE 'approved-local-artifact|kafka-integration'` selector.
 This is not full Native acceptance. The full preset selects the five
 `ApprovedLocalArtifactTest` cases, which require the actual approved delivery.
-For the **entire** Native suite, also create a completely fresh five-partition
-`matching.commands` and `matching.events` pair on that **same disposable Broker**
-before running CTest. The Driver test intentionally uses the production topic
-names and requires an empty command journal at physical offset zero; **never**
-point its bootstrap address at the canonical or another shared Kafka cluster.
-After confirming the run-owned Broker identity and its empty source **and**
-event journals, set `SIMPLEMATCH_NATIVE_DRIVER_ISOLATED=1` for that test run.
-Without this explicit opt-in, the Driver test refuses to write to the canonical
-topic names even if the generic Broker smoke variables were provided.
-The Driver test commits its four command offsets, so do not rerun it against
-the same source journal. Use a new run-owned Broker rather than resetting or
-deleting source offsets. Full-suite execution also requires an
-independently scoped Kubernetes Lease API fixture for the Driver test.
-Create an initially unheld 15-second Lease named `matching-partition-00` in
-a disposable namespace beginning with `l2s-`. Use a short-lived token from a
-ServiceAccount limited to get/patch/update on that one named Lease.
-Supply its HTTPS API server, token-file path, CA path, namespace and Lease
-name using `SIMPLEMATCH_KUBERNETES_LEASE_API_SERVER`,
-`SIMPLEMATCH_KUBERNETES_LEASE_TOKEN_PATH`,
-`SIMPLEMATCH_KUBERNETES_LEASE_CA_PATH`,
-`SIMPLEMATCH_KUBERNETES_LEASE_NAMESPACE` and
-`SIMPLEMATCH_KUBERNETES_LEASE_NAME`.
-`SIMPLEMATCH_KUBERNETES_LEASE_CURRENT_HOLDER` identifies the prospective
-predecessor (for example, `matching-0:test-pod:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`);
-it must not already hold the initial Lease. Do not reuse the predecessor's
-incarnation as the successor. Record the Lease UID and holder/resourceVersion
-transitions; remove the short-lived token and exact run-owned fixture on completion.
+
+The Driver test intentionally uses the production topic names and requires
+an empty command journal at physical offset zero; **never** point its bootstrap
+address at a canonical or shared Kafka cluster. Only after confirming run-owned
+Broker identity, empty source and event journals, and the Lease fixture does
+setup supply `SIMPLEMATCH_NATIVE_DRIVER_ISOLATED=1` authorization.
+The Driver test commits four command offsets; every CTest invocation must use
+a new Broker rather than resetting source offsets. Setup creates an initially
+unheld 15-second Lease named `matching-partition-00` in its `l2s-` namespace,
+with a short-lived token for a ServiceAccount limited to get/patch/update on
+that one Lease. The token, CA and private kubeconfig are not printed. The test
+still exercises distinct predecessor/successor incarnations and Lease authority.
+
+CTest cleanup removes the exact Broker ID and successfully created run-owned
+kind cluster, and removes credentials. Setup refuses a pre-existing fixture
+directory. If interrupted or cleanup fails, inspect the recorded identities in
+`out/build/full-native-dev/native-broker-fixture` and clean only confirmed
+run-owned resources before a new invocation. Do not discard that directory
+while ownership or cleanup is unresolved. Never use CTest fixture exclusion
+flags or concurrent invocations for formal acceptance.
 CTest serializes both `RdkafkaCppApiBrokerTest` and `RdkafkaDriverBrokerTest`
 under one `RESOURCE_LOCK`. Their topic pairs are distinct, but both use the
 same disposable Broker and its transaction coordinator. Other CTest cases

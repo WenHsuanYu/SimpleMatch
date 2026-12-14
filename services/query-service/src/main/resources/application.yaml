@@ -61,6 +61,15 @@ server:
   port: ${SIMPLEMATCH_QUERY_SERVICE_HTTP_PORT:8086}
 
 management:
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  opentelemetry:
+    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
   endpoint:
     health:
       probes:

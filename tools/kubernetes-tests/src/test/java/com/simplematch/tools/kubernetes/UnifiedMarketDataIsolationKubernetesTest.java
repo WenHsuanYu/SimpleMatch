@@ -92,7 +92,9 @@ class UnifiedMarketDataIsolationKubernetesTest {
     context.admission().open(target, "unified-critical-operator-reopen");
     observeIoc(fixture, "critical-reopened");
     assertOpen(context, evidence.resolve("gateway-critical-reopened.log"));
-    writeObservation(evidence.resolve("gateway-audit-reopened.json"), admissionHistory.snapshot());
+    final var reopenedAudit = admissionHistory.snapshot();
+    writeObservation(evidence.resolve("gateway-audit-reopened.json"), reopenedAudit);
+    UnifiedMarketDataIsolationAssertions.requireOperatorReopen(criticalAudit, reopenedAudit);
     try (var events = new KubernetesMatchingEvents(context, "critical-observer-umd-source")) {
       verifyUnifiedSource(context, events, postgres, evidence);
     }
