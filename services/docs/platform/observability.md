@@ -7,6 +7,70 @@ Their failure must not alter trading or projection behavior, data integrity,
 or business acceptance. Admission uses authoritative runtime and durable state,
 not telemetry availability.
 
+## Target integration (not yet implemented)
+
+The expanded runtime scope in #341 is owned by the existing
+#319/#322/#323/#325 observability and shared acceptance issues.
+
+The [December 8 Solution B design](../../../docs/plans/archive/gateway-progress-aware-admission-spec.md)
+records the earlier Local stack selection. Its JSON metrics adapter was a
+proposal, not a required intermediate stage or deployment result. The
+native instrumentation direction below supersedes that adapter proposal.
+
+Keep Micrometer for Java metrics and the existing optional Local
+Prometheus, OpenTelemetry Collector, Tempo and Grafana stack. Retain ECS
+structured stdout and the authoritative PostgreSQL Gateway operation audit;
+additional log aggregation is not required for this Local scope. Use one
+run-owned diagnostic overlay, short retention, bounded CPU, memory and
+storage, namespace-scoped scrape and OTLP access, and local port-forward
+for Grafana. Keep metric labels bounded to service, component, fixed
+partition or other low-cardinality values, never unique business or
+trace identities. Diagnostics must not grant admission or replay authority
+or modify CDC, Matching fencing or atomic Kafka publication guarantees.
+
+Cover all seven Local business runtimes and minimal infrastructure diagnostics
+with maintained native instrumentation and the existing optional stack. Query
+metrics and tracing and standalone Unified Market Data diagnostics already
+have source and overlay wiring; expanded qualification remains open. Use
+native Spring instrumentation for all six Java runtimes, including Unified
+Market Data's target Spring Boot runtime.
+Retire the custom Matching exporter after selecting a supported replacement
+that preserves necessary diagnostics. Prefer maintained native instrumentation,
+including OpenTelemetry C++ metrics and traces with native export/collection,
+over custom JSON parsing and exposition. Prefer evaluating OTLP metrics and
+traces through the existing Collector to Prometheus and Tempo first; native
+Prometheus scrape is the alternative. A declarative JSON adapter is not a
+required migration stage. Compare the supported native paths;
+select on net custom code, operational complexity, measured build cost,
+runtime performance and diagnostic failure isolation, not dependency count.
+Avoid collecting the same metrics through two paths.
+
+Keep Gateway's safety observation contract separate from diagnostic export.
+The current Matching publisher moves routine observation serialization and
+file I/O off the owner loop using a bounded latest-value handoff. Preserve
+that mechanism or simplify it only with equivalent safety and failure proof.
+Capture coherent typed facts on their owning thread and publish bounded,
+immutable snapshots for readers; do not read mutable replay state concurrently
+without synchronization. Preserve observation source timestamps, terminal
+invalidation, ownership/capacity identity, freshness and fail-closed behavior.
+SDK callbacks may consume only safely published facts. Optional telemetry
+outage or diagnostic write failure must not cause business failure; failure
+of the authoritative safety observation still fails closed independently. Keep essential
+status/baseline and ownership semantics intact; no new general telemetry
+framework or custom wire parser. Retain the existing direct JSON safety
+observation transport and use existing JSON libraries for typed mapping,
+retaining necessary semantic validation. Do not introduce a new RPC or wire
+schema solely for this refactor. Exact native export and handoff choices
+remain subject to verification. Use the owning issues and the L0-L3 Spec
+acceptance policy; reuse compatible deployed business and failure evidence.
+Do not create a separate full observability certification.
+Remove unused configuration, adapters and redundant verification rather than
+introducing replacements or hypothetical capabilities. Distinguish diagnostic
+data from durable business and admission authority. Preserve least privilege,
+bounded resources and independent business non-effect and recovery oracles;
+do not require retention of existing custom verifiers. This target is not a
+deployment or runtime acceptance result.
+
 ## Traces and logs
 
 The target trace follows an order through the gateway, synchronous admission, Kafka, matching, and

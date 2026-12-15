@@ -30,6 +30,102 @@ This README describes the Gateway-specific implementation of that policy.
 The former `orders.commands` compatibility publisher is retired. The Gateway has no runtime switch
 that can re-enable that Kafka publication path.
 
+### Target durable-intent design (under review, not implemented)
+
+The owner-approved design is specified in
+[#341](https://github.com/WenHsuanYu/SimpleMatch/issues/341).
+
+Retain durable ingress independent of PostgreSQL, including during a bounded
+primary-to-synchronous-standby transition. A locally persisted intent is not
+Risk acceptance. Prefer the existing owner-local durable storage, native JDK
+I/O and strict Jackson mapping; do not migrate intent solely to PostgreSQL.
+Retire test-only production constructors and redundant codec tests. The
+current QuickFIX/J JDBC message/log stores and pre-WAL admission gate prevent
+claiming complete outage-independent ingress today. Evaluate native QuickFIX/J
+FileStore with durable writes and credential-safe logging, not automatic
+dual-store switching. Separate durable receipt from trading admission and
+provide a bounded in-process drain after dependency recovery. Preserve
+sequence/resend, stable command identity, authorized cancellation, startup
+correlation and Risk reconciliation. Do not rerun startup replay wholesale
+against live session state: registration currently replaces the lifecycle
+of an existing order. Share reconciliation semantics without resetting live
+order progress or racing live submission.
+Keep operator pause, integrity interruption, close-day and manual OPEN
+authoritative. Follow the target receipt and admission semantics in
+[FIX Gateway Contract](../docs/contracts/fix-gateway.md): standard nonterminal
+PendingNew after durable receipt, original trading-session binding, business-key
+deduplication, and same-session withdrawal of demonstrably unsent intent.
+Durably serialize withdrawal against the first possible Risk submission
+with a local conditional transaction; persist the possible-submission state
+before any RPC. Use the same stable nonterminal receipt identity for retries;
+do not emit redundant PendingNew reports solely for internal state changes.
+Uncertain remote outcomes require reconciliation; expiration cannot erase an
+accepted or uncertain Risk outcome. Do not add a second admission authority.
+Evaluate one mature local transactional store in place of the existing
+append-only WAL and sidecar, not as another persistent copy. SQLite is the
+preferred evaluation candidate; use H2 embedded if a suitable SQLite JDBC
+version or deployment/durability combination cannot be established. SQLite
+3.51.3 and Xerial 3.51.3.0 contain the WAL-reset fix; the published Xerial
+3.55.0.0 is a candidate, not an adopted dependency. Verify the actual loaded
+SQLite version, supported platform and filesystem, dependency locks, synchronous
+commit and process-crash behavior. Evaluate simple rollback journaling with
+synchronous=EXTRA before WAL with synchronous=FULL; do not add custom
+checkpoint or compaction logic. H2 requires independent durability proof,
+including effective WRITE_DELAY on reopen. Keep a single Boot-managed
+PostgreSQL DataSource, default transaction manager, Hikari pool and Spring
+Data JDBC infrastructure. The preferred local-store design is one
+Gateway-owned component with a native embedded JDBC resource kept within
+that component, not a second application DataSource configuration. Use
+Spring JDBC and explicit local transactions, or direct JDBC if simpler;
+no second pool, global transaction manager, repository scan, routing
+DataSource, custom dialect or generic database factory. A native local
+transaction helper, if used, is bound only to the embedded resource.
+Do not run local store operations inside a PostgreSQL transaction or
+hold either transaction across an RPC. If H2 is selected, do not allow
+Boot to substitute it for an unconfigured PostgreSQL DataSource.
+Compare safe storage durability, startup and runtime costs, bounded
+retention and implementation/test maintenance.
+The current all-or-nothing observation collector cannot on its own identify
+an isolated PostgreSQL outage. Use the existing authenticated operator
+boundary for narrowly scoped, expiring buffering authorization, with trusted
+outage evidence and durable local recording before it becomes effective.
+Keep the existing PostgreSQL append-only operational audit and its
+privilege boundary and direct acceptance consumers. Store only the
+necessary buffering authorization fact locally; do not introduce
+dual-write or audit synchronization. Restrictive safety
+transitions must take effect even on audit failure. Missing or contradictory
+required source evidence remains fail-closed; operator authorization alone
+is insufficient. Do not persist an automatically reusable OPEN permission.
+Prefer a planned switchover authorization and the existing observation path
+over a new automatic classifier; unplanned outage receipt is not proven.
+For an explicitly authorized, trustworthy PostgreSQL transition, receipt
+alone may continue while PostgreSQL-dependent progress is temporarily
+unavailable. Never treat that progress as fresh or authorize Risk
+submission on it; other missing required identity/integrity evidence
+still fails closed. The exact evidence and buffer limits remain design
+decisions. Bound both pending count/bytes
+and retained identity/storage overhead, preserve unresolved outcomes and
+the current-session deduplication evidence, and avoid a generic retention
+framework. Normal and deferred ingress share one durable intent and conditional
+submission/withdrawal path; do not introduce a second command scheduler or
+order authority. The normal synchronous submission path remains preferred
+when admission and dependencies permit it.
+Do not hold a database transaction across a remote admission call or treat its
+timeout as a business rejection.
+
+Local verification covers the ingress/reconciliation mechanism with focused
+fault evidence, not a new synchronous-replica deployment or recurring HA
+failover gate. Do not add a separate infrastructure failover gate. Future PostgreSQL
+promotion, fencing, synchronous durability and CDC failover are infrastructure
+requirements, not application-managed failover; do not claim them verified.
+
+Prefer native gRPC retry policy with one bounded logical-call deadline.
+Evaluate direct removal of the custom circuit breaker and the non-reactive Spring Cloud
+CircuitBreaker implementation managed by the existing release train.
+Do not stack retries or redundant time limiters, or use breaker recovery as
+market admission authority. Preserve stable command identity, unknown
+outcomes, admission safety and necessary overload protection.
+
 ## Live trading admission observation
 
 The current live collector uses the selected Matching topology profile, not a

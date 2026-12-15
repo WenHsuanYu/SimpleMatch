@@ -4,6 +4,10 @@ Status: **Accepted**.
 Scope: Local 5 Matching owners / up to 400 books per owner. [ADR-0018](0018-single-five-owner-topology-and-unified-market-data.md)
 owns the single shared application topology. Implementation and deployment
 require separate authorization.
+The #341 target retires the offline rebuild interface and its exclusive
+verification; ordinary committed-generation recovery remains required.
+This design does not certify implementation or deployment.
+
 Successor specification: [Local Unified Market Data](../plans/local-unified-market-data-spec.md).
 
 ## Context and decision

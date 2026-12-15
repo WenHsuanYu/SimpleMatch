@@ -98,8 +98,10 @@ committed prefix, backlog and visible/nonvisible positions. Preserve
 restricted-principal, source identity, gap, transaction and slow-client
 negative cases. No same-session offline rebuild or deployed stop/rebuild/start
 acceptance is required under #341; remaining source retirement is tracked there.
-A production-sized 30-day replay or maintenance SLA is not an additional
-Local gate.
+A released ownership lock alone does not prove process or stream termination.
+Preserve ordinary shutdown and reconnect boundaries; the source retirement
+remains subject to #341. A production-sized 30-day replay or maintenance SLA
+is not an additional Local gate.
 
 **UMD-07 — Local topology and retirement.**
 Render exactly one Unified Market Data `Recreate` Deployment plus one each

@@ -4,6 +4,14 @@ Status: accepted.
 
 ADR-0018 defines five fixed Matching owners, each allowed up to 400 books. Environment-specific scheduling and security require separate verification.
 
+The owner-approved [Runtime specification #341](https://github.com/WenHsuanYu/SimpleMatch/issues/341)
+separates Gateway durable receipt from trading submission permission during
+an explicitly authorized bounded PostgreSQL interruption, without changing
+the single operational authority, manual OPEN or fail-closed integrity
+contract. The JDBC-backed FIX session store below is the current
+implementation; native FileStore replacement is a qualification candidate,
+not a second store or a verified failover mechanism.
+
 ## Context
 
 Manual Kafka partition assignment keeps instrument ownership stable and avoids consumer-group

@@ -48,6 +48,12 @@ commands are recorded before downstream submission. Gateway-local order snapshot
 identities translate between FIX and the internal model. A FIX field may be preserved for audit
 without being promoted into the internal ubiquitous language.
 
+Durable Receipt is distinct from Risk Admission. The approved target permits
+bounded receipt-only operation for an explicitly authorized temporary PostgreSQL
+interruption, subject to the single Gateway operational authority. A possible
+submission requires authoritative reconciliation; only demonstrably unsent
+intent can be withdrawn locally. See the FIX Gateway Contract and #341.
+
 ### Risk Admission
 
 Owns command validation, the admission business key, durable accepted or rejected outcomes, the

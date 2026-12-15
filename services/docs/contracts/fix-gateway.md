@@ -5,20 +5,26 @@ This is the contract for SimpleMatch's external FIX 4.4 boundary.
 ## Boundary and command flow
 
 `quickfix-gateway` is the single Phase 1 FIX Acceptor. It validates and normalizes new-order and
-cancel requests, appends valid intent to its durable WAL, submits synchronously to `risk-service`,
+cancel requests, records valid intent durably before submission to `risk-service`,
 and maps Matching Events back to the owning FIX session. It never owns risk policy, routing, order
 books, matching, account authority, or permanent trade storage.
 
 | Client intent | FIX message | Internal boundary |
 | --- | --- | --- |
-| New order | `NewOrderSingle` (`35=D`) | Durable Gateway intent followed by synchronous Risk admission and asynchronous `matching.commands` publication |
-| Cancel | `OrderCancelRequest` (`35=F`) | Durable Gateway intent followed by synchronous Risk admission and asynchronous cancel command |
+| New order | `NewOrderSingle` (`35=D`) | Durable Gateway intent followed by authorized Risk admission and asynchronous `matching.commands` publication; submission may be deferred during an authorized database interruption |
+| Cancel | `OrderCancelRequest` (`35=F`) | Durable Gateway intent followed by authorized Risk admission, or durable withdrawal of a demonstrably unsent intent owned by the same authenticated session |
 | Execution/order update | outbound `ExecutionReport` (`35=8`) | Critical consumption of `matching.events` |
 | Cancel rejection | outbound `OrderCancelReject` (`35=9`) | Risk or Matching terminal outcome mapped to the original session |
 
-The first successful `PendingNew` response is sent only after Risk durably commits admission. A
-Gateway WAL is an ingress recovery representation, not the authoritative successful-admission or
-Matching journal.
+**Target contract (implementation pending):** a standard nonterminal
+`PendingNew` may acknowledge successful PostgreSQL-independent durable receipt
+before Risk submission. It does not mean Risk has accepted, reserved funds or
+published a Matching command. Risk remains the authoritative admission journal;
+Matching remains the authoritative execution source. A failed local write
+cannot be acknowledged as durable receipt. Preserve stable report identities,
+authenticated session ownership and protocol resend; do not add custom FIX
+messages or tags. The existing successful-admission response timing is the
+current implementation, not proof of the new receipt capability.
 
 ## Phase 1 session ownership
 
@@ -65,6 +71,35 @@ automatically closes admission; a per-request session-time check prevents schedu
 admitting late work. Matching continues draining already admitted commands. Recovery never
 automatically reopens.
 
+The table governs trading admission. The target permits bounded receipt without
+Risk submission only for a trustworthy, explicitly authorized temporary
+PostgreSQL interruption in a previously OPEN, still-valid trading session.
+For that authorized interruption only, PostgreSQL-dependent progress may
+be temporarily unavailable for receipt-only operation. It is not fresh
+admission evidence. Other required source identity and integrity evidence
+must remain valid; unknown or contradictory non-exempt evidence fails closed.
+Manual pause, integrity interruption, unknown source authority and CLOSED
+cannot authorize new buffered orders. Retain existing cancellation permissions.
+Use one Gateway authority; do not introduce a second admission controller.
+After recovery require current authority and operator OPEN where applicable
+before releasing unsent new orders. Reconcile uncertain or already accepted
+outcomes even when new submissions are prohibited.
+
+Bind durable intent to its original trading session/day and business identity
+before any external effect. Retransmission of a pending intent must reuse its
+command ID; conflicting content must not create another intent. Serialize the
+durable withdrawal of an unsent order against its first submission claim.
+After a possible remote attempt, reconciliation is mandatory before any
+terminal local disposition. Expiry limits new submissions and cannot erase
+an accepted or uncertain Risk outcome. Runtime drain must not regress live
+order state or race startup recovery. Storage, receipt authorization evidence,
+capacity and expiry implementation remain subject to design review.
+
+Retain the PostgreSQL append-only operational audit. The authorization
+fact required for outage-independent receipt is recorded locally before
+permission is granted, without audit replication or cross-store transactions.
+Restrictive safety transitions cannot depend on an available audit writer.
+
 ## Operational readiness
 
 ADR-0018 requires five Matching owners.
@@ -93,7 +128,9 @@ A trade normally creates a maker and a taker Execution Report. Each report has a
 derived from the trade/leg identity. Inbox receipt and delivery intents commit before the Kafka
 offset. A failed record is retried in place or quarantined; it is never skipped to a normal DLQ.
 
-Production QuickFIX sequence numbers and outbound messages use a JDBC-backed durable MessageStore.
+Production QuickFIX sequence numbers and outbound messages currently use a JDBC-backed durable MessageStore.
+The target evaluates the native FileStore for outage-independent receipt and
+same-owner resend, without dynamic switching between stores.
 The delivery ledger answers which business reports must be delivered; the QuickFIX MessageStore
 answers which FIX messages and sequence numbers exist. Network delivery is at least once because a
 crash can make the sender uncertain whether the peer received a message. Retransmission preserves
@@ -103,7 +140,7 @@ the same business `ExecID` and FIX session resend semantics so the peer can dedu
 
 | Internal outcome | FIX response | Required semantics |
 | --- | --- | --- |
-| Durable admission pending Matching | `ExecutionReport` | `ExecType=PendingNew`, `OrdStatus=PendingNew` |
+| Durable receipt pending Risk or Matching (target) | `ExecutionReport` | `ExecType=PendingNew`, `OrdStatus=PendingNew`; not proof of Risk acceptance |
 | Order resting | `ExecutionReport` | `ExecType=New`, `OrdStatus=New`, current cumulative/leaves values |
 | Partial trade leg | `ExecutionReport` | `ExecType=F` (`Trade`), `OrdStatus=1` (`PartiallyFilled`), stable `ExecID`, last/cumulative/leaves/average values |
 | Full trade leg | `ExecutionReport` | `ExecType=F` (`Trade`), `OrdStatus=2` (`Filled`), stable `ExecID`, last/cumulative/leaves/average values |

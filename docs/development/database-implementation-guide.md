@@ -16,7 +16,7 @@ The presence of SQL files does not certify the complete Local topology.
 
 | File                                                                                                                         | Implementation responsibility                                              |
 |------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------|
-| [SimpleMatchFlywayServicePlugin.kt](../../build-logic/src/main/kotlin/com/simplematch/gradle/SimpleMatchFlywayServicePlugin.kt) | Resolves service-scoped schema configuration and Flyway history placement. |
+| Native Flyway Gradle plugin in each owner build | Declares the owner schema and uses native Flyway tasks and credentials. |
 | [risk-service build](../../services/risk-service/build.gradle.kts)                                                              | Declares the `risk_service` owner schema.                                  |
 | [account-service build](../../services/account-service/build.gradle.kts)                                                        | Declares the `account_service` owner schema.                               |
 | [persistence build](../../services/persistence/build.gradle.kts)                                                                | Declares the `persistence` owner schema.                                   |
@@ -45,12 +45,66 @@ not rely on implicit `public`.
 
 | Area                        | Implementation evidence                                                                                                                                                                             |
 |-----------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Runtime datasource          | Risk and Account persistence select their owner schemas rather than `public`; Query uses the shared Boot adapter with `query_service` pool policy.                                                   |
+| Runtime datasource          | Runtime services use owner schemas and explicit Hikari pool sizing; Account and Query use the shared DataSource adapter, other services construct their own pool. |
 | Canonical Account identity  | Account JDBC readers/writers bind and rehydrate `java.util.UUID` values matching the Account-domain `AccountId`.                                                                                   |
 | Market-reference authority | The offline `tools/market-reference-builder` emits the approved artifact consumed by Risk and Matching; no runtime owner schema or publication outbox exists.                                  |
 | Outbox connector            | Compose/Kubernetes connector configuration uses schema-qualified owner outbox tables.                                                                                                               |
-| Migration tests             | Service migration tests validate owner schemas, versioned migrations, constraints, and clean-install/idempotent migration behavior.                                                                |
+| Migration tests             | Service integration tests validate fresh V1 schemas, constraints, effective authorization and transaction behavior.                                                                |
 | Flyway CI                   | All registered Flyway services, including Query Service, migrate into one CI database while retaining independent owner schemas and independent `flyway_schema_history`.                         |
+
+### Target persistence design (not yet implemented)
+
+The independent Runtime work is owned by
+[#341](https://github.com/WenHsuanYu/SimpleMatch/issues/341);
+existing PostgreSQL provisioning and verification issues retain their scope.
+
+Use Spring Boot and Spring Data JDBC across the six Java runtimes. Use aggregate
+persistence for suitable domain models, JdbcClient for explicit queries and
+conditional SQL, and JdbcTemplate batchUpdate for batch operations on the
+pinned Spring Framework 7.0.8. Share the native DataSource and transaction
+manager; do not create repositories or mapping layers solely for uniformity.
+Use default HikariCP tuning. Verify resource and acquisition budgets without
+changing database limits or acceptance deadlines.
+Maintain one Boot-managed application DataSource, pool, default transaction
+manager and Spring Data JDBC infrastructure per Java runtime. The Gateway's
+local durable intent store and UMD's physical ownership connection do not
+justify exceptions to this configuration policy. They are independent
+resource lifetimes, not additional application-wide DataSource systems.
+For the Gateway, prefer a single local store component owning its native
+embedded JDBC resource, using the existing Spring JDBC primitives or direct
+JDBC for a smaller local transaction. Do not publish a second default
+DataSource or transaction manager, introduce another pool, repository scan,
+routing DataSource, dialect or custom configuration framework. A local
+transaction must use only its own connection; never enlist it in a
+PostgreSQL transaction. If H2 is selected, explicitly disable unintended
+embedded auto-configuration of the primary PostgreSQL DataSource.
+Do not silently change transaction deadlines, runtime/migrator privileges,
+or the acceptance resource budget.
+
+Use Boot's DataSource auto-configuration and standard spring.datasource
+properties. Retire custom DataSource construction, PostgreSQL URI normalization
+and the competing DSN namespace, including their configuration producers,
+consumers and exclusive tests. Use native JDBC URL and credential properties,
+owner schema and TLS settings, and Kubernetes Secret references. Retire custom
+Secret-provenance and property-precedence policies; retain database privileges,
+credential isolation and verified TLS where required. Do not maintain a
+compatibility DSN or a replacement provenance validator. Keep Flyway's
+independent owner connection and remove its obsolete runtime DSN fallback.
+Preserve independent runtime/migrator roles and actual transaction, security
+and recovery contracts. Verify with the smallest decisive native/public seams;
+existing custom verification tools have no automatic retention claim.
+Retire transition-only and redundant tests and their exclusive tooling.
+Keep current implementation documentation synchronized at each completed
+change; do not accumulate obsolete descriptions as a change log.
+
+Prefer Boot-managed Jackson 3 for project-owned JSON mapping, preserving
+canonical artifact and CDC payload bytes, fingerprints and strict semantic
+validation. Do not force removal of Jackson 2 required by third-party
+dependencies or introduce a shared serialization framework. Retire unused
+configuration namespaces, including MarketProperties and ObservabilityProperties,
+after checking all effective consumers; retain actual topology and security
+invariants. Prefer native HTTP client configuration only when it reduces
+maintained code without weakening the safety-observation deadlines.
 
 ## Current schema contract cleanup
 
@@ -105,7 +159,7 @@ identity state.
 
 ## Rollout checklist
 
-- Confirm the service schema is declared through the shared Flyway convention.
+- Confirm the service schema is declared through the native Flyway plugin.
 - Apply versioned migrations through the owning service task.
 - Verify runtime datasource selection and connector table inclusion are schema-qualified.
 - When an identity representation changes, verify the owning domain type, service boundary, JDBC

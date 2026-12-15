@@ -28,6 +28,30 @@ lifecycle event, publishing a snapshot, or updating a projection from an inbox e
 The method must be invoked through the Spring-managed proxy. Do not rely on self-invocation to
 activate a transaction or different propagation behavior.
 
+### Matching Event consumers (target refactoring, not yet implemented)
+
+Account, Persistence, Gateway and Query must require the existing Verified
+Matching Read Authority for every Matching event application and checkpoint
+advance. Remove raw application/store/listener entry points, nullable authority
+branches and their exclusive dense-offset assumptions and tests. Preserve
+independent transaction, inbox, identity, source-pin and exact-retry contracts;
+physical offset gaps are not evidence of missing committed records. Preserve
+PostgreSQL commit before synchronous Kafka acknowledgment. An uncertain
+acknowledgment after a committed transaction is not a business quarantine.
+Account lifecycle delivery is a separate contract.
+
+Use native Spring Kafka retry, seek, partition pause/resume and lifecycle
+mechanisms where they preserve the existing critical-consumer contract.
+Retain partition-specific recovery: a quarantined partition blocks its own
+unprocessed events while healthy partitions remain eligible to process
+accepted events. Retain durable quarantine and its independent Gateway
+observation; no skipping, acknowledgment of a failed record, automatic
+quarantine clearance or automatic market reopening. Container stopping is
+reserved for failures requiring loss of read authority or wider fail-closed
+handling, not a replacement for partition quarantine. Prefer minimal manual
+recovery without a new operator API. Verify the exact native retry and
+recovery integration before deleting custom mechanisms.
+
 ## TP-3 — Narrow Programmatic Transactions
 
 Use `TransactionTemplate` only when a deliberately narrow database critical section must exclude

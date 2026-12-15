@@ -87,12 +87,12 @@ Account Grant. All four business routes use short read-only `REQUIRES_NEW`
 `REPEATABLE READ` snapshots for response data and recorded freshness.
 
 The source-owned regression suite is
-[`QueryHttpSecurityIntegrationTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryHttpSecurityIntegrationTest.java),
-[`QueryAccountSummaryHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryAccountSummaryHttpTest.java),
-[`QueryOrderHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryOrderHttpTest.java),
-[`QueryExecutionsHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryExecutionsHttpTest.java),
-[`QueryMarketHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryMarketHttpTest.java),
-[`QueryDirectHttpTest`](../../query-service/src/test/java/com/simplematch/queryservice/security/QueryDirectHttpTest.java),
+[`QueryHttpSecurityIntegrationTest`](../../query-service/src/integrationTest/java/com/simplematch/queryservice/security/QueryHttpSecurityIntegrationTest.java),
+[`QueryAccountSummaryHttpTest`](../../query-service/src/integrationTest/java/com/simplematch/queryservice/security/QueryAccountSummaryHttpTest.java),
+[`QueryOrderHttpTest`](../../query-service/src/integrationTest/java/com/simplematch/queryservice/security/QueryOrderHttpTest.java),
+[`QueryExecutionsHttpTest`](../../query-service/src/integrationTest/java/com/simplematch/queryservice/security/QueryExecutionsHttpTest.java),
+[`QueryMarketHttpTest`](../../query-service/src/integrationTest/java/com/simplematch/queryservice/security/QueryMarketHttpTest.java),
+[`QueryDirectHttpTest`](../../query-service/src/integrationTest/java/com/simplematch/queryservice/security/QueryDirectHttpTest.java),
 and their snapshot/startup/negative-policy tests. These verify authorization
 before selection, policy immutability and credential rejection, unknown
 methods, operator separation, mixed-owner results, snapshot interleavings,
@@ -115,12 +115,71 @@ advances its checkpoint in one local transaction. The Matching listener accepts 
 and durable checkpoint. Physical offset holes from aborts and transaction markers are not lost
 visible business events; an equivalent duplicate advances only an independently verified
 predecessor or matches the exact committed retry identity. Direct unpinned Matching projection
-requires canonical topic/partition and dense offsets beginning at zero.
+requires canonical topic/partition and dense offsets beginning at zero in the current
+implementation; its retirement is an approved design direction, not yet implemented.
 The Matching listener stops on invalid authority or failed processing without acknowledging the
 failed offset; uncertain ACK after PostgreSQL commit also stops delivery. Account lifecycle keeps
 its existing gap policy. Operators reset reconstructible state with
 `QueryProjectionRebuildService.resetForReplay()`, retaining the Matching topic pin and resetting
 its local offsets for replay from zero. Same-name Kafka topic replacement is not a replay.
+
+### Target Query projection design (not yet implemented)
+
+Make [Verified Matching Read Authority](../../../GLOSSARY.md#consumer-contracts)
+mandatory for Matching projection writes and any retained Matching recovery-state
+mutations. Apply the same verified-only write boundary to Account, Persistence
+and Gateway Matching Event consumers as a separately scoped cross-service change.
+Retire the raw Matching write path after transferring its independent current-contract
+assertions to the verified seam. Do not retain a compatibility overload or production
+test-only bypass. Account lifecycle keeps its existing distinct source and recovery contract.
+
+The owner confirmed PostgreSQL as the Matching recovery-position authority.
+Retain the existing typed read position and transaction-before-ACK protocol.
+Distinguish record offset, last processed offset, durable next offset, expected
+next offset, Kafka committed next offset, and consumer position. No database
+coordinate or public HTTP contract change is approved. The shared priorNext
+rename to expectedNextOffset is approved as a separate mechanical change,
+including its direct callers, not a broader consumer refactor.
+
+Retire the Matching-specific recovery-state update only after confirming its
+redundancy under the selected Local failure model and operator stop-before-reset
+contract;
+do not remove the shared GAP_DETECTED state or weaken Account lifecycle, HTTP
+freshness, or operator rebuild contracts. Listener health is distinct from
+application health and recorded freshness. Retain native Kafka recovery and
+the stopping error handler with operator recovery after an actual stop.
+Do not add custom automatic restart or projection health management.
+Never restart a deliberately stopped listener during rebuild or shutdown.
+
+The existing Local observability and tracing overlays include Query metrics
+and tracing export. Reuse the native Spring Boot and Spring Kafka
+instrumentation and existing optional Prometheus/Grafana and Collector/Tempo.
+Preserve management-route authorization, bounded diagnostic resources and
+telemetry-independent business behavior. Expanded deployed qualification
+belongs to the existing observability issues, not projection reduction.
+
+For this toy project's current Local scope, prefer deletion to replacement,
+native infrastructure to custom orchestration, and the smallest sufficient
+regression suite to repeated checks at multiple levels. Do not add capabilities,
+abstractions, or maintenance obligations for hypothetical future deployments.
+
+Choose the smallest decisive test seam for each SimpleMatch-owned contract.
+Use real Kafka where source authority, delivery, and ACK integration are at issue,
+real restricted PostgreSQL for durable mutation and transaction invariants, and
+HTTP with PostgreSQL for authorization and consistent read snapshots. HTTP fixture
+state may be prepared in test-only SQL without granting production writers a second
+Matching authority path. Mocked authority can exercise a database invariant but is
+not evidence of real Kafka delivery.
+
+Apply the [test lifecycle policy](../../../docs/development/development-workflow.md#test-lifecycle):
+retire all transition-only tests and exclusive fixtures after verification; review
+existing Query tests for redundant or low-value coverage and retain independent
+current domain, security, and intentional recovery oracles. Trust supported mature
+infrastructure contracts rather than retesting their internals. Keep native task
+and deployed acceptance scope, deadlines, database privileges, schema/migrations
+and Account lifecycle semantics except for explicitly approved changes. A focused
+PASS is not deployed acceptance; retain actual Query catch-up evidence at
+the applicable L0-L3 acceptance level and reuse compatible backend evidence.
 
 The mounted market-reference artifact is checksum- and trading-day-verified through the shared
 artifact contract before `QueryProjectionRebuildService.installMarketReference` replaces the active
@@ -128,7 +187,7 @@ day. Production opts into that install after migrations; local and test profiles
 
 ## Security and deployment scope
 
-Query uses an independently authorized PostgreSQL read model with inbox/checkpoint and rebuildable projections, a single Local Recreate Pod and non-owner Runtime credentials. [Restricted Runtime integration](../../query-service/src/test/java/com/simplematch/queryservice/store/QueryRestrictedRuntimeIntegrationTest.java) verifies six reconstructible tables reset under Runtime credentials and denies inbox UPDATE/TRUNCATE, owner DDL, cross-schema access, Flyway-history reads and SET ROLE. Query is not a synchronous dependency of Risk admission or Matching. External transport, production authorization lifecycle and integrated external acceptance remain separately gated.
+Query uses an independently authorized PostgreSQL read model with inbox/checkpoint and rebuildable projections, a single Local Recreate Pod and non-owner Runtime credentials. [Restricted Runtime integration](../../query-service/src/integrationTest/java/com/simplematch/queryservice/store/QueryRestrictedRuntimeIntegrationTest.java) verifies six reconstructible tables reset under Runtime credentials and denies inbox UPDATE/TRUNCATE, owner DDL, cross-schema access, Flyway-history reads and SET ROLE. Query is not a synchronous dependency of Risk admission or Matching. External transport, production authorization lifecycle and integrated external acceptance remain separately gated.
 
 ## Verification
 

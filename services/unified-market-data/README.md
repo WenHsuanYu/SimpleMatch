@@ -203,6 +203,40 @@ progress is rejected without changing durable history and the read succeeds
 after unlock. This bounds lock acquisition, not total Inbox scan duration or
 network failure, and does not certify full runtime startup cancellation.
 
+### Target runtime design (not yet implemented)
+
+Work is owned by [#341](https://github.com/WenHsuanYu/SimpleMatch/issues/341);
+the UMD-06 requirement change is coordinated with #273/#268/#269.
+
+Converge on Spring Boot, Spring Data JDBC and default HikariCP tuning.
+Use native DataSource, transaction, Spring Kafka and Spring gRPC lifecycle
+management over custom orchestration. Use explicit SQL for source, locking,
+snapshot and replay contracts where aggregate persistence is not suitable.
+Do not introduce repositories solely to wrap existing SQL. Preserve separate
+runtime and Flyway migrator principals, verified source startup before public
+gRPC, mTLS and commit-before-publication/ACK ordering. Retire same-session
+offline full rebuild, its command, capture, maintenance admission, fixtures
+and exclusive tests. Ordinary restart retains the generation and resumes from
+the durable checkpoint; an irrecoverable projection remains unavailable.
+Consolidate the duplicate startup and assignment retained-history scans at
+the actual verified assignment boundary, subject to preserving source proof
+and startup safety. Retain the initial Open Barrier and empty-source proof
+before the first generation pin, and fresh proof on subsequent assignment.
+Do not add a verification cache or separate proof receipt.
+Retain the minimal native physical ownership session to exclude cooperating
+runtimes even across Kafka groups. No second pool or generic ownership
+framework is needed. A released lock alone does not prove old process or
+stream termination. Use native gRPC
+flow control and cancellation where they can replace custom streaming mechanics
+without losing committed bootstrap handoff or slow-subscriber isolation.
+Verify resource and failure budgets and actual startup/stop ordering with the
+pinned Spring lifecycle APIs. Use focused regression evidence and the applicable L0-L3 acceptance level;
+share compatible deployed backend evidence across related issues.
+No implementation, gate wiring or deadline change is authorized by this
+design review.
+
+### Current implementation
+
 `UnifiedMarketDataApplication` is the Local-only executable entry point
 (Gradle `application` distribution). It requires `SPRING_PROFILES_ACTIVE=local`,
 `SIMPLEMATCH_POSTGRES_DSN` for the dedicated

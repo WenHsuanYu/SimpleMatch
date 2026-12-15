@@ -32,6 +32,27 @@ _Avoid_: Atomic downstream delivery, globally atomic business execution
 The guarantee sought for independently consuming projections and gateways: they may temporarily disagree, but must eventually reach the deterministic authoritative result through durable retries, idempotency, and recovery.
 _Avoid_: Cross-service atomic visibility, immediate consistency
 
+## Gateway ingress
+
+**Durable Receipt**:
+The Gateway's durable preservation of a validated, authenticated command
+intent bound to its original trading session and business identity, before
+any downstream submission. It does not establish Risk acceptance, an
+Account reservation or Matching execution.
+_Avoid_: Risk admission, FIX execution acceptance
+
+**Receipt-only Permission**:
+Bounded permission from the existing Gateway operational authority to
+receive durable intent during a specifically authorized temporary database
+interruption, without granting trading submission permission.
+_Avoid_: OPEN, automatic recovery, second admission authority
+
+**Possible Submission**:
+An intent for which a downstream submission may already have occurred.
+Its outcome requires authoritative reconciliation rather than a local
+assumption that it was rejected, withdrawn or never submitted.
+_Avoid_: Unsent intent, terminal rejection, transport failure outcome
+
 ## Matching command processing
 
 **Matching Command Admission**:
@@ -70,6 +91,10 @@ _Avoid_: Callback success, ownership permission, new broker commit
 The requirement that Matching-event consumers handle the authoritative Kafka publication and consumption semantics without losing, misordering, or duplicating business effects across crashes and retries.
 _Avoid_: Command Completion Protocol
 
+**Verified Matching Read Authority**:
+Evidence that a Matching event belongs to the retained source instance and is delivered in committed source order from an independently established durable next offset. It permits physical offset gaps without treating an arbitrary higher offset as proof of complete source consumption.
+_Avoid_: Physical offset adjacency, Kafka group offset alone, caller-asserted offset
+
 **Command Completion Protocol**:
 A separate, currently unactivated candidate protocol that certifies the complete ordered output set of one Matching command, including commands with no business events.
 _Avoid_: P4 Consumer Compatibility, Kafka transaction itself
@@ -101,5 +126,5 @@ Within one internal projection history and one active gRPC subscription, a newly
 _Avoid_: Strictly increasing physical Kafka log, cross-subscription generation comparison, exactly-once delivery
 
 **Market Data Projection Generation / Subscription Boundary (Local Unified)**:
-An internal durable generation identity distinguishes full reconstruction histories. Rebuild fences the old writer and closes all old streams before a new generation is exposed. Each new gRPC subscription resets its per-instrument version watermark; `trading_session_id` is not generation identity, and the existing public protobuf has no required generation field.
+An internal durable generation identity distinguishes independent projection histories. Ordinary restart preserves that identity; a fresh isolated generation is distinct from ordinary recovery. Each new gRPC subscription resets its per-instrument version watermark; `trading_session_id` is not generation identity, and the existing public protobuf has no required generation field.
 _Avoid_: Trading Session identity, globally comparable Instrument Sequence

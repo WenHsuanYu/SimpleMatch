@@ -152,6 +152,12 @@ ownership through the existing PostgreSQL integration tests.
   Verify which tests or tasks will provide basic regression coverage for requirements that still apply.
   Add coverage only if a current requirement would otherwise lack basic regression coverage.
   Remove the callers and fixtures that serve only the retired test.
+- Coordinate independent Runtime changes with #341 and existing tooling,
+  observability and integration owners. Reuse compatible source-bound evidence
+  under the L0-L3 acceptance policy. Do not reopen retired requirements or
+  recreate retired tooling for historical parity. Do not change gate wiring
+  or deadlines without explicit approval.
+
 
 ### JUnit 5 best practices
 
