@@ -3,7 +3,6 @@ package com.simplematch.tools.kubernetes;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -15,14 +14,10 @@ import java.util.Optional;
 final class KubernetesClient {
   private final BoundedCommand commands;
   private final List<String> prefix;
-  private final Path config;
-  private final String context;
   private final ObjectMapper json = new ObjectMapper();
 
   KubernetesClient(Path root, Path config, String context, String namespace) {
     commands = new BoundedCommand(root, Map.of());
-    this.config = config;
-    this.context = context;
     prefix =
         List.of(
             "kubectl",
@@ -63,17 +58,6 @@ final class KubernetesClient {
   Optional<JsonNode> find(String... arguments) throws Exception {
     final String output = run("", arguments);
     return output.isBlank() ? Optional.empty() : Optional.of(json.readTree(output));
-  }
-
-  /** Runs the retained fleet acceptance only against this client's explicitly pinned API. */
-  void requireMatchingFleet(String namespace, String image, Path evidence) throws Exception {
-    final var result = commands.run(List.of("bash", "scripts/verify-matching-fleet-live.sh",
-        "--kubeconfig", config.toString(), "--context", context, "--namespace", namespace,
-        "--statefulset", "matching", "--kubectl", "kubectl", "--allow-shared-node",
-        "--allow-local-image", image), "", Duration.ofMinutes(2));
-    Files.writeString(evidence, DiagnosticText.redact(result.output() + result.error()),
-        java.nio.file.StandardOpenOption.CREATE_NEW);
-    result.checked();
   }
 
   void create(JsonNode document) throws Exception {

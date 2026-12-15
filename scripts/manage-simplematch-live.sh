@@ -8,8 +8,6 @@ repo_root="$(cd -- "$script_dir/.." && pwd)"
 source "$script_dir/lib/local-common.sh"
 # shellcheck source=scripts/lib/local-kind.sh
 source "$script_dir/lib/local-kind.sh"
-# shellcheck source=scripts/lib/local-registry.sh
-source "$script_dir/lib/local-registry.sh"
 
 cluster_name="${SIMPLEMATCH_KIND_CLUSTER_NAME:-simplematch-live}"
 context="kind-$cluster_name"
@@ -27,11 +25,9 @@ usage() {
 Usage: scripts/manage-simplematch-live.sh {create|verify|delete} [--dry-run]
 
 Manage the repository-owned canonical kind lab with one control plane and three workers.
-The create command also creates or connects the repository-owned local registry.
 It checks the cluster-wide local kubelet image-GC policy.
 Creation succeeds after topology and storage verification and probe cleanup.
-The registry cache remains after cluster deletion.
-A rebuilt cluster can pull current images without publishing them again.
+Host images remain after cluster deletion and can be loaded into a rebuilt cluster.
 Normal resilience runs reuse the cluster. The delete command is for explicit rebuilds.
 EOF_USAGE
 }
@@ -237,13 +233,11 @@ verify_delete_identity() {
 create_cluster() {
   [[ -f "$config" && -f "$storage_manifest" ]] || simplematch_die 'kind configuration or StorageClass manifest is missing'
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
-    simplematch_registry_create
     simplematch_quote_command kind create cluster --name "$cluster_name" --config "$config"
-    printf 'DRY RUN: configure kind nodes for registry %s\n' "$(simplematch_registry_endpoint)"
     simplematch_quote_command kubectl --context "$context" apply --filename "$storage_manifest"
     printf '%s%s%s\n' \
       'DRY RUN: make sure topology and local kubelet image GC policy are correct. ' \
-      'Make sure the local registry and StorageClass are correct. ' \
+      'Make sure the StorageClass is correct. ' \
       'Make sure executable PV node affinity is correct and probe cleanup completes.'
     return 0
   fi
@@ -253,16 +247,13 @@ create_cluster() {
   clusters="$(kind get clusters)" || simplematch_die 'cannot list Kind clusters before creation'
   [[ -z "$clusters" ]] || simplematch_die "Fresh Kind requires no existing cluster: $clusters"
   verify_docker_storage
-  simplematch_registry_create
   kind create cluster --name "$cluster_name" --config "$config"
-  simplematch_registry_connect_kind_cluster "$cluster_name"
   kubectl --context "$context" apply --filename "$storage_manifest" >/dev/null
   kubectl --context "$context" wait --for=condition=Ready nodes --all --timeout=180s >/dev/null
   verify_identity
-  simplematch_registry_verify "$cluster_name"
   verify_storage_class
   verify_pv_affinity
-  printf 'Created and verified %s with local registry %s.\n' "$cluster_name" "$(simplematch_registry_endpoint)"
+  printf 'Created and verified %s.\n' "$cluster_name"
 }
 
 verify_cluster() {
@@ -270,12 +261,11 @@ verify_cluster() {
     simplematch_quote_command kind get clusters
     simplematch_quote_command kubectl --context "$context" get nodes
     printf '%s%s\n' \
-      'DRY RUN: make sure the local kubelet image GC policy and local registry are correct. ' \
+      'DRY RUN: make sure the local kubelet image GC policy is correct. ' \
       'Make sure StorageClass and executable PV node affinity are correct.'
     return 0
   fi
   verify_identity
-  simplematch_registry_verify "$cluster_name"
   verify_storage_class
   verify_pv_affinity
   printf 'Verified %s.\n' "$cluster_name"
@@ -284,12 +274,12 @@ verify_cluster() {
 delete_cluster() {
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
     simplematch_quote_command kind delete cluster --name "$cluster_name"
-    printf '%s\n' 'DRY RUN: The local registry cache remains unchanged.'
+    printf '%s\n' 'DRY RUN: Host images remain unchanged.'
     return 0
   fi
   verify_delete_identity
   kind delete cluster --name "$cluster_name"
-  printf 'The tool deleted kind cluster %s. The local registry cache remains unchanged.\n' "$cluster_name"
+  printf 'The tool deleted kind cluster %s. Host images remain unchanged.\n' "$cluster_name"
 }
 
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }

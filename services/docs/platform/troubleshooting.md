@@ -3,7 +3,7 @@
 This is first-line cross-service diagnostic guidance, not authorization to
 execute a recovery or correction. Owner-specific procedures and their prerequisites
 remain in [platform operations](README.md), with resource ownership in the
-[Local lifecycle runbook](../../../docs/operations/local-registry-resource-lifecycle.md).
+[Local lifecycle runbook](../../../docs/operations/local-resource-lifecycle.md).
 
 ## Event delivery and processing
 

@@ -3,22 +3,16 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-repo_root="$(cd -- "$script_dir/.." && pwd)"
 # shellcheck source=scripts/lib/local-common.sh
 source "$script_dir/lib/local-common.sh"
 # shellcheck source=scripts/lib/local-kind.sh
 source "$script_dir/lib/local-kind.sh"
-# shellcheck source=scripts/lib/local-registry.sh
-source "$script_dir/lib/local-registry.sh"
 
-compose_project="${SIMPLEMATCH_CERTIFICATION_COMPOSE_PROJECT:-simplematch-local-production-like}"
-compose_file="$repo_root/deploy/compose/kafka-connect.production-like.yml"
 cluster_name="${SIMPLEMATCH_KIND_CLUSTER_NAME:-simplematch-live}"
 namespace_timeout="${SIMPLEMATCH_NAMESPACE_CLEANUP_TIMEOUT_SECONDS:-180}"
 
 delete_cluster=false
 aggressive=false
-purge_registry=false
 SIMPLEMATCH_DRY_RUN=false
 
 usage() {
@@ -27,14 +21,12 @@ Usage:
   scripts/simplematch-clean-local-disk.sh [options]
 
 Default routine cleanup:
-  - stop/remove the selected SimpleMatch production-like Compose project and its volumes
   - synchronously delete namespaces labeled simplematch.io/lifecycle=disposable
   - wait for namespace deletion and run-owned PV references to disappear
   - only then prune unused CRI images from each kind node
 
 Options:
   --delete-cluster       Delete simplematch-live instead of pruning its node caches.
-  --purge-registry       Remove local registry container AND registry data volume.
   --namespace-timeout S  Wait at most S seconds per namespace/PV cleanup.
   --aggressive           Also prune globally unused Docker images, volumes, and builder cache.
                          This can affect other projects.
@@ -45,34 +37,17 @@ The lifecycle label is the only automatic namespace-deletion authority. Historic
 unlabeled namespaces are intentionally not inferred from their names; inspect and
 label them explicitly before routine cleanup, or use an explicit cluster rebuild.
 
-The default path preserves the reusable kind cluster, registry cache, daemon-wide
+The default path preserves the reusable kind cluster, daemon-wide
 Pack/BuildKit caches, and unrelated Docker resources. It does not remove containerd
 snapshots directly; kubelet/containerd remain responsible for runtime object
 lifecycle.
 EOF_USAGE
 }
 
-remove_compose_project() {
-  if ! docker compose version >/dev/null 2>&1; then
-    simplematch_warn 'The Docker Compose plugin is unavailable. Skipping Compose cleanup.'
-    return 0
-  fi
-  [[ -f "$compose_file" ]] || simplematch_die "Compose file does not exist: $compose_file"
-  simplematch_log "Remove Compose project $compose_project"
-  simplematch_run docker compose \
-    --project-name "$compose_project" \
-    --file "$compose_file" \
-    down --volumes --remove-orphans --timeout 30
-}
-
 while (($# > 0)); do
   case "$1" in
     --delete-cluster)
       delete_cluster=true
-      shift
-      ;;
-    --purge-registry)
-      purge_registry=true
       shift
       ;;
     --namespace-timeout)
@@ -107,8 +82,6 @@ docker info >/dev/null 2>&1 || simplematch_die 'Docker daemon is not reachable'
 simplematch_log 'Docker disk usage before cleanup'
 docker system df || true
 
-remove_compose_project
-
 if [[ "$delete_cluster" == true ]]; then
   simplematch_require_command kind
   if simplematch_kind_exists "$cluster_name"; then
@@ -123,10 +96,6 @@ else
   simplematch_kind_delete_disposable_namespaces \
     "$cluster_name" "$namespace_timeout"
   simplematch_kind_prune_unused_images "$cluster_name"
-fi
-
-if [[ "$purge_registry" == true ]]; then
-  simplematch_registry_delete true
 fi
 
 if [[ "$aggressive" == true ]]; then

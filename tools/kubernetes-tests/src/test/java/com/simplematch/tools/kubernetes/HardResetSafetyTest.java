@@ -25,7 +25,7 @@ class HardResetSafetyTest {
     final JsonNode baseline = new ObjectMapper().readTree(
         Files.readAllBytes(fixtures.resolve("baseline.json")));
     assertTrue(baseline.isArray());
-    assertEquals(12, baseline.size());
+    assertEquals(11, baseline.size());
     for (JsonNode scenario : baseline) {
       verifyScenario(root, fixtures, scenario);
     }
@@ -39,7 +39,7 @@ class HardResetSafetyTest {
     Files.createDirectory(sandbox.resolve(".git"));
     copyTree(root.resolve("scripts/lib"), scripts.resolve("lib"));
     for (String file : List.of("hard-reset-local.sh", "manage-simplematch-live.sh",
-        "manage-local-registry.sh", "build-local-images.sh", "simplematch-clean-local-disk.sh")) {
+        "build-local-images.sh", "simplematch-clean-local-disk.sh")) {
       Files.copy(root.resolve("scripts").resolve(file), scripts.resolve(file));
     }
     final Path kind = Files.createDirectories(sandbox.resolve("deploy/kind"));
@@ -71,7 +71,7 @@ class HardResetSafetyTest {
     if (scenario.has("arguments")) {
       scenario.required("arguments").forEach(value -> args.add(value.asText()));
     } else {
-      args.addAll(List.of("--yes", "--keep-project-build-state", "--keep-registry-cache"));
+      args.addAll(List.of("--yes", "--keep-project-build-state"));
     }
     if (name.equals("dry-run")) {
       args.add("--dry-run");

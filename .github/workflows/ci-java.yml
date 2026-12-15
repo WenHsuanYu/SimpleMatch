@@ -21,7 +21,7 @@ on:
       - 'proto/**'
       - 'services/**'
       - 'deploy/docker/**'
-      - 'deploy/compose/**'
+      - 'deploy/cdc/**'
       - 'deploy/k8s/**'
       - 'scripts/**'
       - 'config/**'

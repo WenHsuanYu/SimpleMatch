@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
@@ -52,19 +51,6 @@ class KubernetesNamespaceTest {
       final var target = new KubernetesNamespace(api.client(), "scenario", "run");
       assertThrows(IllegalStateException.class, target::create);
       assertEquals("original", target.uid());
-    }
-  }
-
-  @Test
-  void numericNamespaceUidFromCreateResponseIsNotAnIdentity() throws Exception {
-    try (var api = new KubernetesApiFixture(temporary)) {
-      final var response =
-          (ObjectNode) api.json.valueToTree(namespace("scenario", "original", "run"));
-      ((ObjectNode) response.path("metadata")).put("uid", 42);
-      api.allowNamespaceCreate(response, namespace("scenario", "42", "run"));
-      final var target = new KubernetesNamespace(api.client(), "scenario", "run");
-      assertThrows(IllegalStateException.class, target::create);
-      assertEquals("", target.uid(), "a numeric POST UID is not a resource identity");
     }
   }
 

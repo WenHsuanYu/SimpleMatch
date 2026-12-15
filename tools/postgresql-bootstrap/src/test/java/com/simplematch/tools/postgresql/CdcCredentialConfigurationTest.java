@@ -30,22 +30,22 @@ class CdcCredentialConfigurationTest {
   }
 
   @Test
-  void composedAndKubernetesConnectorsRetainDistinctLoginReferences() throws Exception {
+  void jsonAndKubernetesConnectorsRetainDistinctLoginReferences() throws Exception {
     for (var owner : new String[]{"risk", "account"}) {
       final String environmentPrefix = owner.toUpperCase(java.util.Locale.ROOT)
           + "_SERVICE_POSTGRES_";
-      final String compose = source(
-          "deploy/compose/" + owner + "-service-outbox-connector.json");
+      final String connectorJson = source(
+          "deploy/cdc/" + owner + "-service-outbox-connector.json");
       final String configMap = source(
           "deploy/k8s/" + owner + "-service-outbox-connector-configmap.yaml");
       for (var key : new String[]{"USER", "PASSWORD"}) {
-        assertTrue(compose.contains("\"database." + key.toLowerCase(java.util.Locale.ROOT)
+        assertTrue(connectorJson.contains("\"database." + key.toLowerCase(java.util.Locale.ROOT)
             + "\": \"" + "$" + "{" + environmentPrefix + key + "}\""));
         assertTrue(configMap.contains("$" + "{envvarprovider:" + environmentPrefix
             + key + "}"));
       }
-      assertFalse(compose.contains("$" + "{POSTGRES_USER}"));
-      assertFalse(compose.contains("$" + "{POSTGRES_PASSWORD}"));
+      assertFalse(connectorJson.contains("$" + "{POSTGRES_USER}"));
+      assertFalse(connectorJson.contains("$" + "{POSTGRES_PASSWORD}"));
     }
   }
 
@@ -53,11 +53,11 @@ class CdcCredentialConfigurationTest {
   void riskAndAccountUseOnlyPrecreatedPublicationNamesWithAutocreateDisabled()
       throws Exception {
     for (var owner : new String[]{"risk", "account"}) {
-      final String compose = source("deploy/compose/" + owner
+      final String connectorJson = source("deploy/cdc/" + owner
           + "-service-outbox-connector.json");
       final String kubernetes = source("deploy/k8s/" + owner
           + "-service-outbox-connector-configmap.yaml");
-      for (var configuration : new String[]{compose, kubernetes}) {
+      for (var configuration : new String[]{connectorJson, kubernetes}) {
         assertTrue(configuration.contains("\"publication.autocreate.mode\": \"disabled\""),
             owner + ": connector must never create its publication");
         assertTrue(configuration.contains("\"publication.name\": \"dbz_" + owner

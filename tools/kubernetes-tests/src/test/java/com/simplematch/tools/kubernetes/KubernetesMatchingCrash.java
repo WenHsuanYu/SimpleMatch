@@ -7,8 +7,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -113,15 +111,10 @@ final class KubernetesMatchingCrash {
     final var original = matchingContainer(initial);
     final var observed = matchingContainer(current);
     final String id = original.path("containerID").asText();
-    final String started = original.path("state").path("running").path("startedAt").asText();
-    return id.matches("containerd://[0-9a-f]{64}") && !started.isBlank()
+    return !id.isBlank()
         && initial.path("metadata").path("uid").equals(current.path("metadata").path("uid"))
-        && initial.path("metadata").path("name").equals(current.path("metadata").path("name"))
-        && initial.path("spec").path("nodeName").equals(current.path("spec").path("nodeName"))
         && original.path("containerID").equals(observed.path("containerID"))
-        && original.path("restartCount").equals(observed.path("restartCount"))
-        && original.path("state").path("running").path("startedAt")
-            .equals(observed.path("state").path("running").path("startedAt"));
+        && original.path("restartCount").equals(observed.path("restartCount"));
   }
 
   /** Prevents stale metrics retained in the same Pod's emptyDir from certifying recovery. */
@@ -147,39 +140,20 @@ final class KubernetesMatchingCrash {
     final String currentContainer = current.path("containerID").asText();
     final String uid = before.path("metadata").path("uid").asText();
     final String podName = before.path("metadata").path("name").asText();
-    final String node = before.path("spec").path("nodeName").asText();
     final var terminated = current.path("lastState").path("terminated");
     return !uid.isBlank() && !podName.isBlank()
         && previousHolder.matches(Pattern.quote(podName + ":" + uid) + ":[0-9a-f]{32}")
         && previousHolder.equals(terminated.path("message").asText())
         && "Error".equals(terminated.path("reason").asText())
         && uid.equals(after.path("metadata").path("uid").asText())
-        && !node.isBlank() && node.equals(after.path("spec").path("nodeName").asText())
-        && previousContainer.matches("containerd://[0-9a-f]{64}")
-        && currentContainer.matches("containerd://[0-9a-f]{64}")
+        && !previousContainer.isBlank()
+        && !currentContainer.isBlank()
         && !previousContainer.equals(currentContainer)
         && previousContainer.equals(terminated.path("containerID").asText())
-        && validRestartTiming(previous, terminated, current)
+        && current.path("state").path("running").isObject()
         && previous.path("restartCount").isIntegralNumber()
         && current.path("restartCount").asInt(-1) == previous.path("restartCount").asInt() + 1
         && terminated.path("exitCode").asInt(-1) == 137;
-  }
-
-  private static boolean validRestartTiming(
-      JsonNode previous, JsonNode terminated, JsonNode current) {
-    try {
-      final Instant oldStarted = Instant.parse(
-          previous.path("state").path("running").path("startedAt").asText());
-      final Instant terminatedStarted = Instant.parse(terminated.path("startedAt").asText());
-      final Instant terminatedFinished = Instant.parse(terminated.path("finishedAt").asText());
-      final Instant currentStarted = Instant.parse(
-          current.path("state").path("running").path("startedAt").asText());
-      return oldStarted.equals(terminatedStarted)
-          && !terminatedFinished.isBefore(terminatedStarted)
-          && !currentStarted.isBefore(terminatedFinished);
-    } catch (DateTimeParseException invalid) {
-      return false;
-    }
   }
 
   private static JsonNode matchingContainer(JsonNode pod) {

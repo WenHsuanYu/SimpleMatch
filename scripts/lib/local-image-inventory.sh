@@ -2,9 +2,7 @@
 
 # Canonical SimpleMatch local application image inventory.
 #
-# This module is intentionally side-effect free. Build and registry publication
-# consume the same inventory instead of parsing each other's CLI output. Each entry is:
-#
+# The build entry point consumes this inventory. Each entry is:
 #   image-class|service|build-source|repository
 #
 # The tag is supplied by the caller because it is run-specific state, not part
@@ -108,43 +106,6 @@ simplematch_local_image_inventory_has_service() {
   return 1
 }
 
-simplematch_local_image_inventory_entry() {
-  local wanted="$1"
-  local entry image_class service build_source repository
-
-  simplematch_local_image_inventory_validate || return 1
-  for entry in "${SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}"; do
-    IFS='|' read -r image_class service build_source repository <<<"$entry"
-    if [[ "$service" == "$wanted" ]]; then
-      printf '%s\n' "$entry"
-      return 0
-    fi
-  done
-  printf 'unknown local image service: %s\n' "$wanted" >&2
-  return 1
-}
-
-simplematch_local_image_inventory_repository() {
-  local entry
-  entry="$(simplematch_local_image_inventory_entry "$1")" || return 1
-  printf '%s\n' "${entry##*|}"
-}
-
-# The repository local overlay contains the normal application, Flyway, and
-# Matching images. Verification images are built/published from the same
-# inventory but are applied only by explicit verification workflows outside
-# deploy/k8s/overlays/local.
-simplematch_local_image_inventory_local_overlay_services() {
-  local entry image_class service build_source repository
-
-  simplematch_local_image_inventory_validate || return 1
-  for entry in "${SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}"; do
-    IFS='|' read -r image_class service build_source repository <<<"$entry"
-    [[ "$image_class" == verification ]] && continue
-    printf '%s\n' "$service"
-  done
-}
-
 simplematch_local_image_inventory_validate_selection() {
   local service
   local -A seen=()
@@ -171,26 +132,4 @@ simplematch_local_image_inventory_service_selected() {
     [[ "$wanted" == "$candidate" ]] && return 0
   done
   return 1
-}
-
-simplematch_local_image_inventory_source_image() {
-  local wanted="$1"
-  local tag="$2"
-  local repository
-
-  simplematch_local_image_tag_validate "$tag" || return 1
-  repository="$(simplematch_local_image_inventory_repository "$wanted")" || return 1
-  printf '%s:%s\n' "$repository" "$tag"
-}
-
-simplematch_local_image_inventory_images() {
-  local tag="$1"
-  local entry image_class service build_source repository
-
-  simplematch_local_image_tag_validate "$tag" || return 1
-  simplematch_local_image_inventory_validate || return 1
-  for entry in "${SIMPLEMATCH_LOCAL_IMAGE_INVENTORY[@]}"; do
-    IFS='|' read -r image_class service build_source repository <<<"$entry"
-    printf '%s:%s\n' "$repository" "$tag"
-  done
 }

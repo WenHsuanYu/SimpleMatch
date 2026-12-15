@@ -1,8 +1,8 @@
 # SimpleMatch 繁體中文操作手冊
 
-本手冊提供目前 SimpleMatch repository 的實際開發、建置、本機 Kubernetes lab、映像發布、認證、資源觀測與清理流程。目標是讓操作者可以從「剛 clone repository」一路走到可重現的 local production-like certification，而不需要先理解所有內部架構文件。
+本手冊提供目前 SimpleMatch repository 的實際開發、建置、本機 Kubernetes lab、映像匯入、認證、資源觀測與清理流程。目標是讓操作者可以從「剛 clone repository」一路走到可重現的 local production-like certification，而不需要先理解所有內部架構文件。
 
-本文件描述的是 **repository-owned local environment**。`staging` 與 `production` 仍是 promotion template；本機驗證成功不能宣稱為 production certification，也不能把本機 registry、明文 Kafka、kind 儲存或 local image identity 當成正式環境證據。
+本文件描述的是 **repository-owned local environment**。`staging` 與 `production` 仍是 promotion template；本機驗證成功不能宣稱為 production certification，也不能把明文 Kafka、kind 儲存或 local image identity 當成正式環境證據。
 
 ---
 
@@ -25,7 +25,7 @@ SimpleMatch 的操作流程分成三個層級，先判斷自己正在做哪一�
 3. 保留業務狀態：若已經有明確擁有的開發部署，只建置變更的 Image，使用原生 Kind import 和 Kubernetes rollout 替換該服務。不要執行 Fresh State 驗收來更新既有部署。既有開發資料不屬於 Fresh State 驗收的清理範圍，不得自動重設。
 4. 全新基礎設施驗收：取得操作者授權後，依第一次建立的步驟建立叢集，再執行所需驗收。Local 部署驗收亦重用該叢集；不再提供 `kubernetesMode`。Native broker-only 測試不需要 Kind，只有 Driver 的 Lease 測試需要此叢集。
 
-目前自動驗收不是長期開發 Backend 的部署入口：測試結束後業務資源會清理。已部署的開發環境才可進行 Preserve State rollout；不得將測試憑證／資源留存當作正式開發環境。工程原則見 [Local 生命週期與增量部署](../development/development-workflow.md#incremental-local-kubernetes-development)。下文歷史 canonical lab `simplematch-live` 與 registry 命令只供已授權的舊環境操作，不是建立新預設環境的步驟。
+目前自動驗收不是長期開發 Backend 的部署入口：測試結束後業務資源會清理。已部署的開發環境才可進行 Preserve State rollout；不得將測試憑證／資源留存當作正式開發環境。工程原則見 [Local 生命週期與增量部署](../development/development-workflow.md#incremental-local-kubernetes-development)。下文歷史 canonical lab `simplematch-live` 命令只供已授權的舊環境操作，不是建立新預設環境的步驟。
 
 ### 1.3 Staging / production promotion template
 
@@ -78,7 +78,6 @@ ninja --version
 完整 local lab 至少需要：
 
 - Docker Engine / Docker Desktop 可正常存取 daemon
-- Docker Compose v2，或相容的 `docker-compose`
 - kind
 - kubectl
 - jq
@@ -89,7 +88,6 @@ ninja --version
 
 ```bash
 docker info
-docker compose version
 kind version
 kubectl version --client
 jq --version
@@ -139,7 +137,7 @@ digest 的業務身分檢查，不能只憑標籤宣告通過。
 
 ## 3. Repository 主要操作入口
 
-日常操作應優先使用 repository 已提供的入口，不要直接拼接底層 `docker`, `kind` 或 `kubectl` 指令取代管理腳本。
+日常驗收使用現有 Gradle／CTest 入口；手動映像匯入與 manifest rendering 使用原生 Docker、Kind、Kustomize。破壞性資源操作仍須遵守既有 ownership 與授權邊界。
 
 | 目的 | 主要入口 |
 | --- | --- |
@@ -147,14 +145,11 @@ digest 的業務身分檢查，不能只憑標籤宣告通過。
 | Native configure / build / test | CMake presets + `ctest` |
 | 建立本機映像 | `scripts/build-local-images.sh` |
 | 管理 canonical kind cluster | `scripts/manage-simplematch-live.sh` |
-| 管理 local OCI registry | `scripts/manage-local-registry.sh` |
-| 準備 Kubernetes images | `scripts/prepare-local-kubernetes-images.sh` |
-| 發布 images 並產生 digest lock | `scripts/publish-local-images.sh` |
-| Render local Kubernetes manifest | `scripts/render-local-kubernetes-manifest.sh` |
+| 手動映像匯入及 rendering | 原生 `docker image save`、`kind load`、`kubectl kustomize` |
 | S5 complete-local 驗收 | 依 Spec 選擇第 12 節的原生驗證入口 |
 | Rendered manifest checks | `./gradlew :tools:kubernetes-tests:manifestTest` |
 | Runtime recovery diagnostics | 使用第 13 節的 property-specific focused runners |
-| 資源觀測 | Docker、kind、kubectl、crictl（第 14 節） |
+| 資源觀察 | `docker system df`、`docker buildx du`、`kubectl get` |
 | 日常清理 | `scripts/simplematch-clean-local-disk.sh` |
 | 專案 hard reset | `scripts/hard-reset-local.sh` |
 
@@ -228,7 +223,7 @@ ctest --preset full-native-dev --output-on-failure
 
 ### 5.3 CI-oriented presets
 
-`ci-messaging` 是 Hosted Native Runtime gate：啟用 Messaging，建置 Matching 執行檔並執行不依賴真實 Broker／Lease fixture 或正式 Local artifact 的既有測試。`ci-fast` 保留較小的 Core-only dependency closure；`ci-sanitize` 在 Core policy 上加入 ASan/UBSan。`full-native-dev` 保留完整整合驗證。不要把 CI preset 和本機 `dev-debug` 的 dependency policy 視為完全相同。
+`ci-fast` 使用較小的 dependency closure；`ci-sanitize` 在同一類 policy 上加入 ASan/UBSan。不要把 CI preset 和本機 `dev-debug` 的 dependency policy 視為完全相同。
 
 ---
 
@@ -275,13 +270,11 @@ Canonical cluster 名稱是 `simplematch-live`，Kubernetes context 是 `kind-si
 ### 7.0 使用指定的 Docker Desktop disk image
 
 **本節 socket、使用者名稱及磁碟路徑只適用原記錄的特定工作站，並非通用 Local 開發前提。**
-若該 local lab 必須使用外接 ext4 磁碟上的 Docker Desktop backend，所有 kind、registry
-與 cleanup 命令都要明確指向 Desktop socket，不要依賴 Docker CLI 的 current context：
+若該 local lab 必須使用外接 ext4 磁碟上的 Docker Desktop backend，所有 kind 與 cleanup 命令都要明確指向 Desktop socket，不要依賴 Docker CLI 的 current context：
 
 ```bash
 export DOCKER_HOST=unix:///home/alexyu/.docker/desktop/docker.sock
 export KUBECONFIG=/tmp/simplematch-kind-desktop.kubeconfig
-export SIMPLEMATCH_LOCAL_REGISTRY_PORT=5002
 ```
 
 目前 Desktop VM 的 QEMU disk argument 應指向：
@@ -300,9 +293,9 @@ verify 與 cleanup 都必須保留上述 `DOCKER_HOST`。若要操作 native `/v
 
 ### 7.1 首次建立
 
-這會建立共用 canonical kind cluster、連接 registry 並更動本機
+這會建立共用 canonical kind cluster 並更動本機
 Kubernetes context，**不是本輪 Local disposable 驗證步驟**。執行前先確認 Docker daemon、
-同名 cluster／registry inventory 與其他工作負載的權責，
+同名 cluster inventory 與其他工作負載的權責，
 取得工作站擁有者對這次建立的明確授權；不得僅因手冊列出命令就執行。
 
 ```bash
@@ -313,13 +306,11 @@ bash scripts/manage-simplematch-live.sh create
 
 1. 驗證必要工具與 Docker storage filesystem。
 2. 拒絕修改已存在的同名 cluster。
-3. 建立或啟動 repository-owned local registry。
-4. 建立一個 control-plane、三個 worker 的 kind cluster。
-5. 將 registry endpoint 接到每個 kind node 的 containerd registry config。
-6. 套用 `simplematch-rwo-pod` StorageClass。
-7. 驗證 topology、worker slots 與 kubelet image GC policy。
-8. 建立 disposable PVC/Pod probe 驗證 PV node affinity。
-9. 等待 probe namespace 刪除及其 PV claim references 消失。
+3. 建立一個 control-plane、三個 worker 的 kind cluster。
+4. 套用 `simplematch-rwo-pod` StorageClass。
+5. 驗證 topology、worker slots 與 kubelet image GC policy。
+6. 建立 disposable PVC/Pod probe 驗證 PV node affinity。
+7. 等待 probe namespace 刪除及其 PV claim references 消失。
 
 建立後切換 context：
 
@@ -338,7 +329,7 @@ Local 部署驗收重用操作者授權的 `simplematch-local`；
 bash scripts/manage-simplematch-live.sh verify
 ```
 
-這不是單純 `kubectl get nodes`。它會再次驗證 kind container identity、topology、labels、kubelet image GC、registry、StorageClass 與實際 PV affinity probe。
+這不是單純 `kubectl get nodes`。它會再次驗證 kind container identity、topology、labels、kubelet image GC、StorageClass 與實際 PV affinity probe。
 
 ### 7.3 刪除 cluster
 
@@ -351,57 +342,15 @@ bash scripts/manage-simplematch-live.sh delete
 
 這是 explicit rebuild 操作，不是每次 test 結束都要做。正常 resilience/certification cleanup 應保留 reusable cluster。
 
-`delete` 會保留 local registry cache；下一次 `create` 會建立新的 cluster generation。
+`delete` 會保留 host Docker images；下一次 `create` 會建立新的 cluster generation。
 
 ---
 
-## 8. Local OCI registry
+## 8. Local image ownership
 
-Registry 預設：
-
-- logical host: `localhost`
-- port: `5001`
-- container: `simplematch-local-registry`
-- image: `registry:3`
-- data volume: `simplematch-local-registry-data`
-- Docker network: `kind`
-
-Logical host 故意固定為 `localhost`，避免 local publication workflow 被改成向遠端 registry push。
-
-一般情況不需要手動管理 registry，因為 cluster manager 會處理。
-此 registry 是共用 canonical 資源；`create`、`connect` 或其他
-state-changing 操作前，必須先核對 Docker daemon、registry 與 kind
-cluster 身分、其他使用者的依賴，並取得該資源擁有者對本次操作的明確授權。
-故障排查時的可用命令如下，**列出命令不代表授權執行**：
-
-```bash
-bash scripts/manage-local-registry.sh create
-bash scripts/manage-local-registry.sh connect --cluster simplematch-live
-bash scripts/manage-local-registry.sh verify --cluster simplematch-live
-```
-
-只驗證 registry 本身：
-
-```bash
-bash scripts/manage-local-registry.sh verify --registry-only
-```
-
-移除 container 但保留 cache（仍會中斷其他 workload 的 registry
-存取）：也須先取得工作站／registry owner 對此次刪除的明確授權，
-確認 Docker daemon 與 container identity：
-
-```bash
-bash scripts/manage-local-registry.sh delete
-```
-
-連 data volume 一起刪除（**不可復原 registry 資料**）：執行前必須先確認
-Docker daemon、registry container/volume 的實際身分、其他工作負載依賴，
-並取得工作站擁有者對此次資料清除的明確授權。這不是一般 Local
-驗證或 cleanup 的步驟；不可對 canonical registry 逕行執行：
-
-```bash
-bash scripts/manage-local-registry.sh delete --purge-data
-```
+Local 不需要專案自行管理的 OCI Registry。手動部署使用原生 Docker、Kind
+與 Kustomize；正式 staging/production 的外部 digest-pinned 映像契約不變。
+既有歷史 Registry 資料不因原始碼退役而被刪除，清除仍須獨立授權。
 
 ---
 
@@ -413,7 +362,7 @@ bash scripts/manage-local-registry.sh delete --purge-data
 bash scripts/build-local-images.sh --list
 ```
 
-Inventory 是 build、publication、rendering 與 legacy kind-load 共用的來源，不應另外手動維護一份 image 清單。
+Inventory 是現有本機 build 入口的映像清單。
 
 ### 9.2 建立完整 image set
 
@@ -450,99 +399,30 @@ Script 會在 Spring image build 前驗證 local run image/platform。不要用�
 
 ---
 
-## 10. Image transport：registry 是 default
+## 10. 原生 Kind 映像匯入
 
-目前 Kubernetes image transport contract：
-
-```text
-registry   # default
-kind-load  # compatibility fallback
-```
-
-### 10.1 Registry path
-
-完整準備流程：
+自動驗收使用原有 Jupiter 入口，不需要手動準備映像。手動部署先確認 Docker
+daemon、操作者授權的 cluster、kubeconfig/context 及所有 eligible workers，
+並避免與其他固定 tag 的驗收同時進行。選定映像使用原生命令匯入，例如：
 
 ```bash
-bash scripts/prepare-local-kubernetes-images.sh \
-  --transport registry \
-  --tag local \
-  --cluster simplematch-live \
-  --image-lock out/local-images.lock
+kind load docker-image simplematch-matching:local --name simplematch-local
 ```
 
-Registry path 會驗證 cluster/registry integration、push canonical images，並產生 immutable digest lock。它 **不會** 執行 `normalize-local-images-for-kind.sh`。
+大量共用 Layers 的 CNB images 可使用原生 `docker image save --platform linux/amd64`
+合併封存，再以 `kind load image-archive` 逐 worker 匯入。匯入後仍須透過原有
+rollout 與 domain assertions 確認 workload；不得直接重啟不相容的 Matching session。
 
-### 10.2 Legacy kind-load fallback
+## 11. 原生 Manifest rendering
 
-```bash
-bash scripts/prepare-local-kubernetes-images.sh \
-  --transport kind-load \
-  --tag local \
-  --cluster simplematch-live
-```
-
-完整 kind-load fallback 會在需要時 normalize Spring Boot images，再執行 `kind load docker-image`。這條路徑保留是為了 compatibility，不是 registry path 的一部分。
-
-### 10.3 Matching-only transport
-
-```bash
-bash scripts/prepare-local-kubernetes-images.sh \
-  --transport registry \
-  --matching-only \
-  --tag local \
-  --cluster simplematch-live \
-  --image-lock out/matching-images.lock
-```
-
-Matching-only 是 renderer 明確支援的 partial profile。不要假設任意單一 service 的 partial lock 都能拿去 render 完整 local overlay。
-
----
-
-## 11. Digest lock 與 manifest rendering
-
-### 11.1 手動發布 images
-
-通常由 image preparation 或 certification runner 呼叫；需要獨立 debug 時可執行：
-
-```bash
-bash scripts/publish-local-images.sh --tag local --output out/local-images.lock
-```
-
-Lock 格式：
-
-```text
-service|source-image|registry-tag|registry-digest-reference
-```
-
-Runtime identity 使用最後一欄的 immutable digest reference，而不是 mutable `:local` tag。
-
-### 11.2 Render local manifest
-
-```bash
-bash scripts/render-local-kubernetes-manifest.sh \
-  --transport registry \
-  --artifact-image "$MARKET_REFERENCE_IMAGE_DIGEST" \
-  --image-lock out/local-images.lock \
-  --namespace simplematch-local \
-  --output out/simplematch-local.yaml
-```
-
-先由選定交易日的 JSON 與 checksum 建立並發布 OCI data image，將
-`MARKET_REFERENCE_IMAGE_DIGEST` 設為實際 local registry digest reference。
-Registry full render 會拒絕殘留的 mutable `:local` application image
-及未選定的 artifact image。輸出檔案採 atomic replacement，render 失敗
-不應破壞上一份有效輸出。
-
-Kind-load 模式保留 application tags，但需先載入選定的 daily OCI data image：
-
-```bash
-bash scripts/render-local-kubernetes-manifest.sh \
-  --transport kind-load \
-  --artifact-image simplematch-market-reference-data:local \
-  --namespace simplematch-local \
-  --output out/simplematch-local-kind-load.yaml
-```
+使用 `kubectl kustomize deploy/k8s/overlays/local` 檢查基準 manifest，並在
+操作者自有的 Kustomization 透過原生 `images` transformations 選定實際載入的
+daily OCI data image 與應用映像。不可直接部署未替換的 artifact placeholder。
+必須保留獨立核准的 artifact SHA-256、trading day、session ID、Matching image
+identity 及 immutable session ConfigMap；詳見
+[部署設定](../../deploy/k8s/README.md) 與
+[Local 驗收](../verification/local-production-like-certification.md)。
+渲染成功不代表部署或業務驗收通過。
 
 ---
 
@@ -587,14 +467,9 @@ Gradle `--dry-run` 只列出所選任務，不能證明前置閘門或 runtime �
 Runtime recovery 依所需 recovery property 選擇 focused diagnostic。驗收只涵蓋實際執行的
 failure/recovery path，不代表 production HA。
 
+### 13.3 依賴生命週期與故障恢復
 
-### 13.3 依賴服務故障範圍
-
-PostgreSQL 採 node-local RWO PVC，Kafka 採三個固定 broker 與 RF3/minISR2。
-元件恢復依現行 CDC 與部署驗收的實際業務斷言；Pod 或 process restart 不證明 worker-loss、
-跨節點 PVC takeover 或 production HA。任何整個 worker 的手動操作都必須另外取得
-cluster/worker owner 明確授權，確認該 worker 所有 workloads 的影響範圍；namespace
-ownership 不代表整個 worker 的操作權限。
+依現行 Spec 的故障模型執行既有 Native、CDC 與 Backend Acceptance 驗收。不得將 Pod restart、CDC process recovery 或既有 L3 結果宣稱為整個 Worker 或跨節點 PV takeover 的證據。任何 state-changing fault 都必須先確認資源所有權、隔離範圍及操作授權；不保留額外 marker 或獨立 worker-stop 診斷工具。
 
 ### 13.4 CDC 與 optional service recovery
 
@@ -607,48 +482,27 @@ Local Query 採單一 `Recreate` Pod，依 [Query](../../services/docs/query-ser
 
 ## 14. Read-only resource observations
 
-先確認授權的 Docker daemon、kind cluster、Kubernetes context 及 node 身分，再使用原生工具觀察資源。以下的 `cluster`、`context` 和 `node` 需設定成已核對的名稱：
-
-```bash
-docker system df
-docker buildx du
-kind get nodes --name "$cluster"
-kubectl --context "$context" get namespaces -l simplematch.io/lifecycle=disposable
-kubectl --context "$context" get pods --all-namespaces
-kubectl --context "$context" get pv
-docker exec "$node" du -xhd1 /var/lib/containerd
-docker exec "$node" crictl ps -a --state Exited
-docker exec "$node" crictl pods --state NotReady
-docker volume inspect simplematch-local-registry-data --format '{{.Mountpoint}}'
-```
-
-若 Docker storage backend 能直接存取 registry volume 的 mountpoint，可使用 `du -sh` 量測其使用量。
-如需比較清理前後的變化，應對同一 daemon、相同 Docker container IDs 的 nodes 使用相同指令。
-資源觀測是選用診斷，不影響 cluster 建立成功與否，也不授權任何清理；不要僅依磁碟用量判定是否重建。
-詳見[資源觀測契約](local-registry-resource-lifecycle.md#2-read-only-resource-observations)。
+先確認 Docker daemon、Kind cluster/context 與節點身分，再以原生工具觀察 `docker system df`、`docker buildx du`、`kubectl get namespaces,pods,pv` 與節點的 containerd／CRI 資源。這些是選擇性診斷，不是建立或刪除 cluster 的成功條件；不得因容量觀察而自動刪除資源。詳見[資源生命週期](local-resource-lifecycle.md#2-read-only-resource-observations)。
 
 ---
 
 ## 15. Routine cleanup
 
-**此預設清理不是「只清本次 run」的命令。** 腳本依
-`SIMPLEMATCH_CERTIFICATION_COMPOSE_PROJECT`（預設
-`simplematch-local-production-like`）關閉 Compose project **及其 volumes**，
-並刪除目標 kind cluster 上**全部**具有
+**此預設清理不是「只清本次 run」的命令。** 腳本刪除目標 kind cluster 上**全部**具有
 `simplematch.io/lifecycle=disposable` label 的 namespaces；
 它**不**以 `managed-by` 或 `run-id` 限定本次工作。
 之後還會對該 cluster **所有 kind worker** 執行 unused CRI image prune。
 
-執行前必須先確認 Docker daemon、Compose project、kind cluster/context 的
+執行前必須先確認 Docker daemon、kind cluster/context 的
 **實際身分**；列出所有符合該 lifecycle label 的 namespace，逐一核對
 `managed-by`、`run-id`、owner、是否已結束及其 PVC/PV／保留證據；
-同時審核 Compose volumes、所有 kind workers 的 image/cache 依賴。
+同時審核所有 kind workers 的 image/cache 依賴。
 只有上述**全部**資源均在本次明確授權的清理範圍內，
 且已取得各擁有者允許，才能執行預設清理。可先使用
 `--dry-run` 輔助預檢，但其輸出不代替獨立 inventory 或授權。
 若發現任何其他進行中、共用或身分不明的資源，**禁止執行此全域預設路徑**；
 改採逐一驗證身分的 exact run-owned cleanup。
-詳見[清理權責契約](local-registry-resource-lifecycle.md#1-cleanup-ownership-and-ordering)。
+詳見[清理權責契約](local-resource-lifecycle.md#1-cleanup-ownership-and-ordering)。
 
 完成上述 preflight 且取得授權後，才可執行：
 
@@ -658,18 +512,17 @@ bash scripts/simplematch-clean-local-disk.sh
 
 預設行為：
 
-1. 關閉指定的 local production-like Compose project 並移除其 volumes。
-2. 找出有 `simplematch.io/lifecycle=disposable` label 的 namespaces。
-3. 同步等待 namespace deletion 完成。
-4. 確認 run-owned PV claim references 已消失。
-5. 只有上述 lifecycle 完成後，才在 kind nodes 執行 unused CRI image prune。
-6. 保留 reusable kind cluster、registry cache、daemon-global caches 與其他 Docker projects。
+1. 找出有 `simplematch.io/lifecycle=disposable` label 的 namespaces。
+2. 同步等待 namespace deletion 完成。
+3. 確認 run-owned PV claim references 已消失。
+4. 只有上述 lifecycle 完成後，才在 kind nodes 執行 unused CRI image prune。
+5. 保留 reusable kind cluster、daemon-global caches 與其他 Docker projects。
 
 這個順序是 correctness requirement，不是效能優化。Kubernetes API observation 失敗不能被當成「資源不存在」。
 
 ### 15.1 看清理前後資源變化
 
-依第 14 節在清理前後執行相同的原生唯讀指令。
+依第 14 節使用相同的原生工具及相同資源身分進行觀察。
 
 ### 15.2 同時刪除 canonical cluster
 
@@ -680,15 +533,6 @@ bash scripts/simplematch-clean-local-disk.sh --delete-cluster
 ```
 
 這會透過 `manage-simplematch-live.sh delete` 執行 cluster deletion，而不是自行繞過 manager。
-
-### 15.3 清掉 registry data
-
-這會清除整個 local registry 的持久資料，不是淘汰單一舊 Image 的方式。必須先審核
-仍在使用的 digests、回滾版本及驗證證據，並取得工作站擁有者的明確授權。
-
-```bash
-bash scripts/simplematch-clean-local-disk.sh --purge-registry
-```
 
 ### 15.4 Aggressive cleanup
 
@@ -709,9 +553,9 @@ bash scripts/simplematch-clean-local-disk.sh --dry-run
 ## 16. Hard reset
 
 當 local environment 已嚴重漂移、需要從 repository-owned runtime state 重新開始時才使用。
-**本工具預設會刪除 canonical kind cluster 並清除 registry data。任何 hard reset
+**本工具預設會刪除 canonical kind cluster 。任何 hard reset
 （包括 `--yes`）均須先由工作站擁有者明確批准本次破壞性範圍，
-逐項核對 Docker daemon、canonical cluster/context、registry volume、
+逐項核對 Docker daemon、canonical cluster/context、
 其他 projects 與應保留的 evidence；本節列出高風險維護操作，不能視為操作授權。**
 目前文件審查不執行下列任何命令：
 
@@ -722,9 +566,7 @@ bash scripts/hard-reset-local.sh
 預設 hard reset 會移除：
 
 - canonical `simplematch-live` kind cluster
-- canonical local-certification Compose project
-- 明確選定的額外 SimpleMatch clusters/projects
-- local registry container 與 registry data
+- 明確選定的額外 SimpleMatch clusters
 - 未被 container 使用的 SimpleMatch-tagged host images
 - repository-generated build/evidence state
 
@@ -751,12 +593,6 @@ HARD-RESET-SIMPLEMATCH
 bash scripts/hard-reset-local.sh --yes
 ```
 
-### 16.3 保留 registry cache
-
-```bash
-bash scripts/hard-reset-local.sh --keep-registry-cache
-```
-
 ### 16.4 保留 build/evidence state
 
 ```bash
@@ -773,7 +609,7 @@ bash scripts/hard-reset-local.sh --aggressive-unused-docker
 
 ### 16.6 Scope ambiguity 會 fail closed
 
-若 Docker daemon 上還存在沒有列入本次 reset scope 的 `simplematch*` kind cluster 或 Compose project，hard reset 會拒絕開始。這是刻意的安全邊界，避免共用 registry/build state 被某一個 runtime 單方面清除。
+若 Docker daemon 上還存在沒有列入本次 reset scope 的 `simplematch*` kind cluster，hard reset 會拒絕開始。這是刻意的安全邊界，避免共用 images/build state 被某一個 runtime 單方面清除。舊的非 Kind SimpleMatch runtime 不由此腳本管理；若仍存在，operator 必須另行退役，才可清除共用 build state。
 
 ---
 
@@ -818,7 +654,7 @@ image build，使用第 9 節的 focused image commands。
 bash scripts/build-local-images.sh --service risk-service --tag local
 ```
 
-若要做完整 Kubernetes deploy/certification，仍應讓 image publication 產生完整受支援的 lock profile，不要把任意單 service partial lock 當成 full overlay lock。
+完整 Kubernetes 驗收由既有 Jupiter 入口準備所需映像並執行業務驗證。手動部署依第 10 節使用原生 Kind 匯入。
 
 ### 17.3 日常修改 Matching
 
@@ -834,7 +670,7 @@ Matching-focused 驗證僅證明實際選取的行為，不代表完整部署驗
 ### 17.4 一般測試結束後
 
 一般測試結束後**不要直接執行全域預設清理**。
-預設清理會關閉 Compose project、刪除所有
+預設清理仍會刪除所有
 lifecycle-labelled disposable namespaces 並 prune 整個 kind cluster 的
 unused CRI images。必須先完成[§15 清理範圍盤點與逐一授權](#15-routine-cleanup)；
 否則只清理該測試確切擁有的 resources。以下僅是已完成 preflight
@@ -844,7 +680,7 @@ unused CRI images。必須先完成[§15 清理範圍盤點與逐一授權](#15-
 bash scripts/simplematch-clean-local-disk.sh
 ```
 
-不要每次都 hard reset，也不要每次都 delete canonical cluster。Reusable cluster 的目的就是保留穩定 lab，並透過原生工具觀察殘留狀態。
+不要每次都 hard reset，也不要每次都 delete canonical cluster。Reusable cluster 的目的就是保留穩定 lab，並用 lifecycle cleanup 與原生資源觀察 觀察殘留狀態。
 
 ---
 
@@ -884,19 +720,7 @@ kubectl config current-context
 來修復前置條件；測試只管理本次 scenario 的 namespace 與 PV，
 不建立或刪除 Local cluster。
 
-### 18.4 Registry verify 失敗
-
-依序檢查：
-
-```bash
-bash scripts/manage-local-registry.sh verify --registry-only
-bash scripts/manage-local-registry.sh connect --cluster simplematch-live
-bash scripts/manage-local-registry.sh verify --cluster simplematch-live
-```
-
-不要把 logical registry host 改成 remote hostname；local workflow 只允許 `localhost:<port>`。
-
-### 18.5 Publisher 說 local image 不存在
+### 18.5 缺少本機映像
 
 先查看 inventory：
 
@@ -910,13 +734,9 @@ bash scripts/build-local-images.sh --list
 bash scripts/build-local-images.sh --service <service> --tag local
 ```
 
-### 18.6 Registry render 拒絕 partial lock
+### 18.7 資源觀察無法比較
 
-這通常不是 renderer bug。Full local overlay 要求完整 lock；目前另外明確支援 Matching-only profile。任意 service subset 不應被默認成有效 runtime identity。
-
-### 18.7 資源量測無法比較
-
-如果 cluster 被刪除重建，即使 node 名稱相同，Docker container IDs 也已變更。確認量測對象的身分一致後再比較。
+只比較同一 Docker daemon、已確認的 Kind generation 與同一組節點；cluster 重建後重新以原生指令觀察，不以舊資料作為自動刪除依據。
 
 ### 18.8 Routine cleanup 沒刪掉舊 namespace
 
@@ -947,14 +767,14 @@ test -w "$VCPKG_ROOT" && echo writable || echo read-only
 
 1. **Namespace ownership 看 label，不看 prefix。** `simplematch.io/lifecycle=disposable` 是 routine deletion authority。
 2. **先等 namespace/PV lifecycle 完成，再 prune node image cache。** 不要平行化這兩個步驟。
-3. **Registry runtime identity 使用 digest，不使用 mutable `:local`。** `:local` 只是 source/build identity。
-4. **`kind-load` 是 compatibility fallback。** Registry path 不應執行 legacy normalizer。
+3. **Matching session identity 使用實際 image digest，而非 mutable tag。** 外部正式部署仍須使用 digest-pinned image。
+4. **Local 使用原生 Kind 匯入原始映像。** 替換前確認所有 eligible nodes 已載入選定版本。
 5. **每次認證使用新證據目錄。** 選定階段在本次執行，建置工具繼續使用自己的快取。
 6. **Focused verification 僅證明所選範圍。** 省略必要契約檢查不能得到完整 Local PASS；Spec 驗收可採相容且來源一致的證據。
 7. **不要直接刪 containerd snapshot files。** 讓 Kubernetes、kubelet 與 containerd 管理 runtime lifecycle。
 8. **Routine cleanup 與 hard reset 是不同工具。** 前者維持 reusable lab；後者是重建手段。
 9. **Daemon-global prune 必須是明確 aggressive opt-in。** 不能因為資源目前 unused 就假設屬於 SimpleMatch。
-10. **Local pass 不等於 production certification。** Local kind、local registry、local storage 與 bounded workload 只能證明 repository-owned local contract。
+10. **Local pass 不等於 production certification。** Local kind、local storage 與 bounded workload 只能證明 repository-owned local contract。
 
 ---
 
@@ -965,7 +785,7 @@ test -w "$VCPKG_ROOT" && echo writable || echo read-only
 - `README.md`：系統目標與 service landscape。
 - `docs/development/dependencies.md`：Java/Gradle、CMake、vcpkg 與 dependency policy。
 - `deploy/k8s/README.md`：local/staging/production overlays、Secrets、Matching fleet 與 local cluster contract。
-- `docs/operations/local-registry-resource-lifecycle.md`：local registry、digest transport、baseline 與 cleanup 設計。
+- `docs/operations/local-resource-lifecycle.md`：原生映像匯入、資源觀察與 cleanup 設計。
 - `docs/verification/local-production-like-certification.md`：local gate 與 staging/production certification boundary。
 - `config/market-reference/README.md`：Market Reference builder。
 - `docs/verification/risk-matching-command-e2e.md`：Risk-to-Matching accepted-command E2E。

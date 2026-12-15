@@ -68,7 +68,7 @@ owns the UMD source/gRPC contract, #285 the Local startup boundary, and
 The current Unified Market Data source and Local contract belong to
 [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md),
 [`services/unified-market-data`](../../services/unified-market-data) and
-[`KubernetesUnifiedIsolation`](../../tools/kubernetes-tests/src/integrationTest/java/com/simplematch/tools/kubernetes/KubernetesUnifiedIsolation.java).
+[`KubernetesUnifiedIsolation`](../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesUnifiedIsolation.java).
 Component-level CDC success is neither the Unified fault acceptance gate nor
 a substitute for the blocked #285 deployment prerequisites.
 

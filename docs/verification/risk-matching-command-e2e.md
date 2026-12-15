@@ -111,12 +111,13 @@ the platform prerequisites. Native BootBuildImage and Docker tasks build
 the application/helper images. The selected live test depends on its required
 image tasks. Local image producers retain native task ordering to respect the
 shared daemon capacity, without requiring unrelated image builds when one
-image is selected. Local BootBuildImage produces the original CNB image under
-the final verification tag; Hosted retains its existing build and normalization
-sequence while allowing native same-job Docker and CNB cache reuse. The
+image is selected. Both environments use BootBuildImage to produce original
+CNB images under the final verification tag and share their layers in one
+native Docker archive, imported one worker at a time. Hosted retains its
+existing build ordering and same-job Docker and CNB cache reuse. The
 fixture-publisher and Matching targets share the same native builder stage.
 No cross-run image cache is configured. Actual selected workload readiness and
-business execution qualify the Local transport.
+business execution qualify each environment's transport separately.
 No build receipt or source attestation is maintained.
 Backend Acceptance submits independent owner migrations together after
 PostgreSQL bootstrap and starts Kafka topic provisioning as soon as Kafka is
@@ -126,9 +127,9 @@ observation so the existing startup timeout is not extended. Nested Job
 timings measure creation to terminal observation, including overlapping work;
 they must not be added to the enclosing elapsed bootstrap phase.
 Read the Matching image digest once for its session/Open Barrier
-contract. Native Docker selects `linux/amd64` during export. Local exports
-the selected original CNB images in one archive to share common layers;
-other images and Hosted retain individual archives. Digest-only references
+contract. Native Docker selects `linux/amd64` during export. Both environments
+export the selected original CNB images in one archive to share common layers;
+other tagged images retain individual archives. Digest-only references
 retain exact node pulls. Kind imports one archive into one worker at a time
 to bound memory. Actual readiness, Job completion and business
 assertions establish execution, not per-worker probes or Pod image-ID checks.

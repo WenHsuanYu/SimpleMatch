@@ -19,21 +19,11 @@ case "$tool:$*" in
   'docker:info'|'docker:system df') exit 0 ;;
   'docker:info --format {{.DockerRootDir}}') printf '%s\n' /var/lib/docker; exit 0 ;;
   'findmnt:-T /var/lib/docker -no FSTYPE') printf '%s\n' ext4; exit 0 ;;
-  'docker:compose version') exit 1 ;;
   'docker:ps -aq --filter label=io.x-k8s.kind.cluster='*)
     [[ "$HARD_RESET_SCENARIO" != observation-failed ]] || exit 42
     ;;
   'docker:ps -aq --filter label=io.x-k8s.kind.cluster') ;;
-  'docker:ps '*|'docker:volume ls -q'|'docker:network ls '*|'docker:image ls '*) exit 0 ;;
-  'docker:inspect simplematch-local-registry')
-    [[ "$HARD_RESET_SCENARIO" == registry-refused ]]
-    exit $?
-    ;;
-  'docker:volume inspect '*) exit 1 ;;
-  'docker:rm --force simplematch-local-registry')
-    printf '%s\n' 'registry deletion refused' >>"$HARD_RESET_CALLS"
-    exit 42
-    ;;
+  'docker:ps '*|'docker:image ls '*) exit 0 ;;
   'docker:inspect '*)
     case "$*" in
       *io.x-k8s.kind.cluster*) printf '%s\n' simplematch-live ;;

@@ -69,9 +69,13 @@ Implementation and acceptance criteria:
   resource identity required by a domain oracle or cleanup.
 - Use Docker, BuildKit, Paketo and kind's supported image and cache paths.
   Preserve platform selection, pinned inputs and Matching session identity.
-  Retire image normalization only after successful native import and actual
-  workload execution establish a replacement. Respect the existing memory
-  constraints; do not add custom image caches, OCI checks or registry paths.
+  The original CNB images and native batched archive import established by
+  Local execution replace the historical Docker Desktop flattening workaround.
+  The owner selected the same path for Hosted CI, without retaining a
+  normalization fallback. Hosted qualification still requires its actual
+  workload and cleanup; Local results do not certify Hosted or an untested
+  Preserve State rollout. Respect the existing memory constraints; do not add
+  custom image caches, OCI checks or registry paths.
 - Validate the affected native tasks and independent safety oracles before
   removing redundant tests. Run complete Backend Acceptance on equivalent
   Local inputs, confirm cleanup and compare elapsed times with the baseline.

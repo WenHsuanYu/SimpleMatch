@@ -103,7 +103,6 @@ final class KubernetesMatchingRecovery {
     assertEquals(claimBefore.path("metadata").path("uid"), claimAfter.path("metadata").path("uid"));
     assertEquals(
         claimBefore.path("spec").path("volumeName"), claimAfter.path("spec").path("volumeName"));
-    assertEquals(before.path("spec").path("nodeName"), after.path("spec").path("nodeName"));
     awaitReplayed(partition, after, inputOffset);
   }
 

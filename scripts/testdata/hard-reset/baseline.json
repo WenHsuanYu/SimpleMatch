@@ -44,15 +44,6 @@
     "mutations": []
   },
   {
-    "scenario": "registry-refused",
-    "status": 42,
-    "message": "Remove local registry through registry manager",
-    "mutations": [
-      "verified kind deletion",
-      "registry deletion refused"
-    ]
-  },
-  {
     "scenario": "namespace-api-failed",
     "runner": "simplematch-clean-local-disk.sh",
     "arguments": [

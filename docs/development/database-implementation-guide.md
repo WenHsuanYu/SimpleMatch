@@ -48,7 +48,7 @@ not rely on implicit `public`.
 | Runtime datasource          | Runtime services use owner schemas and explicit Hikari pool sizing; Account and Query use the shared DataSource adapter, other services construct their own pool. |
 | Canonical Account identity  | Account JDBC readers/writers bind and rehydrate `java.util.UUID` values matching the Account-domain `AccountId`.                                                                                   |
 | Market-reference authority | The offline `tools/market-reference-builder` emits the approved artifact consumed by Risk and Matching; no runtime owner schema or publication outbox exists.                                  |
-| Outbox connector            | Compose/Kubernetes connector configuration uses schema-qualified owner outbox tables.                                                                                                               |
+| Outbox connector            | CDC JSON and Kubernetes connector configuration use schema-qualified owner outbox tables.                                                                                                           |
 | Migration tests             | Service integration tests validate fresh V1 schemas, constraints, effective authorization and transaction behavior.                                                                |
 | Java Verification (Flyway verification) | All registered Flyway services, including Query Service, migrate into one CI database while retaining independent owner schemas and independent `flyway_schema_history`.                         |
 

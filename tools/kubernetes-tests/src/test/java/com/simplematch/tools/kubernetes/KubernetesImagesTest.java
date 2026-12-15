@@ -6,28 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class KubernetesImagesTest {
   @TempDir Path directory;
-
-  @Test
-  void batchesOnlySelectedLocalBootImages() {
-    final String account = "simplematch/account-service:verification-local";
-    final String risk = "simplematch/risk-service:verification-local";
-    final String matching = "simplematch-matching:verification-local";
-    final String unified = "simplematch/unified-market-data:verification-local";
-    final String postgres = "postgres@sha256:" + "a".repeat(64);
-    final var selected = List.of(postgres, matching, account, risk, unified);
-    final var bootImages = Set.of(account, risk, "simplematch/query-service:verification-local");
-
-    assertEquals(List.of(List.of(postgres), List.of(matching), List.of(unified),
-        List.of(account, risk)), KubernetesImages.importBatches(selected, bootImages));
-    assertEquals(selected.stream().map(List::of).toList(),
-        KubernetesImages.importBatches(selected, Set.of()));
-  }
 
   @Test
   void onlySelectsWorkersBelongingToTheOwnedKindCluster() throws Exception {

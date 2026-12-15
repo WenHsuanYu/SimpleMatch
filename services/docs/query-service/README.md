@@ -97,7 +97,7 @@ and their snapshot/startup/negative-policy tests. These verify authorization
 before selection, policy immutability and credential rejection, unknown
 methods, operator separation, mixed-owner results, snapshot interleavings,
 database failures. The independently selected
-[Kubernetes policy-replacement owner](../../../tools/kubernetes-tests/src/testFixtures/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
+[Kubernetes policy-replacement owner](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
 verifies normal stop, effective policy transitions, retired credentials and
 Account-source catch-up.
 

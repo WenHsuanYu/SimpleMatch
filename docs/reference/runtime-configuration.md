@@ -315,15 +315,10 @@ and [Local operation guide](../../services/docs/platform/unified-market-data-loc
 
 ## Local CDC verification harness
 
-The following environment variables belong only to the local/CI CDC verification harness. They are
-not Spring `Environment` properties and do not create a second runtime configuration authority for
-Risk or Account services:
-
-- `SIMPLEMATCH_CONNECT_OFFSET_FLUSH_INTERVAL_MS` sets the Compose offset-flush interval.
-  The optional profile is `deploy/compose/kafka-connect.local.yml`.
-  The default is `60000` milliseconds.
-  The Testcontainers CDC test owns its own worker configuration and verifies a source checkpoint
-  before publication, then confirms it remains unchanged before the controlled crash.
+The Testcontainers CDC test owns its worker configuration and registers the Risk and Account
+connector documents under [`deploy/cdc/`](../../deploy/cdc/). It verifies a source checkpoint
+before publication, then confirms it remains unchanged before the controlled crash.
+Kubernetes deployment retains its own connector ConfigMaps and runtime configuration authority.
 
 ## Local Kubernetes verification lifecycle
 
@@ -335,6 +330,13 @@ either. Only the Hosted business runner owns a private disposable cluster.
 Both refuse incompatible inventories; no state or incremental mode exists. See the
 [persistent Local cluster](../verification/local-production-like-certification.md#persistent-local-cluster)
 for ownership, prerequisites and cleanup.
+
+Local and Hosted Kind cluster creation selects the native kube-proxy `nftables`
+mode in [`deploy/kind/local-four-node.yaml`](../../deploy/kind/local-four-node.yaml).
+This changes Service proxying only; kindnet and the Docker host firewall backend
+remain unchanged. Existing Local clusters require an operator-authorized
+ConfigMap update and kube-proxy rollout; the creation file alone does not change
+their effective mode. See the [Kubernetes nftables compatibility guidance](https://kubernetes.io/docs/reference/networking/virtual-ips/#nftables-proxy-mode).
 
 ## Change Policy
 

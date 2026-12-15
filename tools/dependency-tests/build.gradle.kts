@@ -70,7 +70,7 @@ tasks.withType<Test>().configureEach {
     })
     inputs.file("src/testFixtures/resources/postgres-contracts.json")
     inputs.files(listOf("risk-service", "account-service").map {
-        rootProject.file("deploy/compose/$it-outbox-connector.json")
+        rootProject.file("deploy/cdc/$it-outbox-connector.json")
     })
     inputs.file(rootProject.file("scripts/check-service-schema-contracts.sql"))
 }

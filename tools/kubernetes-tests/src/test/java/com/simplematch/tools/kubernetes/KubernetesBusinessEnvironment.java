@@ -63,12 +63,6 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
     generatedRiskSecret = null;
   }
 
-  void verifyInitialMatchingFleet() throws Exception {
-    kind.client().requireMatchingFleet(kind.namespace(),
-        images.replacements().get("simplematch-matching:local"),
-        target.run().evidence().resolve("matching-fleet-initial.log"));
-  }
-
   @Override
   public void preflight() throws Exception {
     final String expected = credentials == null ? "risk-command" : "backend-acceptance";

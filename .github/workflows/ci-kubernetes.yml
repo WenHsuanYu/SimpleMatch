@@ -29,7 +29,7 @@ on:
       - 'config/**'
       - 'deploy/k8s/**'
       - 'deploy/kind/**'
-      - 'deploy/compose/**'
+      - 'deploy/cdc/**'
       - 'deploy/docker/**'
       - 'scripts/**'
       # Documentation with no selected build or verification inputs.
@@ -83,6 +83,9 @@ jobs:
           sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
           kind version
           kubectl version --client
+      - name: Verify local image build contracts
+        shell: bash
+        run: bash scripts/test-local-image-build.sh
       - name: Validate manifests and verify risk command in run-owned kind
         shell: bash
         run: |
@@ -143,10 +146,14 @@ jobs:
           path: |
             ${{ runner.temp }}/host-capacity-${{ github.run_id }}-${{ github.run_attempt }}.txt
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/image-import.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-job.json
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-pods.json
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/postgres-bootstrap-*.log
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/account-service-flyway-*.log
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/risk-service-flyway-*.log
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/postgres-publications-*.log
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/postgres-publication-readiness-*.log
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics-*.json
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/matching-open-barrier-fixture-*.log
+            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/risk-matching-e2e-verifier-*.log
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics-*.log
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics-setup.txt
             out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/setup-node-*.log

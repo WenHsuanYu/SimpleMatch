@@ -38,11 +38,11 @@ These instructions apply to the whole repository.
   mandatory tests for its internal mechanics or hypothetical faults outside
   the current Local failure model. Preserve independent domain correctness,
   security and intentional fault/recovery oracles.
-- For local resource cleanup, follow the [resource lifecycle rules](docs/operations/local-registry-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
+- For local resource cleanup, follow the [resource lifecycle rules](docs/operations/local-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
   Verify ownership and authorization before cleanup. Use exact identities for manual removal.
   Prefer native kubelet image GC; use `scripts/simplematch-clean-local-disk.sh` only for authorized exceptional cluster-wide CRI pruning under the documented ownership and namespace/PV checks.
   Keep daemon-wide Docker prune, broad selectors outside that workflow, and direct containerd snapshot deletion out of agent cleanup.
-  Get separate explicit approval for registry manifest deletion and actual garbage collection.
+  Do not remove historical registry resources; registry manifest deletion and actual garbage collection require separate explicit approval.
 - For Kafka-backed project verification, follow the
   [Kafka verification diagnostics](docs/agents/kafka-verification-diagnostics.md)
   before launching the run.
@@ -139,5 +139,5 @@ Follow the development workflow if no applicable skill is available or permitted
   verification runs sharing a Docker daemon. Trust native import and actual workload
   readiness, Job completion and domain assertions. Do not add image execution
   probe Pods or repeat OCI, runtime platform or image-ID verification.
-  Follow [kind image execution and recovery](docs/operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
+  Follow [kind image execution and recovery](docs/operations/local-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
 - Obtain explicit authorization from the workstation owner before you delete or rebuild the canonical kind cluster.

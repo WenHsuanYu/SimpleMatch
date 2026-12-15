@@ -64,7 +64,7 @@ Ordinary Local and Hosted verification do not require an empty Kind inventory.
 See the [Local lifecycle](../../docs/development/development-workflow.md#incremental-local-kubernetes-development).
 
 `create` refuses any existing Kind cluster or a failed cluster observation before
-registry or cluster mutation. `verify` checks the topology, worker labels, kind
+cluster mutation. `verify` checks the topology, worker labels, kind
 container mapping, StorageClass, and a disposable PVC/Pod probe that confirms the provisioned PV
 contains node affinity. `delete` is reserved for a **separately authorized destructive**
 rebuild or cutover after preserving evidence and checking the full blast radius.
@@ -123,9 +123,9 @@ Update version pins together with the upstream compatibility review and the loca
 | Gradle wrapper | 9.7.0 | `gradle/wrapper/gradle-wrapper.properties` |
 | Spring Boot | 4.1.0 | `gradle/libs.versions.toml` |
 | vcpkg | 2026.07.29 | `ci-native.yml`, `Dockerfile.matching` |
-| Apache Kafka | 4.4.0 | `kafka-kraft.yaml` and local Compose profile |
+| Apache Kafka | 4.4.0 | `kafka-kraft.yaml` and CDC Testcontainers fixtures |
 | PostgreSQL | 18.4 | `postgresql.yaml` and Java Verification database checks |
-| Debezium Kafka Connect | 3.6.0.Final | `debezium-kafka-connect-local.yaml` and local Compose profile |
+| Debezium Kafka Connect | 3.6.0.Final | `debezium-kafka-connect-local.yaml` and CDC Testcontainers fixtures |
 | Matching build base | Ubuntu 26.04 LTS | `Dockerfile.matching` |
 
 For a Local Kafka upgrade with retained storage, keep the StatefulSet `OnDelete` strategy and
@@ -322,11 +322,10 @@ source-bound deployment evidence, not a separate Fresh Kind campaign.
 without a live cluster. See the [validation scope](../../docs/verification/manifest-validation.md). The normal recovery procedure is in
 [Matching fleet recovery](../../services/docs/platform/matching-fleet-recovery.md).
 
-The five-owner live check is `scripts/verify-matching-fleet-live.sh` and requires
-real digest-pinned images or the exact selected Local image, current per-ordinal
-Lease holders with process incarnations, and Bound ReadWriteOncePod PVCs.
-Select `--allow-shared-node` for the three-worker Local cluster. This focused
-check is not a substitute for the full Gate 4 stress verification. The complete Kafka, PostgreSQL, and external
+Use native StatefulSet rollout status for readiness and the existing five-owner
+business acceptance for partition processing, unchanged fleet identity and
+recovery. Manifest validation retains the required storage and topology policy.
+The complete Kafka, PostgreSQL, and external
 QuickFIX sequence is recorded in
 [Production Live Certification](../../docs/verification/local-production-like-certification.md).
 

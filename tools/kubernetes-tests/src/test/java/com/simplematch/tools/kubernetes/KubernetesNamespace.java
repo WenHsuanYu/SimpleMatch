@@ -79,10 +79,8 @@ final class KubernetesNamespace {
           "preconditions", Map.of("uid", uid, "resourceVersion", version.asText()));
       client.run(new ObjectMapper().writeValueAsString(options), "delete", "--raw",
           "/api/v1/namespaces/" + name, "-f", "-");
-      if (observedOwner().isPresent()) {
-        client.execute("", Duration.ofMinutes(3), "wait", "--for=delete",
-            "namespace/" + name, "--timeout=120s").checked();
-      }
+      client.execute("", Duration.ofMinutes(3), "wait", "--for=delete",
+          "namespace/" + name, "--timeout=120s").checked();
       if (observedOwner().isPresent()) {
         throw new IllegalStateException("Run-owned namespace is still present");
       }

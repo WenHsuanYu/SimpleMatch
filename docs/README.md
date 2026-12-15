@@ -62,7 +62,7 @@ ADR／plan 的待辦適用性須依現行 source、有效決策和 Local 驗收�
 
 - [繁體中文操作手冊](operations/operation-manual.zh-TW.md)：完整本機 lab 的建置、操作、認證、觀測與清理入口；首次做最小開發驗證可先走[本機開發](onboarding/local-development.md)。
 - [Market Reference 每日建置](operations/market-reference-approval-workflow.md)：唯一 FINAL artifact 與交付。
-- [本機 registry 與資源生命週期](operations/local-registry-resource-lifecycle.md)：映像、建置快取、digest 保留、namespace ownership 與清理順序。
+- [本機映像與資源生命週期](operations/local-resource-lifecycle.md)：映像、建置快取、digest 保留、namespace ownership 與清理順序。
 
 ### 目前的驗證與驗收入口
 
@@ -86,7 +86,7 @@ AI 協作者先依根目錄 [AGENTS.md](../AGENTS.md) 執行 repository 工作�
 
 - 進行領域探索、命名或決策修改時，讀[領域文件規則](agents/domain.md)。
 - 查找或同步工作狀態時，讀 [Issue tracker](agents/issue-tracker.md)；處理 triage 時再讀 [label 對應](agents/triage-labels.md)。
-- 執行會套用 Compose、Docker、kind 或 Kubernetes 資源的測試前，完成適用的[部署測試預檢](development/development-workflow.md#deployment-tests)。
+- 執行會套用 Docker、kind 或 Kubernetes 資源的測試前，完成適用的[部署測試預檢](development/development-workflow.md#deployment-tests)。
 
 ## 依系統主題交叉查找
 

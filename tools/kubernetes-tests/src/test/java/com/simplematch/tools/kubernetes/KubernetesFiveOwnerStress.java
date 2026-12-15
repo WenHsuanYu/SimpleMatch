@@ -139,9 +139,6 @@ final class KubernetesFiveOwnerStress {
     }
     final var afterAudit = audit.snapshot();
     KubernetesGatewayAdmissionAudit.requireUnchanged(audit.baseline(), afterAudit);
-    target.client().requireMatchingFleet(target.namespace(),
-        "simplematch-matching:" + context.settings().tag(),
-        evidence.resolve("matching-fleet-after.log"));
     assertEquals(fleetIdentity(initialFleet),
         fleetIdentity(target.client().read("get", "pod,lease,pvc", "-o", "json")),
         "The five Matching Pods, containers, Leases and PVCs must survive the no-fault load");
@@ -174,7 +171,14 @@ final class KubernetesFiveOwnerStress {
           incarnation += ":" + containerIdentities;
         } else if ("Lease".equals(kind)) {
           final String holder = resource.at("/spec/holderIdentity").asText();
-          assertTrue(!holder.isBlank());
+          final String podName = "matching-" + name.charAt(name.length() - 1);
+          final var pod = java.util.stream.StreamSupport.stream(resources.spliterator(), false)
+              .filter(value -> "Pod".equals(value.path("kind").asText())
+                  && podName.equals(value.at("/metadata/name").asText()))
+              .findFirst().orElseThrow();
+          assertTrue(holder.matches(java.util.regex.Pattern.quote(
+              podName + ":" + pod.at("/metadata/uid").asText() + ":") + "[0-9a-f]{32}"),
+              "Lease holder must identify the corresponding Matching Pod and incarnation");
           incarnation += ":" + holder;
         }
         assertTrue(result.putIfAbsent(kind + "/" + name, incarnation) == null);

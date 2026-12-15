@@ -118,7 +118,7 @@ final class KubernetesImages {
 
   private void importImages(KindEnvironment kind, VerificationContext run, List<String> workers,
       List<String> selected) throws Exception {
-    for (var batch : importBatches(selected, kind.ownsCluster() ? Set.of() : bootImages)) {
+    for (var batch : importBatches(selected, bootImages)) {
       final String image = batch.getFirst();
       // A digest-only Docker archive can lose the repository name. Let CRI pull
       // the exact pinned registry reference instead of importing an anonymous alias.
@@ -151,7 +151,7 @@ final class KubernetesImages {
     }
   }
 
-  static List<List<String>> importBatches(List<String> selected, Set<String> bootImages) {
+  private static List<List<String>> importBatches(List<String> selected, Set<String> bootImages) {
     final var batches = new ArrayList<List<String>>();
     final var bootBatch = selected.stream().filter(bootImages::contains).toList();
     for (String image : selected) {

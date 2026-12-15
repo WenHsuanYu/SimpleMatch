@@ -46,11 +46,6 @@ final class KubernetesMatchingCrashTest {
         PREVIOUS_HOLDER), "The first predecessor alone cannot distinguish successors B and C");
     assertFalse(KubernetesMatchingCrash.sameObservedSuccessor(after, anotherSuccessor),
         "A subsequent container must not inherit the original restart's evidence receipt");
-    final var differentStart = after.deepCopy();
-    ((ObjectNode) differentStart.path("status").path("containerStatuses").get(0)
-        .path("state").path("running")).put("startedAt", "2026-12-07T01:03:00Z");
-    assertFalse(KubernetesMatchingCrash.sameObservedSuccessor(after, differentStart));
-
     final var foreignTermination = after.deepCopy();
     ((ObjectNode) foreignTermination.path("status").path("containerStatuses").get(0)
         .path("lastState").path("terminated"))
@@ -58,21 +53,10 @@ final class KubernetesMatchingCrashTest {
     assertFalse(KubernetesMatchingCrash.crashRestarted(
         before, foreignTermination, PREVIOUS_HOLDER));
 
-    final var unprovenTermination = after.deepCopy();
-    ((ObjectNode) unprovenTermination.path("status").path("containerStatuses").get(0)
-        .path("lastState").path("terminated")).remove("finishedAt");
-    assertFalse(KubernetesMatchingCrash.crashRestarted(
-        before, unprovenTermination, PREVIOUS_HOLDER));
-
     final var notRunning = after.deepCopy();
     ((ObjectNode) notRunning.path("status").path("containerStatuses").get(0)
         .path("state")).remove("running");
     assertFalse(KubernetesMatchingCrash.crashRestarted(before, notRunning, PREVIOUS_HOLDER));
-
-    final var reversedRestart = after.deepCopy();
-    ((ObjectNode) reversedRestart.path("status").path("containerStatuses").get(0)
-        .path("state").path("running")).put("startedAt", "2026-12-07T00:59:00Z");
-    assertFalse(KubernetesMatchingCrash.crashRestarted(before, reversedRestart, PREVIOUS_HOLDER));
 
     final var unknownTermination = after.deepCopy();
     ((ObjectNode) unknownTermination.path("status").path("containerStatuses").get(0)

@@ -291,13 +291,12 @@ Complete the applicable validation steps below.
 Before you apply deployment resources or inject a deployment fault, verify the prerequisites for the selected runtime and operation.
 
 - **Docker.** Verify that the selected Docker daemon and context are usable.
-- **Compose.** Verify the Docker prerequisites. Identify the Compose project and configuration you will apply.
 - **kind.** Verify the cluster and Kubernetes context.
   Verify Docker availability when the operation creates a cluster, loads images, or manages node containers.
 - **Kubernetes.** Verify API access, context, and namespace. Apply requirements for local Docker and node topology only when the operation needs them.
 
 Before a live change, fault injection, or cleanup, verify the exact target and who owns it.
-For cleanup, follow the [resource lifecycle rules](../operations/local-registry-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
+For cleanup, follow the [resource lifecycle rules](../operations/local-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
 For certification, follow the selected runbook for source and image identity, topology, evidence, and cleanup.
 Prefer the incremental development loop below for focused application changes
 in an authorized reusable development environment. Verify ownership and current
@@ -308,7 +307,7 @@ For normal Kind bootstrap, use native readiness; collect control-plane
 details on failure rather than adding repeated stability gates.
 For Local scenarios, use native AMD64 image acquisition and import,
 then actual workload readiness and business assertions. Follow the
-[kind image transport and recovery guidance](../operations/local-registry-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
+[kind image transport and recovery guidance](../operations/local-resource-lifecycle.md#kind-worker-image-execution-and-recovery).
 When creating kind on Docker Desktop, share only `/tmp/simplematch-kubernetes-coordination` for this operation.
 Verify its private permissions and ownership before sharing it with the VM.
 The Kubernetes Jupiter preflight verifies required inputs, identities, and runtime prerequisites.
@@ -356,8 +355,7 @@ per-process FD limits and system-wide file handles are distinct. FD references
 are not unique kernel objects; a high snapshot alone does not prove a leak.
 Do not add permanent FD inventories or gates or weaken OOM monitoring.
 
-Use the existing image transport for that environment. Prefer immutable
-registry references where already supported; for direct Kind import, load
+For Local Kind deployments, load
 the current image under the selected local tag into every eligible node
 before replacing the affected workload. Keep the current Local tag and
 serialization policy. A load alone does not update existing containers.
@@ -375,7 +373,7 @@ use an isolated scenario with the required initial state instead.
 
 Leave unused node images to native kubelet image garbage collection; do not
 add an image manager or prune after each rollout. Follow the
-[image-cache policy](../operations/local-registry-resource-lifecycle.md#6-kubelet-image-cache-policy).
+[image-cache policy](../operations/local-resource-lifecycle.md#4-kubelet-image-cache-policy).
 Unused preloaded images can be collected under disk pressure even if their
 tag is current: reload before replacement if necessary.
 Do not rely on GC to reset business data or

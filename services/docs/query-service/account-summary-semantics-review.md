@@ -34,7 +34,7 @@ The emit method writes destination `account.lifecycle` with `reservation.account
 message key and aggregate reference `account_reservation` / reservation ID.
 [AccountLifecycleOutbox.Destination](../../account-service/src/main/java/com/simplematch/accountservice/authority/AccountLifecycleOutbox.java)
 uses no explicit partition in that constructor. [JdbcAccountOutboxRepository](../../account-service/src/main/java/com/simplematch/accountservice/store/JdbcAccountOutboxRepository.java)
-persists these values. The [checked connector configuration](../../../deploy/compose/account-service-outbox-connector.json)
+persists these values. The [checked connector configuration](../../../deploy/cdc/account-service-outbox-connector.json)
 routes event key from message_key and supports an optional partition field.
 
 This supports intended account-keyed partition routing. It does not prove the live connector,
@@ -63,7 +63,7 @@ They do not reject a new event with an older business revision: the account even
 revision, and the account upsert has no revision predicate. The source event UUID and observed
 timestamp cannot fill that gap. Duplicate/source-position and rollback tests do not establish client-level monotonic reads.
 
-[QueryProjectionRebuildService](../../query-service/src/main/java/com/simplematch/queryservice/runtime/QueryProjectionRebuildService.java) resets the PostgreSQL projection/inbox/checkpoints. The [Jupiter replay owner](../../../tools/kubernetes-tests/src/testFixtures/java/com/simplematch/tools/kubernetes/KubernetesQueryReplay.java) owns the deployed reset/replay contract. Replica count alone cannot prove that all readers and writers are drained.
+[QueryProjectionRebuildService](../../query-service/src/main/java/com/simplematch/queryservice/runtime/QueryProjectionRebuildService.java) resets the PostgreSQL projection/inbox/checkpoints. The [Jupiter replay owner](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryReplay.java) owns the deployed reset/replay contract. Replica count alone cannot prove that all readers and writers are drained.
 Replay of the same ordered input should be evaluated for equivalent payloads; observation
 timestamps/checkpoints and any future revision may differ. Define stable identity versus new
 rebuild epoch before comparing versions across reset.

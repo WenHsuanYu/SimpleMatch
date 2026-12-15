@@ -42,7 +42,7 @@ final class CdcConnect {
   private JsonNode configuration(String service, PostgreSQLContainer postgres, String username,
       String password) throws Exception {
     final JsonNode document = mapper.readTree(FlywayOwners.root()
-        .resolve("deploy/compose/" + service + "-outbox-connector.json").toFile());
+        .resolve("deploy/cdc/" + service + "-outbox-connector.json").toFile());
     final ObjectNode configuration = (ObjectNode) document.get("config");
     configuration
         .put("database.hostname", "postgres")

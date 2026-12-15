@@ -12,9 +12,8 @@ It uses the project's existing Jackson and JUnit libraries.
 The Java conventions select the JDK and quality checks.
 Java Verification runs the repository-wide `check` lifecycle, which
 includes this module's Java tests and test-fixture analysis.
-The separate Local Resource Lifecycle CI workflow runs its two selected
-Shell lifecycle contracts; it does **not** independently execute
-`:tools:recovery-evidence-verifier:test`.
+Kubernetes Integration runs the retained image build contract and its focused
+live scenario. It does not independently select this module's test task.
 
 Live CDC callers directly use `CdcPublicationVerifier` and `CdcOutboxProbe` with actual durable outbox facts and structured physical Kafka records, including exact bytes and headers.
 

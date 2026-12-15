@@ -20,17 +20,17 @@ replace real integration behavior with a manifest-only assertion.
 | --- | --- |
 | `ci-java.yml` | Java Verification / Java Quality and Integration: `check verifyOutboxPublicationAndRecovery` in one Gradle invocation: Java quality, Gateway protocol tests, database authority/integrity, Query JDBC and live Outbox CDC |
 | `ci-native.yml` | Native Verification / Native Runtime: SHA-verified vcpkg, `ci-messaging` builds the production Matching executable and its Messaging, Lease and telemetry adapters; CTest runs core, adapter, telemetry, startup and liveness tests without external services. Excludes the `kafka-integration` and `approved-local-artifact` labels; clang-tidy and sanitizers remain separate. |
-| `ci-kubernetes.yml` | Kubernetes Integration / Risk Command Integration: manifest validation through `prepareKubernetesImageInputs` and disposable focused `risk-command` Kubernetes; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
-| `ci-local-resource-lifecycle.yml` | Two existing image transport and rendering shell contracts |
+| `ci-kubernetes.yml` | Kubernetes Integration / Risk Command Integration: retained native image build selection contracts, manifest validation through `prepareKubernetesImageInputs` and disposable focused `risk-command` Kubernetes with original CNB images; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
 | `dependency-submission.yml` | Dependency Graph Submission / Publish Gradle Dependency Graph; `contents: write` belongs only to its publication job |
 
 Push/PR source filters deliberately cover `services/**`, `proto/**`, shared configuration,
-new PostgreSQL bootstrap/migration code, Compose connectors and Native
+new PostgreSQL bootstrap/migration code, CDC connector documents and Native
 `tools/native/**` inputs. Native binary and source-download cache keys
 include `vcpkg-configuration.json` so registry configuration changes invalidate
 the corresponding cache entries. Java and Kubernetes exclude standalone service
 documentation while retaining source, configuration and fixture inputs.
-Relevant pushes to `master` or `main` also run lifecycle checks.
+The Kubernetes workflow also selects the retained image build contracts through
+its existing script and deployment paths.
 
 Java and Kubernetes upload native JUnit evidence even after failure.
 The Java invocation shares the dependency, Query and recovery test graph.
@@ -68,7 +68,7 @@ remain the required Hosted gate; the advisory diagnostics never override it.
 The GitHub workflow files and actual hosted job outcomes are the authorities
 for effective triggers, permissions, selected tests and completion. Local
 Gradle plugin application and real project tasks verify build conventions;
-the lifecycle shell contracts exercise resource ownership; neither these
+the image build shell contract exercises inventory and selection; neither these
 tests nor a local YAML check can prove remote Hosted dispatch.
 Keep assertions and cleanup in the owning domain/integration tests, without
 a second workflow-verdict parser.

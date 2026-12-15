@@ -49,7 +49,6 @@ class BackendAcceptanceKubernetesTest {
           run -> {
             try (credentials) {
               environment.verifyRiskCredentialDenialAndRestore();
-              environment.verifyInitialMatchingFleet();
               final var context = environment.publicOrder();
               final var initialFleet = context.target().client().read("get", "pod,lease,pvc",
                   "-o", "json");

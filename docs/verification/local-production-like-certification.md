@@ -133,21 +133,17 @@ operator-owned namespace whose Risk workload uses the native
 `simplematch/risk-service:local` image, check the exact namespace and image
 first, then rebuild only that service.
 
-This example retains the normalization workaround for Preserve State until
-an original-image native import and rollout have been qualified in an
-authorized existing deployment. A successful fresh-state verification or
-archive import does not establish that qualification:
+Use the original CNB image directly, without a flattened transfer copy.
+The following is an operational procedure, not a receipt of a successful
+Preserve State rollout. Fresh-state verification does not certify state
+preservation:
 
 ```sh
 # Set OWNED_NAMESPACE to the operator-confirmed existing namespace.
 kubectl --kubeconfig "$LOCAL_KUBECONFIG" --context kind-simplematch-local \
   -n "$OWNED_NAMESPACE" get deployment risk-service \
   -o jsonpath='{.spec.template.spec.containers[*].image}'
-bash scripts/build-local-images.sh --service risk-service --tag local-boot
-docker --context default build --platform linux/amd64 \
-  --file deploy/docker/Dockerfile.kind-normalized \
-  --build-arg SOURCE_IMAGE=simplematch/risk-service:local-boot \
-  --tag simplematch/risk-service:local .
+bash scripts/build-local-images.sh --service risk-service --tag local
 kind load docker-image --name simplematch-local simplematch/risk-service:local
 kubectl --kubeconfig "$LOCAL_KUBECONFIG" --context kind-simplematch-local \
   -n "$OWNED_NAMESPACE" rollout restart deployment/risk-service
@@ -256,8 +252,10 @@ ordinary BuildKit cache mounts. The outer Gradle invocation's build and
 configuration cache flags do not control Docker/CNB caches. Retire the custom
 cold-image option; use native build-tool options when diagnosing a specific
 cache or toolchain problem. Hosted uses the native caches within the same job,
-without a cross-run image cache. Its existing CNB normalization and image
-build ordering remain in place. Docker and kind own image export and import.
+without a cross-run image cache. Both environments build original CNB images
+under the final tag and batch their shared layers in a native Docker archive.
+Hosted retains its existing build ordering and resource budget. Docker and
+kind own image export and import; actual Hosted qualification remains required.
 The ordinary Kubernetes `IfNotPresent` policy
 and actual workload readiness, Job completion and business assertions establish
 execution. There are no synthetic image execution Pods, independent OCI

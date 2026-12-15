@@ -22,7 +22,7 @@ class CdcConnectorContractsTest {
         new ObjectMapper()
             .readTree(
                 FlywayOwners.root()
-                    .resolve("deploy/compose/" + owner.service + "-outbox-connector.json")
+                    .resolve("deploy/cdc/" + owner.service + "-outbox-connector.json")
                     .toFile());
     assertEquals(owner.connector(), document.path("name").asText());
     final var configuration = document.path("config");

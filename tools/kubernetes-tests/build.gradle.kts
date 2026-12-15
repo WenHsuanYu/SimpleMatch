@@ -5,57 +5,47 @@ import org.gradle.process.CommandLineArgumentProvider
 import com.github.spotbugs.snom.SpotBugsTask
 
 plugins {
-    `java-test-fixtures`
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
 }
 
-val integrationTest = sourceSets.create("integrationTest")
-
 // All owned test classes are analyzed. Keep the CDC test-input and analyzer-error
 // evidence that originally guarded the smaller verification subset.
-listOf("test", "testFixtures", "integrationTest").forEach { sourceSet ->
-    tasks.named<SpotBugsTask>("spotbugs" + sourceSet.replaceFirstChar(Char::uppercaseChar)) {
-        doFirst {
-            require(!requireNotNull(classes).isEmpty) {
-                "SpotBugs must analyze nonempty compiled test classes"
-            }
+tasks.named<SpotBugsTask>("spotbugsTest") {
+    doFirst {
+        require(!requireNotNull(classes).isEmpty) {
+            "SpotBugs must analyze nonempty compiled test classes"
         }
-        doLast {
-            val report = layout.buildDirectory.file("reports/spotbugs/$sourceSet.xml").get().asFile
-            val xml = report.readText()
-            // Some SpotBugs versions emit total_classes=0 despite processing inputs.
-            // Require actual report inputs and absence of analyzer errors instead.
-            require(requireNotNull(classes).files.all { xml.contains("<Jar>${it.absolutePath}</Jar>") }) {
-                "SpotBugs report omitted compiled test classes: ${report.path}"
-            }
-            require(xml.contains("<Errors errors=\"0\" missingClasses=\"0\"")) {
-                "SpotBugs reported analysis errors: ${report.path}"
-            }
+    }
+    doLast {
+        val report = layout.buildDirectory.file("reports/spotbugs/test.xml").get().asFile
+        val xml = report.readText()
+        // Some SpotBugs versions emit total_classes=0 despite processing inputs.
+        // Require actual report inputs and absence of analyzer errors instead.
+        require(requireNotNull(classes).files.all { xml.contains("<Jar>${it.absolutePath}</Jar>") }) {
+            "SpotBugs report omitted compiled test classes: ${report.path}"
+        }
+        require(xml.contains("<Errors errors=\"0\" missingClasses=\"0\"")) {
+            "SpotBugs reported analysis errors: ${report.path}"
         }
     }
 }
 
 dependencies {
-    testFixturesApi(platform(libs.spring.boot.bom))
-    testFixturesApi(libs.jackson.databind)
-    testFixturesApi(libs.jackson.dataformat.yaml)
-    testFixturesApi(project(":shared-java:market-reference-contract"))
-    testFixturesApi(project(":shared-java:simplematch-contracts"))
-    testFixturesImplementation(testFixtures(project(":tools:postgresql-bootstrap")) as ProjectDependency) {
+    testImplementation(platform(libs.spring.boot.bom))
+    testImplementation(libs.jackson.databind)
+    testImplementation(libs.jackson.dataformat.yaml)
+    testImplementation(project(":shared-java:market-reference-contract"))
+    testImplementation(project(":shared-java:simplematch-contracts"))
+    testImplementation(testFixtures(project(":tools:postgresql-bootstrap")) as ProjectDependency) {
         isTransitive = false
     }
-    testFixturesApi(project(":tools:risk-matching-e2e-verifier"))
-    testFixturesApi(testFixtures(project(":services:quickfix-gateway")))
-    testFixturesImplementation("org.apache.kafka:kafka-clients")
-    testFixturesImplementation(libs.junit.jupiter)
+    testImplementation(project(":tools:risk-matching-e2e-verifier"))
+    testImplementation(testFixtures(project(":services:quickfix-gateway")))
+    testImplementation("org.apache.kafka:kafka-clients")
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
-    add(integrationTest.implementationConfigurationName, testFixtures(project(":tools:kubernetes-tests")))
-    add(integrationTest.implementationConfigurationName, libs.junit.jupiter)
-    add(integrationTest.runtimeOnlyConfigurationName, libs.junit.jupiter.engine)
-    add(integrationTest.runtimeOnlyConfigurationName, libs.junit.platform.launcher)
 }
 
 require(!providers.gradleProperty("kubernetesMode").isPresent) {
@@ -107,8 +97,8 @@ val manifestTest = tasks.register<Test>("manifestTest") {
 
 val kubernetesTest = tasks.register<Test>("kubernetesTest") {
     group = "verification"
-    testClassesDirs = integrationTest.output.classesDirs
-    classpath = integrationTest.runtimeClasspath
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform { includeTags("kubernetes-live") }
     filter {
         includeTestsMatching("com.simplematch.tools.kubernetes." +
@@ -127,8 +117,8 @@ val imageTag = "verification-local"
 require(providers.gradleProperty("kubernetesImageTag").orElse(imageTag).get() == imageTag) {
     "Local verification uses only the verification-local image tag."
 }
-// Both environments use native build caches. Hosted retains CNB normalization
-// and its existing image build sequence until transport is qualified separately.
+// Both environments build original CNB images with native build caches.
+// Retain Hosted's existing build ordering and resource budget.
 val hosted = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
 val runProperties = providers.gradlePropertiesPrefixedBy("kubernetes").get() + mapOf(
     "verificationRepoRoot" to rootProject.projectDir.absolutePath,
@@ -140,7 +130,7 @@ val imageInputs = tasks.register<JavaExec>("prepareKubernetesImageInputs") {
     group = "verification"
     dependsOn(manifestTest)
     workingDir(rootProject.projectDir)
-    classpath = integrationTest.runtimeClasspath
+    classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("com.simplematch.tools.kubernetes.KubernetesBuildInputs")
     systemProperties(runProperties)
     doFirst {
@@ -149,7 +139,6 @@ val imageInputs = tasks.register<JavaExec>("prepareKubernetesImageInputs") {
 }
 var previous: TaskProvider<out Task> = imageInputs
 val imageTasks = mutableListOf<TaskProvider<out Task>>()
-val bootImages = mutableMapOf<String, TaskProvider<BootBuildImage>>()
 for (service in bootServices) {
     evaluationDependsOn(":services:$service")
     val owner = project(":services:$service")
@@ -160,7 +149,7 @@ for (service in bootServices) {
         if (hosted) dependsOn(predecessor)
         else mustRunAfter(priorImages)
         archiveFile.set(owner.tasks.named<BootJar>("bootJar").flatMap { it.archiveFile })
-        imageName.set("simplematch/$service:$imageTag" + if (hosted) "-boot" else "")
+        imageName.set("simplematch/$service:$imageTag")
         imagePlatform.set("linux/amd64")
         // Retain Paketo CNB image building while preventing :latest builder drift.
         builder.set("docker.io/paketobuildpacks/builder-noble-java-tiny@sha256:0f0f579dc8d5aacdb93694e95eb9bb11f7b8441c0ff6e36137a82d3e104ed909")
@@ -176,17 +165,14 @@ for (service in bootServices) {
             })
         }
     }
-    bootImages[service] = task
     imageTasks.add(task)
     previous = task
 }
-fun dockerBuild(name: String, arguments: List<String>,
-                sourceImage: TaskProvider<out Task>? = null): TaskProvider<Exec> {
+fun dockerBuild(name: String, arguments: List<String>) {
     val predecessor = previous
     val priorImages = imageTasks.toList()
     val task = tasks.register<Exec>(name) {
         dependsOn(imageInputs)
-        sourceImage?.let { dependsOn(it) }
         if (hosted) dependsOn(predecessor)
         // Local image producers share one daemon and host memory budget.
         // Order selected tasks without pulling unrelated image builds into their graph.
@@ -201,7 +187,6 @@ fun dockerBuild(name: String, arguments: List<String>,
     }
     imageTasks.add(task)
     previous = task
-    return task
 }
 dockerBuild("buildKubernetesBarrierImage", listOf("-f", "deploy/docker/Dockerfile.matching",
     "--build-arg", "SIMPLEMATCH_BUILD_FIXTURE_TOOLS=ON", "--target", "fixture-publisher",
@@ -219,15 +204,6 @@ if (scenario == "backend-acceptance") {
     dockerBuild("buildKubernetesUnifiedMarketDataImage",
         listOf("-f", "deploy/docker/Dockerfile.unified-market-data",
             "-t", "simplematch/unified-market-data:$imageTag"))
-}
-if (hosted) {
-    // Hosted retains its existing transport until independently qualified.
-    for (service in bootServices) {
-        dockerBuild("normalizeKubernetes" + service.substringBefore('-').replaceFirstChar(Char::uppercaseChar),
-            listOf("-f", "deploy/docker/Dockerfile.kind-normalized", "--build-arg",
-                "SOURCE_IMAGE=simplematch/$service:$imageTag-boot", "-t", "simplematch/$service:$imageTag"),
-            bootImages.getValue(service))
-    }
 }
 kubernetesTest.configure {
     dependsOn(imageInputs, imageTasks)
