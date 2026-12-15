@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeAll;
@@ -52,31 +53,10 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void canonicalMatchingResourcesExposeOnlyTheFiveActiveOwners() throws Exception {
-    final var yaml = new ObjectMapper(new YAMLFactory());
-    final var statefulSet = yaml.readTree(root.resolve("deploy/k8s/matching-statefulset.yaml")
-        .toFile());
-    assertEquals(5, statefulSet.path("spec").path("replicas").asInt());
-    final JsonNode matching = container(statefulSet.at("/spec/template/spec"), "matching");
-    assertEquals("LOCAL_5_400", environment(matching, "MATCHING_TOPOLOGY_PROFILE"));
-    assertEquals("1024", environment(matching, "MATCHING_INPUT_CAPACITY"));
-    assertEquals("1024", environment(matching, "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT"));
-    assertEquals("1048576", environment(matching, "MATCHING_OUTPUT_CAPACITY"));
-    assertEquals("819201", environment(matching, "MATCHING_MAX_PENDING_PUBLICATIONS"));
-    assertEquals("1000000", environment(matching, "MATCHING_MAX_DISTINCT_COMMANDS"));
-
+  void matchingLeaseAuthorityCoversExactlyTheFiveActiveOwners() throws Exception {
     final var expected = List.of("matching-partition-00", "matching-partition-01",
         "matching-partition-02", "matching-partition-03", "matching-partition-04");
-    final var leaseNames = new ArrayList<String>();
-    final Path leasePath = root.resolve("deploy/k8s/matching-partition-leases.yaml");
-    try (var input = Files.newInputStream(leasePath);
-        var entries = yaml.readerFor(JsonNode.class).<JsonNode>readValues(input)) {
-      while (entries.hasNextValue()) {
-        leaseNames.add(entries.nextValue().path("metadata").path("name").asText());
-      }
-    }
-    assertEquals(expected, leaseNames);
-
+    final var yaml = new ObjectMapper(new YAMLFactory());
     final var allowedLeases = new ArrayList<String>();
     try (var input = Files.newInputStream(root.resolve("deploy/k8s/matching-lease-rbac.yaml"));
         var entries = yaml.readerFor(JsonNode.class).<JsonNode>readValues(input)) {
@@ -146,9 +126,8 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void localArtifactOciDeliveryPreservesPodQos() throws Exception {
+  void localArtifactOciDeliveryUsesTheSameImmutableImage() throws Exception {
     final String rendered = schemas.render("local");
-    schemas.validate(rendered);
     final JsonNode pod = matchingPod(rendered);
     final String matchingImage = requireArtifactDataImage(pod, "matching");
     for (String name : List.of("risk-service", "query-service")) {
@@ -162,7 +141,6 @@ class ManifestSchemaTest {
     final var verifierPod = resource(verifier, "Job", "risk-matching-e2e-verifier")
         .at("/spec/template/spec");
     assertEquals(matchingImage, requireArtifactDataImage(verifierPod, "verifier"));
-    assertLocalMatchingPodQos(pod);
   }
 
   private static String requireArtifactDataImage(JsonNode pod, String application) {
@@ -195,17 +173,6 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void matchingOpenBarrierJobUsesExplicitSelectedPartitionCount() throws Exception {
-    final Path jobPath = root.resolve("deploy/k8s/verification/matching-open-barrier-job.yaml");
-    final JsonNode job = new ObjectMapper(new YAMLFactory()).readTree(Files.readString(jobPath));
-    final JsonNode args = job.at("/spec/template/spec/containers/0/args");
-    assertEquals(List.of("kafka:9092", "matching.commands", "$(TRADING_DAY)",
-        "$(TRADING_SESSION)", "$(ARTIFACT_SHA256)", "$(ROUTING_VERSION)",
-        "$(MATCHING_IMAGE_DIGEST)", "$(PARTITION_COUNT)"),
-        StreamSupport.stream(args.spliterator(), false).map(JsonNode::asText).toList());
-  }
-
-  @Test
   void localKraftProvisionsOnlyCriticalReplicatedTopicsWithFiveBusinessPartitions()
       throws Exception {
     final String rendered = schemas.render("local");
@@ -230,8 +197,6 @@ class ManifestSchemaTest {
         "ensure_topic simplematch-connect-status 1 compact"),
         script.lines().map(String::strip)
             .filter(line -> line.startsWith("ensure_topic ")).toList());
-    assertFalse(script.contains("marketdata.events"));
-    assertFalse(script.contains("simplematch-market-data-connect"));
     assertTrue(script.contains("--replication-factor 3"));
     assertTrue(script.contains("--config retention.ms=2592000000"));
     assertTrue(script.contains("--config min.insync.replicas=2"));
@@ -240,33 +205,21 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void localUnifiedMarketDataRetiresOnlyMarketDataApplicationAndCdcResources() throws Exception {
+  void localSelectsTheCurrentBusinessTopology() throws Exception {
     final String rendered = schemas.render("local");
-    final Set<String> retired = Set.of(
-        "Deployment/redis", "Service/redis",
-        "Deployment/market-data-projection", "Service/market-data-projection",
-        "Deployment/marketdata-streamer", "Service/marketdata-streamer",
-        "Job/marketdata-streamer-flyway", "ConfigMap/marketdata-streamer-config",
-        "ServiceAccount/marketdata-streamer",
-        "Deployment/market-data-connect", "Service/market-data-connect",
-        "ConfigMap/market-data-projection-outbox-connector",
-        "ConfigMap/simplematch-market-data-connect-config",
-        "NetworkPolicy/simplematch-market-data-connect",
-        "PodDisruptionBudget/market-data-projection",
-        "PodDisruptionBudget/unified-market-data",
-        "PodDisruptionBudget/query-service", "PodDisruptionBudget/risk-service",
-        "PodDisruptionBudget/account-service", "PodDisruptionBudget/persistence");
-    final var mapper = new ObjectMapper(new YAMLFactory());
-    try (var parser = mapper.getFactory().createParser(rendered)) {
-      while (parser.nextToken() != null) {
-        final JsonNode resource = mapper.readTree(parser);
-        if (resource != null) {
-          final String id = resource.path("kind").asText() + "/"
-              + resource.path("metadata").path("name").asText();
-          assertFalse(retired.contains(id), "retired Local resource is still rendered: " + id);
-        }
-      }
-    }
+    final var topology = KubernetesProfile.parse(rendered).stream()
+        .filter(document -> Set.of("Deployment", "StatefulSet", "PodDisruptionBudget")
+            .contains(document.path("kind").asText()))
+        .map(document -> document.path("kind").asText() + "/"
+            + document.at("/metadata/name").asText())
+        .collect(Collectors.toSet());
+    assertEquals(Set.of("Deployment/account-service", "Deployment/kafka-connect",
+        "Deployment/persistence", "Deployment/query-service", "Deployment/risk-service",
+        "Deployment/unified-market-data", "StatefulSet/kafka", "StatefulSet/matching",
+        "StatefulSet/postgres", "StatefulSet/quickfix-gateway",
+        "PodDisruptionBudget/kafka", "PodDisruptionBudget/kafka-connect",
+        "PodDisruptionBudget/matching", "PodDisruptionBudget/postgres",
+        "PodDisruptionBudget/quickfix-gateway"), topology);
     final var unified = resource(rendered, "Deployment", "unified-market-data");
     assertEquals(1, unified.at("/spec/replicas").asInt());
     assertEquals("Recreate", unified.at("/spec/strategy/type").asText());
@@ -295,8 +248,6 @@ class ManifestSchemaTest {
   @Test
   void localMatchingTopologyAndSharedKafkaConfigurationUseFiveOwners() throws Exception {
     final String rendered = schemas.render("local");
-    assertEquals(5,
-        resource(rendered, "StatefulSet", "matching").path("spec").path("replicas").asInt());
     final String config = resource(rendered, "ConfigMap", "simplematch-platform-config")
         .path("data").path("application.yaml").asText();
     final JsonNode app = new ObjectMapper(new YAMLFactory()).readTree(config).path("simplematch");

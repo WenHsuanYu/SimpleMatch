@@ -100,8 +100,15 @@ Setup creates a uniquely named `apache/kafka:4.4.0` Broker on the local Docker
 default context, publishes a loopback port and creates two private single-partition
 smoke topics plus the five-partition `matching.commands` and `matching.events`
 journals. It checks fresh offsets and Broker readiness through Kafka's own CLI.
-It creates a separate single-node `kindest/node:v1.36.1` Lease API fixture, not
-the later business Kind campaign. The private test directory conveys the
+The six `RdkafkaCppApiBrokerTest` witnesses require only this broker.
+The Driver additionally selects the Lease setup in the same fixture
+directory, using the operator's `~/.kube/simplematch-local` kubeconfig and
+explicit `kind-simplematch-local` context. Lease setup checks the local
+Docker daemon, exact API endpoint and cluster identity before creating its
+private namespace. This API-only fixture has no Pod scheduling or worker
+topology prerequisite. It never creates or deletes Kind. Follow the
+[Local lifecycle](../development/development-workflow.md#incremental-local-kubernetes-development).
+The private test directory conveys the
 fixture values to the existing test executables; no environment exports are
 needed. Direct executable diagnostics retain the previous explicit environment
 interface, but are not complete CTest acceptance. Missing inputs fail closed.
@@ -117,14 +124,18 @@ address at a canonical or shared Kafka cluster. Only after confirming run-owned
 Broker identity, empty source and event journals, and the Lease fixture does
 setup supply `SIMPLEMATCH_NATIVE_DRIVER_ISOLATED=1` authorization.
 The Driver test commits four command offsets; every CTest invocation must use
-a new Broker rather than resetting source offsets. Setup creates an initially
+a new Broker rather than resetting source offsets. Lease setup creates an initially
 unheld 15-second Lease named `matching-partition-00` in its `l2s-` namespace,
 with a short-lived token for a ServiceAccount limited to get/patch/update on
-that one Lease. The token, CA and private kubeconfig are not printed. The test
+that one Lease. The token and CA are not printed; the operator kubeconfig is
+not modified or copied. The test
 still exercises distinct predecessor/successor incarnations and Lease authority.
 
-CTest cleanup removes the exact Broker ID and successfully created run-owned
-kind cluster, and removes credentials. Setup refuses a pre-existing fixture
+CTest cleanup removes the exact Broker ID and, when selected, the original
+run-owned Lease namespace using its UID and current resourceVersion as
+native deletion preconditions. It checks the original cluster identity and
+waits for namespace absence. Credentials are removed; the cluster and operator
+kubeconfig remain. Setup refuses a pre-existing fixture
 directory. If interrupted or cleanup fails, inspect the recorded identities in
 `out/build/full-native-dev/native-broker-fixture` and clean only confirmed
 run-owned resources before a new invocation. Do not discard that directory
@@ -152,8 +163,7 @@ cmake --build --preset full-native-dev --target simplematch_matching_capacity_en
 out/build/full-native-dev/simplematch_matching_capacity_envelope_test --gtest_filter='MatchingCapacityEnvelopeTest.*'
 ```
 
-The CMake configuration excludes this executable from `ALL` and CTest. It does not run during `nativeTest` or
-`verifyAll`. Its 400-book scenario accepts one Core Open Barrier and 819,200 non-crossing orders.
+The CMake configuration excludes this executable from `ALL` and CTest. It does not run during `nativeTest`. Its 400-book scenario accepts one Core Open Barrier and 819,200 non-crossing orders.
 Each book holds 1,024 buy orders and 1,024 sell orders. The test rejects 800 additional orders,
 one per side per book, without changing order counts. It requires zero unintended trades.
 
@@ -188,13 +198,5 @@ check current CPU and memory headroom and apply external resource and elapsed-ti
 The Core-only run exceeds the Local daily distinct-command limit and is not a
 deployment acceptance workload.
 
-## Retired offline memory profiles
-
-The opt-in memory-measurement target and its constructor, fingerprint proxy
-and combined populated-memory workload are retired by the #326 owner
-decision. Historical measurements remain in
-[the archived capacity record](archive/matching-capacity-issue-217.md).
-The Core capacity workload above, Runtime/Coordinator backpressure and
-replay contracts, and actual deployed five-owner capacity/recovery
-requirements remain. These are not equivalent to the retired memory
-measurements.
+The Core capacity workload above, Runtime/Coordinator backpressure and replay contracts,
+and actual deployed five-owner capacity/recovery requirements remain independent of memory measurement.

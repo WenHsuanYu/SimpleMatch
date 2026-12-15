@@ -12,10 +12,9 @@ publication executors and their implementation-specific tests are retired.
   is passed in process arguments or checked into SQL. The Local scripts refuse
   an incorrect database/system identifier and elevated service roles.
 - Migrate: each service Job directly invokes the official Flyway CLI with
-  its restricted migrator, schema, migration and authorization locations.
-  The existing versioned SQL and checksums are unchanged. The service's
-  `afterMigrate.sql` callback declares Runtime grants and reapplies them on
-  successful reentry. It does not replay versioned migrations.
+  its restricted migrator, schema and migration location. Each owner has
+  one V1 including Runtime grants. Reentry validates the installed migration;
+  it does not reapply grants. Rebuild only disposable pre-baseline databases.
 - CDC: `publications.sql` creates only the two named insert-only publications
   and restricted SELECT grants. `publication-readiness.sql` and
   `cdc-login.sql` check the actual database, source and independent logins

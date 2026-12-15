@@ -27,7 +27,7 @@ java -version
 
 測試報告位於 `shared-java/market-reference-contract/build/reports/tests/test/index.html`，原始測試結果位於同 module 的 `build/test-results/test/`。需要了解測試驗證的規則時，讀 [artifact contract](../reference/market-reference-artifact-contract.md)，再對照 [module build 定義](../../shared-java/market-reference-contract/build.gradle.kts) 與該 module 的測試。
 
-接著選自己要修改的 module 執行 focused tests。Service integration tests 可能需要真實 database、Kafka 或 Testcontainers；先查 owning module 的測試和操作說明，再執行整個 service suite。Java 變更的完整驗證順序與 `staticAnalysis` 要求見 [開發流程](../development/development-workflow.md#5-validate-in-the-right-order)。
+接著選自己要修改的 module 執行 focused tests。Service integration tests 可能需要真實 database、Kafka 或 Testcontainers；先查 owning module 的測試和操作說明，再執行整個 service suite。Java 變更的完整驗證順序與 `check -x test` 要求見 [開發流程](../development/development-workflow.md#5-validate-in-the-right-order)。
 
 ### 只有預設 cache 無法寫入時才改位置
 
@@ -38,7 +38,7 @@ GRADLE_USER_HOME=/tmp/simplematch-gradle-cache \
   ./gradlew :shared-java:market-reference-contract:test
 ```
 
-這只改 Gradle 的 cache 位置，不是 SimpleMatch 的 runtime configuration。新 cache 可能需要重新下載 distribution 與 dependencies；dependency repository 的認證或網路錯誤需要依原始錯誤處理，改 cache 不會修復那些問題。此使用方式也記錄於 [Market Reference builder 指南](../../config/market-reference/README.md#gradle-cache-setting)。
+這只改 Gradle 的 cache 位置，不是 SimpleMatch 的 runtime configuration。新 cache 可能需要重新下載 distribution 與 dependencies；dependency repository 的認證或網路錯誤需要依原始錯誤處理，改 cache 不會修復那些問題。
 
 ## Native：使用既有 dev-debug preset
 
@@ -67,6 +67,6 @@ ctest --preset dev-debug
 
 ## 何時需要完整環境
 
-當驗收條件涉及服務之間的連線、database migration、Kafka delivery、restart/replay 或 deployment behavior，再讀 [操作手冊](../operations/operation-manual.zh-TW.md) 和對應的 [驗證文件入口](../README.md)。套用 Docker、Compose、kind 或 Kubernetes resources 前，完成適用的[部署測試預檢](../development/development-workflow.md#deployment-tests)。完整本機認證須依 [目前 Local certification runbook](../verification/local-production-like-certification.md#complete-local-verification) 執行 `verifyAll`，遵守乾淨穩定來源與固定標籤序列執行的操作前提；[已退役 Phase DAG](../verification/archive/local-certification-phase-dag.md) 只保留歷史證據與流程沿革，不再提供可復用的舊 Shell aggregate。
+當驗收涉及服務連線、database migration、Kafka delivery、restart/replay 或 deployment behavior，再讀 [操作手冊](../operations/operation-manual.zh-TW.md) 與 [驗證文件入口](../README.md)。部署前完成適用的[預檢](../development/development-workflow.md#deployment-tests)，並依 [Local runbook](../verification/local-production-like-certification.md) 的 L0–L3 政策選擇原生驗證入口。
 
 最小 contract test 和 native unit tests 只證明各自覆蓋的行為。完整系統是否可部署、是否符合某個 release gate，仍需看對應版本、環境與範圍的證據。完成本頁適用的路徑後，前往 [第一次修改](first-change.md)。

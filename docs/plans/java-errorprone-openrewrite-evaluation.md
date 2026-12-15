@@ -17,18 +17,18 @@ regex, and the dedicated generated compilation task exclude third-party and gene
 sources from Error Prone analysis while retaining classes as compilation dependencies.
 Protobuf and gRPC generated Java must not be patch targets.
 
-Compile the actual project Java sources and run blocking `staticAnalysis`
+Compile the actual project Java sources and run blocking `check -x test`
 when checking the current Error Prone policy. Compiler warnings from Lombok
 or other processors do not independently establish an Error Prone diagnostic.
 
 The build-logic TestKit suite is not an ongoing verification entry point.
-Actual compilation and blocking `staticAnalysis` tasks enforce Error Prone;
+Actual compilation and blocking `check -x test` tasks enforce Error Prone;
 the optional patch interface must be evaluated independently before use.
 
 ## Safe auto-patch protocol
 
 Do not turn on `-XepPatchLocation:IN_PLACE` in the shared Gradle convention, CI,
-`staticAnalysis`, `check` or `verifyAll`. An Error Prone patch is a *proposed edit*,
+`check -x test` or `check`. An Error Prone patch is a *proposed edit*,
 not a proof of behavioral equivalence. Its upstream patch interface is experimental.
 
 When an actual enabled check yields a fix, run a **single compilation task** against
@@ -47,9 +47,7 @@ ACK order, error propagation or cancellation carries protocol meaning; do not
 rewrite `EqualsGetClass` without examining inheritance and equality contracts.
 Avoid `-XepAllDisabledChecksAsWarnings` as an automatic baseline expansion.
 
-There are currently no enabled Error Prone source diagnostics requiring an automatic
-fix. Thus a batch source patch would introduce risk without resolving a verified
-Error Prone failure. Do not change severity or suppress findings to obtain a pass.
+Do not change severity or suppress findings to obtain a pass.
 
 ## OpenRewrite opportunity and limitations
 
@@ -58,14 +56,7 @@ diagnostic engine. It does **not** read every PMD/Checkstyle/SpotBugs report and
 automatically fix every corresponding warning. Recipes must be deliberately
 activated, and their output must be type-attributed and compiled in context.
 
-A point-in-time XML report inventory in the dirty checkout contains **5,764 PMD
-violations across 40 XML report files** (39 configured-module reports and one
-zero-finding report from a retired module), with a mixture of generation timestamps:
-`UseExplicitTypes` 1,340, `MethodArgumentCouldBeFinal` 1,127,
-`UnitTestAssertionsShouldIncludeMessage` 1,078, and `LocalVariableCouldBeFinal`
-179. These are **not** a fresh same-run acceptance baseline. Count newly reported
-violations only after validating report freshness and full source scope.
-
+Evaluate only fresh, source-aligned reports when selecting candidate recipes.
 Recipes with clear, verifiable first-pass value include
 `org.openrewrite.java.ShortenFullyQualifiedTypeReferences` (import conflict-aware)
 and `org.openrewrite.java.RemoveUnusedImports`; selective `OrderImports` may also
@@ -86,11 +77,7 @@ Do not mass-enable broad composite `CodeCleanup` or `CommonStaticAnalysis` recip
 The official OpenRewrite Gradle plugin is pinned at **7.44.1**. Recent releases
 are resolved from the authenticated Code Genome Project Maven repository.
 Credentials belong in the operator's private Gradle configuration, never in
-the repository or CI logs. On 2026-12-04, the scoped
-`:tools:postgresql-bootstrap:rewriteDiscover` completed successfully with
-Gradle 9.7/Java 25 and confirmed 431 available recipes, including the custom
-Apache-only `com.simplematch.rewrite.Imports` composition. Discovery is a plugin
-resolution/configuration smoke test, **not** a source-parser or recipe-run test.
+the repository or CI logs. Recipe discovery verifies resolution/configuration, not source coverage or recipe execution.
 
 The newly configured pilot loads the plugin for **one Java subproject** only
 when `-PrewritePreview=true` is given, using the optional Kotlin script
@@ -106,7 +93,7 @@ sanitized isolated-copy `rewriteDryRun`.
 Inspect `build/reports/rewrite/rewrite.patch`, type-attribution/parse errors,
 affected source hashes, and whether changes touch existing WIP. `rewriteDryRun`
 writes reports but does not modify source; `rewriteRun` writes source and must
-**not** be attached to `check`, `staticAnalysis`, CI or `verifyAll`.
+**not** be attached to `check`, `check -x test` or CI.
 
 Acceptance for any candidate recipe: the preview touches only authorized owned
 Java; its source diff is necessary and coherent; semantic contracts, source
@@ -129,9 +116,7 @@ binary, complete dependency resolution and a successful target-project dry run
 remain prerequisites. MSAL 2.77.0 has no verified runnable JAR in this
 repository and MSAL `rewriteDryRun` must not be reported as passed.
 Treat every generated patch as untrusted until reviewed and tested.
-Neither tool replaces blocking Java quality gates or Local `verifyAll`.
-Historical pilot commands, dependency download failures and their specific
-source revision are in the [archived evaluation](archive/java-errorprone-openrewrite-evaluation-record.md).
+Neither tool replaces blocking Java quality gates or required Local acceptance.
 
 Official references:
 - [Error Prone patch interface](https://errorprone.info/docs/patching)

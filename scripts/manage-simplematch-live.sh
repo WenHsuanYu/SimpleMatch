@@ -15,13 +15,13 @@ source "$script_dir/lib/local-resource.sh"
 
 cluster_name="${SIMPLEMATCH_KIND_CLUSTER_NAME:-simplematch-live}"
 context="kind-$cluster_name"
-config="$repo_root/deploy/kind/simplematch-live.yaml"
-storage_manifest="$repo_root/deploy/kind/simplematch-live-storageclass.yaml"
+config="$repo_root/deploy/kind/local-four-node.yaml"
+storage_manifest="$repo_root/deploy/kind/local-storageclass.yaml"
 storage_class=simplematch-rwo-pod
 resource_baseline_file="${SIMPLEMATCH_LOCAL_RESOURCE_BASELINE_FILE:-$repo_root/out/local-resource-baseline.json}"
 resource_baseline_timeout="${SIMPLEMATCH_LOCAL_RESOURCE_BASELINE_TIMEOUT_SECONDS:-120}"
-kubelet_image_minimum_gc_age=10m0s
-kubelet_image_maximum_gc_age=24h0m0s
+kubelet_image_minimum_gc_age=2m0s
+kubelet_image_maximum_gc_age=0s
 kubelet_image_gc_high_threshold=80
 kubelet_image_gc_low_threshold=70
 SIMPLEMATCH_DRY_RUN=false
@@ -264,7 +264,7 @@ create_cluster() {
   [[ -f "$config" && -f "$storage_manifest" ]] || simplematch_die 'kind configuration or StorageClass manifest is missing'
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
     simplematch_registry_create
-    simplematch_quote_command kind create cluster --config "$config"
+    simplematch_quote_command kind create cluster --name "$cluster_name" --config "$config"
     printf 'DRY RUN: configure kind nodes for registry %s\n' "$(simplematch_registry_endpoint)"
     simplematch_quote_command kubectl --context "$context" apply --filename "$storage_manifest"
     printf '%s%s%s\n' \
@@ -276,10 +276,12 @@ create_cluster() {
   fi
 
   require_tools
+  local clusters
+  clusters="$(kind get clusters)" || simplematch_die 'cannot list Kind clusters before creation'
+  [[ -z "$clusters" ]] || simplematch_die "Fresh Kind requires no existing cluster: $clusters"
   verify_docker_storage
-  exists && simplematch_die "The tool will not change an existing kind cluster: $cluster_name"
   simplematch_registry_create
-  kind create cluster --config "$config"
+  kind create cluster --name "$cluster_name" --config "$config"
   simplematch_registry_connect_kind_cluster "$cluster_name"
   kubectl --context "$context" apply --filename "$storage_manifest" >/dev/null
   kubectl --context "$context" wait --for=condition=Ready nodes --all --timeout=180s >/dev/null

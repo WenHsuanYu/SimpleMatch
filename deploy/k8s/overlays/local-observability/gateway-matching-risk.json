@@ -1,0 +1,202 @@
+{
+  "uid": "simplematch-local-gateway-matching-risk",
+  "title": "SimpleMatch Local — Gateway / Matching / Risk",
+  "tags": ["simplematch", "local", "diagnostics-only"],
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "refresh": "5s",
+  "time": {"from": "now-1h", "to": "now"},
+  "timezone": "browser",
+  "annotations": {"list": []},
+  "panels": [
+    {
+      "id": 1,
+      "title": "Global Gateway admission state (sampled)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "simplematch_gateway_admission_state{job=\"gateway\"}", "legendFormat": "{{state}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 2,
+      "title": "Durably audited Gateway state changes (increase over 5m)",
+      "description": "Count only state changes following a successful durable audit, not repeated accepted operations. The audit DB remains authoritative; restarts reset process-local counters. Short transitions missed by scrapes remain countable.",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (operation, from, to) (increase(simplematch_gateway_transitions_total{job=\"gateway\",operation=~\"pause_new_orders|open|interrupt_market\"}[5m]))",
+          "legendFormat": "{{operation}}: {{from}} → {{to}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 3,
+      "title": "Matching input Ring occupancy",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "simplematch_matching_input_ring_occupancy{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 4,
+      "title": "Matching pending publications",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "simplematch_matching_pending_publications{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 5,
+      "title": "Native next-commit candidate (not durable Kafka offset)",
+      "description": "Process-local next commit candidate from the Native writer; NOT Kafka consumer-group durable committed-next, physical broker LEO, or a count of orders. This diagnostic cannot authorize trading.",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "simplematch_matching_next_commit_offset{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 6,
+      "title": "Matching source valid (per Owner)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "simplematch_matching_source_up{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 7,
+      "title": "Risk CDC connector lag (events)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "simplematch_delivery_observations{job=\"risk-cdc\",component=\"risk-cdc-delivery\",metric=\"connector_lag_events\"}",
+          "legendFormat": "connector backlog"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 8,
+      "title": "Risk CDC oldest outbox age (milliseconds)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "simplematch_delivery_observations{job=\"risk-cdc\",component=\"risk-cdc-delivery\",metric=\"outbox_age_millis\"}",
+          "legendFormat": "oldest outbox age"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "unit": "ms"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 9,
+      "title": "Risk CDC durable observation age (seconds)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - simplematch_delivery_observations{job=\"risk-cdc\",component=\"risk-cdc-delivery\",metric=\"observation_updated_at_unix_ms\"} / 1000",
+          "legendFormat": "last durable refresh"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 10,
+      "title": "Prometheus scrape targets (diagnostic only)",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "up{job=~\"gateway|risk-cdc|matching-owners\"}", "legendFormat": "{{job}} / {{instance}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 11,
+      "title": "Matching source observation age (seconds)",
+      "description": "Timestamp of the Native source document, not its last scrape time. A valid /metrics response does not prove that the owner observation itself remains fresh.",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - simplematch_matching_updated_at_epoch_ms{job=\"matching-owners\"} / 1000",
+          "legendFormat": "partition {{partition}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 12,
+      "title": "Matching runtime and ownership flags",
+      "description": "Separate read-only flags; no single graph line establishes ownership, recovery or Gateway OPEN authority.",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "simplematch_matching_runtime_ready{job=\"matching-owners\"}", "legendFormat": "{{partition}} runtime_ready"},
+        {"refId": "B", "expr": "simplematch_matching_partition_open{job=\"matching-owners\"}", "legendFormat": "{{partition}} partition_open"},
+        {"refId": "C", "expr": "simplematch_matching_ownership_permitted{job=\"matching-owners\"}", "legendFormat": "{{partition}} ownership_permitted"},
+        {"refId": "D", "expr": "simplematch_matching_recovery_complete{job=\"matching-owners\"}", "legendFormat": "{{partition}} recovery_complete"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    },
+    {
+      "id": 13,
+      "title": "Matching pending publication pressure (% configured capacity)",
+      "description": "Each Owner's Native pending count divided by its configured capacity. Diagnostic only; this does not calibrate a Gateway high-watermark or establish durable Kafka backlog age.",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"x": 0, "y": 48, "w": 12, "h": 8},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * simplematch_matching_pending_publications{job=\"matching-owners\"} / simplematch_matching_pending_publications_capacity{job=\"matching-owners\"}",
+          "legendFormat": "partition {{partition}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 100, "unit": "percent"}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
+    }
+  ]
+}

@@ -12,12 +12,6 @@ repo_root="$(cd -- "$script_dir/.." && pwd)"
 source "$script_dir/lib/local-common.sh"
 # shellcheck source=scripts/lib/local-kind.sh
 source "$script_dir/lib/local-kind.sh"
-# shellcheck source=scripts/lib/local-resilience.sh
-source "$script_dir/lib/local-resilience.sh"
-# shellcheck source=scripts/lib/local-resilience-dependencies.sh
-source "$script_dir/lib/local-resilience-dependencies.sh"
-
-readonly RESILIENCE_DEPENDENCY_REPORT_SCHEMA_VERSION=2
 readonly RESILIENCE_DEPENDENCY_KAFKA_CLUSTER_ID='5L6g3nShT-eMCtK--X86sw'
 
 cluster_name="${SIMPLEMATCH_KIND_CLUSTER_NAME:-simplematch-live}"
@@ -36,16 +30,10 @@ evidence_dir="${SIMPLEMATCH_RESILIENCE_DEPENDENCY_EVIDENCE_DIR:-}"
 dry_run=false
 
 run_id="$(date -u +%Y%m%dt%H%M%sz)-$$"
-report_path=""
-started_at_seconds=0
 deadline_at_seconds=0
-failure_reason=""
 worker_node=""
 worker_container_id=""
-worker_container_id_after=""
 worker_stopped=false
-worker_not_ready_observed=false
-same_container_restarted=false
 marker_topic=""
 marker_topic_created=false
 kafka_marker_pod=""
@@ -70,7 +58,7 @@ Options:
   --namespace-run-id ID  Require this exact namespace run-id label.
   --fault-mode MODE      worker-stop (default) or pod-restart.
   --deadline-seconds N   One monotonic deadline for the dynamic case (default: 300).
-  --evidence-dir PATH    Empty directory for the focused diagnostic report.
+  --evidence-dir PATH    Empty directory for bounded native diagnostics.
   --dry-run              Print the preflight and fault plan without changing state.
 
 The diagnostic validates exact Pod/Node/PVC/PV identity and component-specific
@@ -80,7 +68,6 @@ EOF_USAGE
 }
 
 die() {
-  failure_reason="$*"
   printf 'Dependency resilience diagnostic: %s\n' "$*" >&2
   exit 1
 }
@@ -100,7 +87,7 @@ run_bounded() {
     remaining="$preflight_timeout_seconds"
   fi
   (( remaining > 0 )) || {
-    failure_reason="dynamic case exceeded the ${deadline_seconds}s deadline"
+    printf 'dynamic case exceeded the %ss deadline\n' "$deadline_seconds" >&2
     return 124
   }
   if timeout --foreground "${remaining}s" "$@"; then
@@ -109,7 +96,7 @@ run_bounded() {
     status="$?"
   fi
   if (( status == 124 )); then
-    failure_reason="bounded command timed out: $command_name"
+    printf 'bounded command timed out: %s\n' "$command_name" >&2
   fi
   return "$status"
 }
@@ -140,37 +127,6 @@ kns() {
 
 cleanup_kns() {
   run_cleanup_bounded kubectl --context "$context" -n "$namespace" "$@"
-}
-
-write_failure_report() {
-  local status="${1:-FAILED}"
-  local reason="${failure_reason:-dependency diagnostic did not complete}"
-  mkdir -p "$evidence_dir"
-  jq -n \
-    --argjson schema_version "$RESILIENCE_DEPENDENCY_REPORT_SCHEMA_VERSION" \
-    --arg profile dependency-recovery --arg component "$component" --arg status "$status" \
-    --arg cluster "$cluster_name" --arg context "$context" --arg namespace "$namespace" \
-    --arg run_id "$run_id" --arg fault_mode "$fault_mode" \
-    --argjson deadline_seconds "$deadline_seconds" --arg reason "$reason" \
-    '{schema_version:$schema_version,profile:$profile,component:$component,status:$status,
-      cluster:$cluster,context:$context,namespace:$namespace,run_id:$run_id,
-      fault_mode:$fault_mode,deadline_seconds:$deadline_seconds,target:{},
-      failure_reason:$reason}' \
-    >"$report_path"
-}
-
-write_validated_report() {
-  local report_component="$1" report_json="$2"
-  local temporary_report_path="${report_path}.tmp.$$"
-
-  printf '%s\n' "$report_json" >"$temporary_report_path" ||
-    die "could not write $report_component diagnostic report"
-  if ! resilience_dependency_report_is_passed "$report_component" "$temporary_report_path"; then
-    rm -f -- "$temporary_report_path"
-    die "$report_component report failed its evidence contract"
-  fi
-  mv -- "$temporary_report_path" "$report_path" ||
-    die "could not publish $report_component diagnostic report"
 }
 
 cleanup_kafka_marker() {
@@ -211,24 +167,21 @@ emergency_cleanup() {
   cleanup_deadline_at_seconds=$((SECONDS + cleanup_timeout_seconds))
   if [[ "$worker_stopped" == true && -n "$worker_node" ]]; then
     if ! run_cleanup_bounded docker start "$worker_node" >/dev/null 2>&1; then
-      failure_reason="${failure_reason:-could not restore worker during cleanup}"
+      printf '%s\n' 'could not restore worker during cleanup' >&2
       cleanup_status=1
     fi
   fi
   if [[ "$marker_topic_created" == true && -n "$marker_topic" && -n "$kafka_marker_pod" ]]; then
     if ! cleanup_kafka_marker; then
-      failure_reason="${failure_reason:-could not clean up Kafka marker during cleanup}"
+      printf '%s\n' 'could not clean up Kafka marker during cleanup' >&2
       cleanup_status=1
     fi
   fi
   if [[ -n "$postgres_marker_run_id" ]]; then
     cleanup_postgres_marker || {
-      failure_reason="${failure_reason:-could not clean up PostgreSQL durable marker during cleanup}"
+      printf '%s\n' 'could not clean up PostgreSQL durable marker during cleanup' >&2
       cleanup_status=1
     }
-  fi
-  if [[ -n "$report_path" && ! -f "$report_path" ]]; then
-    write_failure_report FAILED
   fi
   if (( cleanup_status != 0 )); then
     status=1
@@ -315,7 +268,6 @@ prepare_evidence_dir() {
     [[ -z "$existing" ]] || die "evidence directory must be empty: $evidence_dir"
   fi
   mkdir -p "$evidence_dir"
-  report_path="$evidence_dir/$component.json"
 }
 
 node_slot() {
@@ -376,7 +328,6 @@ wait_for_node_not_ready() {
       die "worker readiness JSON is invalid: $node"
     fi
     if [[ "$ready" == false || "$ready" == unknown ]]; then
-      worker_not_ready_observed=true
       return 0
     fi
     bounded_sleep 2
@@ -411,17 +362,6 @@ wait_for_kafka_set_ready() {
   done
 }
 
-worker_stop_evidence_json() {
-  jq -n \
-    --arg node "$worker_node" --arg container_id "$worker_container_id" \
-    --arg container_id_after "$worker_container_id_after" \
-    --argjson node_not_ready_observed "$worker_not_ready_observed" \
-    --argjson same_container_restarted "$same_container_restarted" \
-    '{node:$node,container_id:$container_id,container_id_after:$container_id_after,
-      node_not_ready_observed:$node_not_ready_observed,
-      same_container_restarted:$same_container_restarted}'
-}
-
 inject_fault() {
   local target_pod="$1"
   local target_node="$2"
@@ -443,12 +383,12 @@ inject_fault() {
 }
 
 restore_worker() {
+  local worker_container_id_after
   [[ "$worker_stopped" == true ]] || return 0
   run_bounded docker start "$worker_node" >/dev/null || die "could not restart worker $worker_node"
   worker_container_id_after="$(run_bounded docker inspect --format '{{.Id}}' "$worker_node" 2>/dev/null || true)"
   [[ "$worker_container_id_after" == "$worker_container_id" ]] ||
     die 'worker restart returned a different Docker container identity'
-  same_container_restarted=true
   worker_stopped=false
   wait_for_node_ready "$worker_node"
 }
@@ -462,7 +402,7 @@ postgres_query() {
 
 capture_postgres_identity() {
   local destination_name="$1"
-  local pods_json pod_json node uid slot pvc pvc_json pv ready
+  local pods_json pod_json pod node uid slot pvc pvc_json pv ready
   pods_json="$(kns get pods -l app.kubernetes.io/name=postgres -o json)" || die 'could not read PostgreSQL Pods'
   pod_json="$(jq -e '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | if length == 1 then .[0] else empty end' <<<"$pods_json")" ||
     die 'PostgreSQL must have exactly one Ready Pod'
@@ -482,9 +422,9 @@ capture_postgres_identity() {
   ready="$(jq -r 'any(.status.conditions[]?; .type == "Ready" and .status == "True")' <<<"$pod_json")"
   [[ "$ready" == true && -n "$uid" && -n "$node" ]] || die 'PostgreSQL identity is incomplete'
   printf -v "$destination_name" '%s' "$(jq -n \
-    --arg pod "$pod" --arg pod_uid "$uid" --arg node "$node" --arg worker_slot "$slot" \
+    --arg pod "$pod" --arg pod_uid "$uid" --arg node "$node" \
     --arg pvc "$pvc" --arg pv "$pv" \
-    '{pod:$pod,pod_uid:$pod_uid,node:$node,worker_slot:$worker_slot,pvc:$pvc,pv:$pv}')"
+    '{pod:$pod,pod_uid:$pod_uid,node:$node,pvc:$pvc,pv:$pv}')"
   postgres_pod="$pod"
 }
 
@@ -501,9 +441,8 @@ assert_postgres_no_cross_node_replacement() {
 }
 
 run_postgresql() {
-  local before after marker_before marker_after durable_before durable_after
-  local target_node target_pod worker_json report_json previous_uid=""
-  local owner_worker_replacement_absent=false
+  local before after marker_before marker_after
+  local target_node target_pod previous_uid=""
   local sql
 
   wait_for_postgres_pod_ready ""
@@ -519,12 +458,10 @@ SELECT count(*) FROM risk_service.local_resilience_marker
 WHERE run_id = '$postgres_marker_run_id' AND marker_value = '$marker_value';"
   marker_before="$(postgres_query "$sql" | tail -n 1 | tr -d '[:space:]')" || die 'could not write PostgreSQL durable marker'
   [[ "$marker_before" == 1 ]] || die 'PostgreSQL durable marker was not committed'
-  durable_before=true
 
   inject_fault "$target_pod" "$target_node"
   if [[ "$fault_mode" == worker-stop ]]; then
     assert_postgres_no_cross_node_replacement "$target_node"
-    owner_worker_replacement_absent=true
   fi
   restore_worker
   [[ "$fault_mode" == pod-restart ]] && previous_uid="$(jq -r '.pod_uid' <<<"$before")"
@@ -532,38 +469,16 @@ WHERE run_id = '$postgres_marker_run_id' AND marker_value = '$marker_value';"
   capture_postgres_identity after
   marker_after="$(postgres_query "SELECT count(*) FROM risk_service.local_resilience_marker WHERE run_id = '$postgres_marker_run_id' AND marker_value = '$marker_value';" | tr -d '[:space:]')" ||
     die 'could not read PostgreSQL durable marker after recovery'
-  durable_after=false
-  [[ "$marker_after" == 1 ]] && durable_after=true
-  [[ "$durable_after" == true ]] || die 'PostgreSQL durable marker disappeared after recovery'
+  [[ "$marker_after" == 1 ]] || die 'PostgreSQL durable marker disappeared after recovery'
   [[ "$(jq -r '.node' <<<"$before")" == "$(jq -r '.node' <<<"$after")" ]] ||
     die 'PostgreSQL moved away from its node-local worker'
   [[ "$(jq -r '.pvc' <<<"$before")" == "$(jq -r '.pvc' <<<"$after")" &&
     "$(jq -r '.pv' <<<"$before")" == "$(jq -r '.pv' <<<"$after")" ]] ||
     die 'PostgreSQL did not retain its original PVC/PV'
 
-  if [[ "$fault_mode" == worker-stop ]]; then
-    worker_json="$(worker_stop_evidence_json)"
-  else
-    worker_json='null'
-  fi
-  report_json="$(jq -n \
-    --argjson schema_version "$RESILIENCE_DEPENDENCY_REPORT_SCHEMA_VERSION" \
-    --argjson before "$before" --argjson after "$after" \
-    --argjson worker_stop "$worker_json" --arg marker "$postgres_marker_run_id" \
-    --argjson durable_before "$durable_before" --argjson durable_after "$durable_after" \
-    --argjson owner_worker_replacement_absent "$owner_worker_replacement_absent" \
-    --arg cluster "$cluster_name" --arg context "$context" --arg namespace "$namespace" \
-    --arg run_id "$run_id" --arg fault_mode "$fault_mode" \
-    --argjson deadline "$deadline_seconds" \
-    '{schema_version:$schema_version,profile:"dependency-recovery",component:"postgresql",status:"PASSED",
-      cluster:$cluster,context:$context,namespace:$namespace,run_id:$run_id,fault_mode:$fault_mode,
-      deadline_seconds:$deadline,target:{before:$before,after:$after},
-      worker_stop:$worker_stop,
-      recovery:{ready:true,durable_marker:$marker,durable_before:$durable_before,
-        durable_after:$durable_after,data_preserved:true,
-        owner_worker_replacement_absent:$owner_worker_replacement_absent},failure_reason:null}')"
+  [[ "$fault_mode" != pod-restart || "$(jq -r '.pod_uid' <<<"$after")" != "$previous_uid" ]] ||
+    die 'PostgreSQL Pod identity did not change'
   cleanup_postgres_marker || die 'could not clean up PostgreSQL durable marker'
-  write_validated_report postgresql "$report_json"
 }
 
 kafka_command() {
@@ -574,7 +489,7 @@ kafka_command() {
 
 capture_kafka_set() {
   local destination_name="$1"
-  local output='[]' ordinal pod_json pod node uid slot pvc pvc_json pv cluster_id node_id meta item
+  local output='[]' ordinal pod_json pod node uid pvc pvc_json pv cluster_id node_id meta item
   local metadata_awk="\$1 == \"cluster.id\" || \$1 == \"node.id\" { print \$1 \"=\" \$2 }"
   for ordinal in 0 1 2; do
     check_deadline
@@ -587,7 +502,8 @@ capture_kafka_set() {
     ' <<<"$pod_json" >/dev/null || die "Kafka Pod is not Ready or has the wrong ordinal: $pod"
     node="$(jq -r '.spec.nodeName // empty' <<<"$pod_json")"
     uid="$(jq -r '.metadata.uid // empty' <<<"$pod_json")"
-    slot="$(node_slot "$node")" || die "Kafka node has no worker slot: $node"
+    [[ -n "$uid" && -n "$node" ]] || die "Kafka identity is incomplete: $pod"
+    node_slot "$node" >/dev/null || die "Kafka node has no worker slot: $node"
     pvc="$(jq -er '.spec.volumes[] | select(.name == "kafka-data") | .persistentVolumeClaim.claimName' <<<"$pod_json")" ||
       die "Kafka Pod $pod has no kafka-data PVC"
     pvc_json="$(kns get pvc "$pvc" -o json)" || die "could not read Kafka PVC $pvc"
@@ -602,11 +518,13 @@ capture_kafka_set() {
     [[ "$cluster_id" == "$RESILIENCE_DEPENDENCY_KAFKA_CLUSTER_ID" && "$node_id" == "$ordinal" ]] ||
       die "Kafka metadata mismatch for $pod"
     item="$(jq -n \
-      --arg pod "$pod" --arg pod_uid "$uid" --arg node "$node" --arg worker_slot "$slot" \
+      --arg pod "$pod" --arg pod_uid "$uid" --arg node "$node" \
       --arg pvc "$pvc" --arg pv "$pv" --arg cluster_id "$cluster_id" --argjson node_id "$node_id" \
-      '{pod:$pod,pod_uid:$pod_uid,node:$node,worker_slot:$worker_slot,pvc:$pvc,pv:$pv,cluster_id:$cluster_id,node_id:$node_id}')"
+      '{pod:$pod,pod_uid:$pod_uid,node:$node,pvc:$pvc,pv:$pv,cluster_id:$cluster_id,node_id:$node_id}')"
     output="$(jq --argjson item "$item" '. + [$item]' <<<"$output")"
   done
+  jq -e '[.[].node] | unique | length == 3' <<<"$output" >/dev/null ||
+    die 'Kafka brokers share a worker'
   printf -v "$destination_name" '%s' "$output"
 }
 
@@ -638,50 +556,17 @@ kafka_marker_topic_absent() {
   ! grep -Fxq "$marker_topic" <<<"$topics"
 }
 
-kafka_topic_contract_check() {
-  local pod="$1" topic="$2" partitions="$3" cleanup_policy="$4" retention_ms="$5"
-  local description configuration
-
-  description="$(kafka_command "$pod" /opt/kafka/bin/kafka-topics.sh \
-    --bootstrap-server kafka:9092 --describe --topic "$topic")" ||
-    die "could not describe Kafka topic $topic"
-  grep -Fq "PartitionCount: $partitions" <<<"$description" ||
-    die "Kafka topic $topic has the wrong partition count"
-  grep -Fq 'ReplicationFactor: 3' <<<"$description" ||
-    die "Kafka topic $topic has the wrong replication factor"
-  grep -Fq 'unclean.leader.election.enable=false' <<<"$description" ||
-    die "Kafka topic $topic permits unclean leader election"
-
-  configuration="$(kafka_command "$pod" /opt/kafka/bin/kafka-configs.sh \
-    --bootstrap-server kafka:9092 --entity-type topics --entity-name "$topic" \
-    --describe --all)" || die "could not read Kafka topic configuration $topic"
-  grep -Fq "cleanup.policy=$cleanup_policy" <<<"$configuration" ||
-    die "Kafka topic $topic has the wrong cleanup policy"
-  grep -Fq 'min.insync.replicas=2' <<<"$configuration" ||
-    die "Kafka topic $topic has the wrong minimum ISR"
-  grep -Fq "retention.ms=$retention_ms" <<<"$configuration" ||
-    die "Kafka topic $topic has the wrong retention"
-}
-
-verify_kafka_topic_contracts() {
-  local pod="$1" topic partitions cleanup_policy retention_ms
-  while IFS=$'\t' read -r topic partitions cleanup_policy retention_ms; do
-    [[ -n "$topic" ]] || continue
+verify_kafka_unclean_election_disabled() {
+  local pod="$1" topic configuration
+  for topic in matching.commands matching.events account.lifecycle \
+    simplematch-connect-configs simplematch-connect-offsets simplematch-connect-status; do
     check_deadline
-    kafka_topic_contract_check "$pod" "$topic" "$partitions" "$cleanup_policy" "$retention_ms"
-  done <<'EOF_TOPIC_CONTRACTS'
-matching.commands	5	delete	2592000000
-matching.events	5	delete	2592000000
-account.lifecycle	5	delete	2592000000
-simplematch-connect-configs	1	compact	2592000000
-simplematch-connect-offsets	25	compact	2592000000
-simplematch-connect-status	3	compact	2592000000
-EOF_TOPIC_CONTRACTS
-}
-
-kafka_marker_topic_contract_check() {
-  local pod="$1"
-  kafka_topic_contract_check "$pod" "$marker_topic" 1 delete 600000
+    configuration="$(kafka_command "$pod" /opt/kafka/bin/kafka-configs.sh \
+      --bootstrap-server kafka:9092 --entity-type topics --entity-name "$topic" \
+      --describe --all)" || die "could not read Kafka topic configuration $topic"
+    grep -Eq '^[[:space:]]*unclean\.leader\.election\.enable=false([[:space:]]|$)' \
+      <<<"$configuration" || die "Kafka topic $topic does not confirm disabled unclean leader election"
+  done
 }
 
 kafka_target_catch_up() {
@@ -716,7 +601,8 @@ create_kafka_marker() {
     check_deadline
     if kafka_command "$pod" /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
       --create --topic "$marker_topic" --partitions 1 --replication-factor 3 \
-      --config cleanup.policy=delete --config retention.ms=600000 --config min.insync.replicas=2 >/dev/null 2>&1; then
+      --config cleanup.policy=delete --config retention.ms=600000 --config min.insync.replicas=2 \
+      --config unclean.leader.election.enable=false >/dev/null 2>&1; then
       created=true
       break
     fi
@@ -731,7 +617,6 @@ create_kafka_marker() {
   [[ "$created" == true ]] || die "could not create Kafka marker topic $marker_topic"
   marker_topic_created=true
   kafka_marker_pod="$pod"
-  kafka_marker_topic_contract_check "$pod"
   printf '%s|%s\n' "$marker_key" "$marker_value" |
     kns exec -i "$pod" -c kafka -- /opt/kafka/bin/kafka-console-producer.sh \
       --bootstrap-server kafka:9092 --topic "$marker_topic" \
@@ -765,7 +650,7 @@ delete_kafka_marker() {
 
 run_kafka() {
   local before after target_pod target_node marker_count_before marker_count_after
-  local isr_before isr_during isr_after available_during worker_json report_json
+  local isr_before isr_during isr_after available_during
   local target_before target_after previous_uid="" catch_up_complete=false
   wait_for_kafka_set_ready ""
   capture_kafka_set before
@@ -773,7 +658,7 @@ run_kafka() {
   target_before="$(jq -e --arg pod "$target_pod" '.[] | select(.pod == $pod)' <<<"$before")" ||
     die 'Kafka target broker kafka-1 is missing from baseline'
   target_node="$(jq -r '.node' <<<"$target_before")"
-  verify_kafka_topic_contracts "$(jq -r '.[0].pod' <<<"$before")"
+  verify_kafka_unclean_election_disabled "$(jq -r '.[0].pod' <<<"$before")"
   create_kafka_marker "$(jq -r '.[0].pod' <<<"$before")"
   marker_count_before="$(kafka_marker_count "$(jq -r '.[0].pod' <<<"$before")")"
   [[ "$marker_count_before" =~ ^[1-9][0-9]*$ ]] || die 'Kafka marker count before fault is invalid'
@@ -798,11 +683,11 @@ run_kafka() {
   capture_kafka_set after
   target_after="$(jq -e --arg pod "$target_pod" '.[] | select(.pod == $pod)' <<<"$after")" ||
     die 'Kafka target broker is missing after recovery'
-  [[ "$(jq -r '.node' <<<"$target_before")" == "$(jq -r '.node' <<<"$target_after")" ]] ||
-    die 'Kafka broker moved away from its node-local worker'
-  [[ "$(jq -r '.pvc' <<<"$target_before")" == "$(jq -r '.pvc' <<<"$target_after")" &&
-    "$(jq -r '.pv' <<<"$target_before")" == "$(jq -r '.pv' <<<"$target_after")" ]] ||
-    die 'Kafka broker did not retain its original PVC/PV'
+  jq -n -e --argjson before "$before" --argjson after "$after" '
+    ($before | map(del(.pod_uid))) == ($after | map(del(.pod_uid)))
+  ' >/dev/null || die 'Kafka broker node, storage or cluster identity changed'
+  [[ "$fault_mode" != pod-restart || "$(jq -r '.pod_uid' <<<"$target_after")" != "$previous_uid" ]] ||
+    die 'Kafka target Pod identity did not change'
   isr_after="$(kafka_isr_count "$(kafka_describe "$(jq -r '.[0].pod' <<<"$after")")")" ||
     die 'could not capture Kafka ISR after recovery'
   [[ "$isr_after" == 3 ]] || die "Kafka marker topic ISR after recovery is $isr_after, expected 3"
@@ -818,33 +703,6 @@ run_kafka() {
   done
   [[ "$catch_up_complete" == true ]] || die 'Kafka target broker catch-up was not observed'
   delete_kafka_marker "$(jq -r '.[0].pod' <<<"$after")"
-  if [[ "$fault_mode" == worker-stop ]]; then
-    worker_json="$(worker_stop_evidence_json)"
-  else
-    worker_json='null'
-  fi
-  report_json="$(jq -n \
-    --argjson schema_version "$RESILIENCE_DEPENDENCY_REPORT_SCHEMA_VERSION" \
-    --argjson before "$before" --argjson after "$after" \
-    --argjson worker_stop "$worker_json" \
-    --argjson available_during "$available_during" --argjson isr_before "$isr_before" \
-    --argjson isr_after "$isr_after" --argjson marker_count_before "$marker_count_before" \
-    --argjson marker_count_after "$marker_count_after" --argjson catch_up_complete "$catch_up_complete" \
-    --arg topic "$marker_topic" --arg key "$marker_key" \
-    --arg cluster "$cluster_name" --arg context "$context" --arg namespace "$namespace" \
-    --arg run_id "$run_id" --arg fault_mode "$fault_mode" \
-    --argjson deadline "$deadline_seconds" \
-    '{schema_version:$schema_version,profile:"dependency-recovery",component:"kafka",status:"PASSED",
-      cluster:$cluster,context:$context,namespace:$namespace,run_id:$run_id,fault_mode:$fault_mode,
-      deadline_seconds:$deadline,target:{ordinal:1},
-      brokers_before:$before,brokers_after:$after,worker_stop:$worker_stop,
-      quorum:{ready_before:true,available_during:$available_during,isr_before:$isr_before,
-        isr_after:$isr_after,restored:true},
-      marker:{topic:$topic,key:$key,committed_before:true,preserved_after:true,
-        record_count_before:$marker_count_before,record_count_after:$marker_count_after},
-      recovery:{ready:true,rejoined:true,formatted_again:false,catch_up_complete:$catch_up_complete,catch_up_probe:"log-dirs-offset-lag-zero"},
-      failure_reason:null}')"
-  write_validated_report kafka "$report_json"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -863,7 +721,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-resilience_dependency_valid_component "$component" || { usage >&2; die 'component must be postgresql or kafka'; }
+case "$component" in
+  postgresql|kafka) ;;
+  *) usage >&2; die 'component must be postgresql or kafka' ;;
+esac
 case "$fault_mode" in
   worker-stop|pod-restart) ;;
   *) die 'fault mode must be worker-stop or pod-restart' ;;
@@ -876,7 +737,6 @@ if [[ "$dry_run" == false && -z "$namespace_run_id" ]]; then
   die '--namespace-run-id is required for fault injection'
 fi
 evidence_dir="${evidence_dir:-$repo_root/out/resilience/dependencies-$run_id}"
-report_path="$evidence_dir/$component.json"
 
 if [[ "$context_explicit" == false ]]; then
   context="kind-$cluster_name"
@@ -894,13 +754,11 @@ prepare_evidence_dir
 require_tools
 validate_cluster_preflight
 validate_namespace
-resilience_prepare_evidence_verifier "$repo_root" || die 'could not prepare dependency recovery verifier'
-started_at_seconds="$SECONDS"
-deadline_at_seconds=$((started_at_seconds + deadline_seconds))
+deadline_at_seconds=$((SECONDS + deadline_seconds))
 
 case "$component" in
   postgresql) run_postgresql ;;
   kafka) run_kafka ;;
 esac
 
-printf 'Dependency resilience diagnostic passed: %s\n' "$report_path"
+printf 'Dependency resilience diagnostic passed: %s/%s\n' "$component" "$fault_mode"

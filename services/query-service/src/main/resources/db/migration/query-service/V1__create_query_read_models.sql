@@ -14,13 +14,26 @@ CREATE TABLE query_service.projection_checkpoint
 (
     source_topic          VARCHAR(128) NOT NULL,
     partition_id          INTEGER      NOT NULL CHECK (partition_id >= 0),
-    last_processed_offset BIGINT       NOT NULL CHECK (last_processed_offset >= 0),
+    last_processed_offset BIGINT       NOT NULL,
     recovery_state        VARCHAR(24)  NOT NULL,
     updated_at_unix_ms    BIGINT       NOT NULL CHECK (updated_at_unix_ms >= 0),
+    source_topic_id       VARCHAR(36),
+    last_event_id         VARCHAR(128),
     CONSTRAINT projection_checkpoint_recovery_state CHECK (
         CASE recovery_state WHEN 'READY' THEN TRUE WHEN 'GAP_DETECTED' THEN TRUE ELSE FALSE END
     ),
-    PRIMARY KEY (source_topic, partition_id)
+    PRIMARY KEY (source_topic, partition_id),
+    CONSTRAINT projection_checkpoint_last_processed_offset_check
+        CHECK (last_processed_offset >= -1),
+    CONSTRAINT ck_query_matching_topic_id
+        CHECK (source_topic_id IS NULL OR (
+            source_topic = 'matching.events' AND LENGTH(TRIM(source_topic_id)) > 0
+            AND ((last_processed_offset = -1 AND last_event_id IS NULL)
+                OR (last_processed_offset >= 0 AND last_event_id IS NOT NULL
+                    AND last_event_id ~ '^[0-9a-f]{64}$'))
+        )),
+    CONSTRAINT ck_query_matching_partition
+        CHECK (source_topic <> 'matching.events' OR partition_id < 5)
 );
 
 CREATE TABLE query_service.order_read_model
@@ -148,3 +161,11 @@ CREATE TABLE query_service.active_market_reference
 
 CREATE INDEX active_market_reference_artifact_idx
     ON query_service.active_market_reference (trading_day, artifact_id);
+
+REVOKE ALL ON ALL TABLES IN SCHEMA query_service FROM PUBLIC, query_service_runtime;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA query_service FROM PUBLIC, query_service_runtime;
+GRANT SELECT, INSERT, DELETE ON query_service.projection_inbox TO query_service_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON query_service.projection_checkpoint,
+    query_service.order_read_model, query_service.execution_read_model,
+    query_service.account_summary_read_model,
+    query_service.active_market_reference TO query_service_runtime;

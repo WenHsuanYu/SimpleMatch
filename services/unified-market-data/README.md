@@ -1,4 +1,4 @@
-# Unified Market Data owner (Local transition)
+# Unified Market Data owner
 
 The `unified-market-data` Gradle project owns the separate
 `unified_market_data` PostgreSQL Flyway history and V1 source-backed state.
@@ -6,14 +6,27 @@ Its migration has five domain tables and does not create legacy Projection
 Outbox tables. A privileged bootstrap must pre-provision the schema; Flyway
 and the application runtime use different restricted principals.
 
-The root Gradle aliases `unifiedMarketDataFlywayInfo`,
-`unifiedMarketDataFlywayMigrate` and `unifiedMarketDataFlywayValidate`
-use the same convention as other owners. For migration credentials use the
-owner-scoped `UNIFIED_MARKET_DATA_FLYWAY_*` environment variables.
+Use the native Gradle tasks `:services:unified-market-data:flywayInfo`,
+`:services:unified-market-data:flywayMigrate` and
+`:services:unified-market-data:flywayValidate` with this owner's dedicated
+`FLYWAY_URL`, `FLYWAY_USER` and `FLYWAY_PASSWORD` environment.
 The module's PostgreSQL tests exercise fresh V1 and actual restricted
 runtime grants with independently authenticated connections. Its scoped
 runtime policy denies deletion of the immutable source Inbox and partition
 progress; Local deployed grants remain subject to the #285 startup gate.
+
+The standalone runtime supports optional diagnostics without Spring Boot or
+Actuator. The Local observability overlay sets `SIMPLEMATCH_UMD_METRICS_PORT`
+to expose the native Micrometer Prometheus registry at `/metrics` (process
+uptime and gRPC server metrics). The Local tracing overlay additionally sets
+`SIMPLEMATCH_UMD_OTLP_ENDPOINT` for the existing authenticated gRPC server's
+W3C spans. The SDK uses a 128-span queue, 32-span batch, 500ms schedule, 1s
+export timeout, and 200ms connection timeout. Metrics and trace resources are
+owned by the application and closed after its source runtime; missing
+configuration disables the respective diagnostic. A failed exporter or
+metrics listener does not change source verification, publication, or ACK.
+These signals are not
+readiness or admission authority.
 
 The module also owns `JdbcUnifiedSourceLedger`, the minimal durable source
 adapter. Its `append(Connection, SourceRecord)` never commits its caller-owned
@@ -67,86 +80,22 @@ an ACK and rechecks both broker topic instances/retention and a fresh short
 PostgreSQL source snapshot before declaring success. The original empty-only
 pinning API remains fail-closed for every nonempty event history.
 
-For the offline operator rebuild, the same history verifier can now capture
-all verified records through the five observed end offsets in a private
-temporary replay file with an explicit byte budget. The capture retains original
-Kafka CreateTime, key, value and physical offset; a SHA-256 over the encoded
-records detects changes during replay. It also returns the original PG
-checkpoint proof and full retained dual digests. Failed verification or
-budget exhaustion removes the temporary capture. No Kafka group offset or PG
-state is modified by capture. Replaying this file must use a rollback-capable
-transaction because integrity is checked through the end of the replay.
-`UnifiedGenerationRebuild` composes that capture with an offline transaction:
-the dedicated migrator holds the physical admission session through capture,
-rechecks the original generation and all five checkpoints under the writer
-mutex, replaces only the five Unified tables, and uses the same validated Book
-application to reconstruct the retained records. It audits both digests and
-the offsets for all five partitions and closes the capture before committing.
-The ordinary Runtime principal cannot invoke this maintenance transaction.
-The internal rebuild method accepts a positive offline transaction timeout,
-separate from the source proof timeout and capture byte budget. PostgreSQL transaction and
-statement timeouts enforce that budget server-side, with a two-second lock
-timeout (or the shorter transaction limit). Each cold PostgreSQL source audit
-uses the supplied source proof timeout as its own transaction limit; the full
-Kafka/PG proof comprises multiple bounded operations, not one global deadline.
-Timeout rolls back the replacement; the caller must inspect durable state if
-the commit outcome is uncertain. The integration test uses a one-second fault
-budget and a 30-second normal rebuild budget, not a calibrated deployment SLO.
-`UnifiedMarketDataRuntime.quiesceForRebuild` separately requires successful
-termination of its Kafka reader, gRPC transport, and owned subscriber terminal
-callbacks. Cancellation retains the subscriber slot until that callback returns.
-The bounded shutdown rejects source or cleanup failures. Runtime startup now
-also takes a database-scoped PostgreSQL advisory lock on a dedicated physical
-session, before source proof or listener startup. Other cooperating runtimes,
-including those using another Kafka group, are refused while it is held. The
-runtime checks session liveness before opening the listener and each poll, and
-retains ownership through reader/transport shutdown. Losing the session fails
-the runtime; this is not evidence that every disconnected process has already
-terminated its streams. Operator-controlled replacement must still hold
-exclusive maintenance admission and establish actual old-process termination
-before mutation. The component integration test stops its known runtime,
-rebuilds committed history plus retained backlog, reconnects through mTLS,
-and proves a late semantic failure rolls back the entire replacement. Existing
-consumer offsets and a separate sentinel group's offsets remain unchanged.
-This is component evidence, not a deployed maintenance procedure. The existing
-`installDist` executable now has one Local offline subcommand:
+Runtime startup takes a database-scoped PostgreSQL advisory lock on a
+dedicated physical session before source proof or listener startup. Other
+cooperating runtimes, including a different Kafka group, are refused while
+it is held. Check session liveness before opening the listener and each poll;
+retain ownership through reader/transport shutdown. Losing the session
+fails the runtime; this is not proof that every disconnected process
+terminated its streams. Retain the bounded subscriber terminal callback
+lifetime and shutdown failure behavior.
 
-```sh
-/app/bin/unified-market-data rebuild
-```
-
-It requires the already-provisioned Local source identity environment from the
-runtime manifest (no gRPC TLS paths are needed for offline use), but uses the
-**separate** `unified-market-data-migrator-secrets` PostgreSQL DSN, never the
-runtime Secret. The run-owned #285 caller also injects the existing bootstrap
-attestation fields `SIMPLEMATCH_BOOTSTRAP_RUN_ID`,
-`SIMPLEMATCH_BOOTSTRAP_DATABASE` and `SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER`
-from its independently verified run receipt, **not from the DSN**. The command
-compares that identity against `simplematch_run_<uuid>` and the real PostgreSQL
-instance, exact non-superuser migrator permissions, persisted generation,
-session/artifact/routing version and Matching image before prompting. It displays
-the selected database, PostgreSQL system identifier and old generation without
-printing credentials. The operator confirms by entering the displayed
-`rebuild <database> <system-identifier> <old-generation-uuid>` line. There are no independent
-operator-supplied proof timeout, transaction timeout or byte-limit flags.
-Local defaults are a 30-second timeout per source proof operation, a 2-minute
-PostgreSQL rebuild transaction bound and a private 64 MiB captured-history disk
-budget; limits fail closed when exceeded and are not yet capacity-calibrated for
-the full five-owner workload. Successful completion reports the actual captured
-record count, encoded bytes, proof/replay elapsed and **new generation UUID**,
-only after the PostgreSQL commit, admission release and capture cleanup succeed.
-If operator output fails before confirmation the operation is rejected; if output
-fails after commit, the process exits unsuccessfully and requires durable inspection
-before retry. This is not an automatic rollback of an already committed rebuild.
-
-**Mandatory external prerequisite:** this Java subcommand does **not** stop
-Kubernetes, prove process/stream exit, hold a controller at zero replicas, publish
-the replacement generation to ConfigMap, or restart a Pod. The operator must
-establish those conditions with the future run-owned #285/#268 deployment procedure
-**before invocation** and keep starts excluded until the new generation is
-published. Merely confirming the prompt or observing a released advisory lock
-does not prove quiescence. Any failure or uncertain commit requires durable
-inspection and leaves the deployment stopped; never reset critical Kafka offsets.
+The current acceptance is ordinary restart with the existing durable
+generation, complete retained-source proof, exact PostgreSQL commit before
+Kafka ACK and reconnect/bootstrap. Same-session offline rebuild is not an
+approved operator recovery path or required acceptance; remaining retirement
+of that source interface belongs to #341. Do not invoke it as recovery.
+An irrecoverable projection stays unavailable; a fresh isolated generation
+requires separate authorization.
 
 The plain Java application uses one PostgreSQL physical DataSource from the
 canonical DSN for both its bounded Hikari pool and the independent ownership
@@ -168,8 +117,7 @@ The UMD-02/03 Book slice is `UnifiedBookApplication`. Its public
 `validate(ConsumerRecord<byte[], byte[]>, pinnedGeneration)` requires the
 retained `matching.events` Kafka record's immutable `CreateTime`, parses and
 validates final Matching Event wire identity, five-partition Kafka transport,
-and pinned session/artifact/route **before** PostgreSQL work. Rebuild must
-re-read the same retained records and timestamps, not sample replay wall time.
+and pinned session/artifact/route **before** PostgreSQL work. Replay must re-read the same retained records and timestamps, not sample replay wall time.
 Its `apply(callerTransaction, validatedBookSource)` appends exact physical
 source bytes; on `APPENDED` applies `ORDER_RESTED`, `TRADE_EXECUTED`,
 `ORDER_CANCELLED` or `ORDER_EXPIRED` to the
@@ -302,20 +250,4 @@ application then independently checks the PostgreSQL session principal and
 retained-source generation. Do not invent generation, source hash or image
 identity from runtime wall time.
 
-The candidate manifest is **not** yet deployed in the shared Local runtime.
-The #282 offline rebuild command and real Kafka/PostgreSQL/gRPC integration
-proof are implemented; deployed restricted-principal provisioning,
-migration/grant ordering, controller stop/rebuild/start orchestration and
-full Local certification remain #285/#268/#286 gates. The cold verifier is
-finite proof, not a continuously held Kafka lease.
-The current `RiskCommandDeployment` legacy fixture shares a privileged
-PostgreSQL DSN among owners; its resting-buy verification now refuses UMD
-**during preflight, before kind creation**, rather than distribute that DSN
-or claim an untested deployment. #285 must replace the refusal with
-run-owned restricted principals, independently verified grants, immutable
-source identity and client/server mTLS, then validate the actual five-partition
-Matching/Kafka topology. An isolated source manifest and a dry-run image
-build do not supply those runtime requirements.
-No one may infer those gates passed from rendered manifests.
-The legacy `marketDataProjectionFlywayMigrate` alias is retained until
-the old Projection is retired safely.
+Verify actual restricted runtime/migrator grants, immutable source identity, client/server mTLS and five-partition source continuity through applicable deployment and recovery acceptance. A cold retained-source proof is finite, not a continuously held Kafka lease.

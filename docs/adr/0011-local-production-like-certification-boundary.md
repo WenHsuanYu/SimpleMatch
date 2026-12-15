@@ -2,26 +2,9 @@
 
 **Status: accepted**
 
-Identifier notice: the repository also retains
-[`0011-native-disruptor-sequencing.md`](0011-native-disruptor-sequencing.md).
-Both historical files use ADR number 0011. Refer to this Local certification
-decision by its full filename or title, not the ambiguous bare identifier.
-Do not renumber historical links without a separately reviewed migration.
+Two ADRs share number 0011; refer to this decision by full filename or title.
 
-Scope note: This ADR established the Local-versus-environment-promotion
-boundary. Its historical Redis and production-shaped topology references
-do not establish the current required workload set. ADR-0015 retired the
-dedicated Local Market Data Redis/Streamer path, and ADR-0018 accepts the
-five-owner Unified Market Data target. The current full Local verification
-runbook remains the operational authority for what must actually execute.
-
-At adoption, the repository-owned local production-like gate was the completion
-boundary. Its required runtime images, production-shaped Kafka, PostgreSQL,
-Redis, Debezium, Kubernetes, restart, replay and end-to-end cases describe the
-original test scope. The current complete Local gate uses the maintained
-`verifyAll` contract. It must exercise the current
-source-owned topology and required checks without restoring retired legacy
-Market Data resources solely because this historical list included Redis.
+Local certification uses the applicable [L0–L3 acceptance policy](../verification/local-production-like-certification.md#spec-level-acceptance-policy). Select the required native verification entry points without weakening their scope. External environment promotion is separate.
 
 Staging and production remain separate deployment templates. Those templates retain placeholders
 for registry references, digests, endpoints, CIDRs, and credentials. Local image digests provide

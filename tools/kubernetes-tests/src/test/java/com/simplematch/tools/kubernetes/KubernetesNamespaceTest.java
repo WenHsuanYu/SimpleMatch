@@ -3,6 +3,7 @@ package com.simplematch.tools.kubernetes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -75,6 +76,41 @@ class KubernetesNamespaceTest {
       assertThrows(IllegalStateException.class, target::create);
       assertEquals("", target.uid());
     }
+  }
+
+  @Test
+  void cleanupDeletesOnlyTheOriginalNamespaceGeneration() throws Exception {
+    try (var api = new KubernetesApiFixture(temporary)) {
+      api.allowNamespaceCreate(namespace("scenario", "original", "run"));
+      final var target = new KubernetesNamespace(api.client(), "scenario", "run");
+      target.create();
+      target.cleanup();
+      assertEquals(1, api.deletions.size());
+      assertEquals("original", api.deletions.getFirst().at("/preconditions/uid").asText());
+      assertEquals("42", api.deletions.getFirst().at("/preconditions/resourceVersion").asText());
+    }
+  }
+
+  @Test
+  void cleanupRefusesUnknownOrReplacedNamespace() throws Exception {
+    try (var api = new KubernetesApiFixture(temporary)) {
+      api.allowNamespaceCreate(namespace("scenario", "original", "run"));
+      final var target = new KubernetesNamespace(api.client(), "scenario", "run");
+      api.put("/api/v1/namespaces/scenario", namespace("scenario", "foreign", "run"));
+      assertThrows(IllegalStateException.class, target::cleanup);
+      target.create();
+      api.put("/api/v1/namespaces/scenario", namespace("scenario", "replacement", "run"));
+      assertThrows(IllegalStateException.class, target::cleanup);
+      assertEquals(0, api.deletions.size());
+    }
+  }
+
+  @Test
+  void scenarioCannotCreateClusterScopedResources() {
+    final var json = new ObjectMapper();
+    assertThrows(IllegalArgumentException.class, () -> KubernetesDocuments.relocate(
+        json.valueToTree(Map.of("apiVersion", "v1", "kind", "Namespace")),
+        "scenario", "run", Map.of()));
   }
 
   private static Map<String, Object> namespace(String name, String uid, String owner) {

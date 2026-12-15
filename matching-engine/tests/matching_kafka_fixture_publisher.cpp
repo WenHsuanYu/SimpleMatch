@@ -2,14 +2,12 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <span>
@@ -17,7 +15,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -26,19 +23,13 @@
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace {
-constexpr int kDecimalDigitCount = 10;
 constexpr int kSha256HexLength = 64;
 constexpr int kSha256PrefixLength = 7;
-constexpr int kHexDigitsPerByte = 2;
 constexpr int kUsageErrorExitCode = 2;
-constexpr int kValidateTradingDayArgIndex = 2;
-constexpr int kValidateTradingSessionArgIndex = 3;
-constexpr int kValidateArtifactShaArgIndex = 4;
 constexpr int kDefaultPublishArgumentCount = 3;
 constexpr int kPublishTopicArgIndex = 2;
 constexpr int kPublishTradingDayArgIndex = 3;
 constexpr int kPublishTradingSessionArgIndex = 4;
-constexpr int kBitsPerNibble = 4;
 
 constexpr std::string_view kTradingDay = "2026-08-11";
 constexpr std::string_view kTradingSession = "2026-08-11-regular";
@@ -56,18 +47,11 @@ constexpr auto kKafkaReadbackTimeout = std::chrono::seconds(30);
 constexpr auto kBarrierCommandIdSerialWidth = 12;
 constexpr auto kFixtureQuantityShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
-constexpr auto kValidateBarrierArgumentCount = 9;
-constexpr auto kValidateBarrierWithCountArgumentCount = 10;
-constexpr auto kValidateRoutingVersionArgIndex = 5;
-constexpr auto kValidateImageDigestArgIndex = 6;
-constexpr auto kValidatePartitionArgIndex = 7;
-constexpr auto kValidateKeyArgIndex = 8;
 constexpr auto kConfiguredPublishArgumentCount = 8;
 constexpr auto kConfiguredPublishWithCountArgumentCount = 9;
 constexpr auto kPublishArtifactShaArgIndex = 5;
 constexpr auto kPublishRoutingVersionArgIndex = 6;
 constexpr auto kPublishImageDigestArgIndex = 7;
-constexpr auto kValidatePartitionCountArgIndex = 9;
 constexpr auto kPublishPartitionCountArgIndex = 8;
 
 struct DeliveryState final : RdKafka::DeliveryReportCb {
@@ -125,19 +109,6 @@ struct BarrierValidationConfiguration {
                               std::string(reason));
 }
 
-int hex_value(unsigned char value) {
-  if (value >= '0' && value <= '9') {
-    return value - '0';
-  }
-  if (value >= 'a' && value <= 'f') {
-    return value - 'a' + kDecimalDigitCount;
-  }
-  if (value >= 'A' && value <= 'F') {
-    return value - 'A' + kDecimalDigitCount;
-  }
-  return -1;
-}
-
 bool canonical_sha256(std::string_view value) {
   return value.size() == kSha256HexLength &&
          std::ranges::all_of(value, [](unsigned char character) {
@@ -150,43 +121,11 @@ bool canonical_image_digest(std::string_view value) {
   return value.starts_with("sha256:") && canonical_sha256(value.substr(kSha256PrefixLength));
 }
 
-std::string decode_hex(std::string_view encoded) {
-  if (encoded.empty() || encoded.size() % kHexDigitsPerByte != 0) {
-    validation_failure("payload is not a non-empty hexadecimal byte sequence");
-  }
-  std::string decoded;
-  decoded.resize(encoded.size() / kHexDigitsPerByte);
-  for (std::size_t index = 0; index < encoded.size(); index += kHexDigitsPerByte) {
-    const int high = hex_value(static_cast<unsigned char>(encoded[index]));
-    const int low = hex_value(static_cast<unsigned char>(encoded[index + 1]));
-    if (high < 0 || low < 0) {
-      validation_failure("payload contains a non-hexadecimal byte");
-    }
-    decoded[index / kHexDigitsPerByte] = static_cast<char>((high << kBitsPerNibble) | low);
-  }
-  return decoded;
-}
-
 std::int32_t parse_partition_count(std::string_view value) {
   if (value == "5") {
     return kFixturePartitionCount;
   }
   validation_failure("expected partition count must be exactly 5");
-}
-
-std::int32_t parse_partition(std::string_view value,
-                             std::int32_t partition_count) {
-  if (value.empty()) {
-    validation_failure("partition is outside the matching.commands range");
-  }
-  std::int32_t partition{};
-  const auto result =
-      std::from_chars(value.data(), std::to_address(value.end()), partition);
-  if (result.ec != std::errc{} || result.ptr != std::to_address(value.end()) ||
-      partition < 0 || partition >= partition_count) {
-    validation_failure("partition is outside the matching.commands range");
-  }
-  return partition;
 }
 
 void validate_open_barrier(std::string_view payload,
@@ -236,17 +175,6 @@ void validate_open_barrier(std::string_view payload,
       barrier.matching_image_digest() != configuration.image_digest) {
     validation_failure("Open Barrier fields do not match the current run");
   }
-}
-
-void validate_open_barrier(std::istream& payload_stream,
-                           const BarrierValidationConfiguration& configuration) {
-  const std::string encoded_payload{
-      std::istreambuf_iterator<char>(payload_stream),
-      std::istreambuf_iterator<char>()};
-  if (payload_stream.bad()) {
-    validation_failure("payload could not be read");
-  }
-  validate_open_barrier(decode_hex(encoded_payload), configuration);
 }
 
 void set_configuration(RdKafka::Conf& configuration, const char* name,
@@ -644,46 +572,13 @@ void publish_open_barriers(std::string_view brokers, std::string_view topic,
 
 int main(int argc, char **argv) {
   const std::span<char*> arguments(argv, static_cast<std::size_t>(argc));
-  if (argc > 1 && std::string_view(arguments[1]) == "--validate-open-barrier") {
-    if (argc != kValidateBarrierArgumentCount &&
-        argc != kValidateBarrierWithCountArgumentCount) {
-      std::cerr << "--validate-open-barrier requires 7 or 8 arguments\n";
-      return kUsageErrorExitCode;
-    }
-    try {
-      const auto partition_count =
-          argc == kValidateBarrierWithCountArgumentCount
-              ? parse_partition_count(arguments[kValidatePartitionCountArgIndex])
-              : kFixturePartitionCount;
-      validate_open_barrier(
-          std::cin,
-          BarrierValidationConfiguration{
-              .trading_day = arguments[kValidateTradingDayArgIndex],
-              .trading_session = arguments[kValidateTradingSessionArgIndex],
-              .artifact_sha256 = arguments[kValidateArtifactShaArgIndex],
-              .routing_version = arguments[kValidateRoutingVersionArgIndex],
-              .image_digest = arguments[kValidateImageDigestArgIndex],
-              .partition =
-                  parse_partition(arguments[kValidatePartitionArgIndex],
-                                  partition_count),
-              .key = arguments[kValidateKeyArgIndex],
-              .partition_count = partition_count});
-      return 0;
-    } catch (const std::exception &failure) {
-      std::cerr << failure.what() << '\n';
-      return 1;
-    }
-  }
-  if (argc != kDefaultPublishArgumentCount && argc != kConfiguredPublishArgumentCount &&
-      argc != kConfiguredPublishWithCountArgumentCount) {
+  if ((argc != kDefaultPublishArgumentCount && argc != kConfiguredPublishArgumentCount &&
+       argc != kConfiguredPublishWithCountArgumentCount) ||
+      std::string_view(arguments[1]).starts_with('-')) {
     std::cerr << "usage: simplematch-matching-kafka-fixture-publisher BROKERS "
                  "TOPIC [TRADING_DAY "
                  "TRADING_SESSION ARTIFACT_SHA256 ROUTING_VERSION "
-                 "MATCHING_IMAGE_DIGEST [PARTITION_COUNT(5)]]\n"
-                 "       simplematch-matching-kafka-fixture-publisher "
-                 "--validate-open-barrier TRADING_DAY TRADING_SESSION "
-                 "ARTIFACT_SHA256 ROUTING_VERSION MATCHING_IMAGE_DIGEST "
-                 "PARTITION KEY [PARTITION_COUNT(5)] < PAYLOAD_HEX\n";
+                 "MATCHING_IMAGE_DIGEST [PARTITION_COUNT(5)]]\n";
     return kUsageErrorExitCode;
   }
   try {

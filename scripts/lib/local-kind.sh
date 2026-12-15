@@ -89,8 +89,8 @@ _simplematch_kind_control_plane_timeout() {
 # Verify that the kind control plane is stable before a state-changing
 # diagnostic. The check is shared by dependency and Connect worker-loss
 # diagnostics so a fault cannot be attributed to an unstable etcd or lease
-# path. If an evidence directory is supplied, the raw readiness, snapshots,
-# and recent events are retained for the diagnostic report. The optional fifth
+# path. If an evidence directory is supplied, the native readiness text is
+# retained. Snapshots and events are checked directly. The optional fifth
 # argument is one aggregate budget for the whole check, not a multiplier for
 # each kubectl call.
 simplematch_kind_validate_control_plane_stability() {
@@ -139,9 +139,6 @@ simplematch_kind_validate_control_plane_stability() {
     printf 'could not capture kind control-plane readiness for %s\n' "$context" >&2
     return 1
   }
-  if [[ -n "$evidence_dir" ]]; then
-    printf '%s\n' "$before" >"$evidence_dir/before.json" || return 1
-  fi
   jq -e 'length == 3 and all(.[]; .phase == "Running" and .ready == true)' \
     <<<"$before" >/dev/null || {
     printf 'kind control-plane components are not all Ready for %s\n' "$context" >&2
@@ -170,9 +167,6 @@ simplematch_kind_validate_control_plane_stability() {
       "$context" >&2
     return 1
   }
-  if [[ -n "$evidence_dir" ]]; then
-    printf '%s\n' "$after" >"$evidence_dir/after.json" || return 1
-  fi
   jq -n -e --argjson before "$before" --argjson after "$after" \
     '$before == $after' >/dev/null || {
     printf 'kind control-plane readiness or restart counts changed for %s\n' "$context" >&2
@@ -190,9 +184,6 @@ simplematch_kind_validate_control_plane_stability() {
     printf 'could not inspect recent kind control-plane events for %s\n' "$context" >&2
     return 1
   }
-  if [[ -n "$evidence_dir" ]]; then
-    printf '%s\n' "$events" >"$evidence_dir/events.json" || return 1
-  fi
   now="$(date -u +%s)" || return 1
   jq -e --argjson now "$now" --argjson window "$window_seconds" '
     def event_epoch:

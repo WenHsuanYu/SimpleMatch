@@ -2,23 +2,11 @@
 
 Status: accepted.
 
-This ADR records the design decision and its migration history. The
-[parameter-safety development reference](../development/domain-parameter-safety-refactor.md)
-owns the current review policy and historical verification records. Later compatibility decisions,
-including [ADR-0007](0007-retire-pre-release-compatibility.md), take precedence over the original
-external-format preservation requirements.
+The [parameter-safety development reference](../development/domain-parameter-safety-refactor.md) owns the current review policy.
 
 ## Context
 
-PMD's blocking `ExcessiveParameterList` rule exposed interfaces with positional `String`, `UUID`,
-`BigDecimal`, timestamp, and status parameters. The highest-risk interfaces included:
-
-- Account reserve, release, and fill application.
-- Durable risk admission and submission outcomes.
-- FIX execution-report mapping.
-- The now-retired v2-to-v1 command adapter.
-
-Callers had to remember each positional contract. The compiler could not detect these exchanges:
+Positional String, UUID, BigDecimal, timestamp and status interfaces can permit dangerous equal-typed exchanges:
 
 - Request ID and order ID.
 - Sender and target.
@@ -32,11 +20,6 @@ The refactoring must preserve four conditions:
 - Keep Spring, QuickFIX/J, protobuf, JDBC, and Kafka types outside core business concepts.
 - Keep transaction ownership in application services.
 - Preserve existing wire, schema, idempotency, and event contracts.
-
-The previous policy allowed some handwritten Java models to remain wide when they mirrored an
-external shape. These models included persistence snapshots, protocol envelopes, configuration
-records, and deprecated compatibility overloads. That exception kept positional Java interfaces
-and made the threshold optional.
 
 PMD's `ExcessiveParameterList` has a default minimum of ten, but its priority 3
 is outside the [current blocking policy](0001-pmd-quality-policy.md).
@@ -97,21 +80,11 @@ The implemented model is:
 - `AdmissionCommand` combines `Identity`, `Order`, `FixIdentity`, and `RoutingReference`.
   Its typed UUID and FIX identifiers prevent command/order/account and sender/target/client-order
   exchanges.
-- `SubmissionReference`, `FixSubmissionIdentity`, `PersistedFixIdentity`, `SubmissionOutcome`, and
-  `SubmissionRejection` compose `SubmissionResult`. Each value owns one invariant and one reason
-  to change.
 - `AdmissionFailure` is the transport-independent reason an order cannot enter durable admission.
   Named factories expose the current risk validation vocabulary.
 - FIX adapters use `FixOrderSnapshot` and `FixExecutionIdentity` as gateway-specific value objects.
   They support protocol translation without creating a shared order model.
-- The earlier `V1OrderCommandAdapter` accepted the source protobuf command instead of eight
-  positional fields. The repository retired that adapter under ADR-0007. It is not a current test
-  target.
-
-The recorded migration slices removed public positional constructors and methods with more than
-seven parameters from their compatibility adapters. This evidence describes those historical
-slices, not every current signature. For future work, migrate every in-repository caller to the
-semantic interface before removing the positional Java member.
+For refactoring, migrate every in-repository caller to the semantic interface before removing a positional Java member.
 
 This intentionally breaks Java source and binary compatibility. Adapters preserve SQL, protobuf,
 FIX, WAL, Kafka, and configuration contracts. PMD remains the only automated parameter-count gate.
@@ -141,56 +114,6 @@ transaction ownership remain explicit.
 These carriers add stable CDC vocabulary and validation. They are not generic parameter bags or
 exceptions to PMD's existing rule.
 
-## Historical Market Reference publication representation (superseded by ADR-0008)
-
-The retired runtime publisher used `PublishedMarketSnapshot` as a durable
-publication representation rather than a domain aggregate. It composed snapshot
-identity, source provenance, canonical content, and publication state. Canonical
-content remained a scalar rather than introducing a one-field payload wrapper;
-its historical JDBC repository flattened and rehydrated the snapshot row.
-These types and the runtime publication path are **not current Java interfaces**:
-[ADR-0008](0008-offline-market-reference-artifact.md) replaced the runtime
-publisher with an approved, immutable offline artifact.
-
-The original market snapshot source was flat JSON. Its former codec rehydrated
-`SourceInstrument` before normalization produced `MarketInstrument`. Those
-historic type names illustrate the parameter-safety migration; they do **not**
-specify the present offline-builder model. JSON field names and nesting still
-must not dictate handwritten Java interfaces.
-
-The historical `MarketInstrument` combined instrument identity, trading rules,
-and an eligibility reason. Its rules combined board lot, tick table, and
-reference-price band, with a reference price bounded by the lower and upper limits.
-
-The original model kept well-formed but ineligible source instruments with an
-explicit reason, rather than treating an unsupported venue or security type as
-malformed; it retained normalized venue identity. The current authority for
-artifact fields, eligibility and routing is the
-[Market Reference artifact contract](../reference/market-reference-artifact-contract.md)
-and its source-owned offline builder, not this historical migration slice.
-
-## SubmissionResult slice
-
-The first migration slice grouped the durable submission outcome. `SubmissionResult` owns the
-complete result from `SubmissionReference`, `FixSubmissionIdentity`, `PersistedFixIdentity`,
-`SubmissionOutcome`, and its creation timestamp. It does not normalize identifiers or decide
-acceptance. `SubmissionDecisionFactory` owns those decisions. The JDBC adapter only flattens these
-values into the existing row and rehydrates them when reading it.
-
-Test fixtures use a test-only semantic factory with complete named scenarios, such as accepted and
-rejected outcomes. The factory exposes no generic builder, parameter bag, or arbitrary primitive
-overrides that could create invalid combinations. Accepted outcomes have no rejection. Rejected
-outcomes require stable, nonblank code and detail. Persisted FIX identity and its surrogate flag
-remain inseparable.
-
-The original completion criteria required:
-
-- Removal of flat constructors and their suppressions.
-- Migration of all production callers, fixtures, and tests.
-- JDBC round-trips for accepted and rejected outcomes.
-- Preservation of persisted FIX identity and surrogate state.
-- Unchanged outbox payload and database schema.
-
 ## Account Authority lifecycle slice
 
 Account Authority keeps Reservation, Account limit, and Account position as separate aggregate
@@ -209,19 +132,13 @@ Release ends unused authority only. It neither reverses a fill nor cancels the m
 `AccountLimit` and `AccountPosition` retain separate identity, state, and revision values.
 A daily notional ledger is not a symbol-level inventory, although both use optimistic versions.
 `AccountReservationApplicationService` owns the transaction and is the only supported reservation
-write path. The repository removed the older direct-row reservation path. It did not create a
-second, weaker lifecycle.
+write path.
 
 `AccountLifecycleOutbox` remains account-service infrastructure. It combines event identity,
 destination, serialized payload, aggregate reference, and creation time. Only its JDBC adapter
 flattens those values.
 
-The original completion criteria required:
-
-- Semantic Java interfaces for reservation, limit, position, legacy response, and outbox.
-- Removal of the legacy direct writer.
-- Account transaction tests for reserve, partial fill, release, rejection, and duplicate replay.
-- Unchanged SQL and account lifecycle event shapes.
+Preserve Account transaction behavior for reserve, partial fill, release, rejection and duplicate replay.
 
 ## Risk Admission journal slice
 
@@ -257,12 +174,9 @@ The type still permits routes without an assigned partition or artifact provenan
 `assigned(int)`, and the single-partition constructor support isolated lifecycle and failure tests.
 These routes are not valid for production delivery.
 
-The following Local/Standard split describes the retained startup-selected
-source implementation. ADR-0018 accepts one five-owner target, but global
-source retirement and certification are separately gated.
 Before inserting a new admission journal row, `AdmissionLifecycleTransactions` requires the resolved
 route to have complete artifact provenance, a partition within the startup-selected and verified
-Matching topology (Local 0–4, Standard 0–14), and an artifact
+Matching topology (partitions 0–4), and an artifact
 trading day matching the validated command. An incomplete or inconsistent resolver result fails
 before the Account reservation call or journal insertion. The database constraints and Matching
 outbox validation remain independent fail-closed safeguards; this check does not itself prove
@@ -308,19 +222,11 @@ It requests remote reservations outside a transaction. It delegates terminal per
 
 QuickFIX Gateway configuration has independently injectable property groups. These groups cover
 file settings, runtime identity and capabilities, and risk-client resilience. Shared platform
-configuration has separate modules for environment, Kafka, PostgreSQL, Redis, gRPC, routing,
+configuration has separate modules for environment, Kafka, PostgreSQL, gRPC, routing,
 observability, and market properties. Consumers receive only the capabilities they use.
 Validation follows those same groups.
 
-Existing Spring property keys and defaults remain unchanged. Multiple property records may bind
-different subsets of an existing prefix. Issue #67 removed the former `QuickFixGatewayProperties`
-migration facade. Issue #75 later removed the shared `PlatformProperties` facade after its final
-production consumers migrated. No arbitrary root configuration group replaces it.
-
-The repository completed the gateway-local QuickFIX split and shared capability migration one
-service at a time. Context and configuration tests covered those changes. Shared startup
-validation now uses the capability modules directly. Persistence tests check the environment
-capability without a root facade.
+Spring property keys and defaults remain explicit; multiple property records may bind different subsets of a prefix.
 
 ## Validation and business invariants
 
@@ -367,15 +273,7 @@ parameter-count gate. Checkstyle does not set a parameter limit.
 
 ## WAL persistence slice
 
-`WalRecord` is a FIX Gateway persistence model, not an aggregate. Its Java model combines
-persistence values without changing the persisted shape. The original parameter-safety refactoring
-preserved flat `v1` JSON. The later FIX security cutover requires the complete authenticated FIX
-SessionID in WAL `v2`.
-
-No legacy data, active v1 producers, or external consumers require migration. The approved
-pre-release retirement policy in [ADR-0007](0007-retire-pre-release-compatibility.md) therefore
-applies. The WAL reads and writes only v2. That later security decision supersedes the earlier v1
-preservation requirement. The two requirements apply to different migration stages.
+`WalRecord` is a FIX Gateway persistence model, not an aggregate. The WAL reads and writes only v2, with complete authenticated FIX SessionID.
 
 Recovery rejects unsupported versions before remote work. It does not rewrite, skip, or silently
 upgrade their bytes. Existing v2 records retain restart recovery and cancellation checks for the
@@ -425,9 +323,6 @@ behavior differ. The current `NewOrderFixMessageHandler` delegates these steps i
 4. Register accepted-order correlation in `AcceptedNewOrderResponder`.
 5. Send the FIX PendingNew response from that responder.
 
-The retired Risk v1 compatibility publisher is not part of the current
-production admission path. Risk submission uses the validated v2 contract.
-
 Its collaborators are `NewOrderCommandPreparer`, `NewOrderDurableAdmission`,
 `AcceptedNewOrderResponder`, and `NewOrderRejectionResponder`. They encapsulate those path
 responsibilities. `NewOrderDurableAdmission` requires successful WAL persistence before Risk
@@ -476,9 +371,7 @@ fail the append before synchronization.
 This does not guarantee atomic record writes. An I/O failure can leave an incomplete record.
 Replay must report that record without changing the file.
 
-The original slice removed the public nineteen-argument `WalRecord` constructor and migrated every
-in-repository factory, test, and caller. No deprecated positional constructor or compatibility
-overload remains. JSON compatibility belongs solely to the codec.
+JSON compatibility belongs solely to the codec.
 
 ## Rejected alternatives
 
@@ -516,7 +409,7 @@ Required verification includes:
 - Risk validator tests for accepted and rejected outcomes.
 - FIX golden-message tests.
 - WAL v2 round-trips and unsupported-version rejection.
-- `./gradlew staticAnalysis`.
+- `./gradlew check -x test`.
 
 WAL tests cover short writes, write failures, and signed 64-bit integer range checks. Invalid
 records must report the physical line and leave WAL bytes unchanged. Retired WAL v1 readers and
@@ -524,22 +417,6 @@ command adapters are not compatibility test targets.
 
 Refactoring must preserve SQL schema, protobuf schema, event payload, transaction boundary,
 idempotency key, and FIX field output.
-
-## Historical migration sequence
-
-The original migration used five independently verifiable slices:
-
-1. Durable submission outcomes.
-2. Account Authority lifecycle state.
-3. Risk Admission journal state.
-4. QuickFIX ingress and WAL state.
-5. QuickFIX configuration and runtime policy.
-
-Each slice migrated production callers, tests, and supporting tools before removing positional
-Java members. The [development reference](../development/domain-parameter-safety-refactor.md)
-retains the completion evidence and its original scope. Later source changes require review
-against the current policy. Historical inventories do not establish current constructor counts or
-compatibility support.
 
 ## References
 

@@ -2,18 +2,19 @@ package com.simplematch.quickfixgateway.fix;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -21,7 +22,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 import quickfix.Application;
 import quickfix.DefaultMessageFactory;
@@ -49,6 +49,7 @@ import quickfix.field.OrdStatus;
 import quickfix.field.OrdType;
 import quickfix.field.OrderID;
 import quickfix.field.OrderQty;
+import quickfix.field.OrigClOrdID;
 import quickfix.field.Price;
 import quickfix.field.Side;
 import quickfix.field.Symbol;
@@ -57,15 +58,23 @@ import quickfix.field.TimeInForce;
 import quickfix.field.TransactTime;
 import quickfix.fix44.ExecutionReport;
 import quickfix.fix44.NewOrderSingle;
+import quickfix.fix44.OrderCancelRequest;
 
 /**
- * Prepares one external FIX session and waits for the certification runner to release the order.
+ * Exercises public FIX submissions through a retained, authenticated client session.
  */
-public class PreparedFixSubmission {
+public final class PreparedFixSubmission {
   private static final DateTimeFormatter FIX_TIMESTAMP =
       DateTimeFormatter.ofPattern("yyyyMMdd-HH:mm:ss.SSS")
           .withLocale(Locale.ROOT)
           .withZone(ZoneOffset.UTC);
+
+  private final Map<String, String> configuration;
+
+  /** Captures the caller's configuration before the session starts. */
+  public PreparedFixSubmission(Map<String, String> configuration) {
+    this.configuration = Map.copyOf(configuration);
+  }
 
   /** One immutable authenticated IOC order for the bounded multi-owner scenario. */
   public record IocOrder(String clOrdId, UUID accountId, String symbol,
@@ -84,20 +93,12 @@ public class PreparedFixSubmission {
   public record IocReceipt(String clOrdId, String orderId, String acceptedExecId,
       int acceptedSequence, String terminalExecId, int terminalSequence) {}
 
-  /** Monotonic bounds of actual sends and replies, excluding logon and teardown. */
-  public record IocBatch(List<IocReceipt> receipts, long firstWaveNanos, long lastReplyNanos) {}
-
   /**
    * Sends each bounded wave before waiting for any of its replies, using one real TLS session.
    * The caller selects genuine routed orders and independently verifies all durable effects.
+   * Requalifies admission between completed waves without splitting the FIX session.
    */
-  public IocBatch runIocBatch(List<IocOrder> requested, int waveSize,
-      CountDownLatch firstWaveSent) throws Exception {
-    return runIocBatch(requested, waveSize, firstWaveSent, () -> null);
-  }
-
-  /** Requalifies admission between completed waves without splitting the real FIX session. */
-  public IocBatch runIocBatch(List<IocOrder> requested, int waveSize,
+  public List<IocReceipt> runIocBatch(List<IocOrder> requested, int waveSize,
       CountDownLatch firstWaveSent, Callable<Void> betweenWaves) throws Exception {
     final var orders = List.copyOf(requested);
     Objects.requireNonNull(firstWaveSent);
@@ -108,25 +109,10 @@ public class PreparedFixSubmission {
     }
     final int timeout = integerEnvironment("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS",
         "300", 1, 300);
-    final var directory = requiredPath("SIMPLEMATCH_RETAINED_FIX_STATE_DIR");
-    Files.createDirectories(directory);
-    final var settings = new SessionSettings(writeInitiatorConfig(directory,
-        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_HOST"), positivePort("SIMPLEMATCH_LIVE_FIX_PORT"),
-        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SENDER_COMP_ID", "CLIENT"),
-        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TARGET_COMP_ID", "SIMPLEMATCH"),
-        dictionaryPath()).toString());
-    FixInitiatorSecurity.configure(settings, this::environmentValue);
-    final var application = new PreparedInitiatorApplication();
-    final var observer = new FixWireLogObserver(
-        new CredentialRedactingFixLogFactory(new FileLogFactory(settings)));
-    final var initiator = new SocketInitiator(application, new FileStoreFactory(settings),
-        settings, observer, new DefaultMessageFactory());
-    try {
-      initiator.start();
-      assertThat(application.awaitLogon(timeout)).as("batch FIX logon").isTrue();
+    try (var session = openSession(timeout)) {
+      final var application = session.application;
       final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
       final var receipts = new ArrayList<IocReceipt>(orders.size());
-      long firstWaveNanos = 0;
       for (int start = 0; start < orders.size(); start += waveSize) {
         final var wave = orders.subList(start, Math.min(orders.size(), start + waveSize));
         for (var input : wave) {
@@ -135,10 +121,9 @@ public class PreparedFixSubmission {
               Long.toString(input.quantity()), BigDecimal.valueOf(input.priceUnits(), 4)
                   .toPlainString(), input.accountId().toString(), "3");
           order.setChar(Side.FIELD, '1');
-          assertThat(Session.sendToTarget(order, application.sessionId())).isTrue();
+          session.send(order);
         }
         if (start == 0) {
-          firstWaveNanos = System.nanoTime();
           firstWaveSent.countDown();
         }
         receipts.addAll(application.collectIocWave(wave, deadline));
@@ -148,60 +133,47 @@ public class PreparedFixSubmission {
         }
       }
       remainingSeconds(deadline);
-      return new IocBatch(List.copyOf(receipts), firstWaveNanos, System.nanoTime());
-    } finally {
-      initiator.stop(true);
+      return List.copyOf(receipts);
     }
   }
 
-  private static int remainingSeconds(long deadline) throws TimeoutException {
+  static int remainingSeconds(long deadline) throws TimeoutException {
     final long nanos = deadline - System.nanoTime();
     if (nanos <= 0L) {
-      throw new TimeoutException("Bounded IOC batch expired");
+      throw new TimeoutException("FIX operation deadline expired");
     }
     return Math.toIntExact(Math.ceilDiv(nanos, TimeUnit.SECONDS.toNanos(1)));
   }
 
-  /** Runs one prepared FIX submission using the configured endpoint and handoff files. */
-  public void runPreparedSubmission() throws Exception {
-    final String host = requiredEnvironment("SIMPLEMATCH_LIVE_FIX_HOST");
-    final int port = positivePort("SIMPLEMATCH_LIVE_FIX_PORT");
-    final String senderCompId =
-        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SENDER_COMP_ID", "CLIENT");
-    final String targetCompId =
-        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TARGET_COMP_ID", "SIMPLEMATCH");
+  /** Opens the configured real FIX session for sequential report consumption. */
+  public PreparedSession openSession(int timeoutSeconds) throws Exception {
     final Path stateDir = requiredPath("SIMPLEMATCH_RETAINED_FIX_STATE_DIR");
-    final Path evidencePath = requiredPath("SIMPLEMATCH_RETAINED_FIX_EVIDENCE");
-    final Path readyFile = requiredPath("SIMPLEMATCH_RETAINED_FIX_READY_FILE");
-    final Path releaseFile = requiredPath("SIMPLEMATCH_RETAINED_FIX_RELEASE_FILE");
     final Path dictionary = dictionaryPath();
-    final String clOrdId = requiredEnvironment("SIMPLEMATCH_LIVE_FIX_CL_ORD_ID");
-    final String accountId =
-        canonicalAccountId(requiredEnvironment("SIMPLEMATCH_LIVE_FIX_ACCOUNT_ID"));
-    final String side = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SIDE", "1");
-    assertThat(side).as("FIX Side").isIn("1", "2");
-    final String symbol = requiredEnvironment("SIMPLEMATCH_LIVE_FIX_SYMBOL");
-    final String quantity = requiredEnvironment("SIMPLEMATCH_LIVE_FIX_QUANTITY");
-    final String price = requiredEnvironment("SIMPLEMATCH_LIVE_FIX_PRICE");
-    final String timeInForce = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TIME_IN_FORCE", "0");
-    assertThat(timeInForce).as("FIX TimeInForce").isIn("0", "3", "4");
-    final int timeoutSeconds =
-        integerEnvironment("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS", "60", 1, 300);
-
     Files.createDirectories(stateDir);
-    Files.createDirectories(Objects.requireNonNull(evidencePath.toAbsolutePath().getParent(),
-        "FIX evidence path must name a file"));
-    Files.createDirectories(Objects.requireNonNull(readyFile.toAbsolutePath().getParent(),
-        "FIX ready path must name a file"));
-    Files.deleteIfExists(readyFile);
-    Files.deleteIfExists(releaseFile);
     assertThat(dictionary).exists().isRegularFile();
-
-    final SessionSettings settings =
-        new SessionSettings(
-            writeInitiatorConfig(stateDir, host, port, senderCompId, targetCompId, dictionary)
-                .toString());
-    FixInitiatorSecurity.configure(settings, this::environmentValue);
+    final var settings = new SessionSettings();
+    settings.setString("ConnectionType", "initiator");
+    settings.setString(SessionSettings.BEGINSTRING, "FIX.4.4");
+    settings.setBool("UseDataDictionary", true);
+    settings.setString("DataDictionary", dictionary.toString());
+    settings.setLong("HeartBtInt", 5);
+    settings.setString("StartTime", "00:00:00");
+    settings.setString("EndTime", "23:59:59");
+    settings.setString("SocketConnectHost", requiredEnvironment("SIMPLEMATCH_LIVE_FIX_HOST"));
+    settings.setLong("SocketConnectPort", positivePort("SIMPLEMATCH_LIVE_FIX_PORT"));
+    settings.setLong("ReconnectInterval", 2);
+    settings.setBool("ResetOnLogon", false);
+    settings.setBool("ResetOnLogout", false);
+    settings.setBool("ResetOnDisconnect", false);
+    settings.setString("FileStorePath", stateDir.resolve("store").toString());
+    settings.setString("FileLogPath", stateDir.resolve("log").toString());
+    final String sender = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SENDER_COMP_ID", "CLIENT");
+    final String target = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TARGET_COMP_ID",
+        "SIMPLEMATCH");
+    final var sessionId = new SessionID("FIX.4.4", sender.strip(), target.strip());
+    settings.setString(sessionId, SessionSettings.SENDERCOMPID, sender);
+    settings.setString(sessionId, SessionSettings.TARGETCOMPID, target);
+    FixInitiatorSecurity.configure(settings, configuration::get);
     final PreparedInitiatorApplication application = new PreparedInitiatorApplication();
     final FixWireLogObserver wireObserver =
         new FixWireLogObserver(new CredentialRedactingFixLogFactory(new FileLogFactory(settings)));
@@ -216,101 +188,181 @@ public class PreparedFixSubmission {
     try {
       initiator.start();
       assertThat(application.awaitLogon(timeoutSeconds)).as("prepared FIX logon").isTrue();
-      final SessionID sessionId = application.sessionId();
-      assertThat(sessionId).isNotNull();
-
-      Files.writeString(readyFile, "ready\n");
-      awaitRelease(releaseFile, timeoutSeconds);
-
-      final long sentAtEpochMs = Instant.now().toEpochMilli();
-      final NewOrderSingle order =
-          newOrder(clOrdId, symbol, quantity, price, accountId, timeInForce);
-      order.setChar(Side.FIELD, side.charAt(0));
-      assertThat(Session.sendToTarget(order, sessionId)).isTrue();
-
-      final ExecutionReport report = application.awaitExecutionReport(clOrdId, timeoutSeconds);
-      writeEvidence(evidencePath, report, sentAtEpochMs, accountId, timeInForce, null);
-      rejectIfRequested(application,
-          new FixRecoveryProbe.Exchange(sessionId, order, report), timeoutSeconds);
-      completeDeliveryIfRequested(
-          application, report, sentAtEpochMs, accountId, timeInForce, timeoutSeconds);
-      application.recoveryProbe.completeIfRequested(
-          new FixRecoveryProbe.Exchange(sessionId, order, report), wireObserver, timeoutSeconds);
-      new FixCancelProbe(this::environmentValue).completeIfRequested(
-          new FixRecoveryProbe.Exchange(sessionId, order, report),
-          (originalId, remaining) ->
-              application.awaitExecutionReport(originalId, remaining, FixCancelProbe::isCancelled),
-          timeoutSeconds);
-    } finally {
-      initiator.stop(true);
-    }
-  }
-
-  private void rejectIfRequested(PreparedInitiatorApplication application,
-      FixRecoveryProbe.Exchange exchange, int timeoutSeconds) throws Exception {
-    final String release = environmentValue("SIMPLEMATCH_RETAINED_FIX_REJECT_RELEASE");
-    if (release == null || release.isBlank()) {
-      return;
-    }
-    awaitRelease(Path.of(release), timeoutSeconds);
-    final var rejected = (NewOrderSingle) exchange.order().clone();
-    final String identity = "REJ-" + rejected.getString(ClOrdID.FIELD);
-    rejected.setString(ClOrdID.FIELD, identity);
-    final long sentAt = System.currentTimeMillis();
-    assertThat(Session.sendToTarget(rejected, exchange.sessionId())).isTrue();
-    final var report = application.awaitExecutionReport(identity, timeoutSeconds);
-    assertThat(report.getChar(ExecType.FIELD)).isEqualTo('8');
-    assertThat(report.getChar(OrdStatus.FIELD)).isEqualTo('8');
-    writeEvidence(
-        requiredPath("SIMPLEMATCH_RETAINED_FIX_REJECT_EVIDENCE"),
-        report,
-        sentAt,
-        rejected.getString(Account.FIELD),
-        rejected.getString(TimeInForce.FIELD),
-        null);
-  }
-
-  private void completeDeliveryIfRequested(
-      PreparedInitiatorApplication application,
-      ExecutionReport initialReport,
-      long sentAtEpochMs,
-      String accountId,
-      String timeInForce,
-      int timeoutSeconds)
-      throws Exception {
-    final String configured = environmentValue("SIMPLEMATCH_RETAINED_FIX_COMPLETION_FILE");
-    if (configured == null || configured.isBlank()) {
-      return;
-    }
-    final Path completionFile = Path.of(configured);
-    awaitRelease(completionFile, timeoutSeconds);
-    final String expectedExecId = Files.readString(completionFile).trim();
-    assertThat(expectedExecId).as("runner-selected final ExecID").isNotBlank();
-    final ExecutionReport completed =
-        expectedExecId.equals(initialReport.getString(ExecID.FIELD))
-            ? initialReport
-            : application.awaitExecutionReport(
-                initialReport.getString(ClOrdID.FIELD),
-                timeoutSeconds,
-                report -> expectedExecId.equals(report.getOptionalString(ExecID.FIELD).orElse("")));
-    writeEvidence(
-        requiredPath("SIMPLEMATCH_RETAINED_FIX_COMPLETION_EVIDENCE"),
-        completed,
-        sentAtEpochMs,
-        accountId,
-        timeInForce,
-        completed);
-  }
-
-  private void awaitRelease(Path releaseFile, int timeoutSeconds) throws Exception {
-    final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-    while (System.nanoTime() < deadlineNanos) {
-      if (Files.exists(releaseFile)) {
-        return;
+      return new PreparedSession(sessionId, application, wireObserver, initiator);
+    } catch (Exception | Error failure) {
+      try {
+        initiator.stop(true);
+      } catch (RuntimeException | Error cleanup) {
+        failure.addSuppressed(cleanup);
       }
-      Thread.sleep(20L);
+      throw failure;
     }
-    throw new AssertionError("FIX submission release file was not observed before the deadline");
+  }
+
+  private NewOrderSingle configuredOrder() {
+    final String accountId =
+        canonicalAccountId(requiredEnvironment("SIMPLEMATCH_LIVE_FIX_ACCOUNT_ID"));
+    final String side = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SIDE", "1");
+    assertThat(side).as("FIX Side").isIn("1", "2");
+    final String timeInForce = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TIME_IN_FORCE", "0");
+    assertThat(timeInForce).as("FIX TimeInForce").isIn("0", "3", "4");
+    final var order = newOrder(requiredEnvironment("SIMPLEMATCH_LIVE_FIX_CL_ORD_ID"),
+        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_SYMBOL"),
+        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_QUANTITY"),
+        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_PRICE"), accountId, timeInForce);
+    order.setChar(Side.FIELD, side.charAt(0));
+    return order;
+  }
+
+  /** Actual FIX reply fields, without exposing QuickFIX/J to fixture consumers. */
+  public record FixReceipt(String clOrdId, String orderId, String execId,
+      char execType, char ordStatus, int msgSeqNum) {
+    private static FixReceipt from(ExecutionReport report) throws FieldNotFound {
+      return new FixReceipt(report.getString(ClOrdID.FIELD), report.getString(OrderID.FIELD),
+          report.getString(ExecID.FIELD), report.getChar(ExecType.FIELD),
+          report.getChar(OrdStatus.FIELD), report.getHeader().getInt(MsgSeqNum.FIELD));
+    }
+  }
+
+  /** Owns the live initiator and its existing callback queue until the caller closes it. */
+  public final class PreparedSession implements AutoCloseable {
+    private final SessionID sessionId;
+    private final PreparedInitiatorApplication application;
+    private final FixWireLogObserver wireObserver;
+    private final SocketInitiator initiator;
+    private final long readyNanos = System.nanoTime();
+    private NewOrderSingle initialOrder;
+    private ExecutionReport initialReport;
+    private long receiptNanos;
+    private boolean closed;
+
+    private PreparedSession(SessionID sessionId, PreparedInitiatorApplication application,
+        FixWireLogObserver wireObserver, SocketInitiator initiator) {
+      this.sessionId = sessionId;
+      this.application = application;
+      this.wireObserver = wireObserver;
+      this.initiator = initiator;
+    }
+
+    /** Sends the configured order and returns its first correlated wire report. */
+    public FixReceipt submit(int timeoutSeconds) throws Exception {
+      assertThat(timeoutSeconds).isPositive();
+      final int limit = phaseLimit(readyNanos);
+      return FixReceipt.from(submitOrder(configuredOrder(), Math.min(timeoutSeconds, limit)));
+    }
+
+    /** Returns only the report selected by the independent durable delivery identity. */
+    public FixReceipt awaitDelivery(String execId, int timeoutSeconds) throws Exception {
+      assertThat(timeoutSeconds).isPositive();
+      final int limit = phaseLimit(receiptNanos);
+      return FixReceipt.from(selectedDelivery(execId, Math.min(timeoutSeconds, limit)));
+    }
+
+    /** Submits one distinct order with the original terms and requires its actual rejection. */
+    public FixReceipt reject(int timeoutSeconds) throws Exception {
+      final int limit = phaseLimit(receiptNanos);
+      assertThat(timeoutSeconds).isPositive();
+      final var report = rejectOrder(Math.min(timeoutSeconds, limit));
+      assertThat(report.getString(Text.FIELD)).startsWith("NEW_ORDERS_PAUSED: ");
+      return FixReceipt.from(report);
+    }
+
+    /** Replays both actual retained replies and retries the unchanged original order. */
+    public void recover(FixReceipt completed, Duration budget) throws Exception {
+      requireOpen();
+      application.recoveryProbe.recover(sessionId,
+          Objects.requireNonNull(initialOrder),
+          FixReceipt.from(Objects.requireNonNull(initialReport)),
+          completed, wireObserver, budget);
+    }
+
+    /** Cancels the original order through its retained authenticated session. */
+    public FixReceipt cancel(Duration budget) throws Exception {
+      requireOpen();
+      final long deadline = System.nanoTime() + budget.toNanos();
+      remainingSeconds(deadline);
+      final var order = Objects.requireNonNull(initialOrder, "FIX order not submitted");
+      final String originalId = order.getString(ClOrdID.FIELD);
+      final var request = new OrderCancelRequest();
+      request.setString(ClOrdID.FIELD, "CAN-" + originalId);
+      request.setString(OrigClOrdID.FIELD, originalId);
+      request.setString(Account.FIELD, order.getString(Account.FIELD));
+      request.setString(Symbol.FIELD, order.getString(Symbol.FIELD));
+      request.setString(OrderQty.FIELD, order.getString(OrderQty.FIELD));
+      request.setChar(Side.FIELD, order.getChar(Side.FIELD));
+      request.setField(new TransactTime(LocalDateTime.now(ZoneOffset.UTC)));
+      send(request);
+      final var report = application.awaitCancellation(originalId, remainingSeconds(deadline));
+      remainingSeconds(deadline);
+      return FixReceipt.from(report);
+    }
+
+    private int phaseLimit(long startedNanos) throws TimeoutException {
+      requireOpen();
+      final int limit =
+          integerEnvironment("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS", "60", 1, 300);
+      if (System.nanoTime() - startedNanos >= TimeUnit.SECONDS.toNanos(limit)) {
+        throw new TimeoutException("Prepared FIX handoff deadline expired");
+      }
+      return limit;
+    }
+
+    private ExecutionReport submitOrder(NewOrderSingle order, int timeoutSeconds) throws Exception {
+      if (initialOrder != null) {
+        throw new IllegalStateException("Prepared FIX order already submitted");
+      }
+      initialOrder = order;
+      order.setString(TransactTime.FIELD, FIX_TIMESTAMP.format(Instant.now()));
+      send(order);
+      initialReport = application.awaitExecutionReport(order.getString(ClOrdID.FIELD),
+          timeoutSeconds);
+      receiptNanos = System.nanoTime();
+      return initialReport;
+    }
+
+    private ExecutionReport rejectOrder(int timeoutSeconds) throws Exception {
+      final var rejected = (NewOrderSingle) Objects.requireNonNull(initialOrder).clone();
+      final String identity = "REJ-" + rejected.getString(ClOrdID.FIELD);
+      rejected.setString(ClOrdID.FIELD, identity);
+      send(rejected);
+      final var report = application.awaitExecutionReport(identity, timeoutSeconds);
+      assertThat(report.getChar(ExecType.FIELD)).isEqualTo('8');
+      assertThat(report.getChar(OrdStatus.FIELD)).isEqualTo('8');
+      return report;
+    }
+
+    private ExecutionReport selectedDelivery(String expectedExecId, int timeoutSeconds)
+        throws Exception {
+      assertThat(expectedExecId).as("runner-selected final ExecID").isNotBlank();
+      final var report = Objects.requireNonNull(initialReport, "FIX order not submitted");
+      return expectedExecId.equals(report.getString(ExecID.FIELD))
+          ? report
+          : application.awaitExecutionReport(report.getString(ClOrdID.FIELD), timeoutSeconds,
+              candidate -> expectedExecId.equals(candidate.getOptionalString(ExecID.FIELD)
+                  .orElse("")));
+    }
+
+    private synchronized void requireOpen() {
+      if (closed) {
+        throw new IllegalStateException("Prepared FIX session is closed");
+      }
+    }
+
+    private synchronized void send(Message order) throws Exception {
+      requireOpen();
+      if (Thread.currentThread().isInterrupted()) {
+        throw new InterruptedException("Prepared FIX submission interrupted");
+      }
+      assertThat(Session.sendToTarget(order, sessionId)).isTrue();
+    }
+
+    @Override
+    public synchronized void close() {
+      if (!closed) {
+        closed = true;
+        initiator.stop(true);
+      }
+    }
   }
 
   private NewOrderSingle newOrder(
@@ -333,115 +385,8 @@ public class PreparedFixSubmission {
     return order;
   }
 
-  private Path writeInitiatorConfig(
-      Path stateDir,
-      String host,
-      int port,
-      String senderCompId,
-      String targetCompId,
-      Path dictionary)
-      throws IOException {
-    final Path configPath = stateDir.resolve("retained-initiator.cfg");
-    Files.writeString(
-        configPath,
-        "[DEFAULT]\n"
-            + "ConnectionType=initiator\n"
-            + "BeginString=FIX.4.4\n"
-            + "UseDataDictionary=Y\n"
-            + "DataDictionary="
-            + dictionary
-            + "\n"
-            + "HeartBtInt=5\n"
-            + "StartTime=00:00:00\n"
-            + "EndTime=23:59:59\n"
-            + "SocketConnectHost="
-            + host
-            + "\n"
-            + "SocketConnectPort="
-            + port
-            + "\n"
-            + "ReconnectInterval=2\n"
-            + "ResetOnLogon=N\n"
-            + "ResetOnLogout=N\n"
-            + "ResetOnDisconnect=N\n"
-            + "FileStorePath="
-            + stateDir.resolve("store")
-            + "\n"
-            + "FileLogPath="
-            + stateDir.resolve("log")
-            + "\n"
-            + "[SESSION]\n"
-            + "SenderCompID="
-            + senderCompId
-            + "\n"
-            + "TargetCompID="
-            + targetCompId
-            + "\n");
-    return configPath;
-  }
-
-  private void writeEvidence(
-      Path path,
-      ExecutionReport report,
-      long sentAtEpochMs,
-      String accountId,
-      String timeInForce,
-      ExecutionReport terminalReport)
-      throws Exception {
-    final String json =
-        "{\n"
-            + "  \"phase\":\"SUBMIT\",\n"
-            + "  \"clOrdId\":\""
-            + jsonEscape(report.getString(ClOrdID.FIELD))
-            + "\",\n"
-            + "  \"accountId\":\""
-            + jsonEscape(accountId)
-            + "\",\n"
-            + "  \"orderId\":\""
-            + jsonEscape(report.getString(OrderID.FIELD))
-            + "\",\n"
-            + "  \"execId\":\""
-            + jsonEscape(report.getString(ExecID.FIELD))
-            + "\",\n"
-            + "  \"execType\":\""
-            + jsonEscape(report.getString(ExecType.FIELD))
-            + "\",\n"
-            + "  \"ordStatus\":\""
-            + jsonEscape(report.getString(OrdStatus.FIELD))
-            + "\",\n"
-            + "  \"timeInForce\":\""
-            + jsonEscape(timeInForce)
-            + "\",\n"
-            + "  \"terminalExecType\":\""
-            + jsonEscape(terminalReport == null ? "" : terminalReport.getString(ExecType.FIELD))
-            + "\",\n"
-            + "  \"terminalOrdStatus\":\""
-            + jsonEscape(terminalReport == null ? "" : terminalReport.getString(OrdStatus.FIELD))
-            + "\",\n"
-            + "  \"text\":\""
-            + jsonEscape(optionalText(report))
-            + "\",\n"
-            + "  \"msgSeqNum\":"
-            + report.getHeader().getInt(MsgSeqNum.FIELD)
-            + ",\n"
-            + "  \"sentAtEpochMs\":"
-            + sentAtEpochMs
-            + "\n"
-            + "}\n";
-    final Path temporary = Files.createTempFile(Objects.requireNonNull(
-        path.toAbsolutePath().getParent(), "FIX submission path must name a file"),
-        "submit-", ".json");
-    Files.writeString(temporary, json);
-    Files.move(
-        temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-  }
-
-  private String optionalText(ExecutionReport report) throws FieldNotFound {
-    return report.isSetField(Text.FIELD) ? report.getString(Text.FIELD) : "";
-  }
-
   private Path dictionaryPath() {
-    final String configured = environmentValue("SIMPLEMATCH_LIVE_FIX_DICTIONARY");
+    final String configured = configuration.get("SIMPLEMATCH_LIVE_FIX_DICTIONARY");
     return Path.of(
             configured == null || configured.isBlank()
                 ? workspaceRoot().resolve("config/quickfix/fix-spec/FIX44.xml").toString()
@@ -485,7 +430,7 @@ public class PreparedFixSubmission {
   }
 
   private String requiredEnvironment(String name) {
-    final String value = environmentValue(name);
+    final String value = configuration.get(name);
     if (value == null || value.isBlank()) {
       throw new IllegalStateException(name + " is required for prepared FIX certification");
     }
@@ -493,40 +438,24 @@ public class PreparedFixSubmission {
   }
 
   private String environmentOrDefault(String name, String fallback) {
-    final String value = environmentValue(name);
+    final String value = configuration.get(name);
     return value == null || value.isBlank() ? fallback : value;
   }
 
-  /**
-   * Supplies the external runner configuration; simulator tests provide an isolated environment.
-   */
-  protected String environmentValue(String name) {
-    return System.getenv(name);
-  }
-
-  private String jsonEscape(String value) {
-    return value.replace("\\", "\\\\").replace("\"", "\\\"");
-  }
-
-  final class PreparedInitiatorApplication implements Application {
+  static final class PreparedInitiatorApplication implements Application {
     private static final int MAX_DEFERRED_REPORTS = 64;
     private final CountDownLatch logonLatch =
         new CountDownLatch(1);
-    private final AtomicReference<SessionID> sessionId = new AtomicReference<>();
     private final LinkedBlockingQueue<Message> applicationMessages = new LinkedBlockingQueue<>();
     private final ArrayDeque<ExecutionReport> deferredReports = new ArrayDeque<>();
-    private final FixRecoveryProbe recoveryProbe =
-        new FixRecoveryProbe(PreparedFixSubmission.this::environmentValue);
+    private final FixRecoveryProbe recoveryProbe = new FixRecoveryProbe();
 
     @Override
-    public void onCreate(SessionID createdSessionId) {
-      sessionId.compareAndSet(null, createdSessionId);
-    }
+    public void onCreate(SessionID ignored) {}
 
     @Override
-    public void onLogon(SessionID loggedOnSessionId) {
+    public void onLogon(SessionID ignored) {
       recoveryProbe.onLogon();
-      sessionId.set(loggedOnSessionId);
       logonLatch.countDown();
     }
 
@@ -581,6 +510,12 @@ public class PreparedFixSubmission {
       return List.copyOf(receipts);
     }
 
+    ExecutionReport awaitCancellation(String clOrdId, int timeoutSeconds) throws Exception {
+      return awaitExecutionReport(clOrdId, timeoutSeconds,
+          report -> "4".equals(report.getOptionalString(ExecType.FIELD).orElse(""))
+              && "4".equals(report.getOptionalString(OrdStatus.FIELD).orElse("")));
+    }
+
     ExecutionReport awaitExecutionReport(String clOrdId, int timeoutSeconds) throws Exception {
       return awaitExecutionReport(clOrdId, timeoutSeconds, ignored -> true);
     }
@@ -621,10 +556,6 @@ public class PreparedFixSubmission {
     private boolean matches(ExecutionReport report, String clOrdId,
         Predicate<ExecutionReport> predicate) throws FieldNotFound {
       return report.getString(ClOrdID.FIELD).equals(clOrdId) && predicate.test(report);
-    }
-
-    SessionID sessionId() {
-      return sessionId.get();
     }
   }
 }

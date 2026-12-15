@@ -59,6 +59,7 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   private final Source source;
   private final Listener listener;
   private final HikariDataSource database;
+  private final UnifiedRuntimeTelemetry telemetry;
   private final PGSimpleDataSource ownershipDatabase;
   private final AtomicBoolean stopping = new AtomicBoolean();
   private final AtomicReference<UnifiedKafkaSourceReader> activeReader = new AtomicReference<>();
@@ -68,10 +69,12 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   private final AtomicReference<Throwable> failure = new AtomicReference<>();
   private boolean cleanShutdown;
 
-  private UnifiedMarketDataRuntime(Source source, Listener listener, HikariDataSource database) {
+  private UnifiedMarketDataRuntime(Source source, Listener listener, HikariDataSource database,
+      UnifiedRuntimeTelemetry telemetry) {
     this.source = Objects.requireNonNull(source, "source");
     this.listener = Objects.requireNonNull(listener, "listener");
     this.database = Objects.requireNonNull(database, "runtime PostgreSQL DataSource");
+    this.telemetry = telemetry;
     if (!(database.getDataSource() instanceof PGSimpleDataSource direct)) {
       throw new IllegalArgumentException(
           "Unified runtime requires a direct PostgreSQL pool source");
@@ -82,11 +85,16 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
   /** Starts after lifetime admission, retained source proof and exclusive Kafka assignment. */
   static UnifiedMarketDataRuntime start(Source source, Listener listener, HikariDataSource database,
       Duration startupTimeout) {
+    return start(source, listener, database, startupTimeout, null);
+  }
+
+  static UnifiedMarketDataRuntime start(Source source, Listener listener, HikariDataSource database,
+      Duration startupTimeout, UnifiedRuntimeTelemetry telemetry) {
     if (Objects.requireNonNull(startupTimeout, "startup timeout").isZero()
         || startupTimeout.isNegative()) {
       throw new IllegalArgumentException("Startup timeout must be positive");
     }
-    final var runtime = new UnifiedMarketDataRuntime(source, listener, database);
+    final var runtime = new UnifiedMarketDataRuntime(source, listener, database, telemetry);
     runtime.thread.start();
     try {
       runtime.readyPort.get(startupTimeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -190,7 +198,7 @@ final class UnifiedMarketDataRuntime implements AutoCloseable {
       UnifiedSnapshotSubscriptions subscriptions, UnifiedRuntimeOwnership ownership)
       throws Exception {
     try (var grpc = UnifiedMarketDataGrpcServer.start(listener.port(), listener.certificate(),
-        listener.privateKey(), listener.clientTrust(), subscriptions)) {
+        listener.privateKey(), listener.clientTrust(), subscriptions, telemetry)) {
       try {
         readyPort.complete(grpc.port());
         while (!stopping.get()) {

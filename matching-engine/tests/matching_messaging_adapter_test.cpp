@@ -34,7 +34,6 @@ constexpr int kTransientFailureAttempts = 3;
 constexpr int kFixtureCommittedOffset = 2;
 constexpr int kFixtureRecordCount = 2;
 
-constexpr auto kForwardWallClockJumpHours = 24;
 constexpr auto kTestPermitDeadlineSeconds = 5;
 constexpr auto kResolvedCommittedOffset = 42;
 constexpr auto kConsumerPollTimeoutMs = 100;
@@ -308,6 +307,8 @@ TEST(KubernetesLeaseTimestampTest, ParsesCanonicalUtcWithUpToMicrosecondPrecisio
        .expected_microseconds = 123457},
       {.timestamp = "2026-01-01T00:00:00.123456789012Z",
        .expected_microseconds = 123457},
+      {.timestamp = "2026-01-01T00:00:00.1234560001Z",
+       .expected_microseconds = 123457},
       {.timestamp = "2026-01-01T00:00:00.999999999Z",
        .expected_microseconds = 1000000},
   });
@@ -325,6 +326,8 @@ TEST(KubernetesLeaseTimestampTest, RejectsMalformedOrOutOfRangeUtcTimestamps) {
       "2026-01-01T00:00:00XZ",
       "2026-01-01T00:00:00.12XZ",
       "2026-01-01T00:00:00.123garbageZ",
+      "2026-01-01T00:00:00.1234560xZ",
+      "2026-01-01T00:00:00.+12345Z",
       "2026-01-01T00:00:00.Z",
       "2026-01-01T00:00:00Zgarbage",
       "2026-01-01T00:00:00+00:00",
@@ -345,34 +348,18 @@ TEST(KubernetesLeaseTimestampTest, RejectsMalformedOrOutOfRangeUtcTimestamps) {
 }
 
 TEST(KubernetesLeaseTimestampTest,
-     NeverExpiresForeignHolderUsingLocalWallClock) {
-  const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
-  nlohmann::json spec = {{"holderIdentity", "another-pod"}, {"leaseDurationSeconds", kFixtureLeaseDurationSeconds}};
-  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
-  spec["renewTime"] = "2025-12-31T23:59:46Z";
-  auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
-  ASSERT_TRUE(observation.has_value());
-  EXPECT_FALSE(test_support::checked_optional(observation).expired);
-  spec["renewTime"] = "2025-12-31T23:59:45Z";
-  observation = detail::inspect_kubernetes_lease_spec(spec, now);
-  ASSERT_TRUE(observation.has_value());
-  EXPECT_FALSE(test_support::checked_optional(observation).expired);
-  observation = detail::inspect_kubernetes_lease_spec(
-      spec, now + std::chrono::hours(kForwardWallClockJumpHours));
-  ASSERT_TRUE(observation.has_value());
-  EXPECT_FALSE(test_support::checked_optional(observation).expired);
+     RejectsHeldLeaseWithoutRenewTime) {
+  const nlohmann::json spec = {{"holderIdentity", "another-pod"}, {"leaseDurationSeconds", kFixtureLeaseDurationSeconds}};
+  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec).has_value());
 }
 
 TEST(KubernetesLeaseTimestampTest,
      ConfirmedForeignHolderFencesBeforeLeasePatch) {
-  const auto now =
-      std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   const nlohmann::json spec = {{"holderIdentity", "replacement-pod"},
                                {"leaseDurationSeconds", 15},
-                               {"renewTime", "2026-01-01T00:00:00Z"}};
-  const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
+                               {"renewTime", "2025-12-31T23:59:44Z"}};
+  const auto observation = detail::inspect_kubernetes_lease_spec(spec);
   ASSERT_TRUE(observation.has_value());
-  ASSERT_FALSE(test_support::checked_optional(observation).expired);
 
   const PartitionOwnershipIdentity identity{
       .partition_id = 0,
@@ -392,52 +379,26 @@ TEST(KubernetesLeaseTimestampTest,
       permit.confirm_renewal(identity, started_at + std::chrono::seconds(2)));
 }
 
-TEST(KubernetesLeaseTimestampTest,
-     ApparentlyExpiredForeignHolderFencesOldOwner) {
-  const auto now =
-      std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
-  const nlohmann::json spec = {{"holderIdentity", "replacement-pod"},
-                               {"leaseDurationSeconds", 15},
-                               {"renewTime", "2025-12-31T23:59:44Z"}};
-  const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
-  ASSERT_TRUE(observation.has_value());
-  ASSERT_FALSE(test_support::checked_optional(observation).expired);
-
-  const PartitionOwnershipIdentity identity{
-      .partition_id = 0,
-      .holder_identity = "original-pod",
-      .trading_session_id = "regular-session"};
-  const std::chrono::steady_clock::time_point started_at{};
-  LeaseFencedPartitionOwnershipPermit permit(
-      identity, std::chrono::seconds(kTestPermitDeadlineSeconds));
-  ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
-
-  EXPECT_FALSE(detail::apply_lease_observation_for_patch(
-      permit, identity, test_support::checked_optional(observation), started_at + std::chrono::seconds(1)));
-  EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
-}
-
 TEST(KubernetesLeaseTimestampTest, ConfirmedOwnerCannotReclaimUnexpectedlyUnheldLease) {
   const nlohmann::json spec = {
       {"holderIdentity", ""}, {"leaseDurationSeconds", kFixtureLeaseDurationSeconds}};
-  const auto observation = detail::inspect_kubernetes_lease_spec(spec, {});
+  const auto observation = detail::inspect_kubernetes_lease_spec(spec);
   ASSERT_TRUE(observation.has_value());
   const PartitionOwnershipIdentity identity{
       .partition_id = 0, .holder_identity = "previous-owner",
       .trading_session_id = "regular-session"};
   const std::chrono::steady_clock::time_point started_at{};
-  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(5));
+  LeaseFencedPartitionOwnershipPermit permit(identity, std::chrono::seconds(kTestPermitDeadlineSeconds));
   ASSERT_TRUE(permit.confirm_renewal(identity, started_at));
 
   EXPECT_FALSE(detail::apply_lease_observation_for_patch(
-      permit, identity, *observation, started_at + std::chrono::seconds(1)));
+      permit, identity, test_support::checked_optional(observation), started_at + std::chrono::seconds(1)));
   EXPECT_EQ(permit.status().state, PartitionOwnershipState::kSelfFenced);
   EXPECT_FALSE(permit.try_begin_external_admission().has_value());
   EXPECT_FALSE(permit.confirm_renewal(identity, started_at + std::chrono::seconds(2)));
 }
 
 TEST(KubernetesLeaseTimestampTest, RejectsMalformedPresentRenewTimeForUnheldLease) {
-  const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   nlohmann::json spec = {{"holderIdentity", ""}, {"leaseDurationSeconds", kFixtureLeaseDurationSeconds}};
   for (const nlohmann::json &malformed : {
            nlohmann::json("2026-01-01T00:00:00XZ"),
@@ -445,24 +406,21 @@ TEST(KubernetesLeaseTimestampTest, RejectsMalformedPresentRenewTimeForUnheldLeas
            nlohmann::json(""), nlohmann::json(nullptr), nlohmann::json(123)}) {
     spec["renewTime"] = malformed;
     SCOPED_TRACE(spec.dump());
-    EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
+    EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec).has_value());
   }
 }
 
-TEST(KubernetesLeaseTimestampTest, AcquiresUnheldLeaseWhenRenewTimeIsAbsent) {
-  const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
+TEST(KubernetesLeaseTimestampTest, AcceptsUnheldLeaseWithoutRenewTime) {
   const nlohmann::json spec = {{"holderIdentity", ""},
                                {"leaseDurationSeconds", 15}};
-  const auto observation = detail::inspect_kubernetes_lease_spec(spec, now);
+  const auto observation = detail::inspect_kubernetes_lease_spec(spec);
   ASSERT_TRUE(observation.has_value());
-  EXPECT_TRUE(test_support::checked_optional(observation).expired);
   EXPECT_TRUE(test_support::checked_optional(observation).holder_identity.empty());
-  EXPECT_EQ(test_support::checked_optional(observation).duration_seconds, 15);
 }
 
 TEST(KubernetesLeaseTimestampTest, RejectsExplicitInvalidLeaseDurationWithoutThrowing) {
-  const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   nlohmann::json spec = {{"holderIdentity", ""}};
+  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec).has_value());
   for (const nlohmann::json &malformed : {
            nlohmann::json(0), nlohmann::json(-1), nlohmann::json(15.0),
            nlohmann::json("15"), nlohmann::json(true), nlohmann::json(nullptr),
@@ -470,21 +428,17 @@ TEST(KubernetesLeaseTimestampTest, RejectsExplicitInvalidLeaseDurationWithoutThr
            nlohmann::json(std::numeric_limits<std::uint64_t>::max())}) {
     spec["leaseDurationSeconds"] = malformed;
     SCOPED_TRACE(spec.dump());
-    EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
+    EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec).has_value());
   }
   spec["leaseDurationSeconds"] = kFixtureLeaseDurationSeconds;
-  const auto valid = detail::inspect_kubernetes_lease_spec(spec, now);
-  ASSERT_TRUE(valid.has_value());
-  EXPECT_EQ(test_support::checked_optional(valid).duration_seconds, 15);
-  EXPECT_TRUE(test_support::checked_optional(valid).expired);
+  EXPECT_TRUE(detail::inspect_kubernetes_lease_spec(spec).has_value());
   spec["leaseDurationSeconds"] = 1;
-  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
+  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec).has_value());
 }
 
 TEST(KubernetesLeaseTimestampTest, RejectsMalformedExplicitHolderIdentity) {
-  const auto now = std::chrono::system_clock::time_point(std::chrono::seconds(1767225600));
   const nlohmann::json spec = {{"holderIdentity", 19}, {"leaseDurationSeconds", 15}};
-  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec, now).has_value());
+  EXPECT_FALSE(detail::inspect_kubernetes_lease_spec(spec).has_value());
 }
 
 TEST(RdkafkaRuntimeAdapterTest, GivesRecoveryMetadataQueriesAtLeastOneSecond) {

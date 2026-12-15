@@ -20,33 +20,31 @@ Use this bounded procedure:
    Account listeners before one local transaction clears the query-owned PostgreSQL inbox,
    read models, Account checkpoints, and active Market Reference rows. Matching checkpoint
    offsets and event identities reset, but the retained Kafka topic identity stays pinned.
-2. Verify both listeners are stopped and the original Matching topic retains its history
+2. Rely on the adapter's synchronous listener stop and verify the original Matching topic retains its history
    beginning at zero. Its listener seeks from the reset PostgreSQL checkpoint regardless of
    Kafka group offsets; a changed topic identity or missing retained prefix fails closed.
-   Reset only `query-service-account-lifecycle` on `account.lifecycle` to its approved replay
-   boundary. Do not change any critical consumer group.
+   After the Account group becomes inactive, reset only `query-service-account-lifecycle`
+   on `account.lifecycle` to its approved replay boundary and independently read back its
+   committed offsets. Do not change any critical consumer group.
 3. Restart `query-service`, wait for both groups to apply the captured visible source records,
    not Kafka transaction markers or aborted data, and verify the
    order, execution, account-summary, active-market-reference, and freshness responses against the
    pre-reset baseline.
 4. Restore the original replica count and disable the reset adapter.
 
-The endpoint response proves only that the service-owned reset transaction completed. Kafka offset
-reset, source retention, replay boundaries, deterministic responses, and final
-lag remain operator-owned evidence. Use the repository production-like certification workflow to
-retain that evidence; never treat the HTTP response alone as a completed replay.
+The endpoint response confirms the service-owned listener stop and reset transaction, not
+completed replay. The Local scenario independently verifies Account reset/readback and final ACK,
+Matching source pins and visible checkpoints, and replayed business responses. Matching ACK
+is covered by the existing real-broker listener regression; the scenario does not repeat its
+group-offset check. The runtime commit-before-ACK contract is unchanged.
 
-The original fifteen-partition, two-Query-Pod/Redis verification evidence is
-[archived](../../../docs/verification/archive/query-service-certification.md).
-Issue #202 retired the standalone Shell replay certification. The selected
-Jupiter scenario now owns the source-bound, run-owned reset and replay:
+The selected Jupiter scenario owns the source-bound, run-owned reset and replay:
 
 ```bash
-./gradlew verifyKubernetes -PkubernetesScenario=resting-buy --no-daemon
+./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy --no-daemon
 ```
 
 This selected test creates its own disposable identities and uses a separate
 operator credential. It checks that reader and operations credentials cannot
 reset Query. It restores the original Query policy and replica count after
-successful replay. See [the historical collector integration](../query-service/certification-integration.md)
-for the original #194 evidence and input-security boundaries.
+successful replay.

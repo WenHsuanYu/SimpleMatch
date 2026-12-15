@@ -65,7 +65,7 @@ SELECT (SELECT count(*) FROM principals) = 14
             OR NOT EXISTS (SELECT FROM principals p WHERE p.oid = a.grantee
                 AND p.schema_name = n.nspname AND NOT p.migrator))
     )
-    -- Owner callbacks explicitly grant access; never inherit grants on future objects.
+    -- Owner migrations explicitly grant access; never inherit grants on future objects.
     AND NOT EXISTS (
         SELECT FROM principals p JOIN pg_default_acl d ON d.defaclrole = p.oid
         CROSS JOIN LATERAL aclexplode(d.defaclacl) a

@@ -1,41 +1,14 @@
 # Self-maintained librdkafka TV2 Fork — gated engineering specification
 
-Archived applicability (2026-12-01): **HISTORICAL / CONDITIONAL RESEARCH,
-NOT_SELECTED for the current Local verification contract**. The existing native
-build still uses the stock vcpkg librdkafka port, not this proposed Fork.
-The original G0/G1 experiments and closed engineering tickets do not prove
-Strict P0, activate TV2 publication or deliver G6; incomplete Gate checkboxes
-are not current Local `verifyAll` prerequisites. A future Fork integration
-requires a fresh explicit owner decision, version/ABI assessment and five-owner
-400-book topology re-baseline. Retain all dated experiments below unchanged.
-
 日期：2026-11-25\
 狀態：Draft / Conditional GO for G1；A–C 均納入規格，但後續 Gate 尚未獲得實作授權。\
 適用：SimpleMatch Native Matching、既有 WenHsuanYu/librdkafka Fork。\
-基線：SimpleMatch HEAD `0693ba51`（有 56 項既有 WIP）；不得以本規格覆寫其內容。\
-決策來源：2026-11-25 Conditional GO 研究結論及 G0 真實 Reference Verification。
-
-**Current-contract boundary (2026-12-01):** This proposal predates the accepted
-[ADR-0018](../../adr/0018-single-five-owner-topology-and-unified-market-data.md).
-Its references below to a fixed 15-owner fleet, 15 physical partitions, and
-150-book sizing record the **original 2026-11-25 Standard baseline and G0–G6
-study fixtures**; they are not the accepted target for new SimpleMatch work.
-ADR-0018 selects five Matching owners with 400 books each for the successor
-topology. Any future TV2 integration must explicitly reconcile partition,
-capacity, recovery, and validation requirements against that accepted contract
-before gaining a new authorization. The historical G0 measurements and the
-unapproved G1–G6 scope remain unchanged.
 
 ## Problem Statement
 
-原始 2026-11-25 設計基線的 SimpleMatch 依賴 librdkafka 2.12.0；其既有 Native 路徑使用 idempotent publication 與獨立
+目前 SimpleMatch 依賴 librdkafka 2.12.0；其既有 Native 路徑使用 idempotent publication 與獨立
 Source Offset Commit。Kafka Transactions Version 2（TV2，KIP-890）提供更強的 Kafka
 transaction fencing，但不會自動將 Kubernetes Lease 轉為 Kafka Producer Authority。
-
-以每筆 Matching Command 重新初始化 Producer 達成 fencing 的候選設計成本過高：
-R6 隔離 RF1 實測（35 次／組，排除前 5 次）Persistent median 4.8025 ms、mean
-10.0033 ms、p95 28.178 ms；Fresh Init median 61.974 ms、mean 270.5096 ms、
-p95 510.860 ms。這是 legacy Native cost screen，不是 TV2 的效能驗收。
 
 目標是保留 Persistent Producer，使昂貴的 ownership retirement、fencing、transaction
 resolution 和 recovery 留在所有權切換路徑，不新增永久 Publisher Service、額外 Standby
@@ -136,22 +109,13 @@ A/B/C 工程層級與後述 A/B 包裝方案是兩個獨立分類。C 是目標�
 
 ### D2. Fork Repository 與 upstream 同步
 
-已核對 2026-11-25 遠端：
-
 - Fork：https://github.com/WenHsuanYu/librdkafka
 - Upstream：https://github.com/confluentinc/librdkafka
-- GitHub metadata：isFork=true，parent=confluentinc/librdkafka，default branch=master。
-- Fork 當時唯一 branch master 與 upstream master 指向同一 commit
-  `bf8a2f30b722ac007eb7f1847ea76d78455cd422`。
-- upstream v2.16.0 tag ref 為 `c6c9973cf1b25394c58e0cade13a36f386856f77`；
-  此為 tag ref，G1 必須解析實際 commit、核對 upstream tag/branch 與 TV2 能力，
-  不能直接當成已核准開發基線或當前最新發布。
-
 目前尚未 clone 到本地端（依開發者提供資訊）。本規格不執行 clone、建立 branch、
 push 或 subtree import。G1 獲准後才取得獨立 Fork clone（與 SimpleMatch 工作區分開，
 在已授權位置），設定 origin 指向既有 Fork、upstream 指向官方 repo。建議
 Fork master 作純 upstream mirror，另設獨立 TV2 開發線（名稱待批准），以固定 release
-commit 為候選基線，先比較原始研究基準 2.12.0 與實際重新核定的 Local 依賴版本，再到該 release 的 ABI、feature、dependency 與
+commit 為候選基線，先比較現行 2.12.0 到該 release 的 ABI、feature、dependency 與
 交易管理差距；不以 moving master 作發布基線。SimpleMatch 仍為單一 master worktree，
 Fork 專用 branch 不代表授權在 SimpleMatch 建 branch。
 
@@ -332,36 +296,7 @@ CI/cache/fingerprint 與 A 相同的驗收；不得同時維護兩種正式 back
 
 ## Testing Decisions
 
-### G0 baseline — 已完成有界研究；不得重寫歷史
-
-| Gate | 2026-11-25 結果 | 證據邊界 |
-|---|---|---|
-| G0.1 | REFERENCE_PASS | Persistent TV2 40 sequential transactions |
-| G0.2 | REFERENCE_PASS | 同 PID epoch 0→40 |
-| G0.3 | REFERENCE_PASS | 8 zero / 8 multi；abort 後 K40、event oracle unchanged |
-| G0.4 | REFERENCE_PASS | Fresh Init resolve unresolved transaction |
-| G0.5 | REFERENCE_PASS | RF3 coordinator failover、old handle fenced |
-| G0.6 | REFERENCE_PASS | RF3 Event Leader failover、ISR 恢復 |
-| G0.7 | REFERENCE_PASS | Live A 舊 handle 及正常 EndTxn lineage 被拒絕 |
-| G0.8 | SKIPPED_KNOWN_UPSTREAM_DEFECT | KAFKA-20734；先前實際 FAIL，僅此研究例外 |
-| G0.9 | REFERENCE_PASS | selective offset marker hold；EndTxn ACK 不足 |
-| G0.10 | REFERENCE_PASS | 真實 RF1 32769 transactions；PID3/e32766→PID4/e0；B K32770 |
-| G0.11 | REFERENCE_PASS | transaction ID metadata expiry；舊 handle fatal |
-| G0.12 | PARTIAL | bounded model 75 states / 122 edges / 0 violations；PID cache expiry witness；conditional proof only |
-| G0.13 | REFERENCE_PASS | 實際 Kubernetes API/etcd + RF1 Kafka CAS/retirement/activation；有限時序 |
-
-合計 11 REFERENCE_PASS / 1 PARTIAL / 1 SKIPPED；不是 full G0/Strict P0 PASS。
-G0.10 的 50.814s workload 大部分為 offset-only，不能作 production latency；
-G0.13 的 A initial ACTIVE 是 bootstrap fixture、舊 A commit 拒絕在 B activation
-之前，沒有 post-handover delayed-request、競爭 Recoverer/crash/restart 或真實
-Native timing proof。G0.12 的實際 PID cache expiry 無 leader migration/held wire
-frame；正面 witness 並未覆蓋所有 concrete interleavings。舊測試源已依清理要求
-移除，保留的 hashes/logs 是歷史證據，不是 executable test suite。
-
 ### G0.8 — KAFKA-20734 retained regression specification
-
-只允許略過此專屬 regression scenario 的研究重跑，保留既有 FAIL 證據，不修改其他
-Acceptance Criteria。2026-11-25 開發者已批准此例外用於是否投資 Fork 的判斷。
 
 - Setup：Kafka 4.3.1 隔離三 brokers，source/internal offsets/transaction log RF3，
   Event topic RF1，15 partitions。A stage 一筆已 ACK Event 與 Source K1。
@@ -369,8 +304,6 @@ Acceptance Criteria。2026-11-25 開發者已批准此例外用於是否投資 F
 - Oracle：比對 Transaction terminal state、Stable Source K、Event
   read_committed LSO/HW、visible exact payload sequence 與 Fresh Init 後狀態。
   PASS 必須有 K1、LSO=HW、正確 Event 可見、沒有跳過現存 participant。
-- 歷史 FAIL：K1、LSO0、HW1、read_committed=[]、read_uncommitted=[event0]；
-  CompleteCommit→Empty 後仍不恢復。不能宣稱 RF3 production 已重現。
 - G2 將此案例重新建成可執行且有獨立 regression value 的正式 fixture，
   保留 case ID、oracle、缺陷連結、適用版本及執行選擇；對已知 affected broker
   在研究專屬 suite 中明確標為 SKIPPED_KNOWN_UPSTREAM_DEFECT，不移除既有測試、
@@ -379,8 +312,6 @@ Acceptance Criteria。2026-11-25 開發者已批准此例外用於是否投資 F
 - 對 verified fixed broker release 或另行批准的研究 build 重新啟用，
   同時驗證 RF1 reproduction 及 RF3 相關 failure modes。G6 必須通過，不能 skip；
   若沒有固定 release 或正式驗證失敗，Production / Strict P0 保持 BLOCKED。
-  G0 當時核對 4.4.0 仍 affected、maintenance fix targets 4.3.3/4.4.1/4.5.0；
-  這是歷史版本資訊，執行時重新查 tag/source，不以 branch fix 充當 released binary。
 
 ### G1 — 層級 A：Bounded TV2 Prototype
 
@@ -399,7 +330,6 @@ Matching integration、Production approval；Prototype 可以被丟棄，若轉�
 
 #### 每張 Native Implementation Ticket：GCC Strict Gate 與零新增診斷政策
 
-2026-11-25 開發者要求每張 Ticket 的變更均執行 GCC 嚴格旗標檢查。
 此要求自 G1 #220 起適用於每一張涉及 C/C++、Header 或 Native Build
 輸入的 Ticket；後續階段仍須先取得原有授權。無 Native 變更的 Ticket
 記錄 N/A 與理由，不以無關編譯取代必要驗證。
@@ -417,13 +347,13 @@ Matching integration、Production approval；Prototype 可以被丟棄，若轉�
   與修改後診斷，依 source line mapping、diagnostic option/message 比較；
   分別報告原始 strict exit status、新增/移除診斷、hard error 及
   baseline-only findings。
-- Zero New Diagnostics Policy（開發者於 2026-11-25 核准）：每張 Ticket
+- Zero New Diagnostics Policy：每張 Ticket
   的目標為新增診斷位置與次數均為零，而非只要求診斷總數不增加；
   消除舊診斷不得抵銷新增診斷。以固定 upstream 與該 Ticket 起點分別
   比對，避免跨 Ticket 累積新的技術債。既有 upstream 診斷獨立列帳，
   不要求此 Ticket 一次清除。優先修正根因，尤其是型別、初始化、數值
   範圍與 shared helper 契約；不得為消除診斷而複製 parser 或任意轉型。
-- 2026-11-26 補充：新 TU 因包含既有標頭而重複出現的**既存診斷**，
+- 新 TU 因包含既有標頭而重複出現的**既存診斷**，
   不計入該 Ticket 的「新增位置／新增次數」。包含診斷位置落在既有
   標頭內的宣告／巨集，以及既有巨集展開後雖定位於新 TU 呼叫點、
   但根因仍是原有巨集定義的診斷。排除前須以固定的 upstream／Ticket
@@ -626,22 +556,11 @@ bullet 切分並以 native blocking edges 管理，不在本草稿偽造 Issue I
 references。現有 L2 和 ADR 仍為 safety contract；本規格的 candidate 若有衝突，
 以既有契約為準直到獨立 proof 與開發者批准，不用本文件自行 supersede。
 
-- [ADR-0009 — Kafka-journaled native single-writer Matching](../../adr/0009-kafka-journaled-lmax-matching.md)
-- [ADR-0010 — Fixed Matching fleet and admission](../../adr/0010-fixed-matching-fleet-and-admission.md)
-- [Current Matching Local safety, verification and promotion boundary](../matching-local-safety-and-verification.md); earlier strict-P0/L2/Lease plans are historical Git revisions, not parallel active acceptance authorities.
-- Local ignored historical evidence: `out/verification/g0-tv2-deferred-20261125/result.md`,
-  `out/verification/g0-composition-20261125/result.md`,
-  `out/verification/g0-rollover-wire-20261125/result.md`,
-  `out/verification/g0-pid-cache-20261125/result.md`,
-  `out/verification/g0-combined-worker19/actual-combined-result.json`,
-  `out/verification/g0-tv2-offset-worker39/result.json`,
-  `out/verification/r6-librdkafka-cost-20261125/result.md`.
-  These are retained on this workstation, not assumed present on a fresh clone.
-- Kafka 4.3.1 G0 Broker image digest:
-  `sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837`;
-  same-image Java client JAR SHA256
-  `dc3d65e3ac811a446184ea1dca0fe9cf957c2d8984dcb4668d01f4b77fc8f50e`.
-  Official source tag 4.3.1; one independent reviewer used RC0 (not verified bit-identical).
+- [ADR-0009 — Kafka-journaled native single-writer Matching](../adr/0009-kafka-journaled-lmax-matching.md)
+- [ADR-0010 — Fixed Matching fleet and admission](../adr/0010-fixed-matching-fleet-and-admission.md)
+- [Existing Strict P0/L2 execution gates](matching-l2-execution-gates-20261124.md), especially global invariants and L2-F.
+- [Lease deadline and clock safety](matching-lease-deadline-and-clock-safety-20261120.md)
+- [P0 practical risk decision tree](matching-p0-practical-risk-decision-tree-20261125.md)
 - [KIP-890](https://cwiki.apache.org/confluence/spaces/KAFKA/pages/235834631/KIP-890%2BTransactions%2BServer-Side%2BDefense)
   / [Kafka transaction protocol](https://kafka.apache.org/43/operations/transaction-protocol/)
   / [Kafka 4.3.1 source](https://github.com/apache/kafka/tree/4.3.1).

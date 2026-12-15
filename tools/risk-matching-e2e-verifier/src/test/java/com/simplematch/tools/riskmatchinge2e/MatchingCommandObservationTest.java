@@ -56,7 +56,7 @@ class MatchingCommandObservationTest {
 
   private static KafkaMatchingCommandProbe.ProbeResult result(MatchingCommand command, String key) {
     return new KafkaMatchingCommandProbe.ProbeResult(
-        new KafkaMatchingCommandProbe.RecordMetadata(4, 12, 100, key), 2,
+        new KafkaMatchingCommandProbe.RecordMetadata(4, 12, key), 2,
         new Bytes(command.toByteArray()));
   }
 }

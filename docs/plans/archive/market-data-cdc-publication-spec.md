@@ -3,19 +3,6 @@
 Status: draft for issue-tracker publication and ticket-graph approval; not an executable GitHub issue.
 Decision source: ADR-0013, accepted after the Q1–Q21 design discussion.
 
-**Historical Local specification; superseded for future Local implementation
-on 2026-11-29 by accepted
-[ADR-0015](../../adr/0015-local-portfolio-runtime-and-unified-market-data.md)
-and the [Unified Market Data specification](../local-unified-market-data-spec.md).**
-The original CDC implementation/evidence and accepted closed tickets remain
-historical; CDC publication completeness, WAL slot/recovery and second-topic
-tests are not current **new Local** acceptance requirements. No historical
-CDC-only unverified item is reclassified PASS. Critical Risk/Account CDC
-and Kafka source correctness are not superseded. The later
-[ADR-0018](../../adr/0018-single-five-owner-topology-and-unified-market-data.md)
-also retires the legacy Market Data path from the accepted non-Local target.
-Actual source retirement and deployment acceptance remain separate.
-
 ## Problem statement
 
 Projection replicas currently run independent polling relays over the same outbox. A stale

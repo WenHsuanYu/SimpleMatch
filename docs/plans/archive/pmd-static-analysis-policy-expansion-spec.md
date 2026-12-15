@@ -1,9 +1,5 @@
-# Spec: Evidence-Gated PMD Design Policy Expansion (historical)
+# Spec: Evidence-Gated PMD Design Policy Expansion
 
-Status: Completed; Issue #208 is closed/completed. The original implementation is published in `d8163c7f`. The later approved category and priority-2 policy supersedes the original blocking-rule scope; [Java CI run 47527413622](https://github.com/WenHsuanYu/SimpleMatch/actions/runs/47527413622) passed on `bf7679e4`. Current authorities are [ADR 0001](../../adr/0001-pmd-quality-policy.md) and the [PMD reference](../../reference/pmd-quality-policy.md). The original local evidence below remains historical.
-Historical specification: its prohibition of category-wide PMD rules was superseded by
-the maintainer's 2026-12-03 category-import decision recorded in
-[ADR 0001 historical rollout](../../adr/archive/0001-pmd-quality-policy-rollout-record.md#maintainer-authorized-category-policy-and-fqn-source-lint-retirement-2026-12-03).
 Date: 2026-11-16 (Asia/Taipei).
 Method: `to-spec` for requirements and testing seams, `codebase-design` for module boundaries,
 `code-review` for Standards/Spec review, and `research-with-sources` for PMD rule semantics.
@@ -14,11 +10,6 @@ Tracker: https://github.com/WenHsuanYu/SimpleMatch/issues/208
 The repository documents code-smell avoidance and Java design constraints. Some requirements are
 already checked by PMD, Checkstyle, SpotBugs, and Error Prone. Others are design heuristics that
 cannot be checked reliably from syntax alone.
-
-Before the 2026-11-16 amendments, the Java policy used one explicitly enumerated,
-blocking PMD 7.24.0 ruleset with 47 rules. Its policy documents and tests froze
-that set. The owner approved an amendment conditional on writing a skill-based
-specification first. Later governance refinements are recorded below.
 
 Adding every available code-smell rule would create overlapping quality gates, false positives,
 and potentially unnecessary changes to domain and protocol code. The change needs an explicit
@@ -87,7 +78,7 @@ builder, and adapter access chains make its signal ambiguous.
    If safe activation requires unrelated production edits, reject or defer that candidate.
 5. **Failure semantics.** Keep the current blocking Gradle and CI paths. Do not set
    `ignoreFailures`, raise `maxFailures`, or add a blanket exclusion to obtain a green result.
-6. **Policy provenance.** Record the owner's 2026-11-16 authorization in a new ADR
+6. **Policy provenance.** Record the owner's authorization in a new ADR
    amendment. Retain historical policy decisions and their old rule count as history.
    Make the current count and permitted amendment procedure explicit in current guidance.
 7. **Count invariant.** Update the policy-count constant and its existing test only when
@@ -178,118 +169,9 @@ The implementation must satisfy these acceptance criteria:
   `docs/reference/pmd-quality-policy.md`, and `AGENTS.md`.
 - Existing production code and generated-source boundaries must be read from the actual
   configured Gradle tasks, not inferred from file counts.
-- Read-only source scanning found no obvious single-line non-private, non-final static
-  declarations in 636 main Java files. This is a heuristic, not a PMD baseline or PASS.
-- Read-only literal scanning found repeated JSON/protocol field names. This supports a
-  report-only evaluation of `AvoidDuplicateLiterals`, not immediate blocking enforcement.
 - Official rule catalog: https://docs.pmd-code.org/pmd-doc-7.24.0/pmd_rules_java.html
 - Official ruleset/Gradle guidance: https://docs.pmd-code.org/pmd-doc-7.24.0/pmd_userdocs_tools_gradle.html
 - The original 47-rule freeze remains valid historical context. The owner's explicit
   authorization permits a **new, reviewed amendment**, not unrestricted future changes.
 - If no candidate meets the baseline and compatibility gates, publish a no-go decision
   with evidence and leave the canonical ruleset unchanged. This is an acceptable outcome.
-
-## Local implementation and acceptance evidence
-
-Historical source baseline: `96d4b005594e67fe1698ff80b458edf0ef8c375d`.
-These observations came from an uncommitted worktree with other developer-directed
-changes. The approved rule and governance edits were later committed locally as
-`051c15e2` (2026-11-17). The original results do not prove complete-local or
-Hosted CI acceptance for that commit.
-
-An isolated, disposable worktree at the baseline revision was used for trial analysis.
-Its only initial source edit was the candidate rule in a copy of the canonical XML.
-The worktree and its temporary Java fixture were removed after the trial.
-
-| Gate | Observed result |
-| --- | --- |
-| Prior 47 references and properties | PASS: unchanged; one new `MutableStaticState` reference |
-| Candidate baseline, all `pmdMain` tasks | PASS: 15 reports, zero violations; 53 tasks, 40 seconds |
-| Prohibited field fixture, owning `pmdMain` | EXPECTED FAIL: one `MutableStaticState` finding |
-| Allowed private static and public static final fixture | PASS: owning `pmdMain`, 9 seconds |
-| Prohibited fixture, root `staticAnalysis` | EXPECTED FAIL: named PMD finding; SpotBugs also flagged the disposable fixture |
-| Canonical root `staticAnalysis` | PASS: 120 tasks, 1 minute 41 seconds |
-| `PmdPolicyTest` | PASS: 7 tasks, 10 seconds |
-| `git diff --check` and XML rule-set invariant | PASS: 48 unique references, original 47 unchanged |
-| Hosted Java CI / complete-local `verifyAll` | NOT RUN: no published source revision; Kubernetes is outside this policy slice |
-
-Evidence: `out/verification/pmd-policy-208/summary.json` and
-`out/verification/pmd-policy-208/positive-fixture-pmd.xml` (ignored, local files).
-The PMD report identifies rule `MutableStaticState` on the deliberate trial declaration.
-The red aggregate also produced a SpotBugs unused-field finding from the disposable fixture, which does not
-replace the PMD-specific evidence.
-
-The canonical post-amendment `staticAnalysis` run produced 15 fresh zero-violation PMD
-XML reports. The reports were copied to the local evidence directory, with module names
-and hashes in `out/verification/pmd-policy-208/canonical-static-analysis-manifest.json`.
-The manifest records 636 curated handwritten Production Java source paths, their combined
-SHA-256 fingerprint, and SHA-256 values for the canonical PMD input and policy tests.
-An older report for a retired module was excluded because it is not present in the
-current Gradle settings. These archived reports are **not** the original isolated
-candidate-baseline report files, which were discarded with that disposable worktree.
-The negative-fixture PASS is supported by the observed Gradle result, but its original
-report was not archived. These results describe the earlier uncommitted worktree,
-not a post-commit Hosted CI run.
-
-AC-01 through AC-08, AC-10, AC-11, and AC-12 are satisfied for the local implementation.
-AC-09 is satisfied for the policy test and the applicable Java static-analysis suite.
-Service behavior, integration tests, Kubernetes, full `verifyAll`, and hosted CI have not
-been re-run. The change adds no production Java behavior, API, schema, or deployment input.
-The previous Java CI ran `staticAnalysis` without explicitly invoking the
-included build's `PmdPolicyTest`. This coverage gap was corrected by an
-explicit included-build test step during the later 2026-11-16 review.
-The original PMD runtime gate was never disabled by this gap.
-
-## Subsequent developer-approved governance refinement (2026-11-16)
-
-After the initial 47-to-48-rule acceptance, the developer explicitly changed the
-governance requirement: **the total PMD rule count must no longer be fixed**. Every
-subsequent rule addition, removal, replacement, property, priority, threshold, or
-exclusion change instead requires prior approval from the responsible human developer.
-The approval record must identify the exact change and its validation rationale.
-Approval for one change cannot be reused for another. See the current ADR and PMD
-reference policy for the controlling procedure.
-
-The original 47-to-48 acceptance criteria and source evidence above are historical
-facts about the `MutableStaticState` addition. They do not establish a permanent
-48-rule invariant. This governance refinement does not add or remove any PMD rule.
-
-The `PmdPolicy` helper was evaluated using the `codebase-design` deletion test.
-Only its ruleset-path constant was referenced by production build configuration,
-and that reference had a single caller. Its regex parser and hard-coded expected
-count were only used by its dedicated test. The helper added indirection but did
-not execute PMD rules; it was removed. The unchanged canonical XML path is now
-supplied directly to the existing Java quality plugin.
-
-The existing `PmdPolicyTest` name and test selection remain available. The test
-now parses the canonical XML directly and checks nonempty, unique, explicit Java
-rule references plus the current sole parameter-count rule. It does not check a
-numeric total or pin the previously added `MutableStaticState` reference.
-These structural checks have continuing regression value independent of a rule
-count. The Java CI workflow now explicitly invokes the included build's
-`PmdPolicyTest`; no Hosted run for the local implementation commit is claimed.
-
-Local validation of this governance/refactoring change:
-
-- `./gradlew --offline --no-daemon :build-logic:test --tests 'com.simplematch.gradle.PmdPolicyTest' --console=plain --max-workers=2`:
-  PASS, 7 actionable tasks (10 seconds after the last test adjustment).
-- `./gradlew --offline --no-daemon staticAnalysis --console=plain --max-workers=2`:
-  PASS, 120 actionable tasks (1 minute 22 seconds).
-- The actual PMD XML remains unchanged by this follow-up. The plugin still sets
-  `ruleSets = emptyList()` and uses exactly one `ruleSetFiles` path.
-- These are local pre-commit worktree results, not a clean-revision Hosted CI
-  or full `verifyAll` acceptance.
-
-## Subsequent structural-test review (2026-11-16)
-
-The Standards review found a test false negative: a foreign-namespace `<rule>`
-could evade the original namespace-filtered lookup. A disposable JUnit
-`@TempDir` fixture proved this failure (expected RED: 1 of 2 tests failed).
-The parser test now verifies the canonical `ruleset` root namespace and
-compares all local-name `rule` descendants with the canonical namespace list.
-Both targeted tests then passed (GREEN: 7 Gradle tasks, 2 executed).
-
-The Java workflow now explicitly runs the included-build structural test
-after `staticAnalysis`; this CI configuration has not been run on GitHub.
-This update does not change `config/pmd/simplematch-design.xml`, its
-approved rule list, or the rule-change authorization policy.

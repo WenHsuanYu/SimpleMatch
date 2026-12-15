@@ -4,8 +4,6 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
 import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.contracts.matching.runtime.v1.OpenBarrier;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -71,7 +69,7 @@ final class InitialOpenBarrierVerifier {
         header.getArtifactIdentity().getContentSha256(), header.getRoutingAlgorithmVersion(),
         barrier.getMatchingImageDigest(), header.getSchemaVersion(),
         barrier.getEventSchemaVersion(), barrier.getEventIdentityVersion(),
-        barrier.getExpectedPartitionCount(), sha256(record.value()));
+        barrier.getExpectedPartitionCount());
   }
 
   private static MatchingCommand decode(ObservedRecord record) {
@@ -155,15 +153,6 @@ final class InitialOpenBarrierVerifier {
         || !first.routingAlgorithmVersion().equals(actual.routingAlgorithmVersion())
         || !first.matchingImageDigest().equals(actual.matchingImageDigest())) {
       throw invalid("initial Open Barriers have inconsistent session/artifact/routing/image");
-    }
-  }
-
-  private static String sha256(Bytes value) {
-    try {
-      return java.util.HexFormat.of().formatHex(
-          MessageDigest.getInstance("SHA-256").digest(value.toByteArray()));
-    } catch (NoSuchAlgorithmException impossible) {
-      throw new IllegalStateException("JDK SHA-256 is unavailable", impossible);
     }
   }
 

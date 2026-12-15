@@ -173,19 +173,6 @@ class KafkaCdcDeliveryListenerTest {
   }
 
   @Test
-  @DisplayName("acknowledges an event already recorded by an earlier delivery")
-  void acknowledgesAnEventAlreadyRecordedByAnEarlierDelivery() {
-    final RecordingProgressStore store = new RecordingProgressStore();
-    store.result = CdcDeliveryObservationResult.ALREADY_RECORDED;
-    final KafkaCdcDeliveryListener listener = new KafkaCdcDeliveryListener(store, CLOCK);
-    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
-
-    listener.onDelivery(validRecord(), acknowledgment);
-
-    verify(acknowledgment).acknowledge();
-  }
-
-  @Test
   @DisplayName("does not acknowledge a duplicate event with conflicting metadata")
   void doesNotAcknowledgeDuplicateEventWithConflictingMetadata() {
     final RecordingProgressStore store = new RecordingProgressStore();

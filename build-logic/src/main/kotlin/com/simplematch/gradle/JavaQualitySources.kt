@@ -23,25 +23,24 @@ internal class JavaQualitySources(private val project: Project, private val sour
 
     private val repositoryRoot = project.rootProject.projectDir.canonicalFile.toPath()
 
-    private fun ownedSourceRoots(): List<File> = sourceSet.java.srcDirs.filter { root ->
-        val path = root.canonicalFile.toPath()
-        path.startsWith(repositoryRoot) &&
+    private fun isOwnedSource(file: File): Boolean {
+        val path = file.canonicalFile.toPath()
+        return path.startsWith(repositoryRoot) &&
             repositoryRoot.relativize(path).none { it.toString() in OMITTED_DIRECTORIES }
     }
 
     val sourceFiles: FileTree
-        get() = project.files(project.provider {
-            val configuredJava = sourceSet.java.files
-            ownedSourceRoots().flatMap { root ->
-                project.fileTree(root) {
-                    include("**/*.java")
-                    exclude(
-                        "**/build/**", "**/out/**", "**/.gradle/**", "**/generated/**",
-                        "**/vendor/**", "**/third_party/**", "**/third-party/**"
-                    )
-                }.files.filter { it in configuredJava }
-            }
-        }).asFileTree
+        get() = sourceSet.java.filter { isOwnedSource(it) }.asFileTree
+
+    // Only mixed source outputs need attribution. Ordinary source sets already
+    // expose the compiled handwritten classes through Gradle's native output.
+    private val requiresAttribution by lazy {
+        sourceSet.java.srcDirs.any { !isOwnedSource(it) } ||
+            sourceSet.java.files != sourceFiles.files ||
+            !sourceSet.output.generatedSourcesDirs.asFileTree.matching {
+                include("**/*.java")
+            }.isEmpty
+    }
 
     // A class file records only the source basename, not its physical path. Parse owned
     // sources to attribute each top-level binary name, including secondary declarations;
@@ -138,7 +137,7 @@ internal class JavaQualitySources(private val project: Project, private val sour
     val classFiles: FileTree
         get() = project.files(sourceSet.output.classesDirs).asFileTree.matching {
             include("**/*.class")
-            exclude { !it.isDirectory && !isHandwrittenClass(it.file) }
+            exclude { !it.isDirectory && requiresAttribution && !isHandwrittenClass(it.file) }
         }
 
     fun classNames(): List<String> = classFiles.files.map { file ->

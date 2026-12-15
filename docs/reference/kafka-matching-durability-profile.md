@@ -23,15 +23,13 @@ replication factor and selected topic configuration. Effective broker-wide
 settings and actual ISR/leader availability require separate runtime evidence;
 source completeness, committed Kafka events, PostgreSQL consumer progress,
 replay, headroom and broker-loss recovery require their own real verification.
-Static `manifestCheck` does **not** certify ISR health, available capacity,
+Static `:tools:kubernetes-tests:manifestTest` does **not** certify ISR health, available capacity,
 producer acknowledgements, durable persistence or a live outage scenario.
 If fewer than two in-sync replicas remain, writes must fail closed rather than
 silently weakening the durability contract.
 
-The older
-[15-partition provisioner procedure](archive/kafka-matching-durability-profile-legacy.md)
-is retained only for traceability. Its `--profile production` and
-`--certify-production` commands are not current Local acceptance steps.
-Do not operate the canonical cluster or registry while executing disposable
-verification. Complete Local approval requires a source-aligned `verifyAll`
-run and all applicable integration/cleanup gates; it is not claimed here.
+For external production promotion, size storage against the actual 30-day
+replicated workload with 30% usable disk headroom per broker and across the
+cluster. This is a promotion requirement, not an additional Local gate.
+
+Do not operate the canonical cluster or registry during verification. Apply the current Local acceptance policy and required integration and cleanup gates.

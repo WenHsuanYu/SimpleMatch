@@ -11,7 +11,6 @@
 #include <optional>
 #include <string>
 #include <thread>
-#include <vector>
 
 namespace simplematch::matching {
 
@@ -47,19 +46,8 @@ public:
   [[nodiscard]] virtual bool pin_current_thread() = 0;
 };
 
-/** Linux CPU-set adapter used by deployed native Matching processes. */
-class RequestedCpuAffinity final : public RuntimeCpuAffinity {
-public:
-  explicit RequestedCpuAffinity(std::string cpu_set);
-
-  [[nodiscard]] bool pin_current_thread() override;
-
-private:
-  std::vector<int> cpus_;
-};
-
-/** Pins the writer to the first CPU granted by the container's effective cgroup cpuset. */
-class CgroupCpuAffinity final : public RuntimeCpuAffinity {
+/** Pins the writer to the first CPU in its kernel-reported effective affinity mask. */
+class NativeCpuAffinity final : public RuntimeCpuAffinity {
 public:
   [[nodiscard]] bool pin_current_thread() override;
 };

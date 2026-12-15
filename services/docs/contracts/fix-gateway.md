@@ -1,9 +1,6 @@
 # FIX Gateway Contract
 
-This is the target contract for SimpleMatch's external FIX 4.4 boundary.
-The [Phase 1 inventory](../../../docs/status/archive/phase-1-capability-inventory.md) records its
-historical release baseline. Check current source, verification evidence, and owning
-GitHub Issues for implementation and migration status.
+This is the contract for SimpleMatch's external FIX 4.4 boundary.
 
 ## Boundary and command flow
 
@@ -70,8 +67,7 @@ automatically reopens.
 
 ## Operational readiness
 
-The ADR-0018 target requires five Matching owners. Deployment and current-source
-retirement of the legacy 15-owner configuration remain separate acceptance work.
+ADR-0018 requires five Matching owners.
 Gateway infrastructure adapters collect Risk, all five Matching owners, Kafka, and critical-consumer
 status. Domain logic receives `RiskStatus`, `MatchingFleetStatus`, `CriticalConsumerStatus`, and
 `KafkaStatus`, then derives `TradingSystemStatus` without importing Kubernetes or Kafka types.

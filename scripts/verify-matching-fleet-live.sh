@@ -59,29 +59,22 @@ command -v jq >/dev/null 2>&1 || {
   exit 1
 }
 
-temporary_directory="$(mktemp -d)"
-trap 'rm -rf "$temporary_directory"' EXIT
-
-"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get statefulset "$statefulset_name" -o json \
-  > "$temporary_directory/statefulset.json"
-"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get pods \
-  -l app.kubernetes.io/name=matching -o json \
-  > "$temporary_directory/pods.json"
-"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get leases \
-  -l app.kubernetes.io/name=matching -o json \
-  > "$temporary_directory/leases.json"
-"$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get pvc -o json \
-  > "$temporary_directory/pvcs.json"
+sts="$("$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get statefulset "$statefulset_name" -o json)"
+pods="$("$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get pods \
+  -l app.kubernetes.io/name=matching -o json)"
+leases="$("$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get leases \
+  -l app.kubernetes.io/name=matching -o json)"
+pvcs="$("$kubectl_bin" "${kubectl_args[@]}" -n "$namespace" get pvc -o json)"
 
 jq --exit-status --null-input \
   --arg namespace "$namespace" \
   --arg stsName "$statefulset_name" \
   --arg allowShared "$allow_shared_node" \
   --arg localImage "$local_image_reference" \
-  --slurpfile sts "$temporary_directory/statefulset.json" \
-  --slurpfile pods "$temporary_directory/pods.json" \
-  --slurpfile leases "$temporary_directory/leases.json" \
-  --slurpfile pvcs "$temporary_directory/pvcs.json" '
+  --slurpfile sts <(printf '%s\n' "$sts") \
+  --slurpfile pods <(printf '%s\n' "$pods") \
+  --slurpfile leases <(printf '%s\n' "$leases") \
+  --slurpfile pvcs <(printf '%s\n' "$pvcs") '
     def require($ok; $message): if $ok then true else error($message) end;
     def pod_name($i): $stsName + "-" + ($i | tostring);
     def lease_name($i): "matching-partition-" + (if $i < 10 then "0" else "" end)

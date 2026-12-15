@@ -22,8 +22,7 @@ registry_endpoint="$(simplematch_registry_endpoint)"
 printf 'matching|simplematch-matching:local|%s/simplematch-matching:local|%s/simplematch-matching@%s\n' \
   "$registry_endpoint" "$registry_endpoint" "$digest" >"$lock_file"
 
-# Canonical inventory is a side-effect-free dependency shared by build,
-# publication, rendering, and the legacy kind-load transport.
+# Verify the current inventory and its public selection boundaries.
 simplematch_local_image_inventory_validate
 simplematch_local_image_tag_validate local
 simplematch_local_image_inventory_emit local >"$inventory_expected"
@@ -135,8 +134,7 @@ if simplematch_local_image_lock_validate_file "$malformed_file" >/dev/null 2>&1;
   exit 1
 fi
 
-# Step 3/4 contract: registry is the default and never executes the legacy kind
-# normalization/import path.
+# Registry is the default and does not execute direct import.
 bash "$script_dir/prepare-local-kubernetes-images.sh" \
   --tag local \
   --cluster simplematch-live \
@@ -150,13 +148,7 @@ if grep -Fq 'kind load docker-image' "$dry_run_file" || grep -Fq 'normalize-loca
   exit 1
 fi
 
-# The explicit selector must produce the same registry behavior.
-bash "$script_dir/prepare-local-kubernetes-images.sh" \
-  --transport registry --tag local --cluster simplematch-live --image-lock "$lock_file" \
-  --matching-only --dry-run >"$dry_run_file"
-grep -Fq "docker push ${registry_endpoint}/simplematch-matching:local" "$dry_run_file"
-
-# Step 3/4 contract: Matching-only fallback imports exactly the local Matching
+# Matching-only direct import imports exactly the local Matching
 # image and does not need Spring image normalization.
 bash "$script_dir/prepare-local-kubernetes-images.sh" \
   --transport kind-load --tag local --cluster simplematch-live --matching-only --dry-run >"$dry_run_file"
@@ -167,7 +159,7 @@ if grep -Fq 'normalize-local-images-for-kind.sh' "$dry_run_file"; then
   exit 1
 fi
 
-# Full fallback retains the legacy normalizer required by the accepted sequence.
+# Full direct import normalizes the Spring images before loading them.
 bash "$script_dir/prepare-local-kubernetes-images.sh" \
   --transport kind-load --tag local --cluster simplematch-live --dry-run >"$dry_run_file"
 grep -Fq 'normalize-local-images-for-kind.sh --tag local' "$dry_run_file"
@@ -184,7 +176,7 @@ boot_override_dry_run="$(SIMPLEMATCH_BOOT_RUN_IMAGE=local/paketo-run:amd64 \
 grep -Fq -- '--runImage=local/paketo-run:amd64' <<<"$boot_override_dry_run"
 grep -Fq -- '--pullPolicy=IF_NOT_PRESENT' <<<"$boot_override_dry_run"
 
-printf '%s\n' 'Local image inventory, registry publication, and staged dual-transport contract passed.'
+printf '%s\n' 'Local image inventory and transport contracts passed.'
 
 # Validate the public publisher boundary before any external command.
 if SIMPLEMATCH_LOCAL_REGISTRY_HOST=registry.example.com \

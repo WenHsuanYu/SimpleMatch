@@ -78,6 +78,13 @@ TEST(MatchingCommandDecoderTest, DecodesOnlyAnExplicitlyAssignedFinalCommand) {
   EXPECT_EQ(decoded.command.new_order().quantity.value(), 100);
 }
 
+TEST(MatchingCommandDecoderTest, RejectsMalformedOrderIdentity) {
+  auto wire = valid_new_order();
+  wire.mutable_new_order()->set_order_id("0198a001-0000-7000-8000-00000000001g");
+  EXPECT_EQ(MatchingCommandDecoder().decode(wire.SerializeAsString()).error,
+            MatchingCommandDecodeError::kInvalidCommand);
+}
+
 TEST(MatchingCommandDecoderTest, LocalProfileAcceptsFiveOwnerOpenBarrier) {
   const MatchingCommandDecoder decoder(
       MatchingTopologyProfile::kLocalFiveFourHundred);

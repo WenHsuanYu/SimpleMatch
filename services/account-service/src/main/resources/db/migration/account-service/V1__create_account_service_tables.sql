@@ -215,11 +215,22 @@ CREATE TABLE account_service.matching_event_consumer_progress
     partition_id          SMALLINT    NOT NULL,
     last_processed_offset BIGINT      NOT NULL,
     updated_at_unix_ms    BIGINT      NOT NULL,
+    source_topic_id       VARCHAR(36),
+    last_event_id         BYTEA,
     PRIMARY KEY (consumer_name, partition_id),
     CONSTRAINT ck_account_matching_event_progress_partition CHECK (
         partition_id >= 0 AND partition_id <= 4),
-    CONSTRAINT ck_account_matching_event_progress_offset CHECK (last_processed_offset >= 0),
-    CONSTRAINT ck_account_matching_event_progress_updated_at CHECK (updated_at_unix_ms >= 0)
+    CONSTRAINT ck_account_matching_event_progress_offset
+        CHECK (last_processed_offset >= 0
+            OR (last_processed_offset = -1 AND source_topic_id IS NOT NULL)),
+    CONSTRAINT ck_account_matching_event_progress_updated_at CHECK (updated_at_unix_ms >= 0),
+    CONSTRAINT ck_account_matching_event_source_topic_id
+        CHECK (source_topic_id IS NULL OR LENGTH(TRIM(source_topic_id)) > 0),
+    CONSTRAINT ck_account_matching_event_progress_identity
+        CHECK ((source_topic_id IS NULL OR last_processed_offset = -1)
+            AND last_event_id IS NULL
+            OR (source_topic_id IS NOT NULL AND last_processed_offset >= 0
+                AND last_event_id IS NOT NULL AND OCTET_LENGTH(last_event_id) = 32))
 );
 
 CREATE TABLE account_service.matching_event_consumer_quarantines
@@ -252,3 +263,14 @@ CREATE TABLE account_service.matching_event_consumer_quarantines
         (status = 'QUARANTINED' AND recovered_at_unix_ms IS NULL)
             OR (status = 'RECOVERED' AND recovered_at_unix_ms IS NOT NULL))
 );
+
+REVOKE ALL ON ALL TABLES IN SCHEMA account_service FROM PUBLIC, account_service_runtime;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA account_service FROM PUBLIC, account_service_runtime;
+GRANT SELECT, INSERT, UPDATE ON account_service.account_limits,
+    account_service.account_positions, account_service.account_reservations,
+    account_service.reservation_request_locks, account_service.consumer_quarantines,
+    account_service.matching_event_consumer_progress,
+    account_service.matching_event_consumer_quarantines TO account_service_runtime;
+GRANT SELECT, INSERT ON account_service.outbox,
+    account_service.matching_event_inbox TO account_service_runtime;
+GRANT INSERT ON account_service.inbox TO account_service_runtime;

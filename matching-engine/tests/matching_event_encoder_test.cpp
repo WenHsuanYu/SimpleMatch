@@ -27,7 +27,6 @@ constexpr auto kExpectedCloseOutputCount = 2;
 constexpr auto kMaximumContextTextCapacity = 64;
 constexpr auto kMaximumSessionTextLength = 64;
 constexpr auto kMaximumRoutingTextLength = 64;
-constexpr int kDecimalDigitCount = 10;
 constexpr int kHexDigitsPerByte = 2;
 constexpr int kBitsPerNibble = 4;
 constexpr int kNibbleMask = 0x0F;
@@ -62,16 +61,6 @@ constexpr std::string_view kCancelledEventId =
 constexpr std::string_view kExpiredEventId =
     "2baddf37ff38053a0d4b69a5359e152e9e83e4c3ac531f7d705d21de286b2a04";
 
-int hex_value(char character) {
-  if (character >= '0' && character <= '9') {
-    return character - '0';
-  }
-  if (character >= 'a' && character <= 'f') {
-    return character - 'a' + kDecimalDigitCount;
-  }
-  return -1;
-}
-
 std::string hex(std::string_view value) {
   constexpr std::string_view digits = "0123456789abcdef";
   std::string encoded;
@@ -90,22 +79,6 @@ std::string fixture_hex(std::string_view name) {
     return std::isspace(character) != 0;
   });
   return encoded;
-}
-
-std::string decode_hex(std::string_view encoded) {
-  std::string decoded;
-  for (std::size_t index = 0; index < encoded.size(); ++index) {
-    const int high = hex_value(encoded[index]);
-    if (high < 0 || ++index >= encoded.size()) {
-      return {};
-    }
-    const int low = hex_value(encoded[index]);
-    if (low < 0) {
-      return {};
-    }
-    decoded.push_back(static_cast<char>((high << kBitsPerNibble) | low));
-  }
-  return decoded;
 }
 
 CoreUuid uuid(std::string_view value) {
@@ -143,7 +116,7 @@ void expect_record(
   EXPECT_EQ(hex(record.value), fixture_hex(fixture_name));
 
   simplematch::matching::runtime::v1::MatchingEvent parsed;
-  ASSERT_TRUE(parsed.ParseFromString(decode_hex(fixture_hex(fixture_name))));
+  ASSERT_TRUE(parsed.ParseFromString(record.value));
   EXPECT_EQ(hex(parsed.event_id()), expected_event_id);
   EXPECT_EQ(parsed.event_type(), expected_type);
 }

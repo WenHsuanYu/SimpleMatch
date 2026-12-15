@@ -82,21 +82,6 @@ class VerificationRunTest {
   }
 
   @Test
-  void reportsSuccessThroughAssertionsAndOwnedCleanupWithoutCustomVerdict() throws Exception {
-    final var resources = new ResourceFixture(temporary.resolve("external"));
-    final Path evidence = temporary.resolve("success");
-    VerificationRun.verify(
-        request(evidence),
-        resources,
-        run -> assertEquals("owned resource", Files.readString(resources.owned.resolve("state"))));
-
-    assertFalse(Files.exists(evidence.resolve("summary.json")));
-    assertFalse(Files.exists(evidence.resolve("diagnostic.txt")));
-    assertFalse(Files.exists(resources.owned));
-    assertEquals("foreign owner", Files.readString(resources.external.resolve("foreign")));
-  }
-
-  @Test
   void keepsTheBusinessFailureAndItsCleanupFailure() throws Exception {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     final IOException primary =
@@ -117,7 +102,6 @@ class VerificationRunTest {
 
     assertSame(primary, failure);
     assertArrayEquals(new Throwable[] {cleanup}, failure.getSuppressed());
-    assertFalse(Files.exists(evidence.resolve("summary.json")));
     assertEquals("owned resource", Files.readString(evidence.resolve("diagnostic.txt")));
     assertTrue(Files.exists(resources.owned));
   }
@@ -140,7 +124,6 @@ class VerificationRunTest {
                     }));
     assertSame(primary, failure);
     assertArrayEquals(new Throwable[] {resources.diagnosticFailure}, failure.getSuppressed());
-    assertFalse(Files.exists(evidence.resolve("summary.json")));
     assertFalse(Files.exists(resources.owned));
   }
 
@@ -179,7 +162,6 @@ class VerificationRunTest {
                     resources,
                     run -> assertTrue(Files.exists(resources.owned))));
     assertSame(resources.cleanupFailure, cleanup);
-    assertFalse(Files.exists(evidence.resolve("summary.json")));
   }
 
   @Test
@@ -187,11 +169,12 @@ class VerificationRunTest {
     final var resources = new ResourceFixture(temporary.resolve("external"));
     final Path evidence = temporary.resolve("first-run");
     VerificationRun.verify(
-        request(evidence), resources, run -> assertTrue(Files.exists(resources.owned)));
+        request(evidence), resources,
+        run -> assertEquals("owned resource", Files.readString(resources.owned.resolve("state"))));
 
-    assertFalse(Files.exists(evidence.resolve("summary.json")));
     assertFalse(Files.exists(resources.owned));
     assertFalse(Files.exists(evidence.resolve("diagnostic.txt")));
+    assertEquals("foreign owner", Files.readString(resources.external.resolve("foreign")));
     final var next = new ResourceFixture(temporary.resolve("other-external"));
     VerificationRun.verify(
         request(temporary.resolve("second-run")),

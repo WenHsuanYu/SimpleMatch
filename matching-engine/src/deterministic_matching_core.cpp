@@ -1,5 +1,7 @@
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
+#include <openssl/crypto.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,8 +20,6 @@
 namespace simplematch::matching {
 namespace {
 
-constexpr int kHexAlphabetDigitOffset = 10;
-constexpr int kHexNibbleBits = 4;
 constexpr int kBinaryRadix = 2;
 constexpr std::size_t kVenueMicLength = 4;
 constexpr std::size_t kMaximumSymbolCharacters = CoreInstrument{}.symbol.size();
@@ -31,19 +31,6 @@ constexpr std::size_t kUuidFourthHyphenOffset = 23;
 constexpr std::uint64_t kStateChecksumSeed = 1469598103934665603ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
 constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
-
-int hex_value(char character) {
-  if (character >= '0' && character <= '9') {
-    return character - '0';
-  }
-  if (character >= 'a' && character <= 'f') {
-    return character - 'a' + kHexAlphabetDigitOffset;
-  }
-  if (character >= 'A' && character <= 'F') {
-    return character - 'A' + kHexAlphabetDigitOffset;
-  }
-  return -1;
-}
 
 char uppercase(char value) {
   return static_cast<char>(std::toupper(static_cast<unsigned char>(value)));
@@ -217,23 +204,15 @@ std::optional<CoreUuid> CoreUuid::parse(std::string_view text) {
     return std::nullopt;
   }
   CoreUuid parsed;
-  std::size_t target = 0;
-  for (std::size_t index = 0; index < text.size(); ++index) {
-    if (text[index] == '-') {
-      continue;
-    }
-    if (index + 1 >= text.size()) {
-      return std::nullopt;
-    }
-    const int high = hex_value(text[index]);
-    ++index;
-    const int low = hex_value(text[index]);
-    if (high < 0 || low < 0 || target >= parsed.bytes.size()) {
-      return std::nullopt;
-    }
-    parsed.bytes.at(target++) = static_cast<std::uint8_t>((high << kHexNibbleBits) | low);
+  std::array<char, kCanonicalUuidTextLength + 1> encoded{};
+  std::ranges::copy(text, encoded.begin());
+  std::size_t decoded_size{};
+  if (OPENSSL_hexstr2buf_ex(parsed.bytes.data(), parsed.bytes.size(), &decoded_size,
+                           encoded.data(), '-') != 1 ||
+      decoded_size != parsed.bytes.size()) {
+    return std::nullopt;
   }
-  return target == parsed.bytes.size() ? std::optional(parsed) : std::nullopt;
+  return parsed;
 }
 
 ShareQuantity::ShareQuantity(std::int64_t value) : value_(value) {}

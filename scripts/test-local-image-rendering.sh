@@ -74,7 +74,7 @@ if simplematch_local_image_lock_render_profile "$partial_lock" >/dev/null 2>&1; 
   exit 1
 fi
 
-# Step 5: registry rendering must replace every selected application image with
+# Registry rendering must replace every selected application image with
 # the exact digest reference from the lock.
 bash "$renderer" \
   --transport registry \
@@ -103,8 +103,8 @@ if grep -Eq '^[[:space:]]*image:[[:space:]]+[^[:space:]]+:local[[:space:]]*$' "$
   exit 1
 fi
 
+# The default registry mode also supports the Matching-only lock.
 bash "$renderer" \
-  --transport registry \
   --artifact-image "$artifact_registry_image" \
   --image-lock "$matching_lock" \
   --namespace "$namespace" \
@@ -129,7 +129,7 @@ if bash "$renderer" \
   exit 1
 fi
 
-# Step 3/5 compatibility boundary: kind-load rendering must preserve the tracked
+# Direct-import rendering must preserve the tracked
 # local image references and must not require an image lock.
 bash "$renderer" \
   --transport kind-load \
@@ -144,13 +144,6 @@ while IFS= read -r service; do
     exit 1
   }
 done < <(simplematch_local_image_inventory_local_overlay_services)
-
-# Default rendering remains registry-backed.
-bash "$renderer" \
-  --image-lock "$matching_lock" --namespace "$namespace" \
-  --artifact-image "$artifact_registry_image" \
-  --output "$temp_dir/default.yaml" >/dev/null
-grep -Fq "image: ${registry_endpoint}/${matching_repository}@${digest}" "$temp_dir/default.yaml"
 
 if bash "$renderer" --transport invalid --namespace "$namespace" \
     --output "$temp_dir/invalid.yaml" >/dev/null 2>&1; then

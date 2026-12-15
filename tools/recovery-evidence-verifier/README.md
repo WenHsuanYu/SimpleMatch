@@ -1,64 +1,24 @@
 # Recovery evidence verifier
 
-This module retains the dependency recovery executable and Java CDC publication checks.
-Legacy Market Data Projection/Streamer verdict handling was retired after its
-focused tests passed; current Local verification uses Unified Market Data.
+This module owns reusable Java CDC publication test fixtures and their regression tests.
 It uses the project's existing Jackson and JUnit libraries.
-The existing diagnostic commands collect live observations, enforce resource ownership, and restore their resources.
 
 ## Build and test
 
 ```shell
-./gradlew :tools:recovery-evidence-verifier:test :tools:recovery-evidence-verifier:installDist
+./gradlew :tools:recovery-evidence-verifier:test
 ```
 
 The Java conventions select the JDK and quality checks.
-Java CI runs the repository-wide `test` and `staticAnalysis` tasks, which
-include this module's Java tests and applicable production-source analysis.
+Java CI runs the repository-wide `check` lifecycle, which
+include this module's Java tests and test-fixture analysis.
 The separate Local Resource Lifecycle CI workflow runs its four selected
 Shell lifecycle contracts; it does **not** independently execute
 `:tools:recovery-evidence-verifier:test`.
 
-## Check evidence
-
-```shell
-verifier=tools/recovery-evidence-verifier/build/install/recovery-evidence-verifier/bin/recovery-evidence-verifier
-"$verifier" dependency postgresql REPORT_FILE
-"$verifier" dependency kafka REPORT_FILE
-```
-
-The former CDC file/TSV command adapter is retired. Live CDC callers directly use
-`CdcPublicationVerifier` and `CdcOutboxProbe` with actual durable outbox facts
-and structured physical Kafka records, including exact bytes and headers.
-Focused evidence validation does not establish a live Local end-to-end CDC PASS.
-
-Successful commands print their checked local scope and exit with zero.
-Rejected evidence and invalid arguments exit with one.
-Inputs must contain one JSON object. Duplicate fields and trailing JSON are invalid.
-
-Dependency reports use schema version 2.
-Keep earlier reports as historical records. Create new evidence for the current source instead of changing old reports.
-
-## Responsibility boundaries
-
-| Operation | Necessary rules | Runtime owner |
-| --- | --- | --- |
-| Dependency | Pod or worker fault identity, PostgreSQL durable storage and marker, Kafka storage, ISR and catch-up | `run-local-resilience-dependencies.sh` |
-
-Exact claim sentences, copied summary fields, and unused report readers are absent.
-The focused Kubernetes Connect worker-loss verifier and its exclusive commands
-were retired by Issue #202. Their original reports remain historical
-evidence, not inputs supported by this executable.
-
-The standalone Query placement verifier and its report-shape fixtures were
-retired under Issue #202. The earlier Query deployment runner observed Pod
-health, identity and authenticated serving during a Redis-outage scenario.
-**That scenario is historical:** Query Redis Cache is retired, and
-the current `RestingBuyKubernetesTest` observes PostgreSQL-backed serving,
-replay and authorization behavior instead.
+Live CDC callers directly use `CdcPublicationVerifier` and `CdcOutboxProbe` with actual durable outbox facts and structured physical Kafka records, including exact bytes and headers.
 
 ## Scope
 
 Fixture tests establish local regression coverage.
 They do not establish a new deployed recovery, aggregate certification, or production HA result.
-The [E assessment](../../docs/plans/archive/category-e-reassessment.md) records each migration, deletion, and retained responsibility.

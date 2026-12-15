@@ -78,10 +78,21 @@ CREATE TABLE quickfix_gateway.matching_consumer_progress
     partition_id         SMALLINT    NOT NULL,
     last_processed_offset BIGINT     NOT NULL,
     updated_at_unix_ms   BIGINT      NOT NULL,
+    source_topic_id       VARCHAR(36),
+    last_event_id         BYTEA,
     PRIMARY KEY (consumer_name, partition_id),
     CONSTRAINT ck_qfg_progress_partition CHECK (partition_id BETWEEN 0 AND 4),
-    CONSTRAINT ck_qfg_progress_offset CHECK (last_processed_offset >= 0),
-    CONSTRAINT ck_qfg_progress_updated_at CHECK (updated_at_unix_ms >= 0)
+    CONSTRAINT ck_qfg_progress_offset
+        CHECK (last_processed_offset >= 0
+            OR (last_processed_offset = -1 AND source_topic_id IS NOT NULL)),
+    CONSTRAINT ck_qfg_progress_updated_at CHECK (updated_at_unix_ms >= 0),
+    CONSTRAINT ck_qfg_progress_source_topic_id
+        CHECK (source_topic_id IS NULL OR LENGTH(TRIM(source_topic_id)) > 0),
+    CONSTRAINT ck_qfg_progress_event_identity
+        CHECK ((source_topic_id IS NULL OR last_processed_offset = -1)
+            AND last_event_id IS NULL
+            OR (source_topic_id IS NOT NULL AND last_processed_offset >= 0
+                AND last_event_id IS NOT NULL AND OCTET_LENGTH(last_event_id) = 32))
 );
 
 CREATE TABLE quickfix_gateway.matching_consumer_quarantines
@@ -223,3 +234,17 @@ CREATE TABLE quickfix_gateway.gateway_operation_audit
 
 CREATE INDEX idx_qfg_operation_audit_recorded_at
     ON quickfix_gateway.gateway_operation_audit (recorded_at_unix_ms, audit_id);
+
+REVOKE ALL ON ALL TABLES IN SCHEMA quickfix_gateway FROM PUBLIC, quickfix_gateway_runtime;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA quickfix_gateway FROM PUBLIC, quickfix_gateway_runtime;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA quickfix_gateway FROM PUBLIC, quickfix_gateway_runtime;
+GRANT SELECT, INSERT ON quickfix_gateway.matching_event_inbox TO quickfix_gateway_runtime;
+GRANT SELECT, INSERT, UPDATE ON quickfix_gateway.fix_delivery_intents,
+    quickfix_gateway.matching_consumer_progress,
+    quickfix_gateway.matching_consumer_quarantines TO quickfix_gateway_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON quickfix_gateway.sessions,
+    quickfix_gateway.messages TO quickfix_gateway_runtime;
+GRANT INSERT ON quickfix_gateway.gateway_operation_audit, quickfix_gateway.event_log,
+    quickfix_gateway.messages_log TO quickfix_gateway_runtime;
+GRANT USAGE ON SEQUENCE quickfix_gateway.event_log_sequence,
+    quickfix_gateway.messages_log_sequence TO quickfix_gateway_runtime;

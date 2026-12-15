@@ -73,13 +73,7 @@ cd "$repo_root"
 if [[ $run_broad_check -eq 1 ]]; then
   echo 'Running broad Gradle pre-commit verification for shared Java or build logic changes...'
   ./gradlew --no-daemon --stacktrace \
-    staticAnalysis \
-    :shared-java:simplematch-config:testClasses \
-    :shared-java:simplematch-contracts:testClasses \
-    :services:account-service:testClasses \
-    :services:persistence:testClasses \
-    :services:quickfix-gateway:testClasses \
-    :services:risk-service:testClasses
+    check -x test
   exit 0
 fi
 

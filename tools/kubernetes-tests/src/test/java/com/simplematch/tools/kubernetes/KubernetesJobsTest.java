@@ -1,7 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,27 +26,17 @@ class KubernetesJobsTest {
       configure(api, "Complete");
       KubernetesJobs.awaitComplete(
           api.client(), "migration", new VerificationContext("run", temporary));
-      assertTrue(Files.readString(temporary.resolve("migration-pods.json")).contains("Failed"));
       assertTrue(
           Files.readString(temporary.resolve("migration-failed.log")).contains("retry cause"));
     }
   }
 
   @Test
-  void terminalFailureRetainsTheJobPodsAndRedactedCauseBeforeThrowing() throws Exception {
+  void terminalFailureRetainsRedactedCauseBeforeThrowing() throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
       configure(api, "Failed");
       assertThrows(IllegalStateException.class, () -> KubernetesJobs.awaitComplete(api.client(),
           "migration", new VerificationContext("run", temporary)));
-      assertTrue(Files.isRegularFile(temporary.resolve("migration-job.json")));
-      assertTrue(Files.isRegularFile(temporary.resolve("migration-pods.json")));
-      final String encoded = Files.readString(temporary.resolve("migration-pods.json"));
-      final var recorded = new ObjectMapper().readTree(encoded);
-      final var flag = recorded.required("items").get(0).required("spec")
-          .required("automountServiceAccountToken");
-      assertTrue(flag.isBoolean());
-      assertFalse(flag.booleanValue());
-      assertFalse(encoded.contains("fixture-env-secret"));
       final String logs = Files.readString(temporary.resolve("migration-failed.log"));
       assertTrue(logs.contains("retry cause"));
       Assertions.assertFalse(logs.contains("fixture-secret"));
@@ -66,7 +55,7 @@ class KubernetesJobsTest {
       api.put("/api/v1/namespaces/scenario/pods/succeeded", succeeded);
       final String observation =
           "{\"rm1Observation\":{\"selected\":{},\"request\":{\"commandId\":\"command\"},"
-              + "\"outcome\":{},\"record\":{}}}";
+              + "\"record\":{}}}";
       api.log("succeeded", "Kafka diagnostic\n" + observation + "\n");
       final var client = api.client();
       final var run = new VerificationContext("run", temporary);
@@ -162,17 +151,13 @@ class KubernetesJobsTest {
             List.of(Map.of("kind", "Job", "uid", "job-uid"))),
         "spec",
         Map.of(
-            "automountServiceAccountToken",
-            false,
             "containers",
             List.of(
                 Map.of(
                     "name",
                     "main",
                     "image",
-                    "fixture:tag",
-                    "env",
-                    List.of(Map.of("name", "OPERATOR_TOKEN", "value", "fixture-env-secret"))))),
+                    "fixture:tag"))),
         "status",
         Map.of(
             "phase",

@@ -1,0 +1,47 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+
+# Keep the registry configuration directory explicit even though recent kind
+# node images enable it by default. The local registry manager writes the actual
+# localhost:<port> alias under /etc/containerd/certs.d after cluster creation.
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.36.1
+    labels:
+      simplematch.io/node-pool: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          taints:
+            - key: node-role.kubernetes.io/control-plane
+              effect: NoSchedule
+      # kind/kubeadm reads KubeletConfiguration from the first node and applies
+      # it cluster-wide. Use the same native GC policy for both Local lifetimes.
+      - |
+        apiVersion: kubelet.config.k8s.io/v1beta1
+        kind: KubeletConfiguration
+        imageMinimumGCAge: 2m0s
+        imageMaximumGCAge: 0s
+        imageGCHighThresholdPercent: 80
+        imageGCLowThresholdPercent: 70
+  - role: worker
+    image: kindest/node:v1.36.1
+    labels:
+      simplematch.io/node-pool: local-resilience
+      simplematch.io/worker-slot: "0"
+  - role: worker
+    image: kindest/node:v1.36.1
+    labels:
+      simplematch.io/node-pool: local-resilience
+      simplematch.io/worker-slot: "1"
+  - role: worker
+    image: kindest/node:v1.36.1
+    labels:
+      simplematch.io/node-pool: local-resilience
+      simplematch.io/worker-slot: "2"

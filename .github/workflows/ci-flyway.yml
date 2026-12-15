@@ -45,14 +45,12 @@ jobs:
           persist-credentials: false
       - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
-      - name: Validate Flyway service contracts
-        run: ./gradlew --no-daemon --stacktrace :tools:dependency-tests:test
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
       - name: Run Flyway, PostgreSQL and JDBC checks
-        run: ./gradlew --no-daemon --stacktrace verifyPostgres
+        run: ./gradlew --no-daemon --stacktrace :tools:dependency-tests:test :services:query-service:test
       - name: Upload Flyway, PostgreSQL and JDBC evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

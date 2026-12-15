@@ -79,31 +79,17 @@ parameter-safe APIs are recorded in
 intentional exceptions are listed in
 the [domain parameter-safety refactor](docs/development/domain-parameter-safety-refactor.md).
 
-The `./gradlew verifyKubernetes` entry builds source-bound images and runs the selected
-Kubernetes verification scenario. Its intended RM-1 BUY command check passes through Risk
-and `matching.commands`. The verifier and native Open Barrier fixture now select
-the single `LOCAL_5_400` five-partition topology. That source-level correction
-does not itself establish a successful deployed RM-1 run.
-See the [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
-for the exact blocker, execution scope and resource ownership. No current Local RM-1 PASS
-is established by the existence of this Gradle task.
-The former separate Risk/Kafka Connect restart-and-equivalent-replay operator gate was retired under
-[S5's scope decision](docs/plans/archive/shell-test-reduction-s5.md); this entry does not reproduce that
-combined no-new-traffic restart claim. Risk and Account
-transactional-outbox publication, outage recovery, duplicate delivery, and exact Kafka-record
-evidence are mapped in the
+The `./gradlew :tools:kubernetes-tests:kubernetesTest` entry builds source-bound images and runs the selected
+Kubernetes verification scenario. The [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
+defines the focused Risk-to-Matching scope. Risk and Account transactional-outbox publication,
+outage recovery, duplicate delivery, and exact Kafka-record evidence are mapped in the
 [CDC publication verification guide](docs/verification/cdc-publication-verification.md).
 
 The Query replay, PostgreSQL-backed reads, critical-path isolation during Query downtime,
 and public IOC active-processing checks are documented in the
 [current Query service contract](services/docs/query-service/README.md) and its executable
-test owner. [Archived S5 Query evidence](docs/verification/archive/query-service-certification.md)
-describes an earlier two-replica/Redis-outage Local topology;
-the current Local overlay uses one `Recreate` Query Pod; the Query Redis cache is retired.
-A new `PASS` requires current-source execution evidence, not the retained Redis verdict.
+test owner. The Local overlay uses one `Recreate` Query Pod without Redis.
 
 The exact release scope is defined by the
 [Phase 1 Trading Release system boundary](services/docs/architecture/system-boundaries.md#phase-1-trading-release-boundary).
-The [archived Phase 1 inventory](docs/status/archive/phase-1-capability-inventory.md) retains its original
-release baseline. Use the owning GitHub Issues and current-source evidence for current
-implementation and certification status.
+Use the owning GitHub Issues and current-source evidence for implementation and certification status.

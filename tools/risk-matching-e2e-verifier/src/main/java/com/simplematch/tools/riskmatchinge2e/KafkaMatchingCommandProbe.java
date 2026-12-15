@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -75,13 +74,13 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     decodeCommand(first.value());
 
     final RecordMetadata metadata =
-        new RecordMetadata(first.partition(), first.offset(), first.timestamp(), first.key());
+        new RecordMetadata(first.partition(), first.offset(), first.key());
 
     return new ProbeResult(metadata, matches.size(), first.value());
   }
 
   /** Decodes and validates the records returned for one exact Close Barrier window. */
-  static KafkaObservationSession.CloseBarrierEvidence validateCloseBarriers(
+  static void validateCloseBarriers(
       String topic,
       KafkaObservationSession.CloseBarrierExpectation expectation,
       List<ObservedRecord> observed) {
@@ -93,17 +92,21 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
       throw new IllegalStateException("Close Barrier range must contain exactly "
           + expected + " records");
     }
-    final List<KafkaObservationSession.CloseBarrierRecord> evidence = new ArrayList<>();
-    for (ObservedRecord record : observed.stream()
+    final List<ObservedRecord> ordered = observed.stream()
         .sorted(Comparator.comparingInt(ObservedRecord::partition))
-        .toList()) {
+        .toList();
+    for (int partition = 0; partition < expected; partition++) {
+      final ObservedRecord record = ordered.get(partition);
+      if (record.partition() != partition) {
+        throw new IllegalArgumentException(
+            topic + " partitions must be ordered from 0 through " + (expected - 1));
+      }
       final MatchingCommand command = decodeCommand(record.value());
       validateCloseBarrierRecord(expectation, record, command);
-      evidence.add(
-          new KafkaObservationSession.CloseBarrierRecord(
-              record.partition(), record.offset(), record.key()));
+      if (record.key().isBlank()) {
+        throw new IllegalArgumentException("command id is required");
+      }
     }
-    return new KafkaObservationSession.CloseBarrierEvidence(topic, evidence);
   }
 
   private static void validateCloseBarrierRecord(
@@ -113,7 +116,7 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     final var header = command.getHeader();
     final long expectedOffset =
         expectation.after().partitions().get(record.partition()).offset() - 1;
-    if (record.offset() != expectedOffset) {
+    if (record.offset() < 0 || record.offset() != expectedOffset) {
       throw new IllegalStateException("Close Barrier record is outside its frozen offset range");
     }
     if (!record.key().equals(header.getCommandId())) {
@@ -198,7 +201,7 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
   }
 
   /** Identifies the first physical Kafka record used as evidence. */
-  public record RecordMetadata(int partition, long offset, long timestamp, String key) {
+  public record RecordMetadata(int partition, long offset, String key) {
 
     /** Requires a non-null Kafka record key. */
     public RecordMetadata {
@@ -228,11 +231,6 @@ public final class KafkaMatchingCommandProbe implements AutoCloseable {
     /** Returns the offset of the first observed physical record. */
     public long offset() {
       return metadata.offset();
-    }
-
-    /** Returns the timestamp of the first observed physical record. */
-    public long timestamp() {
-      return metadata.timestamp();
     }
 
     /** Returns the key of the first observed physical record. */

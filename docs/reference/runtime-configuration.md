@@ -98,10 +98,24 @@ Useful canonical keys include:
 - `simplematch.quickfix-gateway.live-observation.request-timeout` (defaults to `1s`; bounds each
   internal HTTP or Kafka Admin operation)
 - `simplematch.quickfix-gateway.live-observation.collection-timeout` (defaults to `3s`; bounds one
-  complete all-or-nothing observation and must be shorter than `operations.stale-status-after`)
+  complete all-or-nothing observation). In Local, for collection timeout C, interval I, request timeout R,
+  and freshness F, require 2C+I < min(F, 8s) and R+3.5s+2C+I < 12s.
+  The 3.5s component-supported drain budget includes margin over the measured 3.015s drain;
+  it is not a live SLA. R bounds Kafka measurement uncertainty; 2C+I bounds the next complete
+  observation after drain, independent of collection count. Equality is rejected. With R=1s,
+  I=1s and F=8s, C=3s is accepted; C=3.25s reaches the drain deadline and is rejected.
+  C=3.4s is rejected even though its freshness bound fits. C=3.2s with R=3s is rejected.
+  A 4s collection with 10s freshness is rejected by the fixed stall bound.
+  Delayed scheduling or evaluation that exhausts the remaining margin still fails closed.
+  Local OPEN also applies the fixed 8s stall and 12s continuous-backlog limits to
+  critical-consumer durable progress. These downstream limits are conservative reuse
+  of the Matching windows, not measured downstream drain times. Explicit OPEN and
+  non-Local admission still require caught-up progress. Outside Local the collection timeout
+  must remain strictly shorter than the configured freshness bound.
 - `simplematch.quickfix-gateway.live-observation.interval-millis` (defaults to `1000`; starts a new
   collection after the previous scheduled attempt completes)
-- `simplematch.quickfix-gateway.operations.stale-status-after` (defaults to `5s`; a previously
+- `simplematch.quickfix-gateway.operations.stale-status-after` (defaults to `5s`, overridden to
+  `8s` by the Local Spring profile; a previously
   healthy fact older than this is no longer proof of current safety and requires a new-order pause)
 - `simplematch.risk-service.scheduling-enabled` (defaults to `true`; set to `false` only when
   background admission recovery must be disabled, such as a narrow context test)
@@ -153,12 +167,10 @@ back the durable reset and the HTTP operation fails closed.
 The current `KubernetesQueryActiveProcessing` scales the singleton Query
 Deployment to zero, waits for normal Pod deletion through kubectl and
 confirms zero desired replicas and no Query Pods before and after releasing
-one public FIX IOC. The 2026-12-09 owner decision retires the separate
-CRI-task and process fence for normal healthy-cluster scale-down.
+one public FIX IOC.
 It requires correlated matching,
 critical-consumer and independently live Unified Market Data observations
-before restoring the original Query deployment. This is an executable-source
-contract, **not** evidence that the latest Local `verifyAll` ran successfully.
+before restoring the original Query deployment.
 
 ## Java Matching topology selection
 
@@ -202,10 +214,7 @@ Filling both sides of 400 books once requires `400 × 2 × 1,024 + 1 = 819,201` 
 commands, including the Open Barrier. The distinct-command limit counts command identities
 over the coordinator's lifetime, not the number of currently resting orders. An optional
 400-book Core-only fill-cancel-refill workload exceeds the Local daily distinct-command limit
-and cannot serve as a deployed acceptance test. Historical 150-book/high-template measurements
-and constructor/fingerprint-map proxy observations remain archived in
-[`Issue #217 capacity evidence`](../verification/archive/matching-capacity-issue-217.md);
-they do not define current runtime capacities or staging/production acceptance requirements.
+and cannot serve as a deployed acceptance test.
 
 These capacities do not expire fingerprints automatically. Changes to retention or memory policy
 must preserve Kafka replay, duplicate detection, publication-before-commit, and Lease fencing.
@@ -233,7 +242,7 @@ to this repository.
 contains only non-sensitive data.
 The complete cross-service base/overlay contract and external Secret keys are documented in
 [`deploy/k8s/README.md`](../../deploy/k8s/README.md#cross-service-base-and-overlays), with a local
-rendering gate in [`manifestCheck`](../verification/manifest-validation.md).
+rendering gate in [`:tools:kubernetes-tests:manifestTest`](../verification/manifest-validation.md).
 
 The Risk and Account Debezium connector templates resolve their database usernames and passwords
 from Kafka Connect environment variables. Those environment variables must be injected from a
@@ -278,6 +287,12 @@ absent or inconsistent:
   `SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH`: bounded mTLS listener and
   server/client-trust files. The certificate and key are mounted from a run-owned Secret.
 
+The optional Local diagnostics overlays additionally set
+`SIMPLEMATCH_UMD_METRICS_PORT` (9108, native Prometheus `/metrics`) and
+`SIMPLEMATCH_UMD_OTLP_ENDPOINT` (OTLP/HTTP trace URL). Missing values disable
+the corresponding diagnostic. These settings do not govern source admission
+or gRPC readiness and are ignored by offline rebuild.
+
 The `unified-market-data rebuild` offline subcommand requires the existing Local
 source identity, but **replaces** the runtime DSN with the separate restricted
 `unified_market_data_migrator` Secret DSN. It additionally requires
@@ -291,37 +306,6 @@ belong to #285/#268. These prerequisites may not be bypassed to make Local CI pa
 See the [dedicated owner contract](../../services/unified-market-data/README.md)
 and [Local operation guide](../../services/docs/platform/unified-market-data-local.md).
 
-### Retired Streamer configuration (historical; not the Unified runtime)
-
-The following settings describe the retained legacy implementation and do **not**
-apply to the accepted #282 Unified Market Data service or its Local manifest.
-They must not be used to enable a second publication, Streamer or Projection.
-
-The historical Local Streamer owns `marketdata_streamer.accepted_market_data_snapshot` and
-`marketdata_streamer.snapshot_identity_fingerprint` in PostgreSQL.
-It uses the existing `simplematch.postgres.dsn` and shared datasource configuration, with a
-four-connection pool. Run the owner Flyway migration before enabling the Streamer; runtime
-Flyway remains disabled. Valid snapshots advance the durable instrument sequence before
-fan-out and manual Kafka acknowledgment. Storage failures are retried without a finite
-discard threshold; malformed records and conflicting identities are logged and acknowledged
-without publication. V2 records immutable 32-byte Event IDs and 32-byte business fingerprints
-for accepted and otherwise valid stale snapshots, excluding only observation timestamps from
-the fingerprint. A previously retained V1 latest row is recorded before replacement. It cannot
-reconstruct superseded V1 identities; fresh Local history is the supported scope. The identity
-table grows with distinct observed identities; no automatic cleanup or measured capacity claim.
-The existing `latest` offset-reset policy is unchanged; it does not establish a complete
-bootstrap for a new consumer group. Each gRPC subscriber registers for live updates before
-its delivery thread reads the committed latest snapshot set. The initial set is delivered
-separately from the bounded live queue, using the existing symbol filter and a per-instrument
-sequence watermark to discard overlapping older/equivalent versions. A new subscription can
-recover the durable latest view without a new Kafka delivery. Transport readiness and terminal
-callbacks stay on the subscriber delivery path; a full live queue terminates that subscription
-without blocking the publisher. The subscriber bulkhead counts terminating delivery loops until
-they exit. Bootstrap uses a single read of the latest table and retains a snapshot set and
-watermark per active subscriber; no database connection is held during network delivery.
-Measured bootstrap/receipt resource budgets remain #252 work, not a claim of bounded total
-PostgreSQL or gRPC transport memory. Network delivery is not exactly once.
-
 ## Local CDC verification harness
 
 The following environment variables belong only to the local/CI CDC verification harness. They are
@@ -333,14 +317,17 @@ Risk or Account services:
   The default is `60000` milliseconds.
   The Testcontainers CDC test owns its own worker configuration and verifies a source checkpoint
   before publication, then confirms it remains unchanged before the controlled crash.
-  S2 removes `SIMPLEMATCH_CDC_COMPOSE_PROJECT` with the former Compose test harness.
-- `SIMPLEMATCH_CDC_OBSERVER_TIMEOUT_SECONDS` was the deadline for the
-  **retired** Kubernetes Risk CDC outage/recovery observer. Issue #202 removed
-  that standalone observer, so this variable and its former `180`-second
-  default do not select an active `verifyCdc` test.
-The historical Kubernetes observer read `maximum-metric-age` from the
-deployed `risk-service-config` ConfigMap and rejected stale or future-dated
-evidence. The present Java/Testcontainers CDC tests have their own time budgets.
+
+## Local Kubernetes verification lifecycle
+
+`kubernetesMode` and its values are retired and rejected if supplied to Gradle.
+Local Kubernetes verification entry points require the authorized `simplematch-local` cluster and create
+fresh scenario-owned business state. They use the operator's
+`~/.kube/simplematch-local` kubeconfig and explicit context without changing
+either. Only the Hosted business runner owns a private disposable cluster.
+Both refuse incompatible inventories; no state or incremental mode exists. See the
+[persistent Local cluster](../verification/local-production-like-certification.md#persistent-local-cluster)
+for ownership, prerequisites and cleanup.
 
 ## Local dependency resilience harness
 
@@ -385,17 +372,13 @@ routing, session, or transport policy. Local and test changes take effect on pro
 
 The offline artifact contract requires one externally checksummed final
 `market_reference.json` for each trading day and selected topology.
-The current builder retains independently approved source artifacts under
-`config/market-reference/approved/YYYY-MM-DD/` and Local 5/400 artifacts under
-`config/market-reference/approved/local/YYYY-MM-DD/`. The pinned historical Standard
-source is first-day provenance only; the runtime uses the independently approved Local artifact.
-The builder generates either an immutable ConfigMap or a digest-pinned OCI
-data-image delivery fragment. Risk
-and Matching load and validate the same mounted file at startup through their owned artifact
-loaders. See the [artifact contract](market-reference-artifact-contract.md) for the shared input
-and the [historical Phase 1 inventory](../status/archive/phase-1-capability-inventory.md)
-for original source-scoped evidence. Current implementation and Local acceptance
-must be checked against active source, selected configuration, tests and Issues.
+Historical source artifacts remain under `config/market-reference/approved/YYYY-MM-DD/`.
+The current builder publishes the selected FINAL Local 5/400 bytes and checksum under
+`config/market-reference/approved/local/YYYY-MM-DD/`; historical human approval reports
+are not runtime prerequisites.
+The approved bytes are delivered through the OCI data image. Risk and Matching load and
+validate the same mounted file at startup through their owned artifact loaders.
+See the [artifact contract](market-reference-artifact-contract.md) for the shared input.
 Runtime startup properties select the mounted input; the artifact remains the immutable daily data
 authority. The offline capability has no runtime publication topic, outbox, or lookup API.
 

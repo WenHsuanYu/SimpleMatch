@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simplematch-otel-collector
+  labels:
+    app.kubernetes.io/name: simplematch-otel-collector
+    app.kubernetes.io/part-of: simplematch
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: simplematch-otel-collector
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: simplematch-otel-collector
+        app.kubernetes.io/component: observability
+        app.kubernetes.io/part-of: simplematch
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector:0.166.0@sha256:eb2ba41336360f803f17538beaa916d3797f068a65a65f7efadaa0650be038b3
+          imagePullPolicy: IfNotPresent
+          args: ["--config=/etc/otelcol/collector.yml"]
+          ports:
+            - name: otlp-http
+              containerPort: 4318
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 160Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          startupProbe:
+            tcpSocket:
+              port: otlp-http
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: otlp-http
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otelcol/collector.yml
+              subPath: collector.yml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: simplematch-otel-collector-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: simplematch-otel-collector
+  labels:
+    app.kubernetes.io/name: simplematch-otel-collector
+    app.kubernetes.io/part-of: simplematch
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: simplematch-otel-collector
+  ports:
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http

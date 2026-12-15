@@ -13,6 +13,8 @@ evidence. It does **not** claim current-source complete Local certification.
   permission check, not by itself a broker-side fencing guarantee. Readiness
   cannot be inferred from a Pod existing or an ordinary consumer-group assignment.
 - Matching is a single writer over deterministic per-instrument order books.
+  The writer binds to one CPU from its kernel-reported effective affinity
+  mask at startup; failure to bind prevents the startup gate from opening.
   Two preallocated SPSC data channels separate Kafka command ingress from
   ordered Matching output; the completion callback channel is not an additional
   Matching data ring. The hot path does not perform Kafka, PostgreSQL, or
@@ -26,8 +28,9 @@ evidence. It does **not** claim current-source complete Local certification.
   including a zero-business-event completion, must be accounted for before
   its contiguous input offset can advance. Producer acknowledgements and
   replay identity must not be confused with downstream PostgreSQL commits.
-  A crash before the input offset is committed can replay identical outputs;
-  durable consumers must deduplicate.
+  Recovery uses stable committed-next; uncommitted or aborted outputs are not
+  `read_committed`-visible. Unknown transaction outcomes fail closed, and
+  durable downstream consumers remain idempotent.
 - A failed Lease renewal fences further local processing. Reacquisition,
   recovery from the retained journal, active source identity and the
   required readiness checks precede an operator-mediated trading reopen.
@@ -36,7 +39,7 @@ evidence. It does **not** claim current-source complete Local certification.
 
 ## Ordering, critical-path latency, and acceptance boundary
 
-**CURRENT — deterministic ordering:** The approved Market Reference Artifact
+**Deterministic ordering:** The approved Market Reference Artifact
 assigns each eligible instrument to one physical command partition for the
 trading session. The single writer preserves its per-instrument price/time order;
 the ingress and publication SPSC channels do not permit a second Matching writer.
@@ -44,41 +47,35 @@ Kafka and gRPC adapters, PostgreSQL, Kubernetes Lease calls, publication ACKs
 and downstream consumers stay outside the order-book decision loop.
 The first successful FIX acknowledgement follows Risk's durable admission,
 **not** Matching completion or eventual downstream convergence.
-An input offset cannot become completed ahead of its required output
-acknowledgements, and only a contiguous completion watermark may advance.
+Complete outputs and source next offset commit atomically in Kafka after the required
+produce acknowledgements. Only a contiguous completion watermark may advance.
 
-**TARGET / UNVERIFIED — latency certification:** Microsecond-class native-core
+**Latency certification:** Microsecond-class native-core
 latency is an architectural objective, not an established numeric percentile
 SLO. A performance claim requires pinned hardware, workload, SPSC ring
 capacities, CPU scheduling and environment-specific benchmark evidence.
 Neither these hot-path boundaries nor a component benchmark proves the
-unimplemented atomic Kafka publication and strict owner fencing requirements
-of ADR-0012 and the active Matching L2 gates.
+atomic Kafka publication and stronger cross-owner fencing requirements.
 
-## Current topology and unfinished deployment obligations
+## Topology and deployment contracts
 
 ADR-0018 selects **one five-owner topology**, 400 instrument Order Books per
-owner and five physical command/event partitions. The current C++ and Java
-Matching contracts reject the retired fifteen-partition topology; the Native
-Open Barrier fixture and startup tests also select five. This source-level
-cutover does not authorize or certify a Staging/Production deployment. It preserves
+owner and five physical command/event partitions. All Matching contracts,
+Open Barrier fixtures and startup tests use this topology. Preserve
 deterministic journal bytes, exact EventID derivation, Lease fail-closed,
 single writer, output completion and input offset ordering.
 
-The Kafka publication atomicity/fencing candidates and one-ring Disruptor
-research do **not** silently replace the presently selected two-SPSC
-implementation. Their accepted decision/experimental limits remain in the
-uncompleted ADRs and actual source; any activated implementation requires
-independent source and real-broker evidence. ADR-0019's future PostgreSQL
-bootstrap changes do not make PostgreSQL the Matching input journal.
+Retain the two-SPSC implementation. Stronger cross-owner fencing or one-ring
+alternatives require separate authorization and independent verification.
+PostgreSQL is not the Matching input journal.
 
 ## Verification boundary
 
 Use `matching-engine/tests/`, `tools/kubernetes-tests/`,
 `tools/risk-matching-e2e-verifier/`, the selected disposable Local manifest,
-and `gradle/complete-verification.gradle.kts` to identify the exact
+and the Local verification runbook to identify the exact
 source-aligned assertion. Component CTest, syntax checks or historic
 broker runs do not alone establish deployed owner fencing, Kafka
 broker-restart behavior, five-owner continuity, memory safety or
-clean `verifyAll`. The outstanding requirements stay tracked by owning
+complete Local acceptance. The outstanding requirements stay tracked by owning
 GitHub Issues and the **uncompleted** ADRs in `docs/adr/`.

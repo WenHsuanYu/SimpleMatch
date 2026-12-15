@@ -1,0 +1,86 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-otel-collector-access
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: simplematch-otel-collector
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - account-service
+                  - persistence
+                  - query-service
+                  - quickfix-gateway
+                  - risk-service
+                  - unified-market-data
+      ports:
+        - protocol: TCP
+          port: 4318
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: simplematch-tempo
+      ports:
+        - protocol: TCP
+          port: 4317
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-tempo-access
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: simplematch-tempo
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: simplematch-otel-collector
+      ports:
+        - protocol: TCP
+          port: 4317
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: simplematch-grafana
+      ports:
+        - protocol: TCP
+          port: 3200
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-grafana-tempo-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: simplematch-grafana
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: simplematch-tempo
+      ports:
+        - protocol: TCP
+          port: 3200

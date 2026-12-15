@@ -1,18 +1,8 @@
 # Native FFI resource safety and C++20 interface modernization
 
-Status: Bounded implementation completed and locally verified on 2026-11-20;
-remaining ABI, instrumentation, and architecture decisions are explicitly deferred.
 Date: 2026-11-20 (Asia/Taipei).
-Baseline: `master` at `5a067e21322da2954ba7c5e8e8263875e37d8701`.
 
 ## 1. Problem, scope, and success definition
-
-The Issue #210 memory/FFI/object-safety remediation cleared 101 of 140
-original diagnostic sites. The remaining 39 sites are recorded individually
-in [the residual ledger](../../verification/archive/native-clang-tidy-issue-210-memory-ffi-safety-residual-20261120.csv)
-and explained in [the verification report](../../verification/archive/native-clang-tidy-issue-210-memory-ffi-safety-20261120.md).
-These are diagnostic locations, not 39 proven defects. This specification
-defines follow-up design work without reopening the completed 101 fixes.
 
 The goal is to make native resource ownership, lifetime, validity, failure
 semantics, and concurrency constraints explicit in small, type-safe C++20
@@ -30,12 +20,6 @@ families, or copy and modify vendor code. Project-owned FFI call sites
 remain in scope for source-level correctness, even if an unavoidable warning
 is inherent to the vendor ABI. Eliminate a warning only when a sound
 implementation removes its cause; moving it into a helper is not clearance.
-
-Implementation authorization was subsequently given on 2026-11-20. The
-bounded source changes and local validation are recorded in
-[the follow-up verification report](../../verification/archive/native-ffi-raii-followup-20261120.md).
-No Hosted CI/GitHub update, Docker/kind/registry operation, or `verifyAll`
-was run as part of that implementation.
 
 ## 2. Non-negotiable compatibility contracts
 
@@ -279,57 +263,3 @@ libcurl OOM injection, or solves the separate Lease timing/clock problem.
 
 The final decision for every remaining warning is based on proved
 correctness and engineering value, not an absolute zero-warning mandate.
-
-## 8. Implementation disposition (2026-11-20)
-
-- Slice A implemented: libcurl easy handle/header-list RAII, request-scoped
-  borrowed buffers and typed failure results; librdkafka configuration,
-  producer/consumer, partition lists, messages, seek errors, and fixture
-  headers now have named `noexcept` unique-owner deleters and checked
-  ownership transfers. Existing consumer close and publisher flush paths
-  remain explicit.
-- Slice B partially implemented: the curl request interface accepts
-  `std::chrono::milliseconds` and converts it at the actual C ABI boundary;
-  Kafka producer requests retain the existing `rd_kafka_producev` path
-  because the `produceva` alternative changes error ownership, requires
-  a mutable payload pointer, and has no demonstrated no-allocation/ACK/
-  throughput equivalence. OpenSSL/POSIX accesses remain valid C/OS ABI
-  seams; moving them into wrappers alone would not remove their warnings.
-- Slice C implemented where safe: three bounded array-index diagnostics
-  and one mutable parsing output diagnostic were eliminated. The existing
-  non-recursive allocator probe, runtime atomic arrays, signal state,
-  and constructor/cache-layout invariants were preserved where their
-  design obligations outweigh cosmetic warning removal. Producer member
-  ordering was changed to ensure callbacks cannot outlive their state.
-- Final report-only source-owned counts: **927 to 916** unique warning
-  locations overall, and **39 to 35** for this category, where the latter
-  includes an additional `google-runtime-int` at a required C ABI cast.
-  The last two C++ translation units were rescanned after the full report;
-  this is not a second full scan. See the source-hashed verification
-  manifest and residual CSV for exact warning identities.
-
-Remaining live Kafka delivery/fault-injection, libcurl allocator failure,
-and performance-sensitive typed producer migration require their own
-evidence before any further behavior or ABI changes. These constraints
-are not a reason to introduce warning suppression or assert that all
-remaining diagnostics are defects.
-
-## 9. Residual continuation and disposition
-
-The next authorized implementation slice addressed the remaining 35
-positions without relaxing the above contracts. Two test-fixture Kafka
-vararg calls now use typed `rd_kafka_produceva` plus owned error objects;
-the redundant SPSC gate-pointer member was eliminated after proving its
-constructor copied the temporary pointer array. The source-aligned
-result is **35 → 32** remaining positions, and the overall unique native
-inventory is **916 → 913**. Full messaging ASan/UBSan was additionally
-run, unlike the original narrow `ci-sanitize` closure.
-
-The [continuation report](../../verification/archive/native-ffi-remaining-diagnostics-20261120.md)
-records the pinned vendor source proof, tests, exact retained 32
-diagnostics and limits. The production Kafka call intentionally remains
-`producev` because `produceva` introduces failure-path error allocations;
-the other retained platform, instrumentation, atomic and layout cases
-also require their existing semantics. This is a completed bounded
-implementation and review, **not** a claim of zero analyzer warnings or
-complete live deployment certification.

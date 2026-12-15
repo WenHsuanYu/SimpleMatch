@@ -43,14 +43,21 @@ public final class UnifiedMarketDataApplication {
       throw new IllegalArgumentException("Usage: unified-market-data [rebuild]");
     }
     final var config = Config.from(environment);
-    try (var database = openRuntimeDatabase(config.postgresDsn())) {
+    try (var telemetry = UnifiedRuntimeTelemetry.open(environment);
+        var database = openRuntimeDatabase(config.postgresDsn())) {
       try (var identity = database.getConnection()) {
         requireRuntimePrincipal(identity);
       }
       try (var runtime = UnifiedMarketDataRuntime.start(config.source(), config.listener(),
-          database, STARTUP_TIMEOUT)) {
+          database, STARTUP_TIMEOUT, telemetry)) {
         final var shutdown = Thread.ofPlatform()
-            .name("unified-market-data-shutdown").unstarted(runtime::close);
+            .name("unified-market-data-shutdown").unstarted(() -> {
+              try {
+                runtime.close();
+              } finally {
+                telemetry.close();
+              }
+            });
         Runtime.getRuntime().addShutdownHook(shutdown);
         runtime.awaitTermination();
       }

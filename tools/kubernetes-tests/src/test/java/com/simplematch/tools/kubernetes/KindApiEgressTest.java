@@ -25,5 +25,9 @@ class KindApiEgressTest {
         () -> KindApiEgress.bind(original, "8.8.8.8"));
     assertThrows(IllegalArgumentException.class,
         () -> KindApiEgress.bind(original, "172.19.0.999"));
+    assertThrows(IllegalArgumentException.class,
+        () -> KindApiEgress.bind(original, "172.019.0.004"));
+    assertThrows(IllegalArgumentException.class,
+        () -> KindApiEgress.bind(original, "172.19.4"));
   }
 }

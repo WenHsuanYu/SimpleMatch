@@ -36,9 +36,6 @@ The current live collector uses the selected Matching topology profile, not a
 hardcoded fifteen-owner request count. The Local overlay sets
 `SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE=LOCAL_5_400`; the base application
 default is also `LOCAL_5_400`, with no retired Standard fallback.
-Source-level five-owner collector tests exist, but deployed runtime identity,
-end-to-end readiness and complete Local certification remain unverified. Do not
-count the historical fifteen-owner smoke as five-owner admission certification.
 
 When `simplematch.quickfix-gateway.live-observation.enabled=true`, the Gateway gathers the Risk
 daily identity, every Matching runtime document for the selected profile
@@ -50,11 +47,43 @@ committed-visible event history through a captured LSO. Neither consumer-group c
 physical event-topic end offsets can substitute for PostgreSQL progress or visible-history proof.
 One HTTP
 request has a one-second timeout and the complete sample has a three-second deadline. A failed or
-partial sample is never published, so the existing five-second stale-status monitor pauses an open
-Gateway. The collector never issues an operator `open` command: three qualifying complete samples
+partial collection is never published and immediately requires a protective pause. Separately,
+the Local eight-second freshness monitor pauses an expired report. The collector never issues
+an operator `open` command: three qualifying complete samples
 make opening eligible, and an authenticated operator must still explicitly request it.
 An expired reporting gap discards the earlier qualifying streak: recovery needs three newly
 reported healthy samples, not three status queries, and never opens admission automatically.
+
+Each Matching owner status document supplies Native input/output Ring capacity, occupancy and
+high-watermark, plus pending-input and pending-publication counts. The live decoder rejects
+missing or impossible capacities and pauses on physical Ring, pending-input or publication
+exhaustion. Source-owned values survive in the Gateway's bounded Matching progress history for
+progress checks; missing capacity evidence cannot qualify Local admission. A caught-up report with
+incomparable source history cannot grant or retain OPEN. Once explicitly OPEN, the Local
+controller permits bounded progressing committed-visible command backlog. The eight-second stall
+and twelve-second continuous-backlog windows do not replace physical capacity limits.
+With a three-second collection deadline and one-second fixed delay, the prior Kafka sample
+start can be seven seconds old at the next collection completion. The eight-second freshness
+and stall bounds allow one second of scheduling margin. The continuous window budgets
+the Kafka request (1s by default), physical drain (3.5s, including margin over the
+measured 3.015s), and the next complete observation (2C+I, 7s by default).
+Their sum must be strictly below 12s; default settings leave 0.5s for scheduling
+and evaluation delays. Longer delays still fail closed.
+These are conservative component-supported settings, not a certified live latency guarantee.
+The shared #325 public FIX campaign must validate them in the deployed system.
+An invalid collection clears the visible progress window, but retains the most recently
+accepted source comparison boundary. New observations cannot reuse older Risk/fleet timestamps,
+and the same physical Kafka command topic cannot rewind its durable offsets. Owner replacement
+starts a new owner-local progress window, not a new Kafka history. This bounded
+history is not a durable archive of retired Topic generations. A pre-open Topic
+generation change requires a newer Kafka sample and fresh qualification. After
+explicit OPEN, the accepted command/event Topic IDs and trading identity remain
+pinned for the Gateway process lifetime, including after collection failure.
+A different journal or trading identity cannot authorize admission or replace
+the Risk-owned close target, even if the new report requires an immediate
+integrity interrupt. Restoration of the original source requires fresh
+qualification and operator OPEN. This does not certify journal replacement
+across Gateway process restarts.
 
 Trading identity is compared between Risk and Matching. Kafka and critical-consumer observations
 contain no trading identity and never inherit Risk's identity: they report their own availability,
@@ -64,7 +93,7 @@ the admission scope.
 
 The live adapter is disabled by default in generic local runs and enabled in production and the
 Kubernetes Gateway ConfigMap. See [configuration](../../docs/reference/runtime-configuration.md) for endpoint and timing
-overrides. The [completion specification](../../docs/verification/gateway-admission-verification.md#deployed-admission-smoke)
+overrides. The [completion specification](../../docs/verification/gateway-admission-verification.md#completion-gate)
 records the source-specific local deployed PRE_OPEN-to-open smoke and its limits. The later
 stale-recovery streak fix has separate local controller regression evidence, not a rerun of that
 deployment smoke. Unit tests or rendered-manifest checks alone are not deployment evidence.
@@ -140,10 +169,10 @@ records; the v1 cancellation replay restriction described below remains in effec
 Regression acceptance covers anonymous/invalid Logon, session aliases, logout/failed reconnect,
 unauthorized accounts with canonical UUID variants, unchanged authorized multi-account admission,
 malformed-account rejection, and credential redaction. Run `:services:quickfix-gateway:test`,
-`:services:quickfix-gateway:certificationTest`, `staticAnalysis`, and the current
-`manifestCheck` for rendered Kubernetes schema and probe validation. The former
+`check -x test`, and the current
+`:tools:kubernetes-tests:manifestTest` for rendered Kubernetes schema and probe validation. The former
 `scripts/test-kubernetes-overlays.sh` contract test was retired under S4; its
-exact-setting assertions were not transferred wholesale to `manifestCheck`.
+exact-setting assertions were not transferred wholesale to `:tools:kubernetes-tests:manifestTest`.
 Live certification clients additionally require
 `SIMPLEMATCH_LIVE_FIX_USERNAME`, `SIMPLEMATCH_LIVE_FIX_PASSWORD`, `SIMPLEMATCH_LIVE_FIX_KEY_STORE`,
 `SIMPLEMATCH_LIVE_FIX_KEY_STORE_PASSWORD`, `SIMPLEMATCH_LIVE_FIX_TRUST_STORE`, and
@@ -164,9 +193,7 @@ Current Local session-owner boundary and retained scale-out examples:
   after recovery succeeds.
 - The default QuickFIX acceptor configuration uses continuity defaults
   (`ResetOnLogon/Logout/Disconnect=N`) for same-owner restart semantics.
-- Standby promotion, fencing, and route transfer remain follow-up work documented in
-  the [archived optional scale-out study](../../docs/plans/archive/quickfix-gateway-session-scale-out.md),
-  not a current Local verification gate.
+- Standby promotion, fencing and route transfer are separate future work, not a Local verification gate.
   `FixSessionOwnership` is an in-process claim map; it cannot establish
   cross-Pod exclusivity on its own.
 
@@ -302,10 +329,7 @@ The Java gateway includes:
 - final `matching.events` consumption with durable FIX delivery planning and dispatch; and
 - `/healthz`, `/healthz/liveness`, `/readyz`, and `/metrics` management endpoints.
 
-Two intentional Java-specific differences from the historical C++ gateway baseline are documented
-and tested:
-
-- WAL is stored as one-line JSON records rather than the older plain-text format.
+- WAL is stored as one-line JSON records.
 - Baseline `PendingNew` uses `ExecID = E-<recordId>` so outbound acknowledgements stay traceable to
   persisted WAL state.
 
@@ -374,11 +398,8 @@ Run the full module test suite:
 ./gradlew :services:quickfix-gateway:test
 ```
 
-Run the dedicated QuickFIX/J certification-style simulator evidence:
-
-```bash
-./gradlew :services:quickfix-gateway:certificationTest
-```
+The ordinary suite includes the self-owned QuickFIX/J socket, TLS and recovery
+scenarios. Use native `--tests '*QuickFixCertificationEvidenceTest'` for a focused run.
 
 The verification suite covers the normal FIX path together with durable WAL ordering, direct v2
 command mapping, state-aware recovery, identity validation, and the separation between authoritative

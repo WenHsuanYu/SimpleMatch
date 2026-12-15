@@ -1,6 +1,6 @@
 # Establish Matching command tracking before writer visibility
 
-Status: accepted design; not implemented or verified. Decision confirmed on 2026-11-28.
+Status: accepted design; implementation separately authorized.
 
 ## Context and decision
 
@@ -37,9 +37,7 @@ This decision supplements [ADR 0009](0009-kafka-journaled-lmax-matching.md) and 
 durability, atomic Matching publication, or strict P0 ownership. It does not supersede
 [ADR 0010](0010-fixed-matching-fleet-and-admission.md) or
 [ADR 0012](0012-atomic-kafka-publication-with-downstream-convergence.md).
-Preserve the current dual SPSC topology, ACK-before-commit, at-least-once deterministic replay,
-wire identities, and existing ownership checks. A final permission snapshot does not serialize
-cross-node revocation with publication.
+Preserve the current dual SPSC topology, atomic Kafka publication, deterministic replay, wire identities and ownership checks. A final permission snapshot does not serialize cross-node revocation with publication.
 
 04A and 04B have independent baselines, regression/correctness gates, and review evidence.
 The [design and acceptance specification](../plans/matching-command-session-and-admission-20261128.md)

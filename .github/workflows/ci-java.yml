@@ -45,11 +45,9 @@ jobs:
         id: java-gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Validate supported manifests
-        run: ./gradlew manifestCheck --no-daemon --stacktrace
-      - name: Run repo-wide Java static analysis
-        run: ./gradlew --no-daemon --stacktrace staticAnalysis
-      - name: Run Java test suite
-        run: ./gradlew --no-daemon --stacktrace test :services:quickfix-gateway:certificationTest
+        run: ./gradlew :tools:kubernetes-tests:manifestTest --no-daemon --stacktrace
+      - name: Run Java quality checks and tests
+        run: ./gradlew --no-daemon --stacktrace check
       - name: Upload Java reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

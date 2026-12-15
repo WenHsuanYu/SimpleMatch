@@ -1,14 +1,7 @@
 # Spec: Google-Style clang-tidy for Native C++
 
-Status: Historical local pilot completed. Advisory CI implemented; warning triage and blocking enforcement deferred.
 Date: 2026-11-16 (Asia/Taipei).
 Method: `to-spec`, `codebase-design`, and `code-review`.
-
-The implementation later gained a dedicated advisory workflow. Local commit
-`6d1ff924` (2026-11-17) consolidates its current CI design. It is not a
-Hosted CI acceptance result. See [Native static analysis](../../reference/native-static-analysis.md)
-for the current implementation contract. The evidence below records the
-original 2026-11-16 pilot and must not be treated as a current-source baseline.
 
 ## Problem Statement
 
@@ -109,105 +102,6 @@ files. Configuration validation is a separate, inexpensive seam.
   code, dependencies, Docker, or canonical Kubernetes resources.
 - **AC-12:** Final source diff, user WIP preservation, and test evidence
   are reviewed along Standards and Spec axes.
-
-## Local Acceptance Evidence (2026-11-16)
-
-This is evidence from the uncommitted local worktree, based on HEAD
-`96d4b005594e67fe1698ff80b458edf0ef8c375d`. It does not prove
-Hosted CI or a source-aligned published artifact. The installed
-`clang-tidy`/`clang-format` version is LLVM 21.1.8; CMake is 4.4.4,
-and GCC is 15.2.0. All seven selected check families expand to
-333 checks on this toolchain, including 19 `google-*` checks.
-
-| Validation | Ordinary scope | Full Kafka/messaging scope |
-| --- | ---: | ---: |
-| Compilation database entries | 26 | 31 |
-| Handwritten C++ entrypoints analyzed | 23 | 28 |
-| Generated protobuf `.pb.cc` files excluded | 3 | 3 |
-| Project warning lines during analysis | 3,968 | 5,270 |
-| Unique `(file, line, check tag)` diagnostics | 1,274 | 1,544 |
-| Owned files with findings | 36 | 43 |
-| Analyzer parsing errors | 0 | 0 |
-| clang-tidy report target | PASS (exit 0) | PASS (exit 0) |
-| CTest with the analyzer preset | 77/77 PASS | 85/85 PASS |
-
-Each `check tag` means the complete bracketed diagnostic identifier.
-For example, a combined magic-number identifier is counted once at
-one file/line; headers included by multiple TUs are deduplicated.
-An additional compiler warning appears before the analyzer starts
-in each build log and is not included in the table. Clang-tidy's
-per-TU suppressed external-header counts are not project defect counts.
-
-All four original configure/build/CTest paths were run separately in
-this worktree: `dev-debug` 77/77, `ci-fast` 77/77,
-`ci-sanitize` (ASan/UBSan) 77/77, and `full-native-dev` 85/85.
-Each configure and build exited 0. None was changed by the new
-opt-in cache option or the two added reporting presets.
-
-The first analyzer run failed because CMake 4.4/GCC 15 inserted
-GCC-specific C++20 module-scanning arguments into the compilation
-database. Only the two new analyzer presets now disable unused
-module scanning, and both reports subsequently succeeded. The first
-ordinary report-preset CTest result was 76/77 because its capacity
-benchmark executable had not been built. The report target now
-depends on that executable; rerun was 77/77 PASS.
-
-The local ignored evidence is under
-`out/verification/native-clang-tidy/`: `baseline.json`,
-`baseline.md`, `owned-native-inputs.sha256`, `selected-checks.txt`,
-the two completed report logs, ordinary and full CTest logs, and
-the original-preset configure/build/CTest logs. `baseline.json` records
-SHA-256 fingerprints for the two compilation databases, tool policy,
-and reports. The manifest hashes 44 owned C++ source/header files;
-its SHA-256 is
-`2a68e10230b3d3edc30de5fb88eb17b108df7067a59b90ad512227b8ef56ca0f`.
-These ignored local files are not a published, retained CI artifact.
-
-### Acceptance status
-
-| Criterion | Status | Evidence or limitation |
-| --- | --- | --- |
-| AC-01 | PASS | Both LLVM policy files parse; clang-tidy configuration verification succeeds. |
-| AC-02 | PASS | All seven requested families enabled; 333 named checks recorded. |
-| AC-03 | PASS | Root clang-format uses Google; clang-tidy `FormatStyle: google`. |
-| AC-04 | PASS | All four original presets configured, built and passed their own CTest suites. |
-| AC-05 | PASS | Both opt-in targets ran; missing tools use CMake `find_program(REQUIRED)`. |
-| AC-06 | PASS | 23/26 and 28/31 handwritten TUs selected; owned header findings included. |
-| AC-07 | PASS | Real compile DB and LLVM version recorded; both reports exit 0. |
-| AC-08 | PASS | Default ci-fast configure/build and 77/77 CTest passed. |
-| AC-09 | PARTIAL | Representative risk classes identified; full actionable/false-positive triage pending. |
-| AC-10 | PASS | Report-only; no Hosted analyzer run, CI gate, or Werror claim. |
-| AC-11 | PASS | No Native business source, generated protobuf, Docker, or cluster edits. |
-| AC-12 | PASS | Independent Standards/Spec review and local diff, scope, and tests inspected. |
-
-The findings inventory identifies a conflict between Google's
-leading-return-type preference and `modernize-use-trailing-return-type`.
-It also identifies candidate mechanical fixes for named parameters,
-operator parentheses, and raw strings. Other checks require correctness,
-ownership, or performance review (`cppcoreguidelines-narrowing-conversions`,
-`cppcoreguidelines-pro-type-member-init`,
-`performance-unnecessary-value-param`). Third-party diagnostics
-are suppressed by the configured header filters. None of these
-untriaged findings are asserted to be confirmed defects; full
-actionable/false-positive disposition remains open under AC-09.
-
-### Read-only fix-it applicability review
-
-The full 28-TU run of `run-clang-tidy -export-fixes` completed with exit 0 and
-produced 28 YAML files. The export contains 5,270 diagnostic occurrences,
-1,636 distinct `(file, byte offset, check)` identities, and 919 identities
-with proposed replacements. The 1,636 count differs from the earlier
-1,544 line-based combined-tag count because the identity definitions differ.
-There are 1,777 distinct replacement operations, with 34 same-position
-alternatives that need review before attempting any combined application.
-
-Among the 919 fixable diagnostics, 531 are trailing-return rewrites.
-Google C++ Style Guide normally prefers leading return types, so those
-automatic rewrites conflict with the requested style. None were applied.
-The local ignored `fixits-inventory.json`, `fixit-review.md`, and
-`fixits-full/*.yaml` record the evidence and per-check risk classification.
-AC-09 remains PARTIAL: fix-it applicability does not prove a true-positive
-or false-positive disposition for every warning, and no Native source changed.
 
 ## Out of Scope
 

@@ -2,16 +2,10 @@ import java.time.Duration
 import java.util.UUID
 
 // CMake and CTest remain the only owners of native builds and assertions.
-val completeInvocation = gradle.startParameter.taskNames.any {
-    it.substringAfterLast(':') == "verifyAll"
-}
 val nativePreset = providers.gradleProperty("nativePreset")
-    .orElse(if (completeInvocation) "full-native-dev" else "dev-debug").get()
+    .orElse("dev-debug").get()
 require(nativePreset in setOf("dev-debug", "full-native-dev", "ci-fast", "ci-sanitize")) {
     "nativePreset must name a supported CMake preset"
-}
-require(!completeInvocation || nativePreset == "full-native-dev") {
-    "Complete verification requires the full-native-dev preset"
 }
 val nativeParallelism = providers.gradleProperty("nativeParallelism").orElse("2").get()
 require(nativeParallelism.toIntOrNull()?.let { it in 1..8 } == true) {

@@ -22,16 +22,13 @@ std::optional<std::chrono::system_clock::time_point> parse_kubernetes_lease_time
     std::string_view value);
 
 /** Validates Lease holder and pinned duration. Only an unheld Lease is
- * immediately claimable; foreign renewTime is never expiry authority.
- * The now argument is retained for source compatibility. */
+ * immediately claimable; foreign renewTime is never expiry authority. */
 struct KubernetesLeaseObservation {
   std::string holder_identity;
-  int duration_seconds;
-  bool expired;
 };
 
 std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
-    const nlohmann::json &spec, std::chrono::system_clock::time_point now);
+    const nlohmann::json &spec);
 
 /** Certifies that Kubernetes observed the prior PID-1 process incarnation
  * terminate, and that this same Pod has a distinct running container. The

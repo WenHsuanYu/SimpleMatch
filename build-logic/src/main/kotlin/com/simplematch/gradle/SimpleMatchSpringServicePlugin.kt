@@ -20,7 +20,6 @@ class SimpleMatchSpringServicePlugin : Plugin<Project> {
         val catalog = project.extensions.getByType<VersionCatalogsExtension>().named("libs")
         val springBootBom = catalog.findLibrary("spring-boot-bom").get()
         val springCloudBom = catalog.findLibrary("spring-cloud-bom").get()
-        val lombok = catalog.findLibrary("lombok").get()
 
         project.dependencies.apply {
             add("implementation", platform(springBootBom))
@@ -58,26 +57,6 @@ class SimpleMatchSpringServicePlugin : Plugin<Project> {
                 "compileOnly",
                 catalog.findLibrary("jakarta-annotation-api").get()
             )
-
-            add("compileOnly", lombok)
-
-            /*
-             * annotationProcessor is an independent dependency graph.
-             * It must receive the Boot BOM explicitly so versionless
-             * processors such as Lombok and the Spring Boot configuration
-             * processor can be resolved.
-             */
-            add("annotationProcessor", platform(springBootBom))
-            add("annotationProcessor", lombok)
-
-            add("testCompileOnly", lombok)
-
-            /*
-             * testAnnotationProcessor is also independent from both
-             * implementation and annotationProcessor.
-             */
-            add("testAnnotationProcessor", platform(springBootBom))
-            add("testAnnotationProcessor", lombok)
 
             add(
                 "testImplementation",

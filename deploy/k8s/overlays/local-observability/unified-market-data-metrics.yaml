@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: unified-market-data-metrics
+  labels:
+    app.kubernetes.io/name: unified-market-data-metrics
+    app.kubernetes.io/part-of: simplematch
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: unified-market-data
+    app.kubernetes.io/component: java-service
+  ports:
+    - name: metrics
+      port: 9108
+      targetPort: 9108
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: unified-market-data-metrics-access
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: unified-market-data
+      app.kubernetes.io/component: java-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: simplematch-prometheus
+      ports:
+        - protocol: TCP
+          port: 9108

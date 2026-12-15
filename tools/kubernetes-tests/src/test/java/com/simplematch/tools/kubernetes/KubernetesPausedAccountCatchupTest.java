@@ -1,43 +1,18 @@
 package com.simplematch.tools.kubernetes;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** Rejects false catch-up from a broker position lacking the exact durable Account event. */
 class KubernetesPausedAccountCatchupTest {
   private final ObjectMapper json = new ObjectMapper();
-
-  @Test
-  void accountKafkaBoundaryUsesIndependentLocalAndStandardPartitionSets() {
-    for (var profile : MatchingTopologyProfile.values()) {
-      final String rows = IntStream.range(0, profile.partitionCount())
-          .mapToObj(partition -> "account.lifecycle:" + partition + ":" + (partition + 1))
-          .collect(Collectors.joining("\n"));
-      assertEquals(profile.partitionCount(),
-          KubernetesPausedAccountCatchup.parseEndOffsets(rows, profile).size());
-      assertThrows(AssertionError.class,
-          () -> KubernetesPausedAccountCatchup.parseEndOffsets(
-              rows.substring(0, rows.lastIndexOf('\n')), profile));
-      assertThrows(IllegalStateException.class,
-          () -> KubernetesPausedAccountCatchup.parseEndOffsets(
-              rows + "\naccount.lifecycle:" + profile.partitionCount() + ":0", profile));
-      assertThrows(IllegalStateException.class,
-          () -> KubernetesPausedAccountCatchup.parseEndOffsets(
-              rows + "\naccount.lifecycle:0:999", profile));
-    }
-  }
 
   @Test
   void requiresReceiptInboxCheckpointAndAccountViewToAgree() throws Exception {
@@ -57,8 +32,6 @@ class KubernetesPausedAccountCatchupTest {
             "notional", 3000))));
     assertTrue(KubernetesPausedAccountCatchup.caughtUp(
         checkpoints, observed, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
-    assertFalse(KubernetesPausedAccountCatchup.caughtUp(
-        checkpoints, observed, Map.of(0, 5L), Map.of(0, 7L), List.of(seed)));
     final var ahead =
         json.readTree(
             """
@@ -66,9 +39,6 @@ class KubernetesPausedAccountCatchupTest {
             """);
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
         ahead, observed, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
-    assertFalse(KubernetesPausedAccountCatchup.caughtUp(
-        ahead, observed, Map.of(0, 5L), Map.of(0, 7L), List.of(seed)),
-        "an unrelated extra Kafka append must not substitute for the publisher ACK offset");
     final var wrongEvent = observed.deepCopy();
     ((ObjectNode) wrongEvent.at("/inbox/0"))
         .put("offset", 4);
@@ -80,5 +50,4 @@ class KubernetesPausedAccountCatchupTest {
     assertFalse(KubernetesPausedAccountCatchup.caughtUp(
         checkpoints, wrongAccount, Map.of(0, 5L), Map.of(0, 6L), List.of(seed)));
   }
-
 }

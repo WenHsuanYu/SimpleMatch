@@ -1,20 +1,12 @@
 # ADR-0019: Separate PostgreSQL cluster role provisioning from service Flyway DDL
 
-Status: **accepted design decision (2026-11-30); partially implemented**.
-T01 PostgreSQL bootstrap (#274, `4d7a1ecf`) and T02 owner-scoped Flyway/grant
-tooling (#275, `d5b9cab6`) have committed source. Critical CDC publication,
-business-schema V1 migrations, startup wiring and complete Local acceptance
-remain unimplemented or unverified.
-Scope: Fresh run-owned Local PostgreSQL; configuration and contracts
-for all active services. No historical data or Flyway checksum migration,
-external environment configuration or deployment acceptance (2026-12-02).
-Implementation amendment (2026-12-10): the owner approved native PostgreSQL
-`psql`, official Flyway CLI/API and declarative SQL grants in place of the
-custom bootstrap, migration and publication Java executors. Their implementation
-tests are retired; retain real business authorization, transaction and CDC
-checks. The SQL callback reapplies declared grants on migration reentry instead
-of the retired Java catalog-equivalence verifier. This does not certify live
-Local or deferred external deployments.
+Status: **Accepted**.
+Scope: fresh run-owned Local PostgreSQL and the active service contracts. No
+historical data/Flyway checksum migration or external deployment acceptance.
+Use native PostgreSQL `psql`, official Flyway CLI/API and declarative SQL grants.
+Each V1 declares its runtime grants in the same migration as its DDL.
+Successful migration reentry validates history; it does not repair grant drift. Retain actual
+authorization, transaction and CDC verification.
 
 Native bootstrap and publication readiness reject unsafe database/schema
 authority, non-SCRAM logins, unintended default grants, wrong publication
@@ -29,23 +21,20 @@ Successor specification:
 
 PostgreSQL roles are **cluster-wide identities**, while business tables,
 constraints, functions, indexes and per-service Flyway history are
-database/schema objects. **At the 2026-11-30 decision baseline**, the existing
-Java and Debezium deployment configuration shared high-privilege PostgreSQL
-credentials; the then-proposed, uncommitted ADR-0017 V17 would have created a
-Risk runtime role from a service schema migration and required a privileged
-migrator. This is the historical rationale for the ADR-0019 supersession,
-**not** a current Git/index or completed Local cutover assertion.
+database/schema objects. Service migration must not create cluster-global roles or require a privileged migrator.
 
 Since SimpleMatch has no production data or historical migration upgrade
 obligation, establish the final state with fresh-service Flyway V1 migrations,
-not a chain of historical data backfills.
+not a chain of historical data backfills. During exploration each owner has
+exactly one V1, including its grants. Only disposable databases may be
+recreated; a durable deployment requires subsequent versioned migrations.
 
 An explicitly controlled **Database Bootstrap** phase establishes roles,
 credentials references, database prerequisites and owner-scoped empty schemas.
 Each service **Flyway migrator** owns only its schema and versioned DDL,
 without `CREATEROLE`, superuser, arbitrary database `CREATE`, or
-`REPLICATION` privileges. An **Authorization** phase grants minimum
-object-specific privileges after migration and verifies effective permission
+`REPLICATION` privileges. Each V1 grants minimum
+object-specific privileges; authorization verification checks effective permission
 using authenticated runtime/CDC sessions. Critical Risk/Account CDC
 publications are created through a separately authorized provisioning step,
 **before** Debezium Connect starts. Running Debezium uses separate
@@ -82,23 +71,19 @@ Provisioning must not authorize Debezium to create publications implicitly or
 use a superuser DSN.
 
 The required startup order is **owned disposable database → privileged
-bootstrap → per-owner Flyway V1 → grants/default privileges and named
+bootstrap → per-owner Flyway V1 with grants → named
 publications → negative authorization probes → connectors/business workloads**.
 Conflicting preexisting identities, wrong ownership, missing publications or
 unverified grants block startup without automatic Flyway repair, slot reset,
 database cleanup or privileged fallback.
 
-## Historical decisions and acceptance
+## Acceptance
 
-This ADR refines ADR-0017's Risk least-privilege intent by relocating
-cluster-role creation from V17 to Database Bootstrap and integrating the
-current Risk V16 content-integrity semantics in the fresh Risk V1. ADR-0016
-remains the source of truth for **first-observation evidence**; ADR-0017
-remains the source of truth for the **pre-observation append-only runtime
-guarantee**, except its role-creation/migration ordering is superseded.
+ADR-0016 defines **first-observation evidence**; ADR-0017 defines the **pre-observation append-only runtime guarantee**. Database Bootstrap owns cluster-role creation.
 
-Separate service Flyway histories, `baselineOnMigrate=false`, migration
-validation and `cleanDisabled=true` are retained. Only freshly created
+Separate service Flyway histories, disabled automatic baseline, migration
+validation and disabled destructive clean are retained. Use the native Flyway
+defaults where no explicit deployment precedence is required. Only freshly created
 run-owned test databases may be installed from empty. Real PostgreSQL 18.4,
 `pgoutput`, Debezium, Kafka and Local verification—not a privileges-only
 manifest check—must demonstrate the final behavior. No execution, commit,

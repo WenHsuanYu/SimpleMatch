@@ -52,3 +52,13 @@ For a failed FIX session, inspect session configuration, the FIX dictionary, net
 and gateway logs. For gRPC failures, inspect the caller's deadline, service DNS resolution,
 readiness state, and circuit-breaker metrics before widening retries. For an unready Kubernetes
 workload, inspect its readiness and liveness diagnostics together with the dependent service health.
+
+## Scoped deployment diagnostics
+
+For a broker peer DNS failure, confirm resolution of all three broker names from the affected broker and readiness before provisioning. Restart only the authorized affected broker Pod after DNS recovers, preserving its PVC. Never change Kafka data or offsets to force a pass.
+
+For a cold image readiness failure, distinguish pull/unpack latency from application startup failure and verify the exact image digest. Allow the pinned image to finish pulling; do not widen configured timeouts to conceal failures.
+
+If BuildKit cannot resolve Gradle Wrapper hosts, compare DNS resolution using a disposable build and ordinary container. Only when the default build network fails and host networking resolves the problem, use the supported Local build-network option if available. Do not change hosted CI defaults, global Docker DNS, or Wrapper integrity.
+
+If Nodes are Ready but Kafka quorum or CoreDNS fails after node IP changes, compare Node InternalIP and PodCIDR with the affected node CNI configuration and host-network Pod IP/routes. Preserve cluster and data; do not patch CNI, routes, or shared components without authorization.

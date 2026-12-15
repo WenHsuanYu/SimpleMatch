@@ -3,7 +3,6 @@ package com.simplematch.tools.riskmatchinge2e;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MarketReferenceArtifactStartupValidator;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
-import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionObservation;
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.SubmissionObservation;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -33,21 +32,6 @@ public final class RiskMatchingE2eVerifierMain {
   public static void main(String[] args) throws Exception {
     final VerifierArguments arguments = VerifierArguments.parse(args);
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
-    final VerificationEvidenceWriter evidence = new VerificationEvidenceWriter(json);
-
-    run(arguments, json, evidence);
-    // The native Job log is the CLI's output transport, not diagnostic logging.
-    final var output = System.out;
-    output.write((evidence.encode() + "\n").getBytes(StandardCharsets.UTF_8));
-    if (output.checkError()) {
-      throw new IOException("Could not emit the Risk command observation");
-    }
-  }
-
-  private static void run(
-      VerifierArguments arguments,
-      ObjectMapper json,
-      VerificationEvidenceWriter evidence) throws Exception {
     final VerificationDeadline deadline =
         VerificationDeadline.start(arguments.timeout());
     final byte[] artifactBytes = Files.readAllBytes(arguments.artifact().artifactPath());
@@ -58,17 +42,31 @@ public final class RiskMatchingE2eVerifierMain {
     final RiskMatchingScenario.Scenario scenario =
         RiskMatchingScenario.create(verified, arguments.run(), Instant.now(), arguments.side());
 
-    evidence.writeSelectedInstrument(scenario);
-    evidence.writeRequest(scenario.request());
-
-    verifyInitialScenario(arguments, scenario, deadline, evidence);
+    final var observed = verifyInitialScenario(arguments, scenario, deadline);
+    final var observation = Map.of(
+        "selected", Map.of(
+            "runId", scenario.run().runId(),
+            "tradingDay", scenario.run().tradingDay().toString(),
+            "artifactContentSha256", scenario.market().artifactContentSha256(),
+            "routingAlgorithmVersion", scenario.market().routingAlgorithmVersion(),
+            "expectedPartition", scenario.market().expectedPartition()),
+        "request", Map.of(
+            "commandId", scenario.request().getCommandId(),
+            "orderId", scenario.request().getOrderId()),
+        "record", Map.of("payloadBase64", observed.payloadBase64()));
+    // The native Job log is the CLI's output transport, not diagnostic logging.
+    final var output = System.out;
+    output.write((json.writeValueAsString(Map.of("rm1Observation", observation)) + "\n")
+        .getBytes(StandardCharsets.UTF_8));
+    if (output.checkError()) {
+      throw new IOException("Could not emit the Risk command observation");
+    }
   }
 
-  private static void verifyInitialScenario(
+  private static KafkaMatchingCommandProbe.ProbeResult verifyInitialScenario(
       VerifierArguments arguments,
       RiskMatchingScenario.Scenario scenario,
-      VerificationDeadline deadline,
-      VerificationEvidenceWriter evidence) throws Exception {
+      VerificationDeadline deadline) throws Exception {
     final VerifierArguments.ServiceEndpoints services = arguments.services();
     final ManagedChannel channel = createRiskChannel(services.riskTarget());
 
@@ -81,9 +79,7 @@ public final class RiskMatchingE2eVerifierMain {
       final SubmissionObservation submission = admissionProbe.submit(scenario, deadline);
       LOGGER.log(System.Logger.Level.INFO, "RM-1 Risk submission transport status {0}",
           submission.grpcCode());
-      final AdmissionObservation admission =
-          admissionProbe.awaitAccepted(scenario, submission, deadline);
-      evidence.writeAdmissionOutcome(admission);
+      admissionProbe.awaitAccepted(scenario, submission, deadline);
 
       final Duration kafkaBudget =
           deadline.requireRemaining(
@@ -94,7 +90,7 @@ public final class RiskMatchingE2eVerifierMain {
           awaitCommand(kafka, scenario, offsetsBefore, kafkaBudget);
       validateMatchingCommand(scenario, observed);
 
-      evidence.writeRecord(observed);
+      return observed;
     } finally {
       closeRiskChannel(channel);
     }

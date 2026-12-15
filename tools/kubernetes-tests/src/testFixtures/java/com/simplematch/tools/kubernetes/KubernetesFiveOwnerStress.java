@@ -1,0 +1,388 @@
+package com.simplematch.tools.kubernetes;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
+import com.simplematch.marketreference.ArtifactInstrument;
+import com.simplematch.marketreference.InstrumentEligibility;
+import com.simplematch.marketreference.InstrumentRef;
+import com.simplematch.marketreference.MarketReferenceArtifact;
+import com.simplematch.marketreference.RoutingAssignment;
+import com.simplematch.quickfixgateway.fix.PreparedFixSubmission;
+import com.simplematch.quickfixgateway.fix.PreparedFixSubmission.IocOrder;
+import com.simplematch.quickfixgateway.fix.PreparedFixSubmission.IocReceipt;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+
+/** Gate 4's bounded, actual public IOC load across all five pinned Matching owners. */
+final class KubernetesFiveOwnerStress {
+  private static final int OWNERS = 5;
+  private static final int ORDERS_PER_OWNER = 10;
+  private static final int WAVE = 25;
+  private static final Duration CONVERGENCE = Duration.ofMinutes(3);
+
+  private KubernetesFiveOwnerStress() {}
+
+  record Planned(int partition, IocOrder order) {}
+
+  /** Selects distinct real eligible instruments and interleaves every wave across all owners. */
+  static List<Planned> plan(MarketReferenceArtifact artifact, UUID account, String runId,
+      InstrumentRef excluded) {
+    if (artifact.routingPolicy().partitionCount() != OWNERS) {
+      throw new IllegalArgumentException("Stress requires the five-owner approved artifact");
+    }
+    final var routes = artifact.routingPolicy().assignments().stream().collect(
+        Collectors.toUnmodifiableMap(
+            RoutingAssignment::instrument, RoutingAssignment::partitionId));
+    final var eligible = artifact.marketSnapshot().instruments().stream()
+        .filter(value -> "XTAI".equals(value.instrument().venueMic()))
+        .filter(value -> value.eligibility() == InstrumentEligibility.ELIGIBLE)
+        .filter(value -> value.referencePriceUnits() != null)
+        .filter(value -> !value.instrument().equals(excluded))
+        .sorted(Comparator.comparing(ArtifactInstrument::instrument)).toList();
+    final var lanes = new ArrayList<List<ArtifactInstrument>>(OWNERS);
+    for (int partition = 0; partition < OWNERS; partition++) {
+      final int owner = partition;
+      final var lane = eligible.stream()
+          .filter(value -> routes.getOrDefault(value.instrument(), -1) == owner)
+          .limit(ORDERS_PER_OWNER).toList();
+      if (lane.size() != ORDERS_PER_OWNER) {
+        throw new IllegalArgumentException(
+            "Not enough real instruments for Matching owner " + owner);
+      }
+      lanes.add(lane);
+    }
+    final var planned = new ArrayList<Planned>(OWNERS * ORDERS_PER_OWNER);
+    for (int round = 0; round < ORDERS_PER_OWNER; round++) {
+      for (int partition = 0; partition < OWNERS; partition++) {
+        final var instrument = lanes.get(partition).get(round);
+        final var rule = artifact.marketRules().rules().stream()
+            .filter(value -> value.ruleId().equals(instrument.marketRuleId()))
+            .findFirst().orElseThrow();
+        planned.add(new Planned(partition, new IocOrder(
+            "STRESS-" + runId + "-" + partition + "-" + round,
+            account, instrument.instrument().symbol(), rule.boardLotShares(),
+            instrument.referencePriceUnits())));
+      }
+    }
+    return List.copyOf(planned);
+  }
+
+  static void verify(KubernetesBusinessEnvironment.PublicOrder context,
+      KubernetesFixCredentials credentials, UUID account, InstrumentRef excluded, Path fixState,
+      JsonNode initialFleet)
+      throws Exception {
+    final var target = context.target();
+    final var evidence = Files.createDirectory(target.run().evidence().resolve("gate4-stress"));
+    final var reference = context.input().artifact();
+    final var planned = plan(reference.artifact(), account, target.run().runId(), excluded);
+    final var postgres = new KubernetesPostgres(target);
+    final var variables = Map.of("account_id", account.toString(),
+        "trading_day", context.settings().day().toString(),
+        "now_ms", Long.toString(System.currentTimeMillis()));
+    postgres.execute(Files.readString(context.settings().root().resolve(
+        "scripts/end-to-end/critical-consumers/sql/account-limit-fixture.sql")), variables);
+    context.admission().open(target, "gate4-stress");
+    final var audit = new KubernetesGatewayAdmissionAudit(postgres);
+    final var receipts = runBatch(context, credentials, fixState, evidence, planned, audit);
+    final var facts = postgres.await(stressSql(), variables,
+        value -> value.path("rows").size() >= planned.size(), CONVERGENCE);
+    final var sourceNext = requireFacts(planned, receipts, facts,
+        reference.identity().contentSha256(),
+        reference.artifact().metadata().routingAlgorithmVersion(),
+        context.settings().day().toString());
+    try (var events = new KubernetesMatchingEvents(context, "critical-observer-stress")) {
+      awaitFinalCommits(events, sourceNext);
+      final var ends = target.client().execute("", Duration.ofSeconds(10),
+          "exec", "kafka-0", "-c", "kafka", "--",
+          "/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server", "kafka:9092",
+          "--topic", "matching.commands", "--time", "latest").checked();
+      Files.writeString(evidence.resolve("matching-command-ends.log"), ends,
+          StandardOpenOption.CREATE_NEW);
+      final var expected = IntStream.range(0, OWNERS)
+          .mapToObj(partition -> "matching.commands:" + partition + ":" + sourceNext[partition])
+          .toList();
+      assertEquals(expected, ends.lines().filter(line -> !line.isBlank()).sorted().toList(),
+          "The final command source must contain exactly the approved workload");
+      new KubernetesUnifiedSourceCompletenessOracle(events, postgres).verify();
+      final var positions = events.positions();
+      for (int partition = 0; partition < OWNERS; partition++) {
+        final var source = positions.at("/matchingCommands/partitions/" + partition);
+        assertEquals(partition, source.path("partition").asInt(-1));
+        assertEquals(sourceNext[partition], source.path("offset").asLong(-1));
+      }
+    }
+    try (var forward = target.client().forward("pod/" + target.gatewayPod(), 8080,
+        evidence.resolve("gateway-forward.log"))) {
+      context.admission().requireUninterrupted(forward.port(), Duration.ofSeconds(15));
+    }
+    final var afterAudit = audit.snapshot();
+    KubernetesGatewayAdmissionAudit.requireUnchanged(audit.baseline(), afterAudit);
+    target.client().requireMatchingFleet(target.namespace(),
+        "simplematch-matching:" + context.settings().tag(),
+        evidence.resolve("matching-fleet-after.log"));
+    assertEquals(fleetIdentity(initialFleet),
+        fleetIdentity(target.client().read("get", "pod,lease,pvc", "-o", "json")),
+        "The five Matching Pods, containers, Leases and PVCs must survive the no-fault load");
+  }
+
+  private static Map<String, String> fleetIdentity(JsonNode snapshot) {
+    final var resources = snapshot.required("items");
+    final var result = new HashMap<String, String>();
+    for (var resource : resources) {
+      final String name = resource.at("/metadata/name").asText();
+      final String kind = resource.path("kind").asText();
+      if (("Pod".equals(kind) && name.matches("matching-[0-4]"))
+          || ("Lease".equals(kind) && name.matches("matching-partition-0[0-4]"))
+          || ("PersistentVolumeClaim".equals(kind)
+              && name.matches("matching-baseline-matching-[0-4]"))) {
+        final String uid = resource.at("/metadata/uid").asText();
+        assertTrue(!uid.isBlank());
+        String incarnation = uid;
+        if ("Pod".equals(kind)) {
+          final var containers = resource.at("/status/containerStatuses");
+          assertTrue(containers.isArray() && !containers.isEmpty());
+          final var containerIdentities = new TreeMap<String, String>();
+          for (var container : containers) {
+            final String id = container.path("containerID").asText();
+            final String containerName = container.path("name").asText();
+            final int restarts = container.path("restartCount").asInt(-1);
+            assertTrue(!id.isBlank() && !containerName.isBlank() && restarts >= 0);
+            assertTrue(containerIdentities.putIfAbsent(containerName, id + ":" + restarts) == null);
+          }
+          incarnation += ":" + containerIdentities;
+        } else if ("Lease".equals(kind)) {
+          final String holder = resource.at("/spec/holderIdentity").asText();
+          assertTrue(!holder.isBlank());
+          incarnation += ":" + holder;
+        }
+        assertTrue(result.putIfAbsent(kind + "/" + name, incarnation) == null);
+      }
+    }
+    assertEquals(OWNERS * 3, result.size());
+    return Map.copyOf(result);
+  }
+
+  private static void awaitFinalCommits(KubernetesMatchingEvents events, long[] expectedNext)
+      throws Exception {
+    final var budget = OperationBudget.start(Duration.ofSeconds(30));
+    KubernetesMatchingObserverTransport.StablePositionsUnavailable unavailable = null;
+    try {
+      while (true) {
+        budget.remaining();
+        try {
+          final var snapshot = events.transport().request("matching-committed-positions", "",
+              budget.remaining(Duration.ofSeconds(10)));
+          assertEquals("matching.commands", snapshot.path("topic").asText());
+          final var commits = snapshot.path("partitions");
+          assertTrue(commits.isArray(), "Matching group commits are required");
+          assertEquals(OWNERS, commits.size());
+          boolean complete = true;
+          for (int partition = 0; partition < OWNERS; partition++) {
+            final var commit = commits.get(partition);
+            assertEquals(partition, commit.path("partition").asInt(-1));
+            final long next = commit.path("committedOffset").asLong(-1);
+            assertTrue(next >= 0 && next <= expectedNext[partition],
+                "Matching durable progress exceeds the approved source boundary");
+            complete &= next == expectedNext[partition];
+          }
+          if (complete) {
+            budget.remaining();
+            return;
+          }
+          unavailable = null;
+        } catch (KubernetesMatchingObserverTransport.StablePositionsUnavailable failure) {
+          if (failure.getSuppressed().length != 0) {
+            throw failure;
+          }
+          unavailable = failure;
+        }
+        Thread.sleep(budget.remaining(Duration.ofMillis(250)));
+      }
+    } catch (TimeoutException expired) {
+      if (unavailable != null) {
+        expired.addSuppressed(unavailable);
+      }
+      throw expired;
+    }
+  }
+
+  private static List<IocReceipt> runBatch(KubernetesBusinessEnvironment.PublicOrder context,
+      KubernetesFixCredentials credentials, Path fixState, Path evidence,
+      List<Planned> planned, KubernetesGatewayAdmissionAudit audit)
+      throws Exception {
+    final var target = context.target();
+    try (var forward = target.client().forward("pod/" + target.gatewayPod(), 5001,
+        evidence.resolve("fix-forward.log"));
+        var management = target.client().forward("pod/" + target.gatewayPod(), 8080,
+            evidence.resolve("gateway-wave-forward.log"));
+        var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      final var environment = new HashMap<>(credentials.clientEnvironment());
+      environment.put("SIMPLEMATCH_LIVE_FIX_HOST", "127.0.0.1");
+      environment.put("SIMPLEMATCH_LIVE_FIX_PORT", Integer.toString(forward.port()));
+      environment.put("SIMPLEMATCH_RETAINED_FIX_STATE_DIR", fixState.toString());
+      environment.put("SIMPLEMATCH_RETAINED_FIX_TIMEOUT_SECONDS", "300");
+      final var client = new PreparedFixSubmission(environment);
+      final var sent = new CountDownLatch(1);
+      final var batch = executor.submit(() ->
+          client.runIocBatch(planned.stream().map(Planned::order).toList(), WAVE, sent, () -> {
+            KubernetesGatewayAdmissionAudit.requireUnchanged(
+                audit.baseline(), audit.snapshot());
+            context.admission().requireUninterrupted(management.port(), Duration.ofSeconds(15));
+            return null;
+          }));
+      try {
+        final long startDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
+        while (!sent.await(1, TimeUnit.SECONDS)) {
+          if (batch.isDone()) {
+            batch.get();
+          }
+          assertTrue(System.nanoTime() < startDeadline, "No real IOC wave was sent");
+        }
+        return batch.get(300, TimeUnit.SECONDS);
+      } finally {
+        batch.cancel(true);
+      }
+    }
+  }
+
+  /** The complete PG rows must match the chosen orders, not merely count successful sends. */
+  static long[] requireFacts(List<Planned> planned, List<IocReceipt> receipts, JsonNode facts,
+      String sha, String route, String day) throws Exception {
+    final var byId = planned.stream().collect(Collectors.toMap(
+        value -> value.order().clOrdId(), value -> value));
+    final var replies = receipts.stream().collect(Collectors.toMap(IocReceipt::clOrdId,
+        value -> value));
+    assertEquals(byId.keySet(), replies.keySet());
+    final var rows = facts.path("rows");
+    assertEquals(planned.size(), rows.size());
+    for (String count : List.of("admissionCount", "reservationCount", "eventCount",
+        "deliveryCount", "persistenceCount", "queryCount")) {
+      assertEquals(planned.size(), facts.path(count).asInt(-1), count);
+    }
+    for (String count : List.of("tradeCount", "fillCount", "restingCount", "quarantineCount")) {
+      assertEquals(0, facts.path(count).asInt(-1), count);
+    }
+    assertTrue(facts.path("limitRestored").asBoolean(false));
+    final var seen = new HashSet<String>();
+    final var eventIds = new HashSet<String>();
+    final var orderIds = new HashSet<String>();
+    final var commandIds = new HashSet<String>();
+    final var offsets = new HashSet<String>();
+    final long[] next = new long[OWNERS];
+    final int[] counts = new int[OWNERS];
+    for (var row : rows) {
+      final String id = row.path("clOrdId").asText();
+      assertTrue(seen.add(id));
+      final var selected = java.util.Objects.requireNonNull(byId.get(id), "Unexpected order");
+      requireOrder(row, selected, replies.get(id), sha, route, day);
+      final int partition = selected.partition();
+      final long offset = row.path("sourceInputOffset").asLong(-1);
+      assertTrue(offset > 0 && offsets.add(partition + ":" + offset));
+      assertTrue(eventIds.add(row.path("eventId").asText()));
+      assertTrue(orderIds.add(row.path("orderId").asText()));
+      assertTrue(commandIds.add(row.path("commandId").asText()));
+      next[partition] = Math.max(next[partition], Math.addExact(offset, 1L));
+      counts[partition]++;
+    }
+    assertEquals(byId.keySet(), seen);
+    for (int partition = 0; partition < OWNERS; partition++) {
+      assertEquals(ORDERS_PER_OWNER, counts[partition]);
+      assertEquals(ORDERS_PER_OWNER + 1L, next[partition]);
+    }
+    return next;
+  }
+
+  private static void requireOrder(JsonNode row, Planned selected, IocReceipt reply,
+      String sha, String route, String day) throws Exception {
+    final var order = selected.order();
+    assertEquals(order.accountId().toString(), row.path("accountId").asText());
+    assertEquals(order.symbol(), row.path("symbol").asText());
+    assertEquals("XTAI", row.path("venueMic").asText());
+    assertEquals(selected.partition(), row.path("partition").asInt(-1));
+    assertEquals(selected.partition(), row.path("sourcePartition").asInt(-1));
+    assertEquals(order.quantity(), row.path("quantity").asLong(-1));
+    assertEquals(order.priceUnits(), row.path("priceUnits").asLong(-1));
+    assertEquals("SIDE_BUY", row.path("side").asText());
+    assertEquals("TIME_IN_FORCE_IOC", row.path("tif").asText());
+    assertEquals("ORDER_TYPE_LIMIT", row.path("orderType").asText());
+    assertEquals(day, row.path("tradingDay").asText());
+    assertEquals(sha, row.path("artifactSha256").asText());
+    assertEquals(route, row.path("routeVersion").asText());
+    assertEquals("ACCEPTED", row.path("state").asText());
+    assertEquals(1, row.path("outboxCount").asInt(-1));
+    assertEquals("CANCELLED", row.path("orderStatus").asText());
+    assertEquals("CANCELED", row.path("queryStatus").asText());
+    assertEquals("RESERVATION_STATUS_RELEASED", row.path("reservationStatus").asText());
+    assertEquals(0L, row.path("filled").asLong(-1));
+    assertEquals(0L, row.path("remaining").asLong(-1));
+    assertEquals(order.quantity(), row.path("leaves").asLong(-1));
+    assertEquals(0, new BigDecimal(row.path("reserved").asText()).signum());
+    assertEquals(reply.terminalExecId(), row.path("deliveryExecId").asText());
+    assertTrue(row.path("sourceOffset").asLong(-1) >= 0);
+    assertTrue(row.path("eventId").asText().matches("[0-9a-f]{64}"));
+    final String hash = row.path("payloadHash").asText();
+    assertTrue(hash.matches("[0-9a-f]{64}"));
+    for (String owner : List.of("account", "persistence", "fix", "query")) {
+      assertEquals(hash, row.path(owner + "Hash").asText(), owner);
+    }
+    requireCancelledEvent(row, selected, sha, route, day);
+  }
+
+  static void requireCancelledEvent(JsonNode row, Planned selected,
+      String sha, String route, String day) throws Exception {
+    final var envelope = FinalMatchingEventEnvelope.parse(
+        HexFormat.of().parseHex(row.path("rawPayload").asText()));
+    assertEquals(row.path("payloadHash").asText(), envelope.payloadSha256Hex());
+    assertEquals(row.path("eventId").asText(), envelope.eventIdHex());
+    final var event = envelope.event();
+    assertEquals("MATCHING_EVENT_TYPE_ORDER_CANCELLED", event.getEventType().name());
+    assertTrue(event.hasOrderCancelled());
+    assertEquals(row.path("commandId").asText(), event.getSourceCommandId());
+    assertEquals(selected.partition(), event.getPartitionId());
+    assertEquals(row.path("sourceInputOffset").asLong(), event.getSourceInputOffset());
+    assertEquals(0, event.getOutputIndex());
+    assertEquals(day + "-regular", event.getTradingSessionId());
+    assertEquals(day, event.getArtifactIdentity().getTradingDay());
+    assertEquals(sha, event.getArtifactIdentity().getContentSha256());
+    assertEquals(route, event.getRoutingAlgorithmVersion());
+    final var cancellation = event.getOrderCancelled();
+    assertEquals(row.path("orderId").asText(), cancellation.getOrderId());
+    assertEquals(selected.order().accountId().toString(), cancellation.getAccountId());
+    assertEquals("XTAI", cancellation.getInstrument().getVenueMic());
+    assertEquals(selected.order().symbol(), cancellation.getInstrument().getSymbol());
+    assertEquals("SIDE_BUY", cancellation.getSide().name());
+    assertEquals(selected.order().quantity(), cancellation.getLeavesQuantityShares());
+    assertEquals("CANCELLATION_REASON_IOC_REMAINDER", cancellation.getReason().name());
+  }
+
+  private static String stressSql() throws Exception {
+    final var resource = KubernetesFiveOwnerStress.class
+        .getResourceAsStream("/resting-buy/five-owner-stress.sql");
+    try (var input = java.util.Objects.requireNonNull(resource)) {
+      return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+}

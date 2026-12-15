@@ -47,7 +47,7 @@ routing reference:
 aggregate to storage and protobuf fields; they do not define the business meaning. A business
 rejection remains a durable domain outcome rather than an infrastructure exception.
 
-## CURRENT — durable admission and reconciliation
+## Durable admission and reconciliation
 
 Gateway submits through `OrderAdmissionService` v2. Risk validates the
 canonical Account UUID and explicit business session, persists the
@@ -79,29 +79,24 @@ end-to-end availability discrepancy, **not** a certified cancellation
 exception; see the
 [Gateway state/dispatch distinction](../../docs/platform/gateway-admission-operations.md).
 
-## 現況與尚未完成的 accepted ADR 義務
+## 持久化與驗證契約
 
-**CURRENT — source boundary:** `OrderAdmissionApplicationService` 負責 admission、
+`OrderAdmissionApplicationService` 負責 admission、
 Account RPC（不跨服務持有資料庫交易）與恢復；`AdmissionLifecycleTransactions`
 將 PENDING journal 與終結 journal/outbox 的兩個本地交易分開。Risk CDC 首次觀察
 的 fingerprint 及實際 Kafka EventID、topic、partition 驗證不能由一次 consumer
-offset 提交取代。程式存在不等於目前部署或 `verifyCdc` 已 PASS。
+offset 提交取代。
 
-**CURRENT — fresh Schema 與授權原始碼：**`risk_service` 由單一 V1 建立 Outbox、
+`risk_service` 由單一 V1 建立 Outbox、
 Admission Journal、CDC Observation、lag 與 Local diagnostics，保留首次觀察
-SHA-256、不可變 Trigger 及原有消費語義；不再執行歷史資料回填或 V17
-cluster role DDL。原生 PostgreSQL `psql` 建立非 owner 的 Runtime／CDC Login，
+SHA-256、不可變 Trigger 及原有消費語義。原生 PostgreSQL `psql` 建立非 owner 的 Runtime／CDC Login，
 官方 Flyway 在獨立 Migrator 身分下執行 V1，並使用
-`db/authorization/risk-service/afterMigrate.sql` 授權。Runtime 對 Outbox 僅有 `SELECT, INSERT`，不得
+該服務的 Flyway V1 migration 授權。Runtime 對 Outbox 僅有 `SELECT, INSERT`，不得
 `UPDATE, DELETE, TRUNCATE`，而且正常 Journal／Outbox 交易仍可完成。
 
-**TARGET — #276/#277/#271/#285 驗收整合：**重播與 CDC 觀察仍須證明
+重播與 CDC 觀察須證明
 PostgreSQL commit-before-Kafka-ACK；Publication 在 Connect 前由獨立授權
-階段建立。上述原始碼／disposable PostgreSQL 測試不代表 Local Kubernetes
-已部署專屬 DSN、依序通過啟動閘門或完成 `verifyCdc`／`verifyAll`。
-ADR-0019 已取代 ADR-0017 的 V17 角色建立程序。
-
-**TARGET — ADR-0018：**完成全專案五分區/每 owner 400 books 的
-Matching 路由收斂；不能把 Local `LOCAL_5_400` 等同舊 Standard 清退完成。
+階段建立。Local Kubernetes 須驗證專屬 DSN 及啟動閘門。
+Matching 路由使用五分區／每 owner 400 books（ADR-0018）。
 權威來源：`services/risk-service/src/main/`、ADR-0016–0019、
 `deploy/k8s/overlays/local/postgresql/`、`services/risk-service/src/main/resources/db/`。

@@ -9,7 +9,7 @@ with operating rules in the [PMD reference](../reference/pmd-quality-policy.md).
 Apply pinned PMD 7.24.0 to all project-owned handwritten Java in configured
 main, test, and test-fixtures source sets. Exclude generated and third-party
 code by source ownership, not by broad package-name exemptions. Run the
-blocking `staticAnalysis` Gradle lifecycle and per-module quality gates.
+blocking `check -x test` Gradle lifecycle and per-module quality gates.
 
 Import all seven Java category rulesets: `errorprone`, `bestpractices`,
 `multithreading`, `performance`, `security`, `codestyle`, and `design`.
@@ -40,14 +40,12 @@ source inventory, and a rollback condition. Prefer a behavior-preserving
 source correction over exclusions. Allow only narrowly scoped, documented
 exceptions; no broad baseline, `ignoreFailures`, or skipped mandatory task.
 
-The authoritative verification is the actual `staticAnalysis` task and its
+The authoritative verification is the actual `check -x test` task and its
 Checkstyle, PMD, SpotBugs, and Java compilation results on the current
 source revision. Gradle build-logic TestKit unit fixtures are not maintained
 as an additional policy test suite. Plugin application, task wiring, and
 actual Java owners must still build and execute their required analysis.
 
 Changing an analyzer's configuration is not proof that the resulting
-quality gate or full Local `verifyAll` passed. Keep all unresolved runtime
+quality gate or complete Local acceptance passed. Keep all unresolved runtime
 and certification obligations in their respective owning specifications.
-The [archived rollout record](archive/0001-pmd-quality-policy-rollout-record.md)
-preserves amendment chronology but is not an active policy source.

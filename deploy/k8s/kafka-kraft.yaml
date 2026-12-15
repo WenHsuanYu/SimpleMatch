@@ -54,9 +54,6 @@ immutable: true
 data:
   # This is a lab fixture identity, not a credential. Every ordinal must use this same ID.
   cluster_id: 5L6g3nShT-eMCtK--X86sw
-  matching-producer.properties: |-
-    acks=all
-    enable.idempotence=true
   broker-init.sh: |-
     #!/bin/sh
     set -eu

@@ -1,0 +1,191 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: quickfix-gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: quickfix-gateway
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: quickfix-gateway
+            - name: SIMPLEMATCH_OTEL_ENABLED
+              value: "true"
+            - name: SIMPLEMATCH_OTEL_GRPC_ENABLED
+              value: "true"
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              value: "1.0"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+              value: http://simplematch-otel-collector:4318/v1/traces
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+              value: 1s
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+              value: 200ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+              value: "128"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+              value: 500ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+              value: "64"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: risk-service
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              $patch: delete
+            - name: OTEL_SERVICE_NAME
+              value: risk-service
+            - name: SIMPLEMATCH_OTEL_ENABLED
+              value: "true"
+            - name: SIMPLEMATCH_OTEL_GRPC_ENABLED
+              value: "true"
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              value: "1.0"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+              value: http://simplematch-otel-collector:4318/v1/traces
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+              value: 1s
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+              value: 200ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+              value: "128"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+              value: 500ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+              value: "64"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: account-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: account-service
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              $patch: delete
+            - name: OTEL_SERVICE_NAME
+              value: account-service
+            - name: SIMPLEMATCH_OTEL_ENABLED
+              value: "true"
+            - name: SIMPLEMATCH_OTEL_GRPC_ENABLED
+              value: "true"
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              value: "1.0"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+              value: http://simplematch-otel-collector:4318/v1/traces
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+              value: 1s
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+              value: 200ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+              value: "128"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+              value: 500ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+              value: "64"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: query-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: query-service
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              $patch: delete
+            - name: OTEL_SERVICE_NAME
+              value: query-service
+            - name: SIMPLEMATCH_OTEL_ENABLED
+              value: "true"
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              value: "1.0"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+              value: http://simplematch-otel-collector:4318/v1/traces
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+              value: 1s
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+              value: 200ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+              value: "128"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+              value: 500ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+              value: "64"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: persistence
+spec:
+  template:
+    spec:
+      containers:
+        - name: persistence
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              $patch: delete
+            - name: OTEL_SERVICE_NAME
+              value: persistence
+            - name: SIMPLEMATCH_OTEL_ENABLED
+              value: "true"
+            - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+              value: "1.0"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+              value: http://simplematch-otel-collector:4318/v1/traces
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+              value: 1s
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+              value: 200ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+              value: "128"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+              value: 500ms
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+              value: "32"
+            - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+              value: "64"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unified-market-data
+spec:
+  template:
+    spec:
+      containers:
+        - name: unified-market-data
+          env:
+            - name: SIMPLEMATCH_UMD_OTLP_ENDPOINT
+              value: http://simplematch-otel-collector:4318/v1/traces

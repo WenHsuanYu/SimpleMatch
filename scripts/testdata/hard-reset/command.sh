@@ -17,6 +17,8 @@ case "$tool:$*" in
     ;;
   'kubectl:'*'get pv '*) exit 42 ;;
   'docker:info'|'docker:system df') exit 0 ;;
+  'docker:info --format {{.DockerRootDir}}') printf '%s\n' /var/lib/docker; exit 0 ;;
+  'findmnt:-T /var/lib/docker -no FSTYPE') printf '%s\n' ext4; exit 0 ;;
   'docker:compose version') exit 1 ;;
   'docker:ps -aq --filter label=io.x-k8s.kind.cluster='*)
     [[ "$HARD_RESET_SCENARIO" != observation-failed ]] || exit 42
@@ -51,7 +53,12 @@ case "$tool:$*" in
     exit 0
     ;;
   'kind:get clusters')
-    [[ "$HARD_RESET_SCENARIO" != discovery-failed ]] || exit 42
+    [[ "$HARD_RESET_SCENARIO" != discovery-failed &&
+       "$HARD_RESET_SCENARIO" != create-discovery-failed ]] || exit 42
+    if [[ "$HARD_RESET_SCENARIO" == create-refuses-existing-other ]]; then
+      printf '%s\n' simplematch-s3-retained
+      exit 0
+    fi
     if [[ -s "$HARD_RESET_STATE" ]]; then exit 0; fi
     printf '%s\n' simplematch-live
     exit 0

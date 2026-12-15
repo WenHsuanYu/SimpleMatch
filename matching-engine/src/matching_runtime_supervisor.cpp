@@ -1,24 +1,17 @@
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <exception>
-#include <fstream>
-#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
-#include <vector>
 
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/runtime/input_sequence.hpp"
@@ -38,108 +31,21 @@ namespace {
 constexpr auto kDestructorShutdownDeadline = std::chrono::milliseconds(5000);
 constexpr int kBackoffMultiplier = 2;
 
-#ifdef __linux__
-constexpr int kMaximumParsedCpuId = CPU_SETSIZE - 1;
-#else
-// Native affinity is unavailable on other platforms; bound parsing anyway.
-constexpr int kMaximumParsedCpuId = 1023;
-#endif
-
-int parse_cpu(std::string_view text) {
-  if (text.empty()) {
-    throw std::invalid_argument("Matching CPU set contains an empty CPU ID");
-  }
-  int value{};
-  const auto* end = std::to_address(text.end());
-  const auto parsed = std::from_chars(text.data(), end, value);
-  if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0 ||
-      value > kMaximumParsedCpuId) {
-    throw std::invalid_argument("Matching CPU set contains an invalid or out-of-range CPU ID");
-  }
-  return value;
-}
-
-std::vector<int> parse_cpu_set(std::string_view encoded) {
-  if (encoded.empty()) {
-    throw std::invalid_argument("Matching CPU set must not be empty");
-  }
-  std::vector<int> cpus;
-  std::size_t token_start = 0;
-  while (token_start < encoded.size()) {
-    const auto comma = encoded.find(',', token_start);
-    const auto token_end = comma == std::string_view::npos ? encoded.size() : comma;
-    const auto dash = encoded.find('-', token_start);
-    const bool dash_in_token = dash != std::string_view::npos && dash < token_end;
-    if (!dash_in_token) {
-      cpus.push_back(parse_cpu(encoded.substr(token_start, token_end - token_start)));
-    } else {
-      const int first = parse_cpu(encoded.substr(token_start, dash - token_start));
-      const int last = parse_cpu(encoded.substr(dash + 1, token_end - dash - 1));
-      if (last < first) {
-        throw std::invalid_argument("Matching CPU set range is reversed");
-      }
-      for (int cpu = first; cpu <= last; ++cpu) {
-        cpus.push_back(cpu);
-        if (cpu == std::numeric_limits<int>::max()) {
-          break;
-        }
-      }
-    }
-    if (comma == std::string_view::npos) {
-      break;
-    }
-    token_start = comma + 1;
-  }
-  std::ranges::sort(cpus);
-  cpus.erase(std::ranges::unique(cpus).begin(), cpus.end());
-  if (cpus.empty()) {
-    throw std::invalid_argument("Matching CPU set must contain one CPU");
-  }
-  return cpus;
-}
-
-bool pin_cpu_set(const std::vector<int> &cpus) {
-#ifdef __linux__
-  cpu_set_t set;
-  CPU_ZERO(&set);
-  for (const int cpu : cpus) {
-    if (cpu >= CPU_SETSIZE) {
-      return false;
-    }
-    CPU_SET(cpu, &set);
-  }
-  return sched_setaffinity(0, sizeof(set), &set) == 0;
-#else
-  static_cast<void>(cpus);
-  return false;
-#endif
-}
-
 } // namespace
 
-RequestedCpuAffinity::RequestedCpuAffinity(std::string cpu_set) : cpus_(parse_cpu_set(cpu_set)) {}
-
-bool RequestedCpuAffinity::pin_current_thread() {
-  return pin_cpu_set(cpus_);
-}
-
-bool CgroupCpuAffinity::pin_current_thread() {
+bool NativeCpuAffinity::pin_current_thread() {
 #ifdef __linux__
-  constexpr std::array<std::string_view, 3> kCpuSetPaths = {
-      "/sys/fs/cgroup/cpuset.cpus.effective",
-      "/sys/fs/cgroup/cpuset/cpuset.cpus.effective",
-      "/sys/fs/cgroup/cpuset/cpuset.cpus"};
-  for (const auto path : kCpuSetPaths) {
-    std::ifstream input{std::string(path)};
-    std::string encoded;
-    if (!input || !std::getline(input, encoded) || encoded.empty()) {
-      continue;
-    }
-    try {
-      const auto cpus = parse_cpu_set(encoded);
-      return pin_cpu_set(std::vector<int>{cpus.front()});
-    } catch (const std::invalid_argument &) {
-      return false;
+  cpu_set_t allowed;
+  CPU_ZERO(&allowed);
+  if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+    return false;
+  }
+  for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+    if (CPU_ISSET(cpu, &allowed)) {
+      cpu_set_t selected;
+      CPU_ZERO(&selected);
+      CPU_SET(cpu, &selected);
+      return sched_setaffinity(0, sizeof(selected), &selected) == 0;
     }
   }
 #endif

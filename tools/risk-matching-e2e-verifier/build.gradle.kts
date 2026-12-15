@@ -1,9 +1,18 @@
 plugins {
     application
     `java-library`
+    `java-test-fixtures`
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
+}
 
+val integrationTest = sourceSets.create("integrationTest") {
+    compileClasspath = configurations.testCompileClasspath.get()
+    runtimeClasspath = output + configurations.testRuntimeClasspath.get()
+}
+
+configurations.named(integrationTest.annotationProcessorConfigurationName) {
+    extendsFrom(configurations.testAnnotationProcessor.get())
 }
 
 val verifierRuntimeClasspath = configurations.named("runtimeClasspath")
@@ -33,6 +42,7 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testFixturesApi(project(":shared-java:simplematch-contracts"))
 }
 
 val verifyLoggingRuntime = tasks.register("verifyLoggingRuntime") {
@@ -67,8 +77,14 @@ val verifyLoggingRuntime = tasks.register("verifyLoggingRuntime") {
     }
 }
 
-tasks.named("test") {
+tasks.test {
+    testClassesDirs += integrationTest.output.classesDirs
+    classpath += integrationTest.runtimeClasspath
     dependsOn(verifyLoggingRuntime)
+}
+
+tasks.testClasses {
+    dependsOn(integrationTest.classesTaskName)
 }
 
 application {

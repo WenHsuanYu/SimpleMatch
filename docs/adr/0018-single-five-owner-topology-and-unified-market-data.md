@@ -1,27 +1,12 @@
 # ADR-0018: One five-owner Matching topology and one Unified Market Data service
 
-Status: **accepted design decision (2026-11-30), scope amended 2026-12-02;
-partial implementation, not certified**. PostgreSQL foundation T01/T02
-source has been committed separately; that does not implement this decision.
-Scope: Shared application source and tests, **Local-only** configuration,
-deployment and acceptance. Staging/Production-specific work is deferred.
+Status: Accepted. Scope: shared application source and tests; Local configuration, deployment and acceptance. Staging/Production deployment is deferred.
 Successor specification:
 [PostgreSQL and Flyway Baseline Consolidation](../plans/postgresql-flyway-baseline-consolidation-spec.md).
 
 ## Context
 
-SimpleMatch is a portfolio-oriented project with no production data or
-historical schema upgrade contract. It currently maintains both
-`LOCAL_5_400` (five Matching partitions, 400 Order Books per owner) and
-`STANDARD_15_150` (fifteen Matching partitions, 150 Order Books per owner).
-The Standard profile currently appears in Staging/Production deployment
-configuration and is not itself a deployment environment.
-
-ADR-0015 accepted a Local-only Unified Market Data successor, but explicitly
-left Standard's legacy Projection/Streamer, second `marketdata.events`
-publication and related migrations untouched. That scope split now produces
-two Market Data architectures to understand, run and verify without an
-independent portfolio requirement to retain both.
+SimpleMatch has no production-data or historical schema-upgrade obligation. One business topology and one Market Data runtime avoid duplicate source, configuration, migration and test responsibilities.
 
 ## Decision
 
@@ -62,9 +47,7 @@ otherwise.
   PostgreSQL **commit before Kafka ACK**.
 - Critical Risk/Account Outbox and Debezium capture with durable, idempotent
   replay and safe admission/QuickFIX continuity.
-- Unified Market Data contiguous source offsets, exact event identity,
-  committed PostgreSQL projection generation, snapshot bootstrap,
-  bounded gRPC fan-out and fail-closed reconstruction.
+- Unified Market Data complete committed visible source history, exact event identity, committed PostgreSQL projection generation, snapshot bootstrap, bounded gRPC fan-out and fail-closed ordinary recovery.
 - Separate consumer failure domains and no new mandatory Market Data
   dependency for trading admission.
 
@@ -82,20 +65,11 @@ Cross-service compile, replay, image and
 manifest-contract tests must identify every old profile/legacy caller before
 removal; broad source refactors should be decomposed into verifiable slices.
 
-## Relationship to earlier decisions and verification
+## Verification and scope
 
-This ADR **supersedes ADR-0015 where it preserved Standard/legacy Market
-Data as an alternative application architecture**. The 2026-12-02 owner
-amendment supersedes the earlier all-overlay configuration acceptance scope.
-ADR-0015's other Local correctness rules remain applicable. Its 2026-12-09
-owner amendment retires mandatory memory measurements and generic
-infrastructure identity inventories, while preserving actual workload
-completion and business-specific fault identities. ADR-0013 and the
-old Market Data CDC tickets remain historical records, **not** evidence that
-the final Unified design already passes.
-
-Implementation is not authorized merely by this ADR. No Staging/Production
-deployment, registry push, shared database modification, slot/offset reset
-or canonical cluster operation is authorized. Final live acceptance requires
-current-source disposable Local verification, including the full
-`./gradlew verifyAll` gate and native run-specific cleanup evidence.
+[ADR-0015](0015-local-portfolio-runtime-and-unified-market-data.md) retains its
+applicable Local correctness rules. Follow the
+[Local L0–L3 acceptance policy](../verification/local-production-like-certification.md#spec-level-acceptance-policy)
+for actual representative workload, recovery, security and owned cleanup.
+Implementation and deployment require separate authorization; never operate
+canonical or shared resources, push registry images or reset shared slots/offsets.

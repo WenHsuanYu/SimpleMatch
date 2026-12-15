@@ -29,7 +29,7 @@ public interface KafkaObservationSession extends AutoCloseable {
   }
 
   /** Verifies the exact Close Barrier payload inside each frozen command offset range. */
-  CloseBarrierEvidence verifyCloseBarriers(CloseBarrierExpectation expectation);
+  void verifyCloseBarriers(CloseBarrierExpectation expectation);
 
   /**
    * Reads one bounded Local matching.events page without committing Kafka offsets.
@@ -152,27 +152,6 @@ public interface KafkaObservationSession extends AutoCloseable {
     }
   }
 
-  /** Decoded physical Close Barrier identities retained as certification evidence. */
-  record CloseBarrierEvidence(String topic, List<CloseBarrierRecord> records) {
-    public CloseBarrierEvidence {
-      topic = requireText(topic, "topic");
-      records = List.copyOf(Objects.requireNonNull(records, "records are required"));
-      requireCompletePartitionSet(
-          records.stream().map(CloseBarrierRecord::partition).toList(), topic);
-    }
-  }
-
-  /** One decoded Close Barrier and its physical Kafka location. */
-  record CloseBarrierRecord(int partition, long offset, String commandId) {
-    public CloseBarrierRecord {
-      requirePartition(partition);
-      if (offset < 0) {
-        throw new IllegalArgumentException("offset must not be negative");
-      }
-      commandId = requireText(commandId, "command id");
-    }
-  }
-
   /** Exactly five independently decoded physical Local offset-zero Open Barrier records. */
   record InitialOpenBarrierEvidence(String topic, List<InitialOpenBarrierRecord> records) {
     public InitialOpenBarrierEvidence {
@@ -193,13 +172,12 @@ public interface KafkaObservationSession extends AutoCloseable {
     }
   }
 
-  /** Immutable Kafka key, raw-value hash, and decoded header/Open Barrier identity. */
+  /** Immutable Kafka key and decoded header/Open Barrier identity. */
   record InitialOpenBarrierRecord(
       int partition, long offset, String recordKey, String commandId,
       String tradingSessionId, String tradingDay, String artifactContentSha256,
       String routingAlgorithmVersion, String matchingImageDigest, int schemaVersion,
-      int eventSchemaVersion, int eventIdentityVersion, int expectedPartitionCount,
-      String payloadSha256) {
+      int eventSchemaVersion, int eventIdentityVersion, int expectedPartitionCount) {
     public InitialOpenBarrierRecord {
       if (partition < 0 || partition >= LOCAL_PARTITION_COUNT || offset != 0) {
         throw new IllegalArgumentException("invalid initial Open Barrier physical location");
@@ -211,9 +189,6 @@ public interface KafkaObservationSession extends AutoCloseable {
       artifactContentSha256 = requireText(artifactContentSha256, "artifact content sha256");
       routingAlgorithmVersion = requireText(routingAlgorithmVersion, "routing algorithm version");
       matchingImageDigest = requireText(matchingImageDigest, "Matching image digest");
-      if (!hexDigest(payloadSha256)) {
-        throw new IllegalArgumentException("invalid initial Open Barrier payload sha256");
-      }
     }
   }
 

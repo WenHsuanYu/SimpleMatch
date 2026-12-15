@@ -4,7 +4,7 @@ This vocabulary distinguishes partition authority, publication consistency, and 
 
 ## Authority and publication
 
-**Matching Owner Authority (historical research name: Strict P0)**:
+**Matching Owner Authority (Strict P0)**:
 The stronger cross-owner safety target that, after a partition's authority passes to a successor, a superseded Matching owner cannot produce newly visible authoritative results, regress authoritative input progress, or reverse-fence the successor. It is **not an extra current Local verification gate** or a certified guarantee; the Local requirements, acceptance checks and current evidence are defined only in [Matching Local safety and verification](docs/plans/matching-local-safety-and-verification.md).
 _Avoid_: Lease ownership alone, Kafka group membership alone
 
@@ -47,7 +47,7 @@ Verified completion of a distinct Matching command's execution and its complete 
 _Avoid_: Input acceptance, publication acknowledgment, offset commit
 
 **Matching Publication Completion**:
-Completion of a live Matching command under the active publication contract: the current nontransactional implementation requires the complete output set and all necessary delivery acknowledgments, distinct from source commit. Under the accepted **Atomic Matching Publication** design, completion requires confirmed atomic commitment of the complete output set (including zero outputs) and source progress.
+Completion of a live Matching command requires confirmed atomic commitment of its complete output set (including zero outputs) and source progress.
 _Avoid_: Execution completion alone, Produce ACK alone under atomic publication, downstream convergence, standalone offset commit
 
 ## Matching recovery
@@ -84,13 +84,9 @@ _Avoid_: Market data delta, authoritative order book
 The ordered version number of a **Market Data Snapshot** for an instrument within its projection history, rather than its publication time or event identity.
 _Avoid_: Kafka offset, timestamp, event ID
 
-**Market Data Publication Completeness**:
-The **historical ADR-0013 Local CDC contract** that every committed Market Data publication intent eventually reaches `marketdata.events`, allowing at-least-once retries but not intentional omission. Accepted [ADR-0015](docs/adr/0015-local-portfolio-runtime-and-unified-market-data.md) prospectively retires this second-topic requirement for the new Local Unified service; predecessor evidence remains historical.
-_Avoid_: Source consumption completeness, gRPC every-version receipt
-
 **Market Data Source Consumption Completeness (Local Unified)**:
-Every contiguous `matching.events` source record, including one without a visible Snapshot change, is durably and atomically accounted for in PostgreSQL with inbox identity, Book transition, latest complete view, internal projection generation and exact per-partition progress **before** Kafka source ACK. Missing initial-book boundary, offset gaps and identity conflicts fail closed for Market Data alone. The contract **does not** require every intermediate version to reach a gRPC client.
-_Avoid_: Ignoring intermediate Matching records, Kafka second-topic publication completeness
+Every committed-visible `matching.events` source record in the complete retained source prefix, including one without a visible Snapshot change, is durably and atomically accounted for in PostgreSQL with inbox identity, Book transition, latest complete view, internal projection generation and exact per-partition progress before Kafka source ACK. Missing initial-book boundary, missing visible history and identity conflicts fail closed for Market Data alone. The contract does not require every intermediate version to reach a gRPC client.
+_Avoid_: Ignoring intermediate Matching records, gRPC every-version receipt
 
 **Latest Committed Market Data Snapshot (Local Unified)**:
 The complete, latest per-instrument public view durably persisted in PostgreSQL with source progress; a new gRPC subscription bootstraps this state and joins newer live updates. Neither a Matching authority claim nor proof of a prior client receipt.
@@ -101,7 +97,7 @@ An immediate full five-level protobuf Snapshot notification attempt per newly ac
 _Avoid_: Timed coalescing, Delta, network exactly-once
 
 **Monotonic Market Data Visibility**:
-Within one internal projection history and one active gRPC subscription, a newly delivered complete **Market Data Snapshot** cannot regress the accepted **Instrument Sequence** for that instrument; duplicate/stale versions do not become new visible updates. Reconnect bootstraps the latest PostgreSQL-committed version and starts a new subscription watermark. Cross-subscription numerical sequence comparison is **not guaranteed** following an operator rebuild/history reset.
+Within one internal projection history and one active gRPC subscription, a newly delivered complete **Market Data Snapshot** cannot regress the accepted **Instrument Sequence** for that instrument; duplicate/stale versions do not become new visible updates. Reconnect bootstraps the latest PostgreSQL-committed version and starts a new subscription watermark. Cross-subscription numerical sequence comparison is **not guaranteed** across changed projection histories, including a fresh isolated generation.
 _Avoid_: Strictly increasing physical Kafka log, cross-subscription generation comparison, exactly-once delivery
 
 **Market Data Projection Generation / Subscription Boundary (Local Unified)**:

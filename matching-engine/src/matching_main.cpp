@@ -97,7 +97,6 @@ struct RuntimeConfiguration {
   std::string lease_mode;
   bool static_ownership_confirmed{};
   std::string environment;
-  std::string requested_cpu_set;
 };
 
 std::optional<std::string> captured_environment(std::string_view name) {
@@ -309,8 +308,7 @@ RuntimeConfiguration load_configuration() {
       .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
       .static_ownership_confirmed =
           boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false),
-      .environment = environment_value("MATCHING_ENVIRONMENT"),
-      .requested_cpu_set = environment_value("MATCHING_WRITER_CPU_SET")};
+      .environment = environment_value("MATCHING_ENVIRONMENT")};
   if (!valid_matching_partition(configuration.profile, configuration.partition_id)) {
     throw std::invalid_argument("MATCHING_PARTITION_ID is outside the selected topology");
   }
@@ -800,12 +798,6 @@ int run_runtime() {
         configuration.maximum_distinct_commands,
         configuration.maximum_pending_publications);
     const PvcBaselineMetadataStore baseline_store(configuration.baseline_path);
-    std::unique_ptr<RuntimeCpuAffinity> cpu_affinity;
-    if (!configuration.requested_cpu_set.empty()) {
-      cpu_affinity = std::make_unique<RequestedCpuAffinity>(configuration.requested_cpu_set);
-    } else {
-      cpu_affinity = std::make_unique<CgroupCpuAffinity>();
-    }
     RuntimeSupervisorOptions supervisor_options;
     supervisor_options.ownership_poll_interval =
         configuration.lease_renew_interval;
@@ -823,7 +815,7 @@ int run_runtime() {
         consumer,
         coordinator,
         publisher,
-        std::move(cpu_affinity),
+        std::make_unique<NativeCpuAffinity>(),
         std::move(supervisor_options));
     return observations.run_owner([&] {
       return run_live_partition(configuration, driver, coordinator, *ownership.permit,

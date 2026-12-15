@@ -22,27 +22,22 @@ artifact, Lease permit, replay state, and acceptable Kafka catch-up position.
 2. Use a normal deletion or rollout action for `matching-N`; preserve its PVC and its named Lease.
    Do not change the StatefulSet replica count or partition mapping.
 3. Wait for the replacement Pod with the same ordinal to attach its own `matching-baseline-N` PVC.
-4. Wait for the old Lease to expire and for the replacement to acquire it with its own Pod UID,
-   partition, and the approved trading session. The native permit is initially denied and cannot
+4. Wait for controlled release by the previous owner and conditional acquisition by the replacement
+   with its own Pod UID, process incarnation, partition, and the approved trading session.
+   The native permit is initially denied and cannot
    poll, replay, match, publish, or report Ready before this step.
 5. The replacement replays from the retained Open Barrier through the committed boundary, then
    catches up normally. Its readiness command succeeds only after the permit and recovery gate are
    valid.
-6. Verify every owner in the actual selected topology. ADR-0018 accepts five owners as the target,
-   but does not prove the legacy fleet was retired. Recovery never reopens the market automatically.
+6. Verify all five owners in the actual selected topology. Recovery never reopens the market automatically.
    The operator performs the Gateway `open` command only after all owners pass readiness checks.
 
-**Current availability limitation:** Step 4 is a required condition, not a
-guarantee of automatic takeover. The checked-in Kubernetes workload does not
-configure `MATCHING_LEASE_TAKEOVER_SAFETY_MARGIN_MILLIS`; its Native default
-is unset. On first acquisition, the Lease adapter conservatively waits for
-**any** nonempty `holderIdentity` (even one equal to the replacement's
-expected identity), unless a separately certified takeover margin and
-observation window are available. An expired Lease can retain that field,
-so the replacement may remain `NOT_READY` indefinitely rather than replay.
-Keep Gateway admission fail-closed; preserve Lease, Pod UID and clock evidence
-and obtain independent process-incarnation/takeover-safety verification before
-enabling a margin. Do not force-delete the old Pod, Lease or PVC to bypass it.
+**Ownership recovery:** Elapsed Lease time is never authority for takeover.
+If a Lease remains held, recovery requires attested termination of the
+previous process incarnation within the same Pod before conditional acquisition.
+When this evidence is unavailable, the replacement remains `NOT_READY`.
+Keep Gateway admission fail-closed and preserve Lease and Pod/container
+identity evidence. Do not force-delete the old Pod, Lease or PVC to bypass it.
 
 ## Lease uncertainty
 
@@ -61,7 +56,8 @@ Do not use `kubectl delete pod matching-N --force --grace-period=0` as a normal 
 Do not delete the ordinal PVC or its Lease to accelerate replacement. Those actions can allow an old
 process to continue while a replacement begins, defeating cooperative fencing. If a node is
 unreachable, use the cluster provider's node-isolation and control-plane recovery procedure, keep
-new orders paused, and let the documented Lease expiry and replacement sequence complete.
+new orders paused, and preserve the ownership evidence. Elapsed time alone
+does not authorize replacement acquisition.
 
 ## Worker loss and local storage limitation
 
@@ -73,5 +69,4 @@ preconditions are not established merely by a successful local-path smoke
 run. A future isolated worker-drain, restart or permanent-removal acceptance
 must observe the actual Pod/Lease, PV/PVC affinity and durable Kafka source
 before any replacement or trading reopen. No cross-node durable failover PASS
-is claimed. The dated [worker-loss research](../../../docs/research/archive/kind-storage-worker-loss.md)
-is historical reasoning, not an executed failure experiment.
+is claimed.

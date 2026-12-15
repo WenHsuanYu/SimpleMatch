@@ -1,8 +1,23 @@
 plugins {
+    `java-test-fixtures`
     application
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
-    id("simplematch.flyway-service")
+}
+
+apply(plugin = "org.flywaydb.flyway")
+
+configure<org.flywaydb.gradle.FlywayExtension> {
+    schemas = arrayOf("unified_market_data")
+}
+
+val integrationTest = sourceSets.create("integrationTest") {
+    compileClasspath = configurations.testCompileClasspath.get()
+    runtimeClasspath = output + configurations.testRuntimeClasspath.get()
+}
+
+configurations.named(integrationTest.annotationProcessorConfigurationName) {
+    extendsFrom(configurations.testAnnotationProcessor.get())
 }
 
 // The PostgreSQL owner is independently buildable while the source-backed
@@ -16,6 +31,11 @@ dependencies {
     implementation(libs.grpc.stub)
     implementation(libs.grpc.protobuf)
     implementation(libs.grpc.netty.shaded)
+    implementation(libs.otel.grpc)
+    implementation("io.micrometer:micrometer-registry-prometheus")
+    implementation("io.prometheus:prometheus-metrics-exporter-httpserver")
+    implementation("io.opentelemetry:opentelemetry-sdk")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
     implementation(libs.flyway.core)
     runtimeOnly(libs.flyway.database.postgresql)
     implementation("org.postgresql:postgresql")
@@ -28,17 +48,32 @@ dependencies {
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
     testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("io.opentelemetry:opentelemetry-sdk-testing")
     testImplementation("org.springframework:spring-jdbc")
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.kafka)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testFixturesApi(platform(libs.spring.boot.bom))
+    testFixturesApi(testFixtures(project(":tools:postgresql-bootstrap")))
+    testFixturesApi("com.zaxxer:HikariCP")
+    testFixturesApi("org.postgresql:postgresql")
+    testFixturesImplementation(libs.flyway.core)
+    testFixturesImplementation(libs.testcontainers.postgresql)
+    testFixturesImplementation("org.assertj:assertj-core")
+    testFixturesRuntimeOnly(libs.flyway.database.postgresql)
+    testFixturesCompileOnly(libs.checker.qual)
+    testFixturesCompileOnly(libs.metrics.healthchecks)
+}
+
+tasks.test {
+    testClassesDirs += integrationTest.output.classesDirs
+    classpath += integrationTest.runtimeClasspath
+}
+
+tasks.testClasses {
+    dependsOn(integrationTest.classesTaskName)
 }
 
 application {
     mainClass.set("com.simplematch.unifiedmarketdata.store.UnifiedMarketDataApplication")
-}
-
-simpleMatchFlyway {
-    serviceId.set("unified-market-data")
-    schemaName.set("unified_market_data")
 }

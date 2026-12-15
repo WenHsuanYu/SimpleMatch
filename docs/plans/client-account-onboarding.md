@@ -1,20 +1,7 @@
 # Client and Account Onboarding
 
 Status: **Q1–Q10 target contracts approved after review; implementation separately gated**.
-Source baseline: `d50fb840578c72ed86745de79ce72da756178618`.
-
-This design work follows the owner's clarification during
-[QS1-07 / #194](https://github.com/WenHsuanYu/SimpleMatch/issues/194). It is a separate
-domain/provisioning scope, not an implicit extension of Query certification or its approved
-five-principal Lab policy. #194 closed on 2026-10-26 for its recorded synthetic Local
-Lab scope; that historical completion does not certify current-source `verifyAll`,
-a new Client/Account provisioning API or the separate onboarding target.
-Local applicability (2026-12-01): the approved Client/Account opening model is
-a separately authorized feature target, not an automatic prerequisite of the
-current Local `verifyAll` or the selected five-principal Query Lab tests.
-Existing Local Account reservation, Risk admission, fixture identities and
-access-control requirements remain applicable. Production onboarding, real
-customer registration and environment promotion are outside this review.
+Client/Account opening is a separately authorized feature target, not a prerequisite of the selected Local acceptance or the synthetic Query fixtures. Existing Account reservation, Risk admission, fixture identity and access-control requirements remain applicable.
 
 ## Confirmed requirements
 
@@ -55,11 +42,11 @@ Keeping those facts distinct does not require three independent administrative s
 | Business ownership | [AccountLimitIdentity](../../services/account-service/src/main/java/com/simplematch/accountservice/authority/AccountLimitIdentity.java) contains Account, trading day and currency. Account/Query/Risk main sources and migrations have no business Client ownership field. | Account-to-Client ownership is an additional domain contract. Query grants cannot stand in for it. |
 | Query identity | [QueryPrincipal](../../services/query-service/src/main/java/com/simplematch/queryservice/security/QueryPrincipal.java) represents an authenticated API caller with explicit account grants and operations permission. | Preserve business ownership, authentication and access authorization as separate facts. |
 | Query visibility | Provisioning methods insert Account authority without emitting Account lifecycle events. Query summaries are downstream reservation lifecycle projections. | An opened Account may never have a summary until reservation activity supplies an input event; this is not merely projection lag. |
-| Existing seed | [Disposable SQL fixture](../../scripts/end-to-end/critical-consumers/sql/account-limit-fixture.sql) and [KubernetesQueryExecution](../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryExecution.java) use test-only accounts and real FIX orders. | These are not production onboarding and must not become an unconditional startup reset. |
+| Existing seed | [Disposable SQL fixture](../../scripts/end-to-end/critical-consumers/sql/account-limit-fixture.sql) and [KubernetesQueryExecution](../../tools/kubernetes-tests/src/testFixtures/java/com/simplematch/tools/kubernetes/KubernetesQueryExecution.java) use test-only accounts and real FIX orders. | These are not production onboarding and must not become an unconditional startup reset. |
 | FIX identity | [FixCounterparty](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/FixCounterparty.java) and [FixSessionAccess](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/FixSessionAccess.java) bind credentials and explicit Account allowlists to complete FIX SessionIDs. | A business Client is not an existing SessionID record. Separate client sessions are needed to demonstrate isolation. |
 | FIX transport | [QuickFixAcceptorLifecycle](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/QuickFixAcceptorLifecycle.java) requires TLS/client authentication and readable key/trust stores; [Gateway StatefulSet](../../deploy/k8s/quickfix-gateway-statefulset.yaml) mounts a nonoptional TLS Secret. | Account onboarding cannot bypass mTLS or substitute network reachability for authentication. |
 | Cancellation | [OrderSessionRegistry](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/OrderSessionRegistry.java) and [CancelOrderFixMessageHandler](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/CancelOrderFixMessageHandler.java) enforce originating-session ownership. | Shared business Client membership or Account access must not implicitly authorize another session's cancellation. |
-| Full environment bootstrap | Historical, retired `scripts/lib/local-certification-kubernetes.sh` and `scripts/lib/local-certification-phase-graph.sh` provided DB-service Secret setup and deployment ordering, not FIX counterparty/TLS provisioning. Current executable verification is owned by [Gradle/Jupiter Kubernetes tests](../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/RestingBuyKubernetesTest.java) and [Kubernetes deployment manifests](../../deploy/k8s/), not these deleted scripts. | No automatic end-to-end Client/Account bootstrap was verified. A new provisioning stage needs declared inputs/dependencies and immutable evidence; historical script descriptions do not certify current behavior. |
+| Full environment bootstrap | Current executable verification is owned by [Gradle/Jupiter Kubernetes tests](../../tools/kubernetes-tests/src/integrationTest/java/com/simplematch/tools/kubernetes/RestingBuyKubernetesTest.java) and [Kubernetes deployment manifests](../../deploy/k8s/), not these deleted scripts. | Client/Account onboarding requires a separately approved provisioning stage with declared inputs and dependencies. |
 | Trading open | [GatewayOperationalController](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/operations/GatewayOperationalController.java) requires explicit operational opening and fresh eligible observations. | A provisioned Account is not permission to open the exchange/session; retain independent operator trust. |
 
 The source audit is complete for this decision round. No runtime execution or production-readiness
@@ -176,17 +163,14 @@ new Kafka topic. Query must not become an admission dependency or authoritative 
 
 ## Bounded delivery order
 
-1. Historical prerequisite: #194 completed and CLOSED on 2026-10-26 under its
-   original synthetic Query Security Phase 1 scope and fixtures. It is not
-   a pending Local step or a fresh current-source `verifyAll` PASS.
-2. Deliver Account Authority opening/retry, adjustment/day and first-BUY contracts in reviewed
+1. Deliver Account Authority opening/retry, adjustment/day and first-BUY contracts in reviewed
    slices, with real PostgreSQL concurrency and affected trade-path evidence.
-3. Deliver durable Client/Account identity and unique ownership, approved CLI/Job operations,
+2. Deliver durable Client/Account identity and unique ownership, approved CLI/Job operations,
    receipts, then independent FIX/Query access configuration and activation verification.
-4. Add opening-query events/projection only when an explicit consumer requirement justifies it.
+3. Add opening-query events/projection only when an explicit consumer requirement justifies it.
 
-Steps 2/3 may share a design without becoming one large unreviewed implementation. Limit/Position
-rows do not substitute for a durable Account identity/Client ownership record. No new service,
+Steps 1/2 may share a design without becoming one large unreviewed implementation. Limit/Position
+rows do not substitute for durable Account identity/Client ownership. No new service,
 authorization service, distributed lock, cash ledger, currency or Kafka topic is selected here.
 
 ## Candidate execution responsibilities
@@ -218,7 +202,3 @@ The eventual verification matrix must distinguish source/unit evidence, PostgreS
 full-environment order/fill/cancellation evidence, repeat startup/day-transition behavior,
 cross-Client denial, credential/grant lifecycle and actual production promotion evidence.
 Exact test commands and numerical budgets follow the selected slice rather than this draft.
-
-No database writes, deployments, customer registration, credential issuance for real users,
-new Issue publication or changes to existing authorization policy have been performed for
-this design work.

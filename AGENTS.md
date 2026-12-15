@@ -7,11 +7,11 @@ These instructions apply to the whole repository.
 - Before any change, read the [development workflow](docs/development/development-workflow.md).
   Apply the steps and checks for the type of change.
 - Write acceptance criteria first. Then choose the smallest safe slice.
-- **Subtractive design.** Prefer removing code and interfaces when equivalent correctness, safety,
-  performance, and maintainability can be demonstrated. Build mature, stable architectures from
-  testable deep modules with high cohesion, low coupling, and least privilege.
-- Keep code, tests, documentation, the owning GitHub Issue, and configuration aligned in the same change. Use `tasks.md` only for historical
-  navigation.
+- **Subtractive design.** Delete unnecessary requirements, abstractions, code and tests.
+  If deletion preserves current contracts, do not replace it with another implementation.
+  Avoid over-design, over-engineering and over-testing; prefer native tools, direct implementations
+  and the decisive regression seam. Preserve correctness, safety and required performance.
+- Keep code, tests, documentation, the owning GitHub Issue, and configuration aligned in the same change.
 - Do not widen scope without a concrete reason.
 - For every code change, identify applicable design smells before editing. Review them again in the final diff.
   Report unresolved design risks.
@@ -20,6 +20,15 @@ These instructions apply to the whole repository.
   Verify the cleanup with the requested change. If a file has no suitable cleanup, continue with the requested change.
 - Follow the [test lifecycle rules](docs/development/development-workflow.md#test-lifecycle)
   for temporary verification tools and when you add, keep, or retire a regression test.
+- Verification uses native tool outcomes and executed assertions. Retire existing and avoid new
+  verification-generated JSON files, including temporary diagnostics, fixtures and handoffs,
+  unless the owner explicitly agrees to their necessity. A consumer alone is not justification.
+  Diagnose failures at the owning code or design seam; do not add a parallel verdict.
+- Observability is diagnostic only. Prometheus, Collector, Grafana and Tempo availability must
+  not determine trading admission, data integrity, projection behavior or business acceptance.
+- Follow the [documentation policy](docs/development/development-workflow.md#6-keep-documentation-in-sync).
+  Record changes in compliant Git commits and milestone acceptance on the owning Issue,
+  not in repository history logs or per-run Issue comments.
 - Test SimpleMatch's behavior and integration at the highest decisive public seam.
   Trust mature infrastructure's normal supported contracts; do not build
   mandatory tests for its internal mechanics or hypothetical faults outside
@@ -27,7 +36,7 @@ These instructions apply to the whole repository.
   security and intentional fault/recovery oracles.
 - For local resource cleanup, follow the [resource lifecycle rules](docs/operations/local-registry-resource-lifecycle.md#1-cleanup-ownership-and-ordering).
   Verify ownership and authorization before cleanup. Use exact identities for manual removal.
-  Use `scripts/simplematch-clean-local-disk.sh` for routine cluster-wide CRI pruning under the documented ownership and namespace/PV checks.
+  Prefer native kubelet image GC; use `scripts/simplematch-clean-local-disk.sh` only for authorized exceptional cluster-wide CRI pruning under the documented ownership and namespace/PV checks.
   Keep daemon-wide Docker prune, broad selectors outside that workflow, and direct containerd snapshot deletion out of agent cleanup.
   Get separate explicit approval for registry manifest deletion and actual garbage collection.
 - For Kafka-backed project verification, follow the
@@ -35,11 +44,23 @@ These instructions apply to the whole repository.
   before launching the run.
 - Before a deployment test applies resources or injects a fault, follow the
   [preflight for the selected runtime](docs/development/development-workflow.md#deployment-tests).
-  [Record each deployment-test failure](docs/development/development-workflow.md#deployment-test-failures) before you close the run.
-- For complete local acceptance, run `./gradlew verifyAll` as specified in the
-  [certification runbook](docs/verification/local-production-like-certification.md#complete-local-verification).
-  Report a complete-local PASS only after the task succeeds with current run evidence and successful cleanup.
-- For current CDC transport and publication contracts, run `./gradlew verifyCdc`.
+  [Diagnose deployment-test failures](docs/development/development-workflow.md#deployment-test-failures).
+- Apply the owner-approved [L0–L3 Spec acceptance policy](docs/verification/local-production-like-certification.md#spec-level-acceptance-policy).
+  Accept implementation tickets at their decisive seams; accept each Spec after its complete
+  backend deployment and required business evidence. Reuse attributable evidence and isolate
+  the required initial state. Select the required native verification entry points
+  for each ticket or Spec. Fresh Kind and universal cold builds are not mandatory.
+  All Local verification uses normal image build caches.
+  Diagnose exceptional build/cache failures with native build-tool options.
+- Follow the [Local lifecycle](docs/development/development-workflow.md#incremental-local-kubernetes-development).
+  Reuse only an explicitly authorized development environment; do not adopt
+  failed runs or reset authoritative recovery state. Diagnose resource
+  ownership before changing host limits.
+  Use the operator-authorized `simplematch-local` cluster. Fresh-state
+  verification owns a new scenario namespace,
+  not existing developer data. Only Hosted verification owns cluster creation
+  and deletion; Local operators bootstrap infrastructure separately.
+- For current CDC transport and publication contracts, run `./gradlew verifyOutboxPublicationAndRecovery`.
   Report results within the scope of the [CDC verification guide](docs/verification/cdc-publication-verification.md#evidence-layers).
 - For #315, remove custom implementation added under `tools/` since the issue began,
   including code in already committed changes. Replace its duties with native,
@@ -51,7 +72,9 @@ These instructions apply to the whole repository.
   pre-existing tests or code. Follow the
   [Local safety specification](docs/plans/matching-local-safety-and-verification.md).
 - Apply [PostgreSQL schema changes](docs/development/development-workflow.md#postgresql-migration-conventions)
-  through versioned Flyway migrations with `simplematch.flyway-service`.
+  through versioned Flyway migrations with the native Flyway Gradle plugin.
+  During exploration keep one complete V1 per owner including runtime grants;
+  consolidate only for disposable databases, never rewrite durable history.
 - For Native C++ changes, follow [Native static analysis](docs/reference/native-static-analysis.md).
   Review ownership, protocol behavior, and hot-path costs.
 - **Clang-tidy findings.** Treat warnings, especially every `readability-function-size` threshold,
@@ -107,7 +130,7 @@ Follow the development workflow if no applicable skill is available or permitted
 
 ## Kubernetes / kind image transport
 
-- For disposable Local verification, select AMD64 at native build/pull/export and use
+- For Local Kubernetes verification, select AMD64 at native build/pull/export and use
   the fixed verification-local tag without an OS lease. Operators must serialize
   verification runs sharing a Docker daemon. Trust native import and actual workload
   readiness, Job completion and domain assertions. Do not add image execution

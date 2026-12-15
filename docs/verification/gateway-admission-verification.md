@@ -2,7 +2,7 @@
 
 This page defines current Gateway operator admission, safety and verification boundaries. The accepted Local topology has five Matching owners. The current close-verification owner is Java/Jupiter `KubernetesTradingClose`; retired Shell runners are not executable certification entries.
 
-QuickFIX Gateway operational code owns admission state, readiness evaluation, operator commands, audit records, automatic safety actions, and trading-day close coordination. Focused tests or old smoke records do not establish current-source complete Local verification. Dated observations and obsolete procedures remain in the [archive](archive/gateway-admission-historical-observations.md).
+QuickFIX Gateway operational code owns admission state, readiness evaluation, operator commands, audit records, automatic safety actions, and trading-day close coordination. Focused tests do not establish complete Local verification.
 
 ## Current implementation
 
@@ -10,7 +10,7 @@ The Gateway operations module is the application seam for trading admission. Its
 `status`, `open`, `pause-new-orders`, `interrupt-market`, and `close-day`, together with normalized
 `TradingSystemObservation` reports. `TradingSystemStatusEvaluator` remains the single place that
 turns Risk, Matching fleet, Kafka, and critical-consumer observations into open, pause, or interrupt
-decisions.
+decisions. The Controller also owns the bounded progress-aware Local policy for an already OPEN gate.
 
 The normalized observation interface is intentionally independent of Kubernetes and Kafka client
 types. Issue #160 supplies production HTTP and Kafka adapters behind that interface without moving
@@ -25,17 +25,20 @@ command-group commits, and each critical consumer exposes verified PostgreSQL du
 plus durable quarantine state. An independent `read_committed` scan compares the retained Matching
 event history with the critical consumers' durable next positions; critical consumer-group commits
 and process-local offset caches are not progress authorities after a restart. The Gateway normalizes
-those transport-specific facts and leaves all readiness
-policy in `TradingSystemStatusEvaluator`; there is still only one admission state machine.
+those transport-specific facts before the Controller evaluates readiness and bounded progress;
+there is still only one admission state machine.
 
 The Matching status sidecar serves only an `emptyDir` observation volume mounted read-only, not the
-PVC that contains baseline metadata. Matching requests (five for current
-`LOCAL_5_400`, fifteen for retained Standard) and the remote critical-consumer
-requests run concurrently. A single request is bounded to one second and the complete observation
-is bounded to three seconds, which must remain shorter than the five-second freshness threshold.
+PVC that contains baseline metadata. The five `LOCAL_5_400` Matching requests and the remote
+critical-consumer requests run concurrently. ADR-0018 retired Standard; the application has no
+fallback to the old fifteen-owner topology. Default request and collection timeouts are one and
+three seconds respectively. The default freshness bound is five seconds; the Local profile
+uses eight seconds for freshness and stall, and twelve seconds for continuous backlog.
+The [runtime configuration contract](../reference/runtime-configuration.md)
+defines the accepted timing envelope and its component-evidence limitations.
 Collection and stale monitoring use separate scheduler threads. Missing, malformed, incomplete, or
-timed-out input therefore cannot refresh readiness: the last complete observation expires and the
-existing automatic safety action pauses new orders.
+timed-out input invalidates the current collection and pauses new orders immediately; confirmed
+durable quarantine still interrupts the market. A reporting gap independently triggers expiry.
 
 Trading identity comparison belongs to Risk and Matching: each Matching owner must report its
 actual session, artifact, schema, algorithm, and image identity for comparison with Risk's verified
@@ -45,15 +48,9 @@ observations. Kafka supplies availability, topology, and progress; consumers sup
 freshness, pending ages, and quarantine state. Existing event validation and conflict handling remain
 required. Consumer-detected processing conflicts surface through durable quarantine; the Kafka
 Admin API alone cannot prove that no event ID/payload conflict has ever occurred.
-The historical source-aligned PRE_OPEN-to-explicit-open smoke below satisfied
-the deployed admission criterion for that recorded source and topology only.
-It does not establish current five-owner Local admission certification.
-Remote delivery status was separately tracked in #160, and the historical
-business-command requirement in #162 was a distinct verification scope.
 
 Matching command progress comes from Kafka's acknowledged offsets for
-`matching-partition-consumer-0` through the last partition in the selected
-profile (ordinal 4 for Local, ordinal 14 for historical Standard). Native
+`matching-partition-consumer-0` through `matching-partition-consumer-4`. Native
 `next_commit_offset` is only a pending commit candidate: it legitimately becomes `null` after
 acknowledgement and must never stand in for the domain's `committedOffset`. All selected-profile group reads
 start before the adapter waits for results. Missing committed progress for a non-empty command log
@@ -81,9 +78,7 @@ while its current `ownership_permitted` fact is false. The encoder preserves fal
 recovery facts rather than throwing on that combination. The Gateway still rejects unsafe
 admission through its existing evaluator, and native self-fencing deadlines remain unchanged.
 
-Current deployment admission remains subject to fresh source-bound smoke execution and evidence. Historical attempts are retained in the [archive](archive/gateway-admission-historical-observations.md).
-
-Current deployed-admission smoke requires a fresh source-bound run with run-owned cleanup. Historical run details and results are in the [archive](archive/gateway-admission-historical-observations.md).
+Current deployed-admission smoke requires a source-bound run with run-owned cleanup.
 
 ## Module and seam design
 
@@ -109,7 +104,7 @@ Closing a trading day has two ordered responsibilities:
 
 1. Stop new-order and cancellation admission by moving the Gateway to `CLOSED`.
 2. Request Risk to durably persist the deterministic Close Barrier set for
-   the selected topology (partitions 0–4 for Local; 0–14 for Standard).
+   the selected topology (partitions 0–4).
 
 The first responsibility is fail-closed and is never rolled back if the second responsibility is
 temporarily unavailable. The first usable trading-session identity is pinned for the process-local
@@ -150,7 +145,29 @@ The admission contract remains:
 - previous qualification is discarded when the preceding observation has become unsafe or expired,
   including a reporting gap with no monitor cycle; status queries do not create qualifying checks.
 - recovery never opens automatically.
-- status older than five seconds requires a new-order pause.
+- status older than the configured freshness bound (five seconds by default, eight seconds
+  in the Local profile) requires a
+  new-order pause; a failed live collection pauses immediately.
+- only during Local OPEN, Matching and critical-consumer backlog may remain OPEN within
+  the eight-second stall and twelve-second continuous-backlog windows. The latter are
+  conservative critical-consumer limits, not downstream latency measurements.
+  Only a newer comparable durable cursor advance renews the stall window; a visible
+  event alone does not. The critical-consumer witness is the first unprocessed
+  committed-visible event offset plus one, or durable-next if no such event exists.
+  It is neither Kafka LSO nor an event count or age. Unverified progress, physical
+  exhaustion or missing Native capacity evidence requires PAUSE.
+- PRE_OPEN, explicit reopen and non-Local environments require caught-up progress.
+- Automatic PAUSE and INTERRUPT retain one bounded diagnostic log at the decision
+  timestamp. The previous and reported normalized source facts are distinguished
+  so a late caught-up report cannot obscure an expired prior backlog window.
+  Monitor and collection-failure transitions identify the last observation and
+  absence of a new report. Untrusted history is identified explicitly. Critical
+  visible-witness positions and observed pending age are not physical LEO or
+  complete oldest-source age. The log omits payloads and adapter reason strings,
+  has no telemetry dependency, and does not replace the durable operation audit.
+  Immutable decision facts are captured under the authority lock, but formatting
+  and log emission occur after releasing it. A blocked diagnostic sink cannot
+  prevent another controller call from applying a protective transition.
 - an oldest pending critical event warns at 30 seconds and requires a pause at 120 seconds.
 - Risk/Matching identity, schema, artifact, algorithm, or image disagreement requires interruption.
   Kafka topology, critical-consumer quarantine, and reported deterministic payload conflicts also
@@ -181,25 +198,13 @@ Focused tests cover successful close, retry after a temporary Risk failure, boun
 permanent-failure termination, repeated close, automatic session-end close, restart after session
 end, close ordering, and side-effect-free status queries.
 
-The retired Shell close runner and its deployment evidence are in the [archived admission record](archive/gateway-admission-historical-observations.md); only the current Java/Jupiter owner can establish a new verdict.
 
 ## Completion gate
 
-The following are the **historical Issue #135** closure criteria, recorded
-for its original fifteen-owner deployment. Their old partition count is not
-the accepted `LOCAL_5_400` gate; current Local close verification must
-exercise the selected five partitions using `KubernetesTradingClose` and
-source-aligned evidence, without inferring PASS from the original run.
-
-- the close workflow is wired through the owned Risk transport without duplicating barrier logic;
-- focused QuickFIX Gateway and Risk tests pass;
-- the existing state-machine, stale-status, lag, mismatch, zero-activity, audit, and ingress tests
-  remain green;
-- original deployment certification proves its historical close workflow reaches all 15 Matching partitions
-  and drains the required critical consumers;
-- repository static analysis, Flyway checks, documentation checks, and `git diff --check` pass; and
-- GitHub Actions for the final pull-request head pass.
-
-The #135 evidence remains scoped to close coordination. Issue #160 separately owns production live
-observation and its deployed PRE_OPEN-to-explicit-open smoke; neither claim implies external
-production promotion.
+Use the selected five-partition `KubernetesTradingClose` scenario. Verify the
+owned Risk transport without duplicate barrier logic, close barriers reaching
+all five Matching owners, and required critical consumer drain. Keep focused
+Gateway/Risk state-machine, stale-status, lag, mismatch, zero-activity, audit
+and ingress tests. Apply the current Local acceptance policy; closing
+coordination is distinct from deployed PRE_OPEN-to-explicit-open admission
+and external production promotion.

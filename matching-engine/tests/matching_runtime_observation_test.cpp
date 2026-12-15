@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "simplematch/matching/runtime/matching_runtime.hpp"
@@ -29,6 +30,7 @@ constexpr auto kFixtureCompletedOffset = 6;
 constexpr auto kFixtureNextCommitOffset = 7;
 constexpr auto kFixtureUpdatedAtEpochMs = 1'759'626'000'000;
 constexpr auto kFixtureLeaseDeadlineSeconds = 5;
+constexpr auto kObservationWaitTimeout = std::chrono::seconds{5};
 
 class ObservationLeaseClock final : public LeaseMonotonicClock {
  public:
@@ -169,7 +171,7 @@ TEST(MatchingRuntimeObservationTest, InvalidatesStagedReadyAndPublishesOnlyLates
       [&](const MatchingRuntimeObservation& observation) {
         if (observation.updated_at_epoch_ms == kFixtureUpdatedAtEpochMs) {
           staging.set_value();
-          if (resume_signal.wait_for(std::chrono::seconds{5}) != std::future_status::ready) {
+          if (resume_signal.wait_for(kObservationWaitTimeout) != std::future_status::ready) {
             throw std::runtime_error("Timed out awaiting observation test release");
           }
         }
@@ -177,7 +179,7 @@ TEST(MatchingRuntimeObservationTest, InvalidatesStagedReadyAndPublishesOnlyLates
       });
   auto ready = valid_observation();
   publisher.offer(ready);
-  const auto staged = staging.get_future().wait_for(std::chrono::seconds{5});
+  const auto staged = staging.get_future().wait_for(kObservationWaitTimeout);
   if (staged != std::future_status::ready) {
     resume.set_value();
     FAIL() << "Observation was not staged";
@@ -218,6 +220,12 @@ TEST(MatchingRuntimeObservationTest, OwnerFailureInvalidatesBeforeDriverTeardown
   bool revoked = false;
   bool driver_destroyed = false;
   struct DriverLifetime {
+    explicit DriverLifetime(std::function<void()> on_teardown)
+        : teardown(std::move(on_teardown)) {}
+    DriverLifetime(const DriverLifetime&) = delete;
+    DriverLifetime& operator=(const DriverLifetime&) = delete;
+    DriverLifetime(DriverLifetime&&) = delete;
+    DriverLifetime& operator=(DriverLifetime&&) = delete;
     std::function<void()> teardown;
     ~DriverLifetime() { teardown(); }
   };
@@ -226,7 +234,7 @@ TEST(MatchingRuntimeObservationTest, OwnerFailureInvalidatesBeforeDriverTeardown
     MatchingRuntimeObservationPublisher publisher(
         [&](const MatchingRuntimeObservation& observation) {
           staging.set_value();
-          if (resume_signal.wait_for(std::chrono::seconds{5}) != std::future_status::ready) {
+          if (resume_signal.wait_for(kObservationWaitTimeout) != std::future_status::ready) {
             throw std::runtime_error("Timed out awaiting driver teardown");
           }
           return [&, observation] { committed.push_back(observation); };
@@ -243,7 +251,7 @@ TEST(MatchingRuntimeObservationTest, OwnerFailureInvalidatesBeforeDriverTeardown
       }
     }};
     publisher.offer(valid_observation());
-    if (staging.get_future().wait_for(std::chrono::seconds{5}) != std::future_status::ready) {
+    if (staging.get_future().wait_for(kObservationWaitTimeout) != std::future_status::ready) {
       throw std::runtime_error("Observation was not staged");
     }
     publisher.run_owner(
@@ -266,7 +274,7 @@ TEST(MatchingRuntimeObservationTest, CoalescesRoutineSnapshotsWithoutRestamping)
       [&](const MatchingRuntimeObservation& observation) {
         if (observation.updated_at_epoch_ms == kFixtureUpdatedAtEpochMs) {
           staging.set_value();
-          if (resume_signal.wait_for(std::chrono::seconds{5}) != std::future_status::ready) {
+          if (resume_signal.wait_for(kObservationWaitTimeout) != std::future_status::ready) {
             throw std::runtime_error("Timed out awaiting observation test release");
           }
         }
@@ -274,7 +282,7 @@ TEST(MatchingRuntimeObservationTest, CoalescesRoutineSnapshotsWithoutRestamping)
       });
   auto snapshot = valid_observation();
   publisher.offer(snapshot);
-  if (staging.get_future().wait_for(std::chrono::seconds{5}) != std::future_status::ready) {
+  if (staging.get_future().wait_for(kObservationWaitTimeout) != std::future_status::ready) {
     resume.set_value();
     FAIL() << "Observation was not staged";
   }

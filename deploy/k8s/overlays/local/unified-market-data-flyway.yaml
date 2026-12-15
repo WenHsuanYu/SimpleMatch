@@ -34,18 +34,21 @@ spec:
             - name: FLYWAY_DEFAULT_SCHEMA
               value: unified_market_data
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/flyway/sql/unified-market-data/migration/unified-market-data,filesystem:/flyway/sql/unified-market-data/authorization/unified-market-data,filesystem:/flyway/common
+              value: filesystem:/flyway/sql/unified-market-data/migration/unified-market-data,filesystem:/flyway/common
             - name: FLYWAY_CREATE_SCHEMAS
               value: "false"
-            - name: FLYWAY_BASELINE_ON_MIGRATE
-              value: "false"
-            - name: FLYWAY_CLEAN_DISABLED
-              value: "true"
             - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
               value: "true"
-          envFrom:
-            - secretRef:
-                name: unified-market-data-owner-migration-secrets
+            - name: FLYWAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: unified-market-data-owner-migration-secrets
+                  key: FLYWAY_URL
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: unified-market-data-owner-migration-secrets
+                  key: FLYWAY_PASSWORD
           resources:
             requests:
               cpu: 500m

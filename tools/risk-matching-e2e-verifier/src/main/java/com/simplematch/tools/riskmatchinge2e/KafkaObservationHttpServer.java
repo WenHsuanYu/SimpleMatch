@@ -86,7 +86,8 @@ final class KafkaObservationHttpServer implements AutoCloseable {
           mapper.readValue(
               exchange.getRequestBody(),
               KafkaObservationSession.CloseBarrierExpectation.class);
-      respond(exchange, 200, mapper.writeValueAsString(session.verifyCloseBarriers(expectation)));
+      session.verifyCloseBarriers(expectation);
+      respond(exchange, 200, "{}");
     } catch (JacksonException | IllegalArgumentException failure) {
       respond(exchange, 400, "{\"error\":\"invalid Close Barrier expectation\"}");
     } catch (RuntimeException failure) {

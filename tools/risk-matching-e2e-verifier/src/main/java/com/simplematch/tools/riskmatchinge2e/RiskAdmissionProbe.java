@@ -14,7 +14,6 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.function.LongSupplier;
 
 /** Observes Risk submission and durable reconciliation without owning saga recovery. */
 final class RiskAdmissionProbe {
@@ -23,22 +22,19 @@ final class RiskAdmissionProbe {
 
   private final RiskGateway gateway;
   private final Sleeper sleeper;
-  private final LongSupplier nanoTime;
 
   RiskAdmissionProbe(ManagedChannel channel) {
-    this(new GrpcRiskGateway(channel), RiskAdmissionProbe::sleepThread, System::nanoTime);
+    this(new GrpcRiskGateway(channel), RiskAdmissionProbe::sleepThread);
   }
 
-  RiskAdmissionProbe(RiskGateway gateway, Sleeper sleeper, LongSupplier nanoTime) {
+  RiskAdmissionProbe(RiskGateway gateway, Sleeper sleeper) {
     this.gateway = Objects.requireNonNull(gateway, "risk gateway is required");
     this.sleeper = Objects.requireNonNull(sleeper, "sleeper is required");
-    this.nanoTime = Objects.requireNonNull(nanoTime, "nano time source is required");
   }
 
   SubmissionObservation submit(Scenario scenario, VerificationDeadline deadline) {
     Objects.requireNonNull(scenario, "scenario is required");
     Objects.requireNonNull(deadline, "deadline is required");
-    final long startedAtNanos = nanoTime.getAsLong();
     final Duration remaining =
         deadline.requireRemaining(
             VerificationFailure.Stage.ADMISSION_SUBMISSION,
@@ -46,12 +42,10 @@ final class RiskAdmissionProbe {
             "verifier deadline expired before Risk submission");
     try {
       final OrderAdmissionResponse response = gateway.submit(scenario.request(), remaining);
-      return new SubmissionObservation(
-          Status.Code.OK, Optional.of(response), startedAtNanos, nanoTime.getAsLong());
+      return new SubmissionObservation(Status.Code.OK, Optional.of(response));
     } catch (StatusRuntimeException failure) {
       if (Status.fromThrowable(failure).getCode() == Status.Code.UNAVAILABLE) {
-        return new SubmissionObservation(
-            Status.Code.UNAVAILABLE, Optional.empty(), startedAtNanos, nanoTime.getAsLong());
+        return new SubmissionObservation(Status.Code.UNAVAILABLE, Optional.empty());
       }
       throw new VerificationFailure(
           VerificationFailure.Stage.ADMISSION_SUBMISSION,
@@ -61,7 +55,7 @@ final class RiskAdmissionProbe {
     }
   }
 
-  AdmissionObservation awaitAccepted(
+  void awaitAccepted(
       Scenario scenario,
       SubmissionObservation submission,
       VerificationDeadline deadline) {
@@ -70,7 +64,8 @@ final class RiskAdmissionProbe {
     Objects.requireNonNull(deadline, "deadline is required");
 
     if (submission.grpcCode() == Status.Code.OK) {
-      return synchronousOutcome(scenario, submission);
+      synchronousOutcome(scenario, submission);
+      return;
     }
     if (submission.grpcCode() != Status.Code.UNAVAILABLE) {
       throw new VerificationFailure(
@@ -78,10 +73,10 @@ final class RiskAdmissionProbe {
           VerificationFailure.Code.ADMISSION_SUBMISSION_FAILED,
           "unsupported Risk submission status " + submission.grpcCode());
     }
-    return reconcile(scenario, submission, deadline);
+    reconcile(scenario, deadline);
   }
 
-  private AdmissionObservation synchronousOutcome(
+  private void synchronousOutcome(
       Scenario scenario, SubmissionObservation submission) {
     final OrderAdmissionResponse response =
         submission.response().orElseThrow(
@@ -103,38 +98,18 @@ final class RiskAdmissionProbe {
           "Risk returned OK without an accepted or rejected admission outcome");
     }
     RiskAdmissionSemantics.validateSynchronousAccepted(scenario, response);
-    return acceptedObservation(
-        scenario,
-        AdmissionPath.SYNCHRONOUS_ACCEPTED,
-        submission,
-        false,
-        0,
-        "ACCEPTED");
   }
 
-  private AdmissionObservation reconcile(
-      Scenario scenario,
-      SubmissionObservation submission,
-      VerificationDeadline deadline) {
-    boolean pendingObserved = false;
-    int attempts = 0;
+  private void reconcile(Scenario scenario, VerificationDeadline deadline) {
     while (true) {
-      attempts++;
       final Optional<GetAdmissionOutcomeResponse> response =
           lookupOutcome(scenario, deadline);
       if (response.isPresent()) {
         final ReconciliationState state =
             RiskAdmissionSemantics.classifyReconciliation(scenario, response.orElseThrow());
         if (state == ReconciliationState.ACCEPTED) {
-          return acceptedObservation(
-              scenario,
-              AdmissionPath.RECOVERED_ACCEPTED,
-              submission,
-              pendingObserved,
-              attempts,
-              "ACCEPTED");
+          return;
         }
-        pendingObserved = true;
         waitForNextLookup(deadline);
       }
     }
@@ -184,25 +159,6 @@ final class RiskAdmissionProbe {
     }
   }
 
-  private AdmissionObservation acceptedObservation(
-      Scenario scenario,
-      AdmissionPath path,
-      SubmissionObservation submission,
-      boolean pendingObserved,
-      int attempts,
-      String terminalStatus) {
-    return new AdmissionObservation(
-        path,
-        scenario.command().commandId().toString(),
-        scenario.command().orderId().toString(),
-        scenario.run().accountId().toString(),
-        pendingObserved,
-        attempts,
-        Duration.ofNanos(nanoTime.getAsLong() - submission.startedAtNanos()).toMillis(),
-        submission.grpcCode(),
-        terminalStatus);
-  }
-
   private static Duration min(Duration left, Duration right) {
     return left.compareTo(right) <= 0 ? left : right;
   }
@@ -211,49 +167,12 @@ final class RiskAdmissionProbe {
     TimeUnit.NANOSECONDS.sleep(duration.toNanos());
   }
 
-  enum AdmissionPath {
-    SYNCHRONOUS_ACCEPTED,
-    RECOVERED_ACCEPTED
-  }
-
   record SubmissionObservation(
       Status.Code grpcCode,
-      Optional<OrderAdmissionResponse> response,
-      long startedAtNanos,
-      long completedAtNanos) {
+      Optional<OrderAdmissionResponse> response) {
     SubmissionObservation {
       Objects.requireNonNull(grpcCode, "gRPC code is required");
       Objects.requireNonNull(response, "response optional is required");
-      if (completedAtNanos < startedAtNanos) {
-        throw new IllegalArgumentException("submission completion precedes its start");
-      }
-    }
-
-    long elapsedMillis() {
-      return Duration.ofNanos(completedAtNanos - startedAtNanos).toMillis();
-    }
-  }
-
-  record AdmissionObservation(
-      AdmissionPath path,
-      String commandId,
-      String orderId,
-      String accountId,
-      boolean pendingObserved,
-      int reconciliationAttempts,
-      long elapsedMillis,
-      Status.Code initialGrpcCode,
-      String terminalStatus) {
-    AdmissionObservation {
-      Objects.requireNonNull(path, "admission path is required");
-      Objects.requireNonNull(commandId, "command id is required");
-      Objects.requireNonNull(orderId, "order id is required");
-      Objects.requireNonNull(accountId, "account id is required");
-      Objects.requireNonNull(initialGrpcCode, "initial gRPC code is required");
-      Objects.requireNonNull(terminalStatus, "terminal status is required");
-      if (reconciliationAttempts < 0 || elapsedMillis < 0) {
-        throw new IllegalArgumentException("admission observation counters must be non-negative");
-      }
     }
   }
 

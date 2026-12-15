@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.http.HttpHeaders;
 import java.nio.file.Files;
@@ -19,34 +18,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Offline regression checks for observer transport evidence and finite wall-clock budgets. */
+/** Offline regression checks for finite transport budgets and failure classification. */
 class KubernetesMatchingObserverTransportTest {
-  private final ObjectMapper json = new ObjectMapper();
   @TempDir Path evidence;
-
-  @Test
-  void commandObservationMustNotOverwriteTheOriginalMatchingEventEvidence() throws Exception {
-    final String phase = "critical-consumer-recovery";
-    final var event =
-        json.readTree(
-            """
-            {"eventId":"event-1","sourceCommandId":"command-1"}
-            """);
-    final var command =
-        json.readTree(
-            """
-            {"commandId":"command-1","physicalDeliveryCount":1}
-            """);
-    KubernetesMatchingObserverTransport.writeHostEvidence(
-        evidence, phase, "matching-event-observation.json", json.writeValueAsString(event));
-    KubernetesMatchingObserverTransport.writeHostEvidence(
-        evidence, phase, "matching-command-observation.json", json.writeValueAsString(command));
-
-    assertEquals(event, json.readTree(Files.readString(
-        evidence.resolve("matching-critical-consumer-recovery.json"))));
-    assertEquals(command, json.readTree(Files.readString(
-        evidence.resolve("matching-critical-consumer-recovery-command-observation.json"))));
-  }
 
   @Test
   void podAvailabilityCheckConsumesTheOriginalTransportWallClockBudget() throws Exception {

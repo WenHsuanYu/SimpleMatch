@@ -5,12 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
 import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
 import com.simplematch.marketreference.MatchingTopologyProfile;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -28,26 +27,27 @@ public final class MatchingEventObservationMain {
 
   private MatchingEventObservationMain() {}
 
-  /** Runs one bounded exact-event observation and writes machine-readable evidence. */
+  /** Runs one bounded exact-event observation and publishes the result on stdout. */
   public static void main(String[] args) throws Exception {
     final ObservationArguments arguments = ObservationArguments.parse(args);
     final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
-    Files.createDirectories(arguments.evidenceDir());
 
     final long deadline = System.nanoTime() + arguments.timeout().toNanos();
-    observeCommandIfRequested(arguments, json, deadline);
+    final var command = arguments.commandsBefore() == null
+        ? null : observeCommand(arguments, json, deadline);
     final Observation observation = observe(arguments, ObservationArguments.remaining(deadline));
     ObservationArguments.remaining(deadline);
-    json.writerWithDefaultPrettyPrinter()
-        .writeValue(arguments.evidenceDir().resolve("matching-event-observation.json").toFile(),
-            observation);
+    final var result = command == null
+        ? Map.of("event", observation) : Map.of("command", command, "event", observation);
+    final var output = System.out;
+    output.write((json.writeValueAsString(result) + "\n").getBytes(StandardCharsets.UTF_8));
+    if (output.checkError()) {
+      throw new IOException("Could not emit the Matching observation");
+    }
   }
 
-  private static void observeCommandIfRequested(
+  private static Map<String, Object> observeCommand(
       ObservationArguments arguments, ObjectMapper json, long deadline) throws Exception {
-    if (arguments.commandsBefore() == null) {
-      return;
-    }
     final KafkaObservationSession.TopicEndPositions positions =
         json.readerFor(KafkaObservationSession.TopicEndPositions.class)
             .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -59,9 +59,7 @@ public final class MatchingEventObservationMain {
       final var command = probe.awaitCommand(
           arguments.commandId(), arguments.partition(), positions.offsetMap(),
           ObservationArguments.remaining(deadline));
-      json.writerWithDefaultPrettyPrinter().writeValue(
-          arguments.evidenceDir().resolve("matching-command-observation.json").toFile(),
-          commandEvidence(command));
+      return commandEvidence(command);
     }
   }
 
@@ -141,8 +139,8 @@ public final class MatchingEventObservationMain {
   /**
    * Correlates one consumed record with the requested command and order.
    *
-   * <p>The returned evidence preserves the configured Kafka seek lower bound as {@code
-   * startOffset}; a non-matching record returns {@code null} so callers can continue observing.
+   * <p>Records before the configured seek lower bound and non-matching records return
+   * {@code null} so callers can continue observing.
    *
    * @param record consumed Kafka record to inspect
    * @param arguments requested observation boundary and correlation identifiers
@@ -173,10 +171,8 @@ public final class MatchingEventObservationMain {
     return new Observation(
         record.topic(),
         record.partition(),
-        arguments.startOffset(),
         record.offset(),
         envelope.eventIdHex(),
-        HexFormat.of().formatHex(record.key()),
         envelope.payloadSha256Hex(),
         event.getEventType().name(),
         event.getSourceCommandId(),
@@ -272,10 +268,8 @@ public final class MatchingEventObservationMain {
   record Observation(
       String topic,
       int partition,
-      long startOffset,
       long offset,
       String eventId,
-      String recordKeyHex,
       String payloadSha256,
       String eventType,
       String sourceCommandId,
@@ -306,7 +300,6 @@ public final class MatchingEventObservationMain {
       String commandId,
       String orderId,
       Duration timeout,
-      Path evidenceDir,
       String commandsBefore,
       MatchingTopologyProfile topologyProfile) {
     static Duration remaining(long deadline) {
@@ -330,17 +323,17 @@ public final class MatchingEventObservationMain {
     }
 
     ObservationArguments(String bootstrap, String topic, int partition, long startOffset,
-        String commandId, String orderId, Duration timeout, Path evidenceDir,
+        String commandId, String orderId, Duration timeout,
         String commandsBefore) {
       this(bootstrap, topic, partition, startOffset, commandId, orderId, timeout,
-          evidenceDir, commandsBefore, MatchingTopologyProfile.LOCAL_5_400);
+          commandsBefore, MatchingTopologyProfile.LOCAL_5_400);
     }
 
     /**
      * Parses bounded partition/offset/deadline inputs and canonical correlation UUIDs.
      *
      * @param args command-line name/value pairs
-     * @return validated observation boundaries and evidence destination
+     * @return validated observation boundaries
      * @throws IllegalArgumentException when required inputs are missing, invalid or duplicated
      */
     static ObservationArguments parse(String[] args) {
@@ -359,7 +352,6 @@ public final class MatchingEventObservationMain {
           commandId,
           orderId,
           Duration.ofSeconds(timeoutSeconds),
-          Path.of(required(values, "--evidence-dir")).toAbsolutePath().normalize(),
           values.containsKey("--commands-before")
               ? required(values, "--commands-before") : null,
           profile);
@@ -370,7 +362,7 @@ public final class MatchingEventObservationMain {
         throw new IllegalArgumentException(
             "matching event observer arguments must be name/value pairs");
       }
-      final Map<String, String> values = new LinkedHashMap<>();
+      final Map<String, String> values = new HashMap<>();
       for (int index = 0; index < args.length; index += 2) {
         final String name = args[index];
         if (!name.startsWith("--")) {

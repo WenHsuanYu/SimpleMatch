@@ -1,8 +1,14 @@
 plugins {
     application
     `java-library`
+    `java-test-fixtures`
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
+}
+
+val integrationTest = sourceSets.create("integrationTest") {
+    compileClasspath = configurations.testCompileClasspath.get()
+    runtimeClasspath = output + configurations.testRuntimeClasspath.get()
 }
 
 dependencies {
@@ -14,6 +20,15 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+tasks.test {
+    testClassesDirs += integrationTest.output.classesDirs
+    classpath += integrationTest.runtimeClasspath
+}
+
+tasks.testClasses {
+    dependsOn(integrationTest.classesTaskName)
 }
 
 application {

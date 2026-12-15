@@ -8,99 +8,47 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.simplematch.marketreference.MatchingTopologyProfile;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import com.simplematch.quickfixgateway.fix.PreparedFixSubmission.FixReceipt;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 class KubernetesCriticalIocTest {
   private final ObjectMapper json = new ObjectMapper();
-  @TempDir Path temporary;
-
-  @Test
-  void expiredFixWindowCannotPublishCompletionAndCancelsClient() {
-    final var clock = new AtomicLong(100L);
-    final var window = KubernetesCriticalIoc.CompletionWindow.start(
-        clock::get, Duration.ofNanos(50));
-    final var finished = new FutureTask<Void>(() -> null);
-    clock.set(150L);
-
-    assertThrows(TimeoutException.class, () -> KubernetesCriticalIoc.publishCompletion(
-        temporary.resolve("complete"), "execution-1", window, finished));
-    Assertions.assertFalse(Files.exists(temporary.resolve("complete")));
-    Assertions.assertFalse(Files.exists(temporary.resolve("complete.next")));
-    Assertions.assertTrue(finished.isCancelled());
-  }
-
-  @Test
-  void expirationBetweenStagingAndAtomicMoveLeavesNoCompletionFile() {
-    final var reads = new AtomicInteger();
-    final var window = KubernetesCriticalIoc.CompletionWindow.start(
-        () -> reads.incrementAndGet() >= 3 ? 150L : 100L, Duration.ofNanos(50));
-    final var finished = new FutureTask<Void>(() -> null);
-
-    assertThrows(TimeoutException.class, () -> KubernetesCriticalIoc.publishCompletion(
-        temporary.resolve("complete"), "execution-2", window, finished));
-    Assertions.assertFalse(Files.exists(temporary.resolve("complete")));
-    Assertions.assertFalse(Files.exists(temporary.resolve("complete.next")));
-    Assertions.assertTrue(finished.isCancelled());
-  }
-
-  @Test
-  void completeSignalUsesAtomicFileOnlyInsideRemainingBudget() throws Exception {
-    final var window = KubernetesCriticalIoc.CompletionWindow.start(
-        () -> 100L, Duration.ofNanos(50));
-    final var finished = new FutureTask<Void>(() -> null);
-    final Path complete = temporary.resolve("complete");
-
-    KubernetesCriticalIoc.publishCompletion(complete, "execution-3", window, finished);
-
-    assertEquals("execution-3", Files.readString(complete));
-    Assertions.assertFalse(Files.exists(temporary.resolve("complete.next")));
-    Assertions.assertFalse(finished.isCancelled());
-  }
 
   @Test
   void cumulativePhaseBudgetsCannotRestartTheFixClientDeadline() throws Exception {
     final var clock = new AtomicLong();
     final var window = KubernetesCriticalIoc.CompletionWindow.start(
         clock::get, Duration.ofSeconds(285));
-    final var finished = new FutureTask<Void>(() -> null);
     assertEquals(Duration.ofMinutes(2), window.remaining(
-        Duration.ofMinutes(2), finished, "admission"));
+        Duration.ofMinutes(2), "admission"));
 
     clock.set(Duration.ofSeconds(200).toNanos());
     assertEquals(Duration.ofSeconds(85), window.remaining(
-        Duration.ofMinutes(2), finished, "persistence"));
+        Duration.ofMinutes(2), "persistence"));
     clock.set(Duration.ofSeconds(285).toNanos());
     assertThrows(TimeoutException.class, () -> window.remaining(
-        Duration.ofMinutes(2), finished, "delivery"));
-    Assertions.assertTrue(finished.isCancelled());
+        Duration.ofMinutes(2), "delivery"));
   }
 
   @Test
   void incompletePublicationAndRecoveryGatesCannotBlockPastSharedDeadline() {
     for (String phase : List.of("publication", "recovery")) {
       final var stalled = new CompletableFuture<Void>();
-      final var finished = new FutureTask<Void>(() -> null);
       final var window = KubernetesCriticalIoc.CompletionWindow.start(
           () -> 0L, Duration.ofNanos(1));
       assertThrows(TimeoutException.class, () -> window.runBounded(phase,
-          Duration.ofMinutes(2), finished, () -> {
+          Duration.ofMinutes(2), () -> {
             stalled.get();
             return null;
           }));
-      Assertions.assertTrue(finished.isCancelled());
       Assertions.assertFalse(stalled.isDone());
     }
   }
@@ -315,11 +263,7 @@ class KubernetesCriticalIocTest {
             .put("sourceOffset", 5)
             .put("execId", "exec-2");
     final var completed =
-        json.readTree(
-            """
-            {"clOrdId":"ioc-1","accountId":"account-1","orderId":"O-ioc-1",
-             "execId":"exec-2","terminalExecType":"4","terminalOrdStatus":"4","timeInForce":"3"}
-            """);
+        new FixReceipt("ioc-1", "O-ioc-1", "exec-2", '4', '4', 8);
     assertDoesNotThrow(
         () ->
             KubernetesCriticalIoc.assertCorrelation(

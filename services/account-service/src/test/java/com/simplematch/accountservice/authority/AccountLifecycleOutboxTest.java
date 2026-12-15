@@ -27,28 +27,6 @@ class AccountLifecycleOutboxTest {
     assertThat(outbox.payload().bytes()).containsExactly(1, 2, 3);
   }
 
-  @DisplayName("outbox exposes event, destination, payload, aggregate, and time as semantic groups")
-  @Test
-  void exposesSemanticGroups() {
-    final UUID eventId = UUID.randomUUID();
-    final AccountLifecycleOutbox outbox =
-        new AccountLifecycleOutbox(
-            new AccountLifecycleOutbox.EventIdentity(eventId),
-            new AccountLifecycleOutbox.Destination("account.lifecycle", "account-1"),
-            new AccountLifecycleOutbox.Payload(new byte[] {1}, "event.v1", "{}"),
-            new AccountLifecycleOutbox.AggregateReference("reservation", "reservation-1"),
-            100L);
-
-    assertThat(outbox.eventIdentity().eventId()).isEqualTo(eventId);
-    assertThat(outbox.destination().topic()).isEqualTo("account.lifecycle");
-    assertThat(outbox.destination().messageKey()).isEqualTo("account-1");
-    assertThat(outbox.payload().payloadType()).isEqualTo("event.v1");
-    assertThat(outbox.payload().headersJson()).isEqualTo("{}");
-    assertThat(outbox.aggregateReference().aggregateType()).isEqualTo("reservation");
-    assertThat(outbox.aggregateReference().aggregateId()).isEqualTo("reservation-1");
-    assertThat(outbox.createdAtUnixMs()).isEqualTo(100L);
-  }
-
   @DisplayName("outbox rejects invalid semantic group values")
   @Test
   void rejectsInvalidValues() {

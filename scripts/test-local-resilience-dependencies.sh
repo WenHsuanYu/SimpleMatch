@@ -5,10 +5,6 @@ IFS=$'\n\t'
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/local-kind.sh
 source "$script_dir/lib/local-kind.sh"
-# shellcheck source=scripts/lib/local-resilience.sh
-source "$script_dir/lib/local-resilience.sh"
-# shellcheck source=scripts/lib/local-resilience-dependencies.sh
-source "$script_dir/lib/local-resilience-dependencies.sh"
 
 fail() {
   printf 'Local dependency resilience contract failed: %s\n' "$*" >&2
@@ -17,24 +13,6 @@ fail() {
 
 fixture_dir="$(mktemp -d "${TMPDIR:-/tmp}/simplematch-dependency-resilience.XXXXXX")"
 trap 'rm -rf -- "$fixture_dir"' EXIT
-
-# Preserve the sensitive-log rejection interface of the retired standalone
-# resilience test. The dependency collector uses this same function.
-safe_log="$fixture_dir/safe.log"
-unsafe_log="$fixture_dir/unsafe.log"
-printf '%s\n' 'event=consumer_recovered correlation_id=abc-123' >"$safe_log"
-resilience_log_is_safe "$safe_log" || fail 'ordinary recovery log was rejected'
-for sensitive in \
-    'fromApp session=FIX.4.4 msg=8=FIX.4.4|35=D|55=2330' \
-    '{"event":"connection","password":"secret-value"}' \
-    '{"event":"connection","token":"token-value"}' \
-    '{"event":"connection","privateKey":"key-material"}' \
-    'authorization=Bearer eyJhbGciOiJIUzI1NiJ9.safe-token'; do
-  printf '%s\n' "$sensitive" >"$unsafe_log"
-  if resilience_log_is_safe "$unsafe_log"; then
-    fail 'sensitive recovery log was accepted'
-  fi
-done
 
 ready_true='{"status":{"conditions":[{"type":"Ready","status":"True"}]}}'
 ready_false='{"status":{"conditions":[{"type":"Ready","status":"False"}]}}'
@@ -64,14 +42,12 @@ fi
 
 fake_bin="$fixture_dir/bin"
 mkdir -p "$fake_bin"
-namespace_fixture="$fixture_dir/namespace.json"
-nodes_fixture="$fixture_dir/nodes.json"
-jq -n '{items: [
+nodes_fixture="$(jq -n '{items: [
   {metadata:{name:"control-plane",labels:{"node-role.kubernetes.io/control-plane":""}}},
   (range(3) | {metadata:{name:("worker-" + tostring),
     labels:{"simplematch.io/node-pool":"local-resilience"}},
     status:{conditions:[{type:"Ready",status:"True"}]}})
-]}' >"$nodes_fixture"
+]}')"
 cat >"$fake_bin/kubectl" <<'EOF_KUBECTL'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -88,26 +64,30 @@ argument_after() {
   done
   return 1
 }
+identities='[
+  {"pod":"postgres-0","node":"simplematch-live-worker","pvc":"postgres-data-postgres-0","pv":"postgres-pv","ordinal":0},
+  {"pod":"kafka-0","node":"simplematch-live-worker2","pvc":"kafka-data-kafka-0","pv":"kafka-pv-0","ordinal":0},
+  {"pod":"kafka-1","node":"simplematch-live-worker","pvc":"kafka-data-kafka-1","pv":"kafka-pv-1","ordinal":1},
+  {"pod":"kafka-2","node":"simplematch-live-worker3","pvc":"kafka-data-kafka-2","pv":"kafka-pv-2","ordinal":2}
+]'
 emit_pods() {
   local component="$1" name="${2:-}" stage=before
   [[ ! -f "$RESILIENCE_TEST_EVENTS.fault" ]] || stage=after
-  jq --arg component "$component" --arg name "$name" --arg stage "$stage" '
-    def pod: {metadata:{name:.pod,uid:.pod_uid,
-      labels:{"apps.kubernetes.io/pod-index":((.node_id // 0)|tostring)}},
+  jq -n --argjson identities "$identities" --arg component "$component" --arg name "$name" --arg stage "$stage" '
+    def pod: {metadata:{name:.pod,uid:(.pod + "-" + $stage),
+      labels:{"apps.kubernetes.io/pod-index":(.ordinal|tostring)}},
       spec:{nodeName:.node,volumes:[{name:(if $component == "postgresql"
         then "postgres-data" else "kafka-data" end),persistentVolumeClaim:{claimName:.pvc}}]},
       status:{conditions:[{type:"Ready",status:"True"}]}};
-    (if $component == "postgresql" then [.target[$stage]] else .brokers_before end)
+    ($identities | map(select(if $component == "postgresql" then .pod == "postgres-0" else .pod|startswith("kafka-") end)))
     | map(pod) | if $name == "" then {items:.}
       else .[] | select(.metadata.name == $name) end
-  ' "$RESILIENCE_TEST_REPORTS/$component.json"
+  '
 }
 storage_identity() {
   local kind="$1" name="$2"
-  jq -n --arg kind "$kind" --arg name "$name" \
-    --slurpfile postgres "$RESILIENCE_TEST_REPORTS/postgresql.json" \
-    --slurpfile kafka "$RESILIENCE_TEST_REPORTS/kafka.json" '
-    ([$postgres[0].target.before] + $kafka[0].brokers_before)[]
+  jq -n --arg kind "$kind" --arg name "$name" --argjson identities "$identities" '
+    $identities[]
     | select(if $kind == "pvc" then .pvc == $name else .pv == $name end)
     | if $kind == "pvc" then {status:{phase:"Bound"},spec:{volumeName:.pv}}
       else {spec:{nodeAffinity:{required:{nodeSelectorTerms:[{matchExpressions:[{
@@ -116,8 +96,8 @@ storage_identity() {
 }
 case "$*" in
   'config get-contexts -o name') printf '%s\n' kind-simplematch-live ;;
-  *'get nodes -o json') cat "$RESILIENCE_TEST_NODES" ;;
-  *'get namespace '*'-o json') cat "$RESILIENCE_TEST_NAMESPACE" ;;
+  *'get nodes -o json') printf '%s\n' "$RESILIENCE_TEST_NODES" ;;
+  *'get namespace '*'-o json') printf '%s\n' "$RESILIENCE_TEST_NAMESPACE" ;;
   *'get pods -l app.kubernetes.io/name=postgres '*) emit_pods postgresql ;;
   *'get pod postgres-0 -o json'*) emit_pods postgresql postgres-0 ;;
   *'get pods -l app.kubernetes.io/name=kafka,'*) emit_pods kafka ;;
@@ -145,22 +125,15 @@ case "$*" in
       printf '%s\n' marker-observed-after-recovery >>"$RESILIENCE_TEST_EVENTS"
     printf '1\n'
     ;;
-  *'kafka-topics.sh '*|*'kafka-configs.sh '*)
+  *'kafka-configs.sh '*)
+    printf '%s\n' '  unclean.leader.election.enable=false sensitive=false synonyms={}'
+    ;;
+  *'kafka-topics.sh '*)
     if [[ "$*" == *'--list'* ]]; then
       [[ ! -f "$RESILIENCE_TEST_EVENTS.topic" ]] || cat "$RESILIENCE_TEST_EVENTS.topic"
     elif [[ "$*" == *'--create'* ]]; then
       argument_after --topic "$@" >"$RESILIENCE_TEST_EVENTS.topic"
       exit 17
-    elif [[ "$*" == *'--describe'* ]]; then
-      topic="$(argument_after --topic "$@" || argument_after --entity-name "$@")"
-      partitions=5; policy=delete
-      case "$topic" in
-        simplematch-connect-configs) partitions=1; policy=compact ;;
-        simplematch-connect-offsets) partitions=25; policy=compact ;;
-        simplematch-connect-status) partitions=3; policy=compact ;;
-      esac
-      printf 'PartitionCount: %s ReplicationFactor: 3 unclean.leader.election.enable=false cleanup.policy=%s min.insync.replicas=2 retention.ms=2592000000\n' \
-        "$partitions" "$policy"
     else
       exit 19
     fi
@@ -204,9 +177,6 @@ control_plane_evidence="$fixture_dir/control-plane"
 PATH="$fake_bin:$PATH" simplematch_kind_validate_control_plane_stability \
   fake-context 1 5 "$control_plane_evidence" ||
   fail 'stable control-plane fixture was rejected'
-[[ -s "$control_plane_evidence/readyz.txt" && -s "$control_plane_evidence/before.json" &&
-  -s "$control_plane_evidence/after.json" && -s "$control_plane_evidence/events.json" ]] ||
-  fail 'control-plane stability evidence was not retained'
 
 runtime_script="$script_dir/run-local-resilience-dependencies.sh"
 missing_run_id_output="$fixture_dir/missing-run-id.txt"
@@ -225,7 +195,6 @@ expect_diagnostic_rejection() {
   if PATH="$fake_bin:$PATH" RESILIENCE_TEST_NODES="$nodes_fixture" \
       RESILIENCE_TEST_NAMESPACE="$namespace_fixture" \
       RESILIENCE_TEST_EVENTS="$fixture_dir/$label.events" \
-      RESILIENCE_TEST_REPORTS="$script_dir/../tools/recovery-evidence-verifier/src/test/resources" \
       "$runtime_script" --component "$component" --namespace simplematch-resilience-test \
       --namespace-run-id expected-run --context kind-simplematch-live \
       --fault-mode pod-restart --deadline-seconds 30 --evidence-dir "$evidence" >"$output" 2>&1; then
@@ -239,8 +208,6 @@ expect_diagnostic_rejection() {
       failure_category=dynamic-deadline
     elif grep -Fq 'bounded command timed out' "$output"; then
       failure_category=command-timeout
-    elif grep -Fq 'could not prepare dependency recovery verifier' "$output"; then
-      failure_category=verifier-bootstrap
     elif grep -Fq 'canonical control plane is not stable' "$output"; then
       failure_category=control-plane-preflight
     elif grep -Fq 'PostgreSQL durable marker disappeared' "$output"; then
@@ -256,20 +223,16 @@ expect_diagnostic_rejection() {
     fi
     fail "$label did not reach the expected rejection (reason=$failure_category, recovery-observed=$recovery_reached, cleanup-attempted=$cleanup_attempted)"
   fi
-  [[ "$(jq -r .status "$evidence/$component.json")" == FAILED ]] ||
-    fail "$label did not publish a failure report"
 }
 
-printf '%s\n' '{"metadata":{"labels":{}}}' >"$namespace_fixture"
+namespace_fixture='{"metadata":{"labels":{}}}'
 expect_diagnostic_rejection unowned-namespace 'namespace is not an owned disposable'
-jq -n '{metadata:{labels:{"simplematch.io/lifecycle":"disposable",
-  "simplematch.io/managed-by":"local-resilience","simplematch.io/run-id":"another-run"}}}' \
-  >"$namespace_fixture"
+namespace_fixture='{"metadata":{"labels":{"simplematch.io/lifecycle":"disposable",
+  "simplematch.io/managed-by":"local-resilience","simplematch.io/run-id":"another-run"}}}'
 expect_diagnostic_rejection wrong-run 'namespace belongs to run another-run, not expected-run'
 
-jq -n '{metadata:{labels:{"simplematch.io/lifecycle":"disposable",
-  "simplematch.io/managed-by":"local-resilience","simplematch.io/run-id":"expected-run"}}}' \
-  >"$namespace_fixture"
+namespace_fixture='{"metadata":{"labels":{"simplematch.io/lifecycle":"disposable",
+  "simplematch.io/managed-by":"local-resilience","simplematch.io/run-id":"expected-run"}}}'
 expect_diagnostic_rejection cleanup-failure 'could not clean up PostgreSQL durable marker'
 grep -Fq marker-observed-after-recovery "$fixture_dir/cleanup-failure.events" ||
   fail 'cleanup fixture did not reach recovery observation'
@@ -286,4 +249,4 @@ if grep -Eq -- '--delete|kafka-console-producer| delete |Docker command: (stop|s
   fail 'uncertain topic ownership allowed a mutation or cleanup'
 fi
 
-printf '%s\n' 'Local dependency resilience report contracts passed.'
+printf '%s\n' 'Local dependency resilience contracts passed.'

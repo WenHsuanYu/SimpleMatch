@@ -48,9 +48,9 @@ jobs:
       - name: Configure Java and Gradle
         uses: ./.github/actions/setup-java-gradle
       - name: Validate supported manifests
-        run: ./gradlew manifestCheck --no-daemon
-      - name: Run live CDC contract check
-        run: ./gradlew verifyCdc --no-daemon
+        run: ./gradlew :tools:kubernetes-tests:manifestTest --no-daemon
+      - name: Verify outbox publication and recovery
+        run: ./gradlew verifyOutboxPublicationAndRecovery --no-daemon
       - name: Retain dependency test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

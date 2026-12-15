@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.util.UUID;
+import com.simplematch.quickfixgateway.fix.PreparedFixSubmission.FixReceipt;
 import org.junit.jupiter.api.Test;
 
 /** Critical-Pod fencing must be distinguishable from optional Unified isolation. */
@@ -174,28 +174,20 @@ class UnifiedMarketDataIsolationAuditTest {
 
   @Test
   void acceptsOnlyRealCorrelatedFixRejectEvidenceDuringTheCriticalPause() throws Exception {
-    final UUID account = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-    final var rejected = (ObjectNode) json.readTree(
-        """
-        {"phase":"SUBMIT","clOrdId":"REJ-UMD270-CRITICAL","accountId":
-          "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","execType":"8","ordStatus":"8",
-          "timeInForce":"3","execId":"fix-reject-1","msgSeqNum":8}
-        """);
+    final var rejected =
+        new FixReceipt("REJ-UMD270-CRITICAL", "O-REJ-UMD270-CRITICAL",
+            "fix-reject-1", '8', '8', 8);
     assertDoesNotThrow(() -> UnifiedMarketDataIsolationAssertions.requirePausedFixRejection(
-        rejected, "UMD270-CRITICAL", account));
-    for (var field : java.util.Map.of("phase", "REPLAY", "clOrdId", "UMD270-CRITICAL",
-        "accountId", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "execType", "0",
-        "ordStatus", "0", "timeInForce", "0", "execId", "").entrySet()) {
-      final var changed = rejected.deepCopy();
-      changed.put(field.getKey(), field.getValue());
+        rejected, "UMD270-CRITICAL"));
+    for (var changed : java.util.List.of(
+        new FixReceipt("UMD270-CRITICAL", rejected.orderId(), rejected.execId(), '8', '8', 8),
+        new FixReceipt(rejected.clOrdId(), rejected.orderId(), rejected.execId(), '0', '8', 8),
+        new FixReceipt(rejected.clOrdId(), rejected.orderId(), rejected.execId(), '8', '0', 8),
+        new FixReceipt(rejected.clOrdId(), rejected.orderId(), "", '8', '8', 8),
+        new FixReceipt(rejected.clOrdId(), rejected.orderId(), rejected.execId(), '8', '8', 0))) {
       assertThrows(AssertionError.class, () ->
           UnifiedMarketDataIsolationAssertions.requirePausedFixRejection(
-              changed, "UMD270-CRITICAL", account), field.getKey());
+              changed, "UMD270-CRITICAL"));
     }
-    final var invalidSequence = rejected.deepCopy();
-    invalidSequence.put("msgSeqNum", 0);
-    assertThrows(AssertionError.class, () ->
-        UnifiedMarketDataIsolationAssertions.requirePausedFixRejection(
-            invalidSequence, "UMD270-CRITICAL", account));
   }
 }

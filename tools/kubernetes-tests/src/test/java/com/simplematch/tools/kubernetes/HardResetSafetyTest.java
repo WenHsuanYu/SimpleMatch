@@ -25,7 +25,7 @@ class HardResetSafetyTest {
     final JsonNode baseline = new ObjectMapper().readTree(
         Files.readAllBytes(fixtures.resolve("baseline.json")));
     assertTrue(baseline.isArray());
-    assertEquals(10, baseline.size());
+    assertEquals(12, baseline.size());
     for (JsonNode scenario : baseline) {
       verifyScenario(root, fixtures, scenario);
     }
@@ -41,6 +41,10 @@ class HardResetSafetyTest {
     for (String file : List.of("hard-reset-local.sh", "manage-simplematch-live.sh",
         "manage-local-registry.sh", "build-local-images.sh", "simplematch-clean-local-disk.sh")) {
       Files.copy(root.resolve("scripts").resolve(file), scripts.resolve(file));
+    }
+    final Path kind = Files.createDirectories(sandbox.resolve("deploy/kind"));
+    for (String file : List.of("local-four-node.yaml", "local-storageclass.yaml")) {
+      Files.copy(root.resolve("deploy/kind").resolve(file), kind.resolve(file));
     }
     for (String command : List.of("bash", "dirname", "grep", "sleep")) {
       Files.createSymbolicLink(bin.resolve(command), findCommand(command));

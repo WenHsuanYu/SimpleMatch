@@ -8,20 +8,17 @@ Changing interfaces does not grant permission to create, update, close, publish,
 
 - GitHub Issue state, assignee, native parent/sub-issue relationship, and dependency edges are the
   executable source of truth.
-- `docs/status/archive/phase-1-capability-inventory.md` retains the original Phase 1 capability
-  baseline and source-scoped evidence. It does not report the current status of
-  ADR-0018 or ADR-0019 implementation. Check the owning Issues and current-source evidence.
 - `docs/reference/transaction-and-consistency-policy.md` owns transaction and consistency rules.
-- `docs/plans/matching-local-safety-and-verification.md` is the single current
-  Local Matching ownership, Kafka/replay, recovery and promotion **requirement,
-  acceptance and progress** record; Issues track work, not competing criteria.
-- `docs/verification/local-production-like-certification.md` owns the current Local final-gate runbook.
-- `docs/archive/taiwan-event-driven-refactor-plan.md` preserves the historical phase, transaction,
-  rollback, and decision plan. S5 retired the acceptance-section structure checker and its CI workflow.
-  The archive is not a current task, status, or release-evidence authority.
-- `tasks.md` is historical navigation. File or update an issue instead of adding a live checkbox.
-- The Taiwan architecture program is #10 and is completed. Future work should use a new issue (or a
-  clearly scoped follow-up), with real prerequisites encoded through GitHub `blocked by` dependencies.
+- `docs/plans/matching-local-safety-and-verification.md` owns the current Local Matching
+  requirements and acceptance criteria; Issues track work and verification results.
+- `docs/verification/local-production-like-certification.md` owns the current L0–L3 Spec
+  acceptance policy and optional aggregate runbook. Implementation tickets close on
+  their required evidence; the owning Spec closes after L3 backend deployment.
+  Preserve genuine implementation dependencies, not unrelated global-gate bookkeeping.
+- Git commits retain change history; record milestone verification and material blockers
+  on the owning Issue, not every individual verification run.
+  Do not maintain parallel history, evidence ledgers or task checklists in repository documents.
+- Use native GitHub `blocked by` relationships for genuine implementation dependencies.
 
 ## Conventions
 

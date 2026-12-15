@@ -46,7 +46,7 @@ units retain the root threshold of 25. The existing test-only advisory
 severity for magic numbers, non-const globals and mixed member visibility
 is unchanged, as are all other checks. Do not pass a root-only
 `--config-file` when relying on inheritance. The CMake report
-target explicitly passes `-warnings-as-errors=-*` so local and hosted
+target explicitly passes `-warnings-as-errors=-*` so local
 reports remain **advisory-only** without disabling enabled checks. Compiler
 errors and tool failures still fail. Formatting remains separate:
 clang-tidy uses `FormatStyle: none`; the Google formatting preset is unchanged.
@@ -62,7 +62,7 @@ cmake --build --preset clang-tidy-report --parallel 2
 ```
 
 The build preset explicitly targets `simplematch_clang_tidy_report`;
-the target is not part of `ALL`, `CTest`, `nativeTest`, or `verifyAll`.
+the target is not part of `ALL`, `CTest`, or `nativeTest`.
 The target builds its Native prerequisites and invokes `run-clang-tidy`
 against the compilation database. It analyzes handwritten
 `matching-engine/src/*.cpp`, `matching-engine/tests/*.cpp`, and the
@@ -85,11 +85,13 @@ cmake --build --preset full-clang-tidy-report --parallel 2
 This second preset is available for fuller coverage. Its dependencies
 are wider than the ordinary `clang-tidy-report` preset.
 
-CI can set `SIMPLEMATCH_EXPECTED_CLANG_TIDY_VERSION` and
-`SIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256` while configuring the analyzer
-preset. Missing tools, a version mismatch or a runner SHA-256 mismatch
-fail configuration before any analyzer execution. These opt-in checks do
-not alter the existing Native, sanitizer or Kafka development presets.
+Use native LLVM 21.1.8 and its matching upstream `run-clang-tidy` from
+the installed toolchain. CMake rejects a missing tool or any other
+clang-tidy version, regardless of older cached version expectations.
+Select the installed executable and runner with
+`SIMPLEMATCH_CLANG_TIDY_EXECUTABLE` and
+`SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE` if an older path is cached.
+Ordinary Native, sanitizer and Kafka presets are unchanged.
 
 You can inspect the configuration and Google formatting without
 changing source files:
@@ -138,89 +140,39 @@ diagnostic evidence, not a completed automated repair.
 
 ## Local reports and proposed fixes
 
-Clang-tidy reports and compilation-database identities belong to the
-run-owned `out/verification/native-clang-tidy/` evidence directory.
+The report target writes LLVM's native `clang-tidy-diagnostics.yaml` in
+the selected build directory, replacing the previous export. Preserve the
+relevant local diagnostics, log, tool version and compilation-database
+identity in the run-owned `out/verification/native-clang-tidy/` evidence
+directory when recording a review.
 Treat every diagnostic as a candidate requiring source review, not a
 proven defect. Review replacement hunks, headers shared by compilation
 units, return-type style and semantic effects before any `-fix`.
 Neither a report nor a proposed automatic edit replaces the mandatory
 Native CTest suite or complete Local certification.
 
-## Enforcement status and next gate
+## Local-only enforcement
 
-The existing Native CI performs `ci-fast` configure, build, and CTest.
-It does not run the analyzer. The separate
-`.github/workflows/ci-native-clang-tidy.yml` workflow runs the full
-Kafka/messaging analyzer preset in **advisory-only** mode on Ubuntu 24.04.
-It pins the LLVM `clang-tidy` 21.1.6 wheel and the matching upstream
-`run-clang-tidy.py` script by SHA-256. That version is
-deliberately distinct from the original local 21.1.8 pilot: a 21.1.8
-`clang-tidy` wheel was not available when the CI pair was selected.
-The workflow does not run `clang-format`. Formatting remains separate.
-The report records the actual enabled checks for its toolchain.
+clang-tidy is a Local development and review
+tool, not a GitHub Actions job or a Gradle verification gate. Native CI
+continues its independent `ci-fast` configure, build and CTest. No Hosted
+analyzer installer, report adapter, upload or replacement workflow remains.
 
-Before analysis, the workflow checks the complete set of Git-tracked
-handwritten C++ translation units against the compilation database using the
-same source filter as `run-clang-tidy`. It requires a successful runner exit
-and a fresh merged YAML export: the pinned runner writes that file only after
-awaiting all selected translation units, including those with no warnings.
-The compilation database must remain unchanged. Generated protobuf
-and third-party translation units remain excluded. The full preset must
-still contain its three generated protobuf units. The enabled check list
-must retain coverage from the seven original approved families (including
-the selected Google checks) and at least 300 checks.
-
-The workflow serves two purposes. GitHub Actions reports tool failures,
-invalid configuration and incomplete analysis. The analyzer step log shows
-**every diagnostic location and message**. Existing clang-tidy warnings
-remain advisory. They do not fail the job or establish a clean baseline.
-
-After a successful analysis, the workflow uploads `native-tidy-report.json`.
-It contains:
-
-- The GitHub run's commit SHA, recorded as metadata without a second checkout comparison.
-- The clang-tidy version, expanded check names, analyzed source paths and
-  digest for the generated compilation database. The checkout commit identifies
-  the owned source and both root and test check policies; the advisory report
-  overrides the strict-test severity policy.
-- The warning count, distinct location count, counts by diagnostic tag,
-  and one repository-relative example for up to ten frequent tags.
-
-Examples are **not** a complete diagnostic inventory. Read the analyzer
-step log to find all warnings. The artifact does not store raw diagnostic
-messages, source excerpts or private payloads. GitHub retains the report
-for 14 days. The workflow does not modify Native source files.
-
-GitHub Actions is the only owner of CI execution status. The evidence-upload
-step uses `if: always()`, so it is attempted even after an earlier step fails.
-Missing evidence fails that step through `if-no-files-found: error`; an upload
-attempt or artifact alone cannot turn an earlier failure into PASS. Read the
-step logs when a job fails.
-The reporter fails the job if source coverage or diagnostic parsing is
-incomplete. A later failure or cancellation can still leave an uploaded
-report. **The GitHub job conclusion is the authoritative execution result.**
-Check the actual run, `head_sha`, job conclusion and report before claiming
-Hosted PASS.
-
-The workflow owns tool installation and supply-chain pinning, including
-PyYAML for the native diagnostic export. CMake verifies the analyzer version
-and official runner SHA-256 and keeps the local report target unchanged.
-The CI helper `tools/native/clang_tidy_ci.py` checks source coverage and
-summarizes LLVM's structured diagnostics using PyYAML. The temporary native
-export is not an uploaded artifact. No step repeats these checks.
-The workflow does not add a separate adapter test file.
-
-Before enabling a blocking Native CI lint gate:
-
-1. Pin the clang-tidy and runner versions used locally and in CI.
-2. Capture check-name lists and findings for both ordinary Native and
-   optional messaging targets.
-3. Classify true positives and false positives, especially for
-   protocol literals, ownership, API boundaries, and hot-path copies.
-4. Select an explicit high-signal initial blocking subset with a
-   negative fixture and an allowed counterpart; avoid blanket `NOLINT`.
-5. Publish a source-aligned report artifact and verify that the gate
-   fails for the selected violation while ordinary CTest remains green.
+For full-source review, compare the selected handwritten translation units
+in the compilation database with the Git-tracked Native source set. Require
+all tracked handwritten C++ translation units exactly once, three generated
+protobuf units in the full database but excluded from analysis, a successful
+native runner exit and a fresh native YAML export. Record the actual
+per-scope enabled check lists, exact clean Git tree (or source/config
+fingerprints) and compilation database digest; verify source/config and
+database remain unchanged through analysis. Retain the
+approved families and at least 300 checks. The ordinary preset is not
+full messaging coverage. Use native Git, compilation database, LLVM check
+lists, diagnostics and exit status rather than a permanent CI report parser.
+Incomplete coverage or compiler/tool failure is not an analysis PASS.
+Existing warnings remain advisory in the report target, and new findings
+require source review and applicable regression evidence. Do not treat
+unchanged warning counts as diagnostic parity or suppress new warnings.
 
 Reference: [C++ Best Practices CMake template](https://github.com/cpp-best-practices/cmake_template).
 The template's current clang-tidy config disables `google-*`; this

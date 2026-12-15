@@ -1,7 +1,9 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Path;
@@ -9,24 +11,21 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 
-/** Pins the Local verifier to the approved artifact and an isolated disposable cluster. */
+/** Pins the Local verifier to the approved artifact and topology. */
 class KubernetesSettingsProfileTest {
   @Test
   @ResourceLock(value = Resources.SYSTEM_PROPERTIES)
-  void defaultsToApprovedArtifactsAndDisposableModeAcrossProfiles() {
+  void defaultsToApprovedLocalArtifactAndTopology() {
     final String evidence = System.getProperty("kubernetesEvidence");
-    final String mode = System.getProperty("kubernetesMode");
     final String day = System.getProperty("kubernetesTradingDay");
     final String profile = System.getProperty("kubernetesTopologyProfile");
     final String delivery = System.getProperty("kubernetesDeliveryManifest");
     try {
       System.setProperty("kubernetesEvidence", "out/verification/settings-contract-test");
       System.setProperty("kubernetesTradingDay", "2026-08-17");
-      System.clearProperty("kubernetesMode");
       System.clearProperty("kubernetesTopologyProfile");
       System.clearProperty("kubernetesDeliveryManifest");
       final var actual = KubernetesSettings.selected();
-      assertEquals(KindMode.DISPOSABLE, actual.mode());
       assertEquals(MatchingTopologyProfile.LOCAL_5_400, actual.topologyProfile());
       assertEquals(Path.of(System.getProperty("verificationRepoRoot"))
           .resolve("config/market-reference/approved/local/2026-08-17/market_reference.json")
@@ -34,19 +33,38 @@ class KubernetesSettingsProfileTest {
 
       System.setProperty("kubernetesTopologyProfile", "STANDARD_15_150");
       assertThrows(IllegalArgumentException.class, KubernetesSettings::selected);
-
-      System.setProperty("kubernetesTopologyProfile", "LOCAL_5_400");
-      System.setProperty("kubernetesMode", "dedicated");
-      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected,
-          "Automated verification must not adopt the canonical shared cluster");
-      System.setProperty("kubernetesMode", "disposable");
-      assertEquals(KindMode.DISPOSABLE, KubernetesSettings.selected().mode());
     } finally {
       restore("kubernetesEvidence", evidence);
-      restore("kubernetesMode", mode);
       restore("kubernetesTradingDay", day);
       restore("kubernetesTopologyProfile", profile);
       restore("kubernetesDeliveryManifest", delivery);
+    }
+  }
+
+  @Test
+  @ResourceLock(value = Resources.SYSTEM_PROPERTIES)
+  void rejectsTelemetryOutsideTheCompleteBackendScenario() {
+    final String evidence = System.getProperty("kubernetesEvidence");
+    final String scenario = System.getProperty("kubernetesScenario");
+    final String telemetry = System.getProperty("kubernetesTelemetry");
+    try {
+      System.setProperty("kubernetesEvidence", "out/verification/settings-contract-test");
+      System.setProperty("kubernetesScenario", "risk-command");
+      System.setProperty("kubernetesTelemetry", "true");
+      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected);
+      System.setProperty("kubernetesScenario", "resting-buy");
+      System.setProperty("kubernetesTelemetry", "invalid");
+      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected);
+      System.clearProperty("kubernetesTelemetry");
+      assertFalse(KubernetesSettings.selected().telemetry());
+      System.setProperty("kubernetesTelemetry", "false");
+      assertFalse(KubernetesSettings.selected().telemetry());
+      System.setProperty("kubernetesTelemetry", "true");
+      assertTrue(KubernetesSettings.selected().telemetry());
+    } finally {
+      restore("kubernetesEvidence", evidence);
+      restore("kubernetesScenario", scenario);
+      restore("kubernetesTelemetry", telemetry);
     }
   }
 

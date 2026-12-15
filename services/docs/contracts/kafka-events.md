@@ -1,10 +1,6 @@
 # Kafka Event Contracts
 
-This is the target contract for cross-service Kafka records under ADR-0018.
-The one five-owner topology and Unified Market Data replacement are accepted but
-not yet fully implemented or certified. The
-[Phase 1 inventory](../../../docs/status/archive/phase-1-capability-inventory.md) retains historical evidence.
-Use the owning GitHub Issues and current source to determine live implementation state.
+This is the contract for cross-service Kafka records under ADR-0018. Use owning GitHub Issues and current source to determine implementation status.
 
 ## Delivery model
 
@@ -32,9 +28,6 @@ pod ordinal. A `matching.events` consumer must verify that the actual Kafka reco
 the `partitionId` carried by the event before it applies a downstream state transition. Consumers
 must not infer total order across partitions.
 
-The historical ADR-0013 `marketdata.events` topic used a `venueMic:symbol` key.
-Its Projection producer sent complete `MarketDataSnapshot` Protobuf values to Streamer.
-This retained legacy contract is not part of the ADR-0018 target topic catalogue.
 Unified Market Data consumes `matching.events` directly and serves PostgreSQL-committed
 last-trade and top-five snapshots over bounded gRPC streams.
 
@@ -248,8 +241,6 @@ backpressure rather than a business rejection or DLQ.
 ## Current Matching topic profile
 
 ADR-0018 selects five fixed Matching partitions across the current configuration.
-The retired fifteen-partition configuration is preserved only in historical
-documentation, not in the active provisioner.
 
 Both Matching topics use:
 
@@ -277,8 +268,7 @@ alone does not certify the Local runtime.
 SimpleMatch has no external production history, but ADR-0018 preserves the existing
 Matching command/event wire values, topic identities, artifact routing and replay
 invariants unless a separate requirement explicitly authorizes a change.
-The retired second `marketdata.events` topic belongs to the legacy Market Data
-pipeline, not the authoritative Matching journals. Within one trading session,
+Within one trading session,
 schema, identity algorithm, Matching algorithm and image digest remain immutable.
 Any authorized new version starts only with a later Open Barrier after all
 producers and critical consumers support it. Historical replay uses the

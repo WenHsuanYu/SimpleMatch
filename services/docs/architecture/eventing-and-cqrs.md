@@ -81,8 +81,7 @@ Unified Market Data is rebuildable and non-critical for trading admission. It mu
 on missing source history, offset gaps, or payload-identity conflicts. Its failure does not
 block Persistence, Account, QuickFIX, or trading admission. Critical Risk/Account CDC metrics
 expose connector lag and outbox age. Each independent event consumer reports its own progress
-and recovery state. Legacy Market Data outbox, connector, and dead-letter procedures remain
-historical evidence, not the accepted Unified Market Data delivery policy.
+and recovery state.
 
 Outbox cleanup is a separate operational action. It is authorized only after a durable CDC
 watermark has passed the configured safety window, and the deletion boundary is narrowed by the

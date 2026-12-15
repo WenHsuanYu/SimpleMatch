@@ -1,5 +1,6 @@
 package com.simplematch.tools.riskmatchinge2e;
 
+import static com.simplematch.tools.riskmatchinge2e.MatchingEventFixtures.cancelledEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -9,7 +10,6 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -50,9 +50,10 @@ class MatchingEventRedeliveryMainTest {
     assertThat(sent.getValue().key()).containsExactly(original.key());
     assertThat(sent.getValue().value()).containsExactly(original.value());
     assertThat(sent.getValue().headers().toArray()).containsExactly(original.headers().toArray());
-    assertThat(evidence).containsEntry("originalOffset", 1L).containsEntry("observedOffset", 2L)
-        .containsEntry("keyBytesEqual", true).containsEntry("valueBytesEqual", true)
-        .doesNotContainKeys("rawPayload", "payloadBase64");
+    assertThat(evidence).containsOnlyKeys("eventId", "observedOffset")
+        .containsEntry("observedOffset", 2L);
+    assertThat(evidence.get("eventId")).isEqualTo(
+        java.util.HexFormat.of().formatHex(original.key()));
   }
 
   @Test
@@ -118,11 +119,11 @@ class MatchingEventRedeliveryMainTest {
 
   private MatchingEventObservationMain.ObservationArguments arguments() {
     return new MatchingEventObservationMain.ObservationArguments("kafka:9092", "matching.events", 4,
-        1, COMMAND, ORDER, Duration.ofSeconds(1), Path.of("build/evidence"), null);
+        1, COMMAND, ORDER, Duration.ofSeconds(1), null);
   }
 
   private ConsumerRecord<byte[], byte[]> record(long offset) {
-    final var event = MatchingEventObservationMainTest.cancelledEvent(
+    final var event = cancelledEvent(
         "2026-08-27-regular", 4, UUID.fromString(COMMAND), ORDER);
     return new ConsumerRecord<>("matching.events", 4, offset,
         event.getEventId().toByteArray(), event.toByteArray());

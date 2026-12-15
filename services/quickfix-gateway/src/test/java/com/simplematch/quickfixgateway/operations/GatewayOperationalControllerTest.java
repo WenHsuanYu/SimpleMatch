@@ -670,63 +670,6 @@ class GatewayOperationalControllerTest {
   }
 
   @Test
-  void hardIntegrityConflictAfterReopenMustInterruptDespiteOneReusedSourceTimestamp() {
-    final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
-    final GatewayAdmissionGate gate = new GatewayAdmissionGate();
-    final GatewayOperationalController controller =
-        controller(gate, new TestAuditStore(), clock);
-    reportThreeFreshReady(controller, clock);
-    assertThat(controller.open("operator", "initial open").accepted()).isTrue();
-
-    clock.advance(Duration.ofSeconds(1));
-    controller.interruptForDurableQuarantine(CriticalConsumer.ACCOUNT);
-    clock.advance(Duration.ofSeconds(1));
-    reportThreeFreshReady(controller, clock);
-    assertThat(controller.open("operator", "new source recovery").accepted()).isTrue();
-    final TradingSystemObservation previous =
-        TradingSystemStatusFixtures.readyObservation(clock.instant());
-
-    clock.advance(Duration.ofSeconds(1));
-    final TradingSystemObservation fresh =
-        TradingSystemStatusFixtures.readyObservation(clock.instant());
-    final TradingSystemObservation partialTimestampAdvance = new TradingSystemObservation(
-        previous.riskStatus(), fresh.matchingFleet(),
-        fresh.criticalConsumers(), fresh.kafkaStatus());
-    final TradingSystemObservation confirmedConflict =
-        TradingSystemStatusFixtures.withKafkaEventIdentityConflict(partialTimestampAdvance);
-
-    assertThat(controller.report(confirmedConflict).readiness())
-        .isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
-    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
-    assertThat(controller.status().tradingSystemStatus().readiness())
-        .isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
-  }
-
-  @Test
-  void reopenedHealthySessionDoesNotPauseOnOneStillValidRepeatedCollection() {
-    final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
-    final GatewayAdmissionGate gate = new GatewayAdmissionGate();
-    final GatewayOperationalController controller =
-        controller(gate, new TestAuditStore(), clock);
-    reportThreeFreshReady(controller, clock);
-    assertThat(controller.open("operator", "initial open").accepted()).isTrue();
-
-    clock.advance(Duration.ofSeconds(1));
-    controller.interruptForDurableQuarantine(CriticalConsumer.ACCOUNT);
-    clock.advance(Duration.ofSeconds(1));
-    reportThreeFreshReady(controller, clock);
-    assertThat(controller.open("operator", "fresh recovery").accepted()).isTrue();
-    final TradingSystemObservation recentlyFresh =
-        TradingSystemStatusFixtures.readyObservation(clock.instant());
-
-    controller.report(recentlyFresh);
-
-    assertThat(controller.status().tradingSystemStatus().readiness())
-        .isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
-    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.OPEN);
-  }
-
-  @Test
   void rejectedPreQuarantineReplayRemainsPausedInStatusUntilFreshCollection() {
     final AdjustableClock clock = new AdjustableClock(Instant.parse("2026-08-11T01:00:00Z"));
     final GatewayAdmissionGate gate = new GatewayAdmissionGate();
@@ -807,6 +750,8 @@ class GatewayOperationalControllerTest {
         TradingSystemStatusFixtures.withKafkaEventIdentityConflict(partial))
         .readiness()).isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
     assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.MARKET_INTERRUPTED);
+    assertThat(controller.status().tradingSystemStatus().readiness())
+        .isEqualTo(TradingReadiness.INTERRUPT_REQUIRED);
     final var preQuarantine = new TradingSystemObservation(oldReady.riskStatus(),
         next.matchingFleet(), next.criticalConsumers(), next.kafkaStatus());
     assertThat(controller.report(

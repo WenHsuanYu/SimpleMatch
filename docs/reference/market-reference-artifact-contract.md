@@ -57,8 +57,7 @@ Risk startup wires the shared validator through
 The [Matching process](../../matching-engine/src/matching_main.cpp) also loads and validates the
 mounted artifact before starting its runtime. This contract supplies their shared input and
 fail-closed validation rules; the builder's successful output alone does not prove workload
-readiness. Source-specific implementation and verification evidence is indexed in the
-[capability inventory](../status/archive/phase-1-capability-inventory.md).
+readiness.
 
 ## Retention and delivery
 

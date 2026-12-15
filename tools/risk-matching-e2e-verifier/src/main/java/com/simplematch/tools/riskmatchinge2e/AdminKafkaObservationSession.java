@@ -165,7 +165,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
   }
 
   @Override
-  public synchronized CloseBarrierEvidence verifyCloseBarriers(
+  public synchronized void verifyCloseBarriers(
       CloseBarrierExpectation expectation) {
     if (!commandsTopic.equals(expectation.before().topic())) {
       throw new IllegalArgumentException("Close Barrier offsets must use " + commandsTopic);
@@ -178,7 +178,7 @@ final class AdminKafkaObservationSession implements KafkaObservationSession {
             expectation.after().offsetMap(),
             deadline);
     requireCommandTopicIdentity(deadline);
-    return KafkaMatchingCommandProbe.validateCloseBarriers(commandsTopic, expectation, observed);
+    KafkaMatchingCommandProbe.validateCloseBarriers(commandsTopic, expectation, observed);
   }
 
   @Override

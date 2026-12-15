@@ -1,6 +1,6 @@
 # PMD quality policy
 
-`./gradlew -q staticAnalysis` runs PMD 7.24.0 and the existing Checkstyle and
+`./gradlew -q check -x test` runs PMD 7.24.0 and the existing Checkstyle and
 SpotBugs gates against **all project-owned Java** in each configured module's
 `src/main/java`, `src/test/java`, and `src/testFixtures/java` source sets. Future
 Java source sets registered with the shared quality plugin receive the same
@@ -19,7 +19,7 @@ enumeration of individual rules: `errorprone`, `bestpractices`, `multithreading`
 `ruleSets = emptyList()` disables Gradle's built-in default lists; `ruleSetFiles` supplies
 this one explicit category policy. Category inclusion deliberately tracks every rule in the pinned PMD version;
 a PMD upgrade may add or deprecate rules and therefore requires review of the resulting
-effective rule set before approval. CI runs the blocking `staticAnalysis` gate;
+effective rule set before approval. CI runs the blocking `check` lifecycle;
 build conventions are verified by real project compilation and analysis tasks.
 
 The Gradle PMD `rulesMinimumPriority` is **2**: priority 1–2 rules
@@ -60,18 +60,19 @@ configured source sets. Error Prone blocks `MissingOverride`, `EqualsGetClass`,
 and `FutureReturnValueIgnored` during Java compilation; generated-source boundaries
 remain outside the gate. PMD dependencies are version-locked
 in every Java module. For the protobuf-contracts module, SpotBugs selects all handwritten
-contract classes, even when their package also contains generated protobuf types. Parsed
-handwritten declarations and bytecode source-file metadata identify the classes to analyze;
-generated class files remain available only for type resolution. `staticAnalysis` depends
-on source-set compilation and all three analyzers for each source set, including fixtures.
+contract classes, even when their package also contains generated protobuf types. Ordinary
+source sets use their native compiled output without parsing declarations or class metadata.
+For mixed source outputs, parsed handwritten declarations and bytecode source-file metadata
+identify the classes to analyze; generated class files remain available only for type resolution.
+Native `check` includes source-set compilation and all three analyzers for each
+source set, including fixtures.
 
 The `MutableStaticState` rule detects non-private, non-final static fields
 when evaluated. It is a narrow source-level encapsulation check, not a general concurrency proof.
 Private mutable static fields and a final reference to a mutable object remain outside its
 predicate. Both it and `AssignmentToNonFinalStatic` have default priority 3
 in PMD 7.24.0 and are not evaluated under the current threshold. Review
-mutable-state ownership by contract; the archived #208 rollout records
-the earlier blocking-rule validation, not current enforcement.
+mutable-state ownership by contract.
 For a separately developer-approved rollback, remove only the affected rule, record the
 reason in the ADR, and rerun the Java quality gates. Do not
 restore a fixed numeric expectation, weaken another rule, or conceal the finding with a
@@ -101,8 +102,7 @@ SpotBugs has five active field-specific `EI_EXPOSE_REP2` entries in its XML
 filter. Two additional `@SuppressFBWarnings` annotations in
 `RiskMatchingScenario.Scenario` target `EI_EXPOSE_REP2` at the record constructor
 and `EI_EXPOSE_REP` at the protobuf message accessor; both document immutable
-protobuf values. No general PMD `//NOPMD` or Java `@SuppressWarnings` exception
-was found in the project-owned Java inventory at this inspection.
+protobuf values. No blanket PMD `//NOPMD` or Java `@SuppressWarnings` exceptions are permitted.
 
 ## Finding disposition
 
@@ -118,8 +118,7 @@ manually enumerated. Medium remains the plugin's default reporting threshold; Ma
 increases analysis effort, memory use and potential findings. Existing failures remain
 blocking, and no blanket baseline or `ignoreFailures` setting is enabled.
 
-SpotBugs mutable-exposure review is tracked by issue #31. The former class-wide
-`EI_EXPOSE_REP`/`EI_EXPOSE_REP2` exclusions were removed. The only retained entries in
+The only entries in
 `config/spotbugs/exclude.xml` are five field-scoped `EI_EXPOSE_REP2` matches for private-final
 infrastructure collaborators: the JDBC template, repository and transaction ports,
 and WAL appender. These references are required Spring/JDBC/WAL protocol collaborators,

@@ -1,6 +1,6 @@
 # SimpleMatch / modern C++ systems baseline.
-# Reference rules: LLVM clang-tidy 22.1.x; CI pins 21.1.6 and local validation
-# uses 21.1.8. Review --list-checks whenever upgrading; wildcards can change.
+# Reference rules: LLVM clang-tidy 22.1.x; Local analysis uses LLVM 21.1.8.
+# Review --list-checks whenever upgrading; wildcards can change.
 #
 # Policy references:
 # https://github.com/ClickHouse/ClickHouse/blob/master/.clang-tidy

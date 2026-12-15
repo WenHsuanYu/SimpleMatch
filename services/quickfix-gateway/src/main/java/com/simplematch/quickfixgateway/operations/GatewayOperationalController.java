@@ -45,8 +45,7 @@ public final class GatewayOperationalController {
         Optional.empty());
   }
 
-  // Explicit policy seam for comparing source-aligned regression traces.
-  GatewayOperationalController(
+  private GatewayOperationalController(
       GatewayAdmissionGate admissionGate,
       TradingSystemStatusEvaluator statusEvaluator,
       GatewayOperationalPolicy policy,

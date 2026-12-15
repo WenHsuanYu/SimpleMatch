@@ -75,5 +75,21 @@
     "mutations": [
       "disposable namespace deletion"
     ]
+  },
+  {
+    "scenario": "create-refuses-existing-other",
+    "runner": "manage-simplematch-live.sh",
+    "arguments": ["create"],
+    "status": 1,
+    "message": "Fresh Kind requires no existing cluster",
+    "mutations": []
+  },
+  {
+    "scenario": "create-discovery-failed",
+    "runner": "manage-simplematch-live.sh",
+    "arguments": ["create"],
+    "status": 1,
+    "message": "cannot list Kind clusters before creation",
+    "mutations": []
   }
 ]

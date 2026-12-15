@@ -219,14 +219,26 @@ if(BUILD_TESTING)
     add_test(NAME native_broker_fixture_cleanup
         COMMAND ${CMAKE_COMMAND} "-DFIXTURE_DIR=${native_fixture_dir}"
                 -DACTION=cleanup -P "${native_fixture_script}")
+    add_test(NAME native_lease_fixture_setup
+        COMMAND ${CMAKE_COMMAND} "-DFIXTURE_DIR=${native_fixture_dir}"
+                -DACTION=lease -P "${native_fixture_script}")
     set_tests_properties(native_broker_fixture_setup PROPERTIES
         LABELS "kafka-integration" FIXTURES_SETUP native_broker TIMEOUT 420)
     set_tests_properties(native_broker_fixture_cleanup PROPERTIES
         LABELS "kafka-integration" FIXTURES_CLEANUP native_broker TIMEOUT 60)
+    set_tests_properties(native_lease_fixture_setup PROPERTIES
+        LABELS "kafka-integration" FIXTURES_SETUP native_lease
+        FIXTURES_REQUIRED native_broker TIMEOUT 60)
     gtest_discover_tests(simplematch_matching_ingress_tests
-        TEST_FILTER "RdkafkaCppApiBrokerTest.*:RdkafkaDriverBrokerTest.*"
+        TEST_FILTER "RdkafkaCppApiBrokerTest.*"
         PROPERTIES LABELS "kafka-integration"
                    FIXTURES_REQUIRED native_broker
+                   ENVIRONMENT "SIMPLEMATCH_NATIVE_FIXTURE_DIR=${native_fixture_dir}"
+                   RESOURCE_LOCK "simplematch_kafka_cpp_api")
+    gtest_discover_tests(simplematch_matching_ingress_tests
+        TEST_FILTER "RdkafkaDriverBrokerTest.*"
+        PROPERTIES LABELS "kafka-integration"
+                   FIXTURES_REQUIRED "native_broker;native_lease"
                    ENVIRONMENT "SIMPLEMATCH_NATIVE_FIXTURE_DIR=${native_fixture_dir}"
                    RESOURCE_LOCK "simplematch_kafka_cpp_api")
   endif()
@@ -245,21 +257,14 @@ if(BUILD_TESTING)
 endif()
 
 # Analyze only translation units in matching-engine, never generated protobuf or vcpkg sources.
-# Keep this separate from ALL, CTest and the normal Native CI build until findings are triaged.
+# Local-only advisory analysis, separate from ALL, CTest and Native CI.
 if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
   find_program(SIMPLEMATCH_CLANG_TIDY_EXECUTABLE
-      NAMES clang-tidy clang-tidy-21 clang-tidy-20 clang-tidy-19 clang-tidy-18 REQUIRED)
+      NAMES clang-tidy-21 clang-tidy REQUIRED)
   find_program(SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE
-      NAMES run-clang-tidy run-clang-tidy-21 run-clang-tidy-20 run-clang-tidy-19 run-clang-tidy-18 REQUIRED)
+      NAMES run-clang-tidy-21 run-clang-tidy REQUIRED)
 
-  # CI pins both the analyzer version and the exact matching LLVM runner script.
-  # Keep the expectations opt-in so other local LLVM releases remain usable.
-  set(SIMPLEMATCH_EXPECTED_CLANG_TIDY_VERSION "" CACHE STRING
-      "Required clang-tidy version for reproducible analyzer runs")
-  set(SIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256 "" CACHE STRING
-      "Required SHA-256 of the run-clang-tidy script")
-  set(SIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON "" CACHE FILEPATH
-      "Python interpreter for the optional CI diagnostic report")
+  set(tidy_required_version "21.1.8")
   foreach(tool_path IN ITEMS
       "${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}"
       "${SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE}")
@@ -267,28 +272,19 @@ if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
       message(FATAL_ERROR "Native clang-tidy executable does not exist: ${tool_path}")
     endif()
   endforeach()
-  if(SIMPLEMATCH_EXPECTED_CLANG_TIDY_VERSION)
-    execute_process(
-        COMMAND "${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}" --version
-        RESULT_VARIABLE tidy_version_exit
-        OUTPUT_VARIABLE tidy_version_output
-        ERROR_VARIABLE tidy_version_error)
-    if(NOT tidy_version_exit EQUAL 0)
-      message(FATAL_ERROR "Native clang-tidy version query failed: ${tidy_version_error}")
-    endif()
-    string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+"
-        tidy_version_actual "${tidy_version_output}")
-    if(NOT "${tidy_version_actual}" STREQUAL "${SIMPLEMATCH_EXPECTED_CLANG_TIDY_VERSION}")
-      message(FATAL_ERROR
-          "Native clang-tidy version mismatch: expected ${SIMPLEMATCH_EXPECTED_CLANG_TIDY_VERSION}, got ${tidy_version_actual}")
-    endif()
+  execute_process(
+      COMMAND "${SIMPLEMATCH_CLANG_TIDY_EXECUTABLE}" --version
+      RESULT_VARIABLE tidy_version_exit
+      OUTPUT_VARIABLE tidy_version_output
+      ERROR_VARIABLE tidy_version_error)
+  if(NOT tidy_version_exit EQUAL 0)
+    message(FATAL_ERROR "Native clang-tidy version query failed: ${tidy_version_error}")
   endif()
-  if(SIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256)
-    file(SHA256 "${SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE}" tidy_runner_sha256)
-    if(NOT "${tidy_runner_sha256}" STREQUAL "${SIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256}")
-      message(FATAL_ERROR
-          "Native run-clang-tidy SHA-256 mismatch: expected ${SIMPLEMATCH_EXPECTED_RUN_CLANG_TIDY_SHA256}, got ${tidy_runner_sha256}")
-    endif()
+  string(REGEX MATCH "[0-9]+[.][0-9]+[.][0-9]+"
+      tidy_version_actual "${tidy_version_output}")
+  if(NOT "${tidy_version_actual}" STREQUAL "${tidy_required_version}")
+    message(FATAL_ERROR
+        "Native clang-tidy version mismatch: expected ${tidy_required_version}, got ${tidy_version_actual}")
   endif()
 
   set(tidy_source_filter "^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(src|tests)/.*[.]cpp$")
@@ -299,13 +295,10 @@ if(SIMPLEMATCH_ENABLE_CLANG_TIDY)
       # Preserve the report-only interface even when the project config is strict.
       "-warnings-as-errors=-*"
       "-source-filter=${tidy_source_filter}"
-      "-header-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(include|src|tests)/")
-  if(SIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON)
-    list(PREPEND tidy_command "${SIMPLEMATCH_CLANG_TIDY_REPORT_PYTHON}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tools/native/clang_tidy_ci.py"
-        "${CMAKE_CURRENT_BINARY_DIR}/compile_commands.json" "${tidy_source_filter}")
-  endif()
+      "-header-filter=^${CMAKE_CURRENT_SOURCE_DIR}/matching-engine/(include|src|tests)/"
+      "-export-fixes=${CMAKE_CURRENT_BINARY_DIR}/clang-tidy-diagnostics.yaml")
   add_custom_target(simplematch_clang_tidy_report
+      COMMAND ${CMAKE_COMMAND} -E rm -f "${CMAKE_CURRENT_BINARY_DIR}/clang-tidy-diagnostics.yaml"
       COMMAND ${tidy_command}
       WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
       COMMENT "Run report-only clang-tidy on handwritten Native C++ sources"

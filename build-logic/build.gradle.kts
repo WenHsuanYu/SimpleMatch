@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     `kotlin-dsl`
-    `java-gradle-plugin`
 }
 
 java {
@@ -26,7 +25,6 @@ dependencyLocking {
 }
 
 dependencies {
-    implementation(gradleApi())
     implementation(libs.asm)
     implementation(platform(libs.spring.boot.bom))
     implementation(libs.flyway.gradle.plugin)
@@ -35,22 +33,13 @@ dependencies {
     implementation(libs.protobuf.gradle.plugin)
     implementation(libs.spring.boot.gradle.plugin)
     implementation(libs.spotbugs.gradle.plugin)
-    compileOnly("javax.inject:javax.inject:1")
 }
 
 gradlePlugin {
     plugins {
-        register("simpleMatchFlywayService") {
-            id = "simplematch.flyway-service"
-            implementationClass = "com.simplematch.gradle.SimpleMatchFlywayServicePlugin"
-        }
         register("simpleMatchSpringService") {
             id = "simplematch.spring-service"
             implementationClass = "com.simplematch.gradle.SimpleMatchSpringServicePlugin"
-        }
-        register("simpleMatchProtobufContracts") {
-            id = "simplematch.protobuf-contracts"
-            implementationClass = "com.simplematch.gradle.SimpleMatchProtobufContractsPlugin"
         }
         register("simpleMatchJavaConventions") {
             id = "simplematch.java-conventions"
@@ -59,10 +48,6 @@ gradlePlugin {
         register("simpleMatchJavaQuality") {
             id = "simplematch.java-quality"
             implementationClass = "com.simplematch.gradle.SimpleMatchJavaQualityPlugin"
-        }
-        register("simpleMatchContractTestFixtures") {
-            id = "simplematch.contract-test-fixtures"
-            implementationClass = "com.simplematch.gradle.SimpleMatchContractTestFixturesPlugin"
         }
     }
 }

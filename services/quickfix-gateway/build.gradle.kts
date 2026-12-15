@@ -1,11 +1,23 @@
 plugins {
     `java-test-fixtures`
     id("simplematch.spring-service")
-    id("simplematch.flyway-service")
-    id("simplematch.contract-test-fixtures")
 }
 
-val testSourceSet = the<JavaPluginExtension>().sourceSets.getByName("test")
+apply(plugin = "org.flywaydb.flyway")
+
+configure<org.flywaydb.gradle.FlywayExtension> {
+    schemas = arrayOf("quickfix_gateway")
+}
+
+val integrationTest = sourceSets.create("integrationTest") {
+    compileClasspath = configurations.testCompileClasspath.get()
+    runtimeClasspath = output + configurations.testRuntimeClasspath.get()
+    resources.srcDir(rootProject.file("shared-java/simplematch-contracts/src/test/resources"))
+}
+
+configurations.named(integrationTest.annotationProcessorConfigurationName) {
+    extendsFrom(configurations.testAnnotationProcessor.get())
+}
 
 dependencies {
     implementation(project(":shared-java:market-reference-contract"))
@@ -19,6 +31,9 @@ dependencies {
     implementation(libs.quickfixj.core)
     implementation(libs.quickfixj.messages.fix44)
 
+    compileOnly(libs.lombok)
+    annotationProcessor(platform(libs.spring.boot.bom))
+    annotationProcessor(libs.lombok)
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 
     testImplementation(testFixtures(project(":shared-java:simplematch-config")))
@@ -31,6 +46,8 @@ dependencies {
     testImplementation("org.springframework:spring-jdbc")
     testImplementation("org.springframework.kafka:spring-kafka-test")
     testFixturesImplementation(platform(libs.spring.boot.bom))
+    testFixturesImplementation(project(":shared-java:market-reference-contract"))
+    testFixturesImplementation(project(":shared-java:simplematch-contracts"))
     testFixturesImplementation(libs.quickfixj.core)
     testFixturesImplementation(libs.quickfixj.messages.fix44)
     testFixturesImplementation(libs.jackson.databind)
@@ -45,11 +62,6 @@ configurations.named("testFixturesApi") {
     }
 }
 
-simpleMatchFlyway {
-    serviceId.set("quickfix-gateway")
-    schemaName.set("quickfix_gateway")
-}
-
 tasks.withType<Test>().configureEach {
     jvmArgs(
         "--enable-native-access=ALL-UNNAMED",
@@ -57,23 +69,21 @@ tasks.withType<Test>().configureEach {
     )
 }
 
-tasks.named<Test>("test") {
+tasks.test {
+    testClassesDirs += integrationTest.output.classesDirs
+    classpath += integrationTest.runtimeClasspath
     filter {
-        excludeTestsMatching("com.simplematch.quickfixgateway.fix.QuickFixCertificationEvidenceTest")
         excludeTestsMatching("com.simplematch.quickfixgateway.fix.QuickFixLiveCertificationTest")
-        excludeTestsMatching(
-            "com.simplematch.quickfixgateway.fix.QuickFixRetainedSessionLiveCertificationTest"
-        )
-        excludeTestsMatching(
-            "com.simplematch.quickfixgateway.fix.QuickFixPreparedSubmissionLiveCertificationTest"
-        )
     }
 }
 
+tasks.testClasses {
+    dependsOn(integrationTest.classesTaskName)
+}
+
 fun Test.configureLiveCertification(testClassName: String) {
-    testClassesDirs = testSourceSet.output.classesDirs
-    classpath = testSourceSet.runtimeClasspath
-    useJUnitPlatform()
+    testClassesDirs = integrationTest.output.classesDirs
+    classpath = integrationTest.runtimeClasspath
     doNotTrackState(
         "Runs against a live FIX endpoint and writes evidence outside Gradle-managed outputs."
     )
@@ -82,35 +92,8 @@ fun Test.configureLiveCertification(testClassName: String) {
     }
 }
 
-tasks.register<Test>("certificationTest") {
-    group = "verification"
-    description = "Runs QuickFIX/J certification-style simulator evidence tests."
-    testClassesDirs = testSourceSet.output.classesDirs
-    classpath = testSourceSet.runtimeClasspath
-    useJUnitPlatform()
-    filter {
-        includeTestsMatching("com.simplematch.quickfixgateway.fix.QuickFixCertificationEvidenceTest")
-    }
-}
-
 tasks.register<Test>("liveCertificationTest") {
     group = "verification"
     description = "Runs the opt-in external QuickFIX gateway live certification."
     configureLiveCertification("com.simplematch.quickfixgateway.fix.QuickFixLiveCertificationTest")
-}
-
-tasks.register<Test>("retainedSessionCertificationTest") {
-    group = "verification"
-    description = "Runs the opt-in retained-session QuickFIX live certification."
-    configureLiveCertification(
-        "com.simplematch.quickfixgateway.fix.QuickFixRetainedSessionLiveCertificationTest"
-    )
-}
-
-tasks.register<Test>("preparedSubmissionCertificationTest") {
-    group = "verification"
-    description = "Runs the opt-in prepared QuickFIX submission certification."
-    configureLiveCertification(
-        "com.simplematch.quickfixgateway.fix.QuickFixPreparedSubmissionLiveCertificationTest"
-    )
 }

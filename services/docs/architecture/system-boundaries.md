@@ -1,10 +1,8 @@
 # System Boundaries
 
-This is the target specification for SimpleMatch topology, ownership, and the end-to-end
+This is the specification for SimpleMatch topology, ownership, and the end-to-end
 trading flow under [ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md).
-The five-owner Unified Market Data target is not yet fully implemented or certified. Check the
-owning GitHub Issues and current-source evidence for execution state. The
-[Phase 1 inventory](../../../docs/status/archive/phase-1-capability-inventory.md) is retained history.
+Check owning GitHub Issues and current-source evidence for execution state.
 
 ## Phase 1 Trading Release boundary
 
@@ -19,8 +17,14 @@ trade/fill storage, market-data streaming, query/read-model, operational admissi
 deployment/security, certification, and pre-release cleanup paths.
 
 A projection or query capability may be non-critical to order admission and Matching without being
-optional for release completion. The excluded market products and business capabilities are listed
-in the [archived Taiwan event-driven refactor plan](../../../docs/archive/taiwan-event-driven-refactor-plan.md#out-of-scope).
+optional for release completion.
+
+The trading scope excludes call auctions, odd-lot, after-hours, emerging-stock, ETF, ETN,
+warrant, derivative, block, auction and tender-offer trading; disposition, altered-trading-method,
+suspended or no-price-limit securities; margin, short sale, securities lending and day-trading
+exemptions; in-place price or quantity amendments, brokerage fees, transaction tax, clearing,
+settlement, KYC, deposits and withdrawals. Client onboarding is separately scoped.
+Live exchange integration, production SLOs and distributed FIX leasing require separate approval.
 
 ## Planes and ownership
 
@@ -45,7 +49,7 @@ flowchart LR
   TPEx[TPEx official sources] --> Builder
   Rules[versioned Phase 1 rules] --> Builder
   Builder --> Final[one independent daily FINAL]
-  Final --> Delivery[immutable ConfigMap or OCI data image]
+  Final --> Delivery[immutable OCI data image]
   Delivery --> Risk[risk-service]
   Delivery --> Matching[matching-0 through matching-4]
 ```
@@ -54,7 +58,7 @@ The final artifact contains `metadata`, normalized `marketRules`, `marketSnapsho
 `routingPolicy`. It covers every Phase 1 eligible XTAI and ROCO regular-board common stock, assigns
 each eligible instrument exactly once, and identifies the exact file bytes by trading day and
 SHA-256. Risk and all Matching owners load the same mounted path at startup. Missing, stale,
-partial, oversized-without-OCI, or mismatched artifacts fail closed.
+partial or mismatched artifacts fail closed.
 
 ## Runtime trading flow
 
@@ -142,5 +146,4 @@ interrupts both. Recovery never reopens automatically.
 Wire fields and topic rules belong in the [Kafka contract](../contracts/kafka-events.md), FIX
 semantics in the [FIX contract](../contracts/fix-gateway.md). Establish current
 implementation evidence from source, effective deployment configuration,
-executable tests and owning Issues; the archived Phase 1 inventory is historical,
-not evidence of present Local certification.
+executable tests and owning Issues.

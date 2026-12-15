@@ -1,6 +1,6 @@
 # Deployment
 
-This document describes the accepted deployment target and retained legacy contracts.
+This document describes the accepted deployment target.
 [ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md)
 defines the target topology. [ADR-0019](../../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md)
 defines database provisioning. Neither decision establishes a completed deployment.
@@ -14,36 +14,22 @@ Run one Local application Pod each for Query, Risk, Account, Persistence, and Un
 Retain the separate two-worker Kafka Connect group for critical Risk and Account outbox capture.
 Unified Market Data reads `matching.events` and commits its projection in PostgreSQL.
 It does not require a second Market Data outbox, Connect group, or Streamer.
-These statements describe the accepted target, not completed source retirement or deployment.
 See [ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md).
 
-The existing Market Data Projection, Streamer, and dedicated Connect path belong to
-the superseded ADR-0013 architecture. Their remaining source and tests have a legacy scope.
-The older `marketdata-streamer-flyway` Job and `latest` consumer reset policy are not
-requirements for the target Unified Market Data service.
-
-Use `./gradlew verifyCdc` for current component-level CDC contract verification.
+Use `./gradlew verifyOutboxPublicationAndRecovery` for current component-level CDC contract verification.
 It starts disposable PostgreSQL, Kafka, and Kafka Connect resources.
 It verifies publication and recovery for the implementation under test.
-Legacy Market Data CDC results do not certify the Unified Market Data target.
 
 ADR-0017 requires Risk runtime Outbox authorization before the first CDC observation.
 ADR-0019 supersedes ADR-0017's role-creation and migration ordering.
 For the accepted target, provision cluster roles before service Flyway V1 migrations.
 Apply scoped grants and create named CDC publications before starting Debezium.
 Use distinct runtime, migrator, and CDC identities. Verify authorization with authenticated sessions.
-Do not use the old privileged Flyway V17 role-creation sequence as the target bootstrap.
-The legacy V17 and `risk-service-runtime-credentials` Job describe earlier Local implementation.
-Their retained tests do not establish the final PostgreSQL provisioning or Secret lifecycle.
 Do not expose passwords in SQL logs, process arguments, or published evidence.
 See [ADR-0019](../../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md).
-The component-level `verifyCdc` owner runs RF1/RF3 dependency and worker
-faults. Its historical ADR-0013 Market Data cases #250 (retained slot) and
-#251 (lost slot) and their exact evidence boundaries belong to the
-[CDC verification guide](../../../docs/verification/cdc-publication-verification.md)
-and the [archived Projection rebuild procedure](archive/marketdata-projection-rebuild.md).
-Neither historical case is a runnable recovery procedure for Unified Market Data;
-use the [Unified Local runbook](unified-market-data-local.md) instead.
+The component-level [CDC verification](../../../docs/verification/cdc-publication-verification.md)
+covers Risk and Account publication. Use the [Unified Local runbook](unified-market-data-local.md)
+for Unified Market Data recovery.
 
 ## Kubernetes target
 
@@ -96,3 +82,5 @@ connector only after it owns authoritative state and durable outbound events.
 Consuming an existing topic does not justify a connector. Connector lag, source outbox age, consumer lag,
 duplicates, retries, quarantine, and dead-letter counts are operational metrics rather than domain
 state.
+
+Query and Gateway use `spring.cloud.kubernetes.secrets.read-type=SINGLE` to preserve named Secret GET-only RBAC. Use the service-named properties keys for multi-key Secrets; do not grant Secret LIST or substitute ConfigMap read-type.

@@ -1,23 +1,24 @@
 # Native verification gates are the acceptance authority
 
-Status: Accepted; Local deployment completion remains blocked by
-[ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md) / #285.
+Status: Accepted; Local acceptance remains subject to the current L0–L3
+policy, runbook and actual source-bound results.
 
 ## Decision
 
 Verification success comes from **executed assertions and native task outcomes**:
 Gradle/JUnit for Java and deployed scenarios, CMake/CTest for Native C++,
 blocking static analysis, manifest validation and focused domain checks.
-Logs and manually assembled JSON reports are diagnostics, not additional
-business-success verdicts. A failed, empty, skipped, filtered-out or
+Logs are diagnostics, not additional business-success verdicts.
+A failed, empty, skipped, filtered-out or
 incompletely cleaned-up required scenario cannot become a PASS through a
 separate report or metadata file.
 
 The ordinary developer Local entry point requires no custom Gradle `-P`
 inputs; exceptional verification should require at most two manually supplied
 values. Necessary toolchain setup, runtime preflight and ownership proofs
-remain mandatory. The messaging-enabled Native test currently uses two
-isolated Kafka fixture values, not an additional bespoke verdict interface.
+remain mandatory. The messaging-enabled Native tests obtain their isolated
+Kafka and Lease fixtures from CTest's native fixture lifecycle without operator
+configuration or an additional bespoke verdict interface.
 
 The project has no pre-release compatibility obligation to obsolete report
 schemas. Do not add duplicate success receipts, snapshot-only comparisons,
@@ -25,55 +26,66 @@ JUnit/Gradle verdict parsers or historical PASS reuse when the owning test
 already observes the behavior. Keep files **required for real subprocess
 coordination, safety identity, reproducible build inputs, pre-send audit or
 bounded failure diagnostics**. Native tool-generated JUnit XML is permitted.
+Retire existing and avoid new verification-generated JSON files, including
+temporary diagnostics, fixtures and handoffs, unless the owner explicitly
+agrees to their necessity. Existing consumers do not establish an exception.
+Native JSON protocol data may be consumed directly without a report file.
 
 ## Current verification ownership
 
-- `verifyAll` selects required Java owners, including approved Local artifact
-  tests, `staticAnalysis`, `manifestCheck`, `nativeTest`, `verifyDependencies`
-  and `verifyKubernetes` through native task dependencies. Formal acceptance
+- Select the required Java owners using native `test` and `check`, the concrete
+  `:tools:kubernetes-tests:manifestTest`, `nativeTest`, database authority tests,
+  `verifyOutboxPublicationAndRecovery` and `:tools:kubernetes-tests:kubernetesTest`
+  at the owning ticket or Spec's decisive seam. Formal acceptance
   requires clean committed and stable source, all required assertions and
   successful run-owned cleanup. Operators enforce source stability and
   serialize fixed-tag runs on a shared Docker daemon without an OS lease. See the
   [Local runbook](../verification/local-production-like-certification.md).
 - `nativeTest` invokes native CMake/CTest with no-tests failure and writes
   native JUnit evidence. Native labels select the approved artifact and Kafka
-  scopes; selected tests fail when required fixtures are missing. Kafka
-  integration tests use CTest `RESOURCE_LOCK` for their shared fixture;
-  unrelated tests may execute in parallel. No custom skip-count monitor.
+  scopes. CTest schedules setup/required/cleanup for the seven real Broker and
+  Lease witnesses, with `RESOURCE_LOCK` for their shared topics. Setup and
+  cleanup failures propagate through CTest; unrelated tests may execute in
+  parallel. No custom skip-count monitor. The temporary Lease API cluster is
+  distinct from business acceptance and must not overlap its Kind lifecycle.
 - Hosted GitHub Actions retains its independent, focused test owners rather
   than claiming complete-Local certification. Workflow failure propagates
   from actual verification tasks. See [Focused CI](../verification/focused-ci-contract.md).
 - CDC test owners assert outbox/Kafka/Connect results directly; final success
-  and failure report JSON files are not mandatory secondary verdicts.
-  Unconsumed pre-send progress writers and their exclusive tests are retired.
+  and failure report JSON files are not acceptance authority.
   See [CDC verification](../verification/cdc-publication-verification.md).
 - Kubernetes Risk, critical consumer, Query, Unified and FIX scenarios retain
   their actual JDBC/Kafka/gRPC/HTTP/FIX/domain assertions in the selected
   JUnit owners; success-only field snapshots are not required to determine
-  acceptance. Failure observations and hand-off files with current consumers
-  remain permitted.
+  acceptance. Any generated JSON file for observations or hand-off requires owner approval.
 
 ## Resource authorization is independent of verdicts
 
-An automated Local Kubernetes verification run owns **only the disposable
-kind cluster it creates**. It must not adopt, reuse or delete a manually
-managed or canonical cluster. A crash or partial creation without sufficient
-platform identity evidence fails closed and requires targeted inspection.
+The Local Kubernetes verification runner uses only the operator-authorized
+`simplematch-local` cluster and explicit operator kubeconfig.
+The fresh-state runner owns only its new scenario namespace,
+not existing developer data or the cluster. Preserve State is a native
+rollout/recovery operation, not another mode. Follow the
+[Local lifecycle](../development/development-workflow.md#incremental-local-kubernetes-development).
+Only the Hosted business runner creates a private disposable cluster. A crash
+or partial creation without sufficient platform identity evidence fails closed
+and requires targeted inspection; never adopt a manually managed cluster.
 
-Namespace teardown requires the exact nonblank UID received from the original
-create response, plus native Kubernetes deletion preconditions. A label,
-resource name or later GET cannot replace that creation authority. Docker
-cleanup requires the original Docker daemon and the exact full container IDs
-captured after successful kind creation and canonical node inventory validation.
-Subsequent inspections must preserve those identities and kind labels. Cleanup
-uses full container IDs, never cluster names as deletion authority. When the
-cluster API is reachable, its original UID must also match. Release of private
-cleanup authority requires observed absence of nodes and recorded volumes after
-deletion; failed reads or residual resources cannot be interpreted as success.
-An ownership refusal is distinct from an operational cleanup failure; neither
-is a successful verification. No additional ownership metadata is persisted.
-Native tool support files (such as kubeconfig, cluster config and lock) remain
-allowed when automatically managed as part of the run.
+Direct namespace teardown outside the disposable kind lifecycle requires the
+exact nonblank UID from creation and native Kubernetes deletion preconditions.
+Require native namespace deletion and rely on native storage reclamation.
+Never force-delete PVs to obtain a passing result. Neither Local nor Hosted
+requires an empty cluster inventory. The persistent path leaves Nodes and
+native image caches intact.
+For Hosted disposable kind, delegate cleanup to `kind delete cluster` with the
+run-specific name, explicit Docker context and private kubeconfig after
+successful creation. Do not adopt or delete an incomplete creation on an
+ownership guess. Separately created Docker fixtures use the original daemon
+and exact full container ID returned at creation. An ownership refusal,
+failed cleanup or unresolved residual resources cannot be a PASS. Preserve
+independent business fault identities, not a generic node/volume inventory.
+Native support files and private fixture coordination are allowed while owned
+by the run; no secondary success verdict is persisted.
 
 ## Kafka Connect readiness and registration
 
@@ -81,9 +93,7 @@ The selected Connect worker REST API is the authoritative observation.
 When registration reaches its REST observation stage, it compares
 **each expected configuration field** against
 `GET /connectors/{name}/config`, and waits for the connector and a nonempty
-**array** of task states to be `RUNNING`. The Market Data Projection
-connector additionally requires exactly one task in its legacy connector
-path; this is not the current Local Unified source. Pause/resume likewise
+**array** of task states to be `RUNNING`. Pause/resume likewise
 requires the connector and every task to reach the requested state.
 Missing, malformed, mixed or failed task states do not converge; an exit
 code or a persisted polling snapshot cannot override actual REST state.
@@ -91,28 +101,18 @@ An initial registration `POST` transport timeout now enters bounded
 read-only reconciliation: the connector must become visible, its configuration
 must match, and every task must reach `RUNNING`. The POST is never retried.
 Other command failures still fail closed, and a timed-out POST does not prove
-registration success. This recovery has focused tests, not a deployed-run PASS.
+registration success.
 
-## Incomplete acceptance
+## Acceptance boundaries
 
-The current `resting-buy` deployment preflight rejects the existing shared
-PostgreSQL credentials for Unified Market Data. The #285 implementation
-must establish per-owner runtime/migrator identities, mTLS, pinned source
-generation and an attested bootstrap/migration/grant sequence before the
-deployed Local acceptance path can run. Do not bypass this guard, narrow test
-selection, or claim a full `verifyAll` PASS from focused tests.
-The Unified Kubernetes image assertion and source SQL now target the dedicated
-image and `unified_market_data` schema. The source oracle compares the
-independently computed provenance SHA-256 with the persisted checkpoint and
-handles the fresh V1 zero-offset checkpoints. Focused tests pass, but the
-Kubernetes snapshot call remains on the legacy plaintext observer despite
-the new mTLS-capable observer API; its run-owned certificates and scenario
-wiring remain blocked by #285. These partial corrections cannot establish
-deployed acceptance or justify skipping required tests.
+Preserve the
+per-owner runtime/migrator identities, mTLS, source generation and
+bootstrap/migration/grant requirements in
+[ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md).
+The Unified source oracle must independently verify provenance and durable
+checkpoints.
+Do not bypass preflight guards, narrow required test selection, or claim a
+full Local PASS from focused tests. The current L0–L3 policy does not
+require a global Fresh Kind campaign for Spec closure.
 The actual Hosted and full Local results remain source- and run-specific;
 an ADR describes required behavior, not an execution receipt.
-
-The detailed migration/retirement rationale and earlier acceptance evidence
-are preserved in the
-[archived transition record](archive/0020-native-verification-migration-record.md).
-They are not current operating requirements.

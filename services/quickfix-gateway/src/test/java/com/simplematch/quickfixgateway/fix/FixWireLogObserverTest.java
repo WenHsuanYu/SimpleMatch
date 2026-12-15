@@ -2,6 +2,7 @@ package com.simplematch.quickfixgateway.fix;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static quickfix.MessageUtils.getStringField;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,12 +34,12 @@ class FixWireLogObserverTest {
             "49=SIMPLEMATCH", "56=CLIENT", "11=C-1", "17=EXEC-1", "37=ORDER-1", "150=0", "39=0");
     log.onIncoming(retransmission);
 
-    final FixWireLogObserver.WireMessage observed =
+    final String observed =
         observer.awaitResentExecutionReport("C-1", 7, "EXEC-1", 1);
-    assertThat(observed.requiredIntegerField(MsgSeqNum.FIELD)).isEqualTo(7);
-    assertThat(observed.requiredField(ExecID.FIELD)).isEqualTo("EXEC-1");
-    assertThat(observed.requiredField(PossDupFlag.FIELD)).isEqualTo("Y");
-    assertThat(observed.requiredField(OrigSendingTime.FIELD)).isEqualTo("20260826-12:00:00.000");
+    assertThat(getStringField(observed, MsgSeqNum.FIELD)).isEqualTo("7");
+    assertThat(getStringField(observed, ExecID.FIELD)).isEqualTo("EXEC-1");
+    assertThat(getStringField(observed, PossDupFlag.FIELD)).isEqualTo("Y");
+    assertThat(getStringField(observed, OrigSendingTime.FIELD)).isEqualTo("20260826-12:00:00.000");
     assertThat(delegate.incomingMessages()).hasSize(2).endsWith(retransmission);
   }
 
@@ -51,7 +52,7 @@ class FixWireLogObserverTest {
     log.onIncoming("35=1\u0001112=recovery-order\u0001");
     log.onIncoming("35=0\u0001112=recovery-order\u0001");
 
-    assertThat(observer.awaitHeartbeat("recovery-order", 1).requiredField(112))
+    assertThat(getStringField(observer.awaitHeartbeat("recovery-order", 1), 112))
         .isEqualTo("recovery-order");
   }
 
@@ -69,16 +70,15 @@ class FixWireLogObserverTest {
   }
 
   @Test
-  void observesTheExactOutgoingResendRangeAndItsWireTime() throws Exception {
+  void observesTheExactOutgoingResendRange() throws Exception {
     final FixWireLogObserver observer = new FixWireLogObserver(new RecordingLogFactory());
     final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
     log.onOutgoing(fixMessage("35=2", "7=6", "16=7"));
     log.onOutgoing(fixMessage("35=2", "7=7", "16=7"));
 
     final var request = observer.awaitSentResendRequest(7, 1);
-    assertThat(request.requiredIntegerField(7)).isEqualTo(7);
-    assertThat(request.requiredIntegerField(16)).isEqualTo(7);
-    assertThat(request.observedAtEpochMs()).isPositive();
+    assertThat(getStringField(request, 7)).isEqualTo("7");
+    assertThat(getStringField(request, 16)).isEqualTo("7");
   }
 
   private String fixMessage(String... fields) {

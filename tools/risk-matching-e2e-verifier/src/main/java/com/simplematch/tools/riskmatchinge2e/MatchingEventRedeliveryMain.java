@@ -2,12 +2,10 @@ package com.simplematch.tools.riskmatchinge2e;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.contracts.matching.runtime.v1.CancellationReason;
-import java.nio.file.Files;
-import java.security.MessageDigest;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -34,14 +32,18 @@ public final class MatchingEventRedeliveryMain {
     final var consumer = new KafkaConsumer<byte[], byte[]>(
         MatchingEventObservationMain.consumerProperties(arguments));
     final var producer = new KafkaProducer<byte[], byte[]>(producerProperties(arguments));
+    final Map<String, Object> evidence;
     try {
-      final var evidence = redeliver(arguments, consumer, producer);
-      Files.createDirectories(arguments.evidenceDir());
-      new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(
-          arguments.evidenceDir().resolve("redelivery.json").toFile(), evidence);
+      evidence = redeliver(arguments, consumer, producer);
     } finally {
       producer.close(Duration.ofSeconds(5));
       consumer.close(CloseOptions.timeout(Duration.ofSeconds(5)));
+    }
+    final var output = System.out;
+    output.write((new ObjectMapper().writeValueAsString(evidence) + "\n")
+        .getBytes(StandardCharsets.UTF_8));
+    if (output.checkError()) {
+      throw new IOException("Could not emit the Matching redelivery observation");
     }
   }
 
@@ -67,7 +69,7 @@ public final class MatchingEventRedeliveryMain {
         || !Arrays.equals(original.headers().toArray(), repeated.headers().toArray())) {
       throw new IllegalStateException("independently read redelivery contains conflicting bytes");
     }
-    return redeliveryEvidence(original, repeated, observation);
+    return Map.of("eventId", observation.eventId(), "observedOffset", repeated.offset());
   }
 
   private static MatchingEventObservationMain.Observation requireCancellation(
@@ -91,24 +93,6 @@ public final class MatchingEventRedeliveryMain {
         || published.offset() <= original.offset()) {
       throw new IllegalStateException("redelivery did not create a new same-partition record");
     }
-  }
-
-  private static Map<String, Object> redeliveryEvidence(ConsumerRecord<byte[], byte[]> original,
-      ConsumerRecord<byte[], byte[]> repeated, MatchingEventObservationMain.Observation observation)
-      throws Exception {
-    final Map<String, Object> evidence = new LinkedHashMap<>();
-    evidence.put("topic", repeated.topic());
-    evidence.put("partition", repeated.partition());
-    evidence.put("originalOffset", original.offset());
-    evidence.put("publishedOffset", repeated.offset());
-    evidence.put("observedOffset", repeated.offset());
-    evidence.put("eventId", observation.eventId());
-    evidence.put("payloadSha256", observation.payloadSha256());
-    evidence.put("keySha256", HexFormat.of().formatHex(
-        MessageDigest.getInstance("SHA-256").digest(repeated.key())));
-    evidence.put("keyBytesEqual", true);
-    evidence.put("valueBytesEqual", true);
-    return Map.copyOf(evidence);
   }
 
   private static ConsumerRecord<byte[], byte[]> readExact(Consumer<byte[], byte[]> consumer,

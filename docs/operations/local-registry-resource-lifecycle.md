@@ -6,6 +6,12 @@ This document describes the staged local-lab design implemented by the repositor
 
 ## 1. Cleanup ownership and ordering
 
+Apply the [Local lifecycle](../development/development-workflow.md#incremental-local-kubernetes-development)
+before creating or reusing a Kind environment. Resolve retained diagnostics
+and ownership explicitly; serialize fixed-tag runs and never automatically
+remove an existing cluster to free resources. Host FD/inotify tuning is a separate
+operator decision based on resource attribution, not routine cleanup.
+
 ### Exact resource cleanup
 
 Before image cleanup, inventory host Docker images, node containerd content, and registry manifests, tags, and digests.
@@ -16,7 +22,12 @@ For manual cleanup, remove only verified RETIRE images, exact stopped run-owned 
 Recheck each identity and its references immediately before removal.
 Verify the remaining inventory and record removed identities.
 
-### Routine cleanup with cluster-wide CRI pruning
+### Exceptional explicit cleanup with cluster-wide CRI pruning
+
+Normal application updates rely on kubelet image GC, not a prune after
+each rollout. The following existing path is for explicitly authorized
+resource cleanup when ordinary GC is insufficient or immediate recovery
+of idle disk space is necessary; it is not part of the development loop.
 
 Agents may run the default cleanup path of [`scripts/simplematch-clean-local-disk.sh`](../../scripts/simplematch-clean-local-disk.sh)
 when the authorized cleanup scope includes the selected Compose project, disposable namespaces, and unused CRI images on the target cluster.
@@ -216,31 +227,45 @@ For Matching, registry mode uses the registry OCI manifest digest as runtime/ses
 
 ## Complete-local verification boundary
 
-Issue #202 S5 P5b removed the standalone Shell certification and its phase graph.
-`./gradlew --no-daemon verifyAll` is the complete-local verification entry.
+The [L0–L3 Spec acceptance policy](../verification/local-production-like-certification.md#spec-level-acceptance-policy)
+governs ticket closure, compatible evidence, deployment isolation and normal
+cache reuse. Select native entry points according to the owning Spec.
 Formal verification requires a clean committed Git revision and stable source
 throughout the run. Operators serialize runs sharing the fixed verification-local
 tag on a Docker daemon; no OS lease is acquired. Native tasks select the
 required profiles and report failures. Artifact and business image identity
 checks remain mandatory. Focused dirty-source tests are not formal acceptance.
-The selected Kubernetes owner prepares its required images and disposable resources.
-See the [retirement contract](../verification/archive/local-certification-phase-dag.md).
-The old aggregate's Compose phases and transport matrix are no longer a completion gate.
-Legacy focused CDC diagnostics may inspect compatible retained evidence, but cannot
-upgrade it to complete-local PASS.
+The selected Kubernetes owner prepares its required images and run-owned namespace resources.
 
 ## 6. Kubelet image-cache policy
 
 After the registry/digest path is established, the canonical local kind cluster configures local-only kubelet image GC:
 
 ```text
-imageMinimumGCAge: 10m0s
-imageMaximumGCAge: 24h0m0s
+imageMinimumGCAge: 2m0s
+imageMaximumGCAge: 0s
 imageGCHighThresholdPercent: 80
 imageGCLowThresholdPercent: 70
 ```
 
-`manage-simplematch-live.sh verify` reads the effective kubelet config from all four canonical nodes and fails on drift. This policy complements explicit namespace/PV teardown and CRI image pruning; it does not replace lifecycle correctness.
+`manage-simplematch-live.sh verify` reads the effective kubelet config from all four canonical nodes and fails on drift. The Local operator and Hosted Kind owner also use
+[`deploy/kind/local-four-node.yaml`](../../deploy/kind/local-four-node.yaml)
+at cluster creation. Effective settings on an existing cluster must not be
+inferred from the file alone.
+
+Native [kubelet image GC](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
+is the normal node-cache lifecycle owner. Pressure-based collection targets
+70% after crossing 80%; the owner selected the upstream age defaults
+(minimum two minutes, no maximum age). Unused images are not collected
+solely because of age. Kubelet checks periodically and protects in-use
+images. The thresholds are not a storage quota
+or a guarantee of immediate reclamation. Containerd may retain shared
+layers and snapshots until references disappear. GC does not remove
+host Docker images, build caches, registry content or application PVCs.
+Direct-import development must be able to reload a needed image before
+replacement; registry-backed workloads can pull their retained digest.
+Do not change the policy or rebuild a protected cluster just to reclaim
+space; use the existing authorized cleanup path only when justified.
 
 The live registry smoke is the reliability gate for this ordering. It creates the real 1-control-plane/3-worker cluster, establishes the clean baseline, publishes a canonical Matching image through the real publisher, renders the real digest lock, schedules a digest-backed Pod to one worker, and verifies that only the scheduled worker acquires the application repository.
 

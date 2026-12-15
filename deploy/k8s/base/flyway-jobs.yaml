@@ -34,18 +34,21 @@ spec:
             - name: FLYWAY_DEFAULT_SCHEMA
               value: account_service
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/flyway/sql/account-service/migration/account-service,filesystem:/flyway/sql/account-service/authorization/account-service,filesystem:/flyway/common
+              value: filesystem:/flyway/sql/account-service/migration/account-service,filesystem:/flyway/common
             - name: FLYWAY_CREATE_SCHEMAS
               value: "false"
-            - name: FLYWAY_BASELINE_ON_MIGRATE
-              value: "false"
-            - name: FLYWAY_CLEAN_DISABLED
-              value: "true"
             - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
               value: "true"
-          envFrom:
-            - secretRef:
-                name: account-service-owner-migration-secrets
+            - name: FLYWAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: account-service-owner-migration-secrets
+                  key: FLYWAY_URL
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: account-service-owner-migration-secrets
+                  key: FLYWAY_PASSWORD
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -95,18 +98,21 @@ spec:
             - name: FLYWAY_DEFAULT_SCHEMA
               value: risk_service
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/flyway/sql/risk-service/migration/risk-service,filesystem:/flyway/sql/risk-service/authorization/risk-service,filesystem:/flyway/common
+              value: filesystem:/flyway/sql/risk-service/migration/risk-service,filesystem:/flyway/common
             - name: FLYWAY_CREATE_SCHEMAS
               value: "false"
-            - name: FLYWAY_BASELINE_ON_MIGRATE
-              value: "false"
-            - name: FLYWAY_CLEAN_DISABLED
-              value: "true"
             - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
               value: "true"
-          envFrom:
-            - secretRef:
-                name: risk-service-owner-migration-secrets
+            - name: FLYWAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: risk-service-owner-migration-secrets
+                  key: FLYWAY_URL
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: risk-service-owner-migration-secrets
+                  key: FLYWAY_PASSWORD
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -156,18 +162,21 @@ spec:
             - name: FLYWAY_DEFAULT_SCHEMA
               value: persistence
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/flyway/sql/persistence/migration/persistence,filesystem:/flyway/sql/persistence/authorization/persistence,filesystem:/flyway/common
+              value: filesystem:/flyway/sql/persistence/migration/persistence,filesystem:/flyway/common
             - name: FLYWAY_CREATE_SCHEMAS
               value: "false"
-            - name: FLYWAY_BASELINE_ON_MIGRATE
-              value: "false"
-            - name: FLYWAY_CLEAN_DISABLED
-              value: "true"
             - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
               value: "true"
-          envFrom:
-            - secretRef:
-                name: persistence-owner-migration-secrets
+            - name: FLYWAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: persistence-owner-migration-secrets
+                  key: FLYWAY_URL
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: persistence-owner-migration-secrets
+                  key: FLYWAY_PASSWORD
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -217,18 +226,21 @@ spec:
             - name: FLYWAY_DEFAULT_SCHEMA
               value: query_service
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/flyway/sql/query-service/migration/query-service,filesystem:/flyway/sql/query-service/authorization/query-service,filesystem:/flyway/common
+              value: filesystem:/flyway/sql/query-service/migration/query-service,filesystem:/flyway/common
             - name: FLYWAY_CREATE_SCHEMAS
               value: "false"
-            - name: FLYWAY_BASELINE_ON_MIGRATE
-              value: "false"
-            - name: FLYWAY_CLEAN_DISABLED
-              value: "true"
             - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
               value: "true"
-          envFrom:
-            - secretRef:
-                name: query-service-owner-migration-secrets
+            - name: FLYWAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: query-service-owner-migration-secrets
+                  key: FLYWAY_URL
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: query-service-owner-migration-secrets
+                  key: FLYWAY_PASSWORD
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -278,18 +290,21 @@ spec:
             - name: FLYWAY_DEFAULT_SCHEMA
               value: quickfix_gateway
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/flyway/sql/quickfix-gateway/migration/quickfix-gateway,filesystem:/flyway/sql/quickfix-gateway/authorization/quickfix-gateway,filesystem:/flyway/common
+              value: filesystem:/flyway/sql/quickfix-gateway/migration/quickfix-gateway,filesystem:/flyway/common
             - name: FLYWAY_CREATE_SCHEMAS
               value: "false"
-            - name: FLYWAY_BASELINE_ON_MIGRATE
-              value: "false"
-            - name: FLYWAY_CLEAN_DISABLED
-              value: "true"
             - name: FLYWAY_FAIL_ON_MISSING_LOCATIONS
               value: "true"
-          envFrom:
-            - secretRef:
-                name: quickfix-gateway-owner-migration-secrets
+            - name: FLYWAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: quickfix-gateway-owner-migration-secrets
+                  key: FLYWAY_URL
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: quickfix-gateway-owner-migration-secrets
+                  key: FLYWAY_PASSWORD
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

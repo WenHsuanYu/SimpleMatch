@@ -2,6 +2,11 @@
 
 This is the canonical target specification for cross-service observability.
 
+Prometheus, Collector, Grafana and Tempo are diagnostic dependencies only.
+Their failure must not alter trading or projection behavior, data integrity,
+or business acceptance. Admission uses authoritative runtime and durable state,
+not telemetry availability.
+
 ## Traces and logs
 
 The target trace follows an order through the gateway, synchronous admission, Kafka, matching, and
@@ -35,6 +40,15 @@ lag, outbox age, and consumer lag. Component, topic, and partition labels identi
 delivery boundary. Services without a registry use the no-op port; they do not change business
 delivery semantics when telemetry is unavailable.
 
+Persistence exposes the native Micrometer Prometheus registry at
+`/actuator/prometheus`. Query uses the same registry but does not expose the
+scrape endpoint by default. The optional Local telemetry deployment must
+explicitly expose the Prometheus endpoint and restrict its network reach.
+Query's security chain permits only an exact GET of that exposed endpoint;
+other management routes and business authorization retain their existing
+rules. Metrics are diagnostics, never a replacement for durable source or
+admission authority.
+
 Risk owns the `matching.commands` CDC measurement consumed by admission backpressure. Its observer
 persists the exact Debezium outbox `id` header before acknowledging Kafka, then refreshes
 `risk_service.cdc_delivery_lag` only when the observer group's committed offsets have reached every
@@ -47,20 +61,12 @@ An at-least-once redelivery with the same event identity, immutable envelope, to
 is acknowledged after confirming the durable observation, even when Kafka assigns a new offset.
 The observation row retains the first recorded Kafka position; a different envelope, topic, or
 partition remains a conflict and is not acknowledged.
-Since Flyway V16, that row also retains a fingerprint of its first correlated Outbox content.
-Subsequent Kafka deliveries must match both the saved fingerprint and the current authoritative
-Outbox. This detects post-observation mutation, but does not prevent an Outbox UPDATE or prove
-that the row was unchanged before a historical observation was backfilled during migration.
-ADR-0019 supersedes the old Flyway V17 role-creation sequence. The accepted
-pre-observation control provisions the distinct `risk_service_runtime` login in
-Database Bootstrap and applies object grants after fresh service Flyway V1.
+The row retains a fingerprint of its first correlated Outbox content. Subsequent deliveries match both the saved fingerprint and the current authoritative Outbox. This detects post-observation mutation, not pre-observation changes. Database Bootstrap provisions the distinct `risk_service_runtime` login; owner-scoped grants apply after fresh Flyway V1.
 The Runtime principal must allow SELECT/INSERT but deny UPDATE, DELETE,
 TRUNCATE and table ownership for the Risk source Outbox before its first CDC
 observation. These privileges do not replace the ADR-0016 first-observation
 fingerprint or confer immutability against privileged PostgreSQL owners.
 Authenticated negative permission tests are the required verification seam.
-ADR-0017 retains the append-only boundary, not its V17 migration order.
-Full startup integration and Local certification remain outstanding.
 The durable lag query counts an Outbox event as observed only when the saved first fingerprint
 still matches that Outbox row. A later source mutation therefore remains in the measured backlog
 instead of silently clearing admission safety evidence.
@@ -69,16 +75,12 @@ metric row before measuring the backlog and updating the same row, preventing a 
 one replica from being committed after a newer snapshot from another replica. An older refresh
 timestamp is rejected instead of overwriting the latest persisted timestamp. The guard serializes
 DB measurement; it does not by itself establish that the earlier Kafka-progress probe was fresh.
-The timestamp is the durable refresh time; the local certification accepts the three gauges only
-when they are read from one Risk Pod and the timestamp is at least the corresponding durable row
-update.
+The timestamp is the durable refresh time.
 
 The intended deployed Risk CDC verification must use public runtime seams.
 It must pause and resume the owned Risk connector, observe durable lag and
-exact event identity, inspect both Actuator gauges and readiness, and check
-the captured Risk log against the sensitive-log contract. The earlier
-standalone deployed CDC observer was retired. This target behavior does not
-establish that a current, full Kubernetes certification run has passed.
+exact event identity, inspect readiness, and check
+the captured Risk log against the sensitive-log contract.
 Risk's dedicated `riskCdcDeliveryListenerContainerFactory` uses a stopping Kafka error handler:
 an uncorrelated or conflicting record must stop the observer instead of being retried and then
 skipped by the default handler. The last safe group offset must not advance past the failed

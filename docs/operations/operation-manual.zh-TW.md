@@ -16,9 +16,16 @@ SimpleMatch 的操作流程分成三個層級，先判斷自己正在做哪一�
 
 ### 1.2 Repository-owned local lab
 
-可重用的本機 resilience lab 是 `simplematch-live` kind cluster，加上 repository-owned local OCI registry。cluster 拓撲固定為一個 tainted control-plane 加三個 worker，並由 repository script 驗證 labels、StorageClass、PV node affinity、registry 整合與 kubelet image GC policy。此 cluster 不等於目前完整認證的預設執行環境。
+本機環境統一使用長期保留的 `simplematch-local`，一個 tainted control-plane 加三個 worker，不再另建專用驗收叢集。需要全新 Kubernetes 基礎設施時，由操作者以原生 Kind 命令建立。只有 Hosted runner 保留一次性的自有叢集。共用固定 Tag 的驗收由操作者序列執行；其他叢集、Namespace 與 PV 不構成驗收限制，叢集名稱並非 ownership 證據。
 
-此環境適用於獲授權的 Matching E2E、resilience 與資源生命週期驗證。完整 Local `verifyAll` 現在要求 `kubernetesMode=disposable`，另建具備 run ownership 的 disposable kind cluster；不得以操作本 canonical cluster 代替。
+**先做這四件事：**
+
+1. 第一次建立：依 [Persistent Local cluster](../verification/local-production-like-certification.md#persistent-local-cluster) 使用原生 kind/kubectl 建立 Nodes 與 StorageClass。不要接管或刪除其他叢集。
+2. 全新業務驗收：執行 `./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy`。JUnit 自動初始化新 Namespace、Kafka、PG、Flyway、Connect、PVC 與 Open Barrier；完成後刪除自己建立的 Namespace，儲存資源由原生 StorageClass 回收，保留 Nodes。下一次執行同一命令即可重用 Nodes。
+3. 保留業務狀態：若已經有明確擁有的開發部署，只建置變更的 Image，使用原生 Kind import 和 Kubernetes rollout 替換該服務。不要執行 Fresh State 驗收來更新既有部署。既有開發資料不屬於 Fresh State 驗收的清理範圍，不得自動重設。
+4. 全新基礎設施驗收：取得操作者授權後，依第一次建立的步驟建立叢集，再執行所需驗收。Local 部署驗收亦重用該叢集；不再提供 `kubernetesMode`。Native broker-only 測試不需要 Kind，只有 Driver 的 Lease 測試需要此叢集。
+
+目前自動驗收不是長期開發 Backend 的部署入口：測試結束後業務資源會清理。已部署的開發環境才可進行 Preserve State rollout；不得將測試憑證／資源留存當作正式開發環境。工程原則見 [Local 生命週期與增量部署](../development/development-workflow.md#incremental-local-kubernetes-development)。下文歷史 canonical lab `simplematch-live` 與 registry 命令只供已授權的舊環境操作，不是建立新預設環境的步驟。
 
 ### 1.3 Staging / production promotion template
 
@@ -144,14 +151,12 @@ digest 的業務身分檢查，不能只憑標籤宣告通過。
 | 準備 Kubernetes images | `scripts/prepare-local-kubernetes-images.sh` |
 | 發布 images 並產生 digest lock | `scripts/publish-local-images.sh` |
 | Render local Kubernetes manifest | `scripts/render-local-kubernetes-manifest.sh` |
-| S5 complete-local 驗收 | `./gradlew verifyAll`（原生任務與業務斷言決定結果） |
-| Rendered manifest checks | `./gradlew manifestCheck` |
+| S5 complete-local 驗收 | 依 Spec 選擇第 12 節的原生驗證入口 |
+| Rendered manifest checks | `./gradlew :tools:kubernetes-tests:manifestTest` |
 | Runtime recovery diagnostics | 使用第 13 節的 property-specific focused runners |
 | 資源報告 | `scripts/local-resource-report.sh` |
 | 日常清理 | `scripts/simplematch-clean-local-disk.sh` |
 | 專案 hard reset | `scripts/hard-reset-local.sh` |
-
-`scripts/archive/` 保存的是重構期間用來固定 shell 結構或 delegation contract 的歷史 development checks，不是正常 operator entry point。
 
 ---
 
@@ -171,12 +176,11 @@ digest 的業務身分檢查，不能只憑標籤宣告通過。
 ./gradlew -q :services:account-service:test
 ```
 
-QuickFIX runtime 有額外 certification tests：
+QuickFIX runtime 的 socket、TLS 與 recovery 驗證已包含於一般測試：
 
 ```bash
 ./gradlew --no-daemon \
-  :services:quickfix-gateway:test \
-  :services:quickfix-gateway:certificationTest
+  :services:quickfix-gateway:test
 ```
 
 ### 4.2 Static analysis
@@ -184,7 +188,7 @@ QuickFIX runtime 有額外 certification tests：
 Repository-level Java quality gate：
 
 ```bash
-./gradlew --no-daemon -q staticAnalysis
+./gradlew --no-daemon -q check -x test
 ```
 
 此 gate 由 repository build logic 統一 Checkstyle、PMD、SpotBugs 與 Error Prone policy。不要因為單一 module 可編譯就跳過 quality gate。
@@ -259,19 +263,8 @@ Builder 將當日 symbol 獨立分配給五個 Owner，輸出 canonical JSON、
 
 ### 6.2 Certification 明確指定 trading day
 
-目前 Local `verifyKubernetes` 的 trading day 透過 Gradle property
+目前 Local `:tools:kubernetes-tests:kubernetesTest` 的 trading day 透過 Gradle property
 `-PkubernetesTradingDay=YYYY-MM-DD` 選擇，並須與核准的 FINAL artifact 一致。
-以下是**已退役 Shell aggregate 的歷史環境變數範例**，只供追溯，
-不是目前 `verifyAll` 的有效輸入，請勿複製為現行 Local 驗證設定：
-
-```bash
-export SIMPLEMATCH_CERTIFICATION_TRADING_DAY=2026-08-11
-export SIMPLEMATCH_MARKET_REFERENCE_DELIVERY_MANIFEST=\
-tools/market-reference-builder/data/2026-08-11/delivery/manifest.yaml
-```
-
-現行 Local 使用選定的 approved delivery 與 Gradle `kubernetesTradingDay`，
-不應藉修改上述退役變數來切換 artifact。
 
 ---
 
@@ -308,8 +301,7 @@ verify 與 cleanup 都必須保留上述 `DOCKER_HOST`。若要操作 native `/v
 ### 7.1 首次建立
 
 這會建立共用 canonical kind cluster、連接 registry 並更動本機
-Kubernetes context／resource baseline，**不是本輪 Local `verifyAll`
-的 disposable 驗證步驟**。執行前先確認 Docker daemon、
+Kubernetes context／resource baseline，**不是本輪 Local disposable 驗證步驟**。執行前先確認 Docker daemon、
 同名 cluster／registry inventory 與其他工作負載的權責，
 取得工作站擁有者對這次建立的明確授權；不得僅因手冊列出命令就執行。
 
@@ -336,9 +328,10 @@ bash scripts/manage-simplematch-live.sh create
 kubectl config use-context kind-simplematch-live
 ```
 
-這是 reusable canonical lab 的 context，不是完整 Local `verifyAll`
-要求使用的叢集。Kubernetes 驗證使用 `kubernetesMode=disposable`，
-由測試擁有者建立具唯一 run identity 的 disposable kind cluster。
+這是受保護的舊 canonical lab context，不是目前預設驗證目標。
+新 `simplematch-local` 請依第 1.2 節建立，使用明確 kubeconfig/context。
+Local 部署驗收重用操作者授權的 `simplematch-local`；
+既有 lab 不得被自動接管、停止或刪除。
 
 ### 7.2 驗證既有 cluster
 
@@ -554,16 +547,11 @@ bash scripts/render-local-kubernetes-manifest.sh \
 
 ---
 
-## 12. S5 complete-local verification
+## 12. Complete Local verification
 
-Issue #202 已移除原本獨立的 62-phase Shell certification runner。
-目前完整本機驗收的唯一選取入口：
+依各 Issue／Spec 的 L0–L3 契約，選擇 [原生驗證入口](../verification/local-production-like-certification.md#native-verification-entry-points)，不另設全域 aggregate。
 
-```bash
-./gradlew --no-daemon verifyAll
-```
-
-依 2026-12-09 的 #310 修訂，保留既有 `KAFKA_OPTS`；Local 不再強制
+保留既有 `KAFKA_OPTS`；Local 不強制
 啟用 NMT、`jcmd` 或蒐集 cgroup/RSS/OOM 歷史。資源 requests/limits
 仍為部署配置，實際工作負載、業務及故障恢復測試必須完成。Hosted CI
 與 CDC fixture 亦不再強制 NMT；CDC 保留呼叫者既有選項。參見
@@ -571,40 +559,13 @@ Issue #202 已移除原本獨立的 62-phase Shell certification runner。
 
 執行前先完成[部署測試預檢](../development/development-workflow.md#deployment-tests)。
 正式驗證必須從乾淨且已提交的 Git revision 執行，驗證期間來源須保持不變。
-Focused unit tests 可以驗證 WIP，但不得作為正式驗收。完整驗收選擇 `full-native-dev` 與 `resting-buy`，使用 disposable Kubernetes。
+Focused unit tests 可以驗證 WIP，但不得作為部署驗收。完整驗收選擇 `full-native-dev` 與 `resting-buy`，使用操作者授權的 `simplematch-local`。
 同一 Docker daemon 的固定 `verification-local` 標籤驗證須序列執行，
 不使用 OS lease。必要 fixture 缺失由實際測試報告失敗。
-`verifyAll` 連接 Java、靜態分析、Native、Flyway／依賴、QuickFIX
-與 run-owned Kubernetes 驗證；Kubernetes owner 會準備需要的映像與資源。
+Java、靜態分析、Native、Flyway／依賴、QuickFIX 與 run-owned Kubernetes
+驗證各自維護驗收入口；Kubernetes owner 會準備需要的映像與資源。
 
-`./gradlew verifyAll --dry-run` 只列出所選任務，不能證明前置閘門或 runtime 驗收通過。
-舊 runner 的 `--skip-*`、`--matching-fleet-only`、`--keep-resources`
-及 per-phase PASSED 已退役，沒有一對一的 Gradle 替代。
-單獨的 Compose Kafka／CDC、Kafka topic capacity 與本機資源預算報告
-也不再構成完整驗收要求。詳見
-[退役後的證據界線](../verification/archive/local-certification-phase-dag.md)。
-2026-11-06 的 selected Live PASS 不能宣告 P6 `verifyAll` PASS。
-
-### 12.1 已退役 aggregate 的歷史 CDC 診斷
-
-以下為舊版 production-like namespace 使用的歷史命令，**目前不可用於續跑
-P5b 前的證據**。P5b 已修改 runtime provenance 的雜湊輸入並移除原本的
-62-phase aggregate，因此使用舊來源簽章的 retained run 都會被拒絕。
-
-舊命令 `scripts/run-local-cdc-delivery-focused-diagnostic.sh` 與 Risk CDC observer
-已整組退役。舊診斷曾檢查 namespace owner、來源簽章、image lock、Risk CDC
-lag／Actuator 與清理。現行程式不能產生與舊診斷相容的 retained run-context。
-不可重新執行舊命令，也不可重用 `FOCUSED_DIAGNOSTIC` PASS。
-新的 CDC transport 驗證使用 `./gradlew verifyCdc`；它不涵蓋已退役的 Kubernetes
-Risk CDC telemetry 場景，也不能單獨完成 P6 驗收。
-
-### 12.2 已退役的獨立 Kubernetes requests 預算工具
-
-原 Ruby 預算工具只計算 manifest requests 與指定的 host-memory 門檻，未觀測實際配置。
-S5 已退役該命令及其專屬測試，不再提供獨立的 phase-budget 與 init-container 峰值計算。
-執行 `./gradlew manifestCheck` 檢查目前的清單契約；執行選定的 `verifyKubernetes`
-情境驗證 runtime。兩者都不等於整機容量驗證或完整 S5 驗收。
-
+Gradle `--dry-run` 只列出所選任務，不能證明前置閘門或 runtime 驗收通過。
 ---
 
 ## 13. Local resilience
@@ -614,40 +575,25 @@ S5 已退役該命令及其專屬測試，不再提供獨立的 phase-budget 與
 ### 13.1 Static deployment contract
 
 ```bash
-./gradlew manifestCheck
+./gradlew :tools:kubernetes-tests:manifestTest
 ```
 
-此命令檢查渲染清單的 schema 與基本 probe policy。S5 已退役獨立的 resilience snapshot validator，不再逐項比對 replica、placement、PDB、toleration 與 probe timing 的固定值。這是刻意移除的靜態驗證責任，不代表已執行 runtime resilience 測試。詳見 [S5 disposition](../plans/archive/shell-test-reduction-s5.md)。
+此命令檢查渲染清單的 schema 與基本 probe policy，不證明 runtime resilience。
 
-部署前的渲染清單檢查使用 `./gradlew manifestCheck`，CI 使用相同的 Gradle 任務。
-S4 已退役原 Phase 1 Shell 回歸集合。部署、故障與業務行為由各自的 runtime 入口驗證。
-原 `run-local-resilience.sh --profile contract` 集合入口與其 `run-result.json` 已退役。
+部署前的渲染清單檢查使用 `./gradlew :tools:kubernetes-tests:manifestTest`，CI 使用相同的 Gradle 任務。
 以 Gradle 結果與 named test report 判斷渲染清單檢查結果。
 
 ### 13.2 Runtime recovery diagnostics
 
-Repository 不再維護 `full-local` 的 workload-by-fault aggregate scenario matrix。Runtime
-recovery 應依要驗證的 recovery property 選擇 focused diagnostic，例如 dependency recovery、
-Connect task reassignment 或 Java placement/serving。每個 report 只支持它實際觀察的
-failure/recovery path，不能升級成完整 resilience、production HA 或其他元件的 recovery
-證據。
+Runtime recovery 依所需 recovery property 選擇 focused diagnostic。驗收只涵蓋實際執行的
+failure/recovery path，不代表 production HA。
 
 
 ### 13.3 依賴生命週期 focused diagnostic
 
-依賴恢復報告使用 schema version 2，由 Java 的 `recovery-evidence-verifier` 判定。
-runner 會先透過既有 Gradle application task 準備程式，再建立 marker 或注入故障。
-因此執行環境需具備本專案的 JDK 與 Gradle 建置條件。
-判定器先檢查恢復事實，再依元件與故障種類界定 local scope，不再要求英文宣稱逐字相等。
-既有 schema version 1 報告保留為歷史紀錄。
-目前判定器只接受新產生的 version 2 報告，不可直接更改舊報告的版本。
-
-必要規則及本輪 E 尚待分開評估的責任，見 [E 重審](../plans/archive/category-e-reassessment.md)。
-
-以下保留 #154/#155 時期的 PostgreSQL/Kafka dependency-recovery focused diagnostic。
-Redis 專屬診斷及報表判定器已退役。Focused fault 僅能在已授權、隔離並確認
+PostgreSQL/Kafka dependency-recovery focused fault 僅能在已授權、隔離並確認
 所有權的測試環境執行。依實際存在的元件與所需
-worker-loss／Pod restart 證據選擇操作，無須先執行已退休的 aggregate runner。
+worker-loss／Pod restart 證據選擇操作。
 此工具的**預設 `--fault-mode worker-stop` 會停止整個 kind worker
 container**，其影響跨越該 node 上的所有 namespaces；
 `--namespace-run-id` 只核對目標 namespace ownership，**不能限制 worker-stop 的
@@ -671,13 +617,13 @@ bash scripts/run-local-resilience-dependencies.sh \
 
 每次執行只注入一個明確的 fault，使用單一 300 秒 monotonic deadline；所有可能阻塞的
 `kubectl`、`docker`、`kind`、Pod exec 與等待命令都套用剩餘 deadline 的 bounded timeout；失敗
-清理則另有 30 秒 best-effort 上限，並在
-`out/resilience/dependencies-<run-id>/` 保存一份 component report。collector 必須驗證並記錄
+清理則另有 30 秒 best-effort 上限。以原生指令與直接斷言的退出狀態判定結果，不產生 JSON 報告。
+collector 必須驗證
 原本的 worker slot、Pod、RWO PVC/PV 與 Flyway 管理的 `risk_service.local_resilience_marker` row
-在 recovery observation 時存在並被記錄；worker-stop 期間並確認沒有 PostgreSQL replacement Pod
+在 recovery observation 時存在；worker-stop 期間並確認沒有 PostgreSQL replacement Pod
 被指派到其他 worker；該 marker
 與 observer-owned 的 `risk_service.cdc_delivery_lag` 分離，不可用來偽造
-CDC 健康資料。Kafka collector 必須驗證並記錄
+CDC 健康資料。Kafka collector 必須驗證
 三個固定 ordinal 的 cluster/node identity、RF3 marker、兩個存活 broker 與恢復後 ISR3；
 worker-stop 後 kubelet 可能將被停止的
 worker 回報為 `Ready=Unknown`，這與 `Ready=False` 同樣表示該 worker 不可用，只能作為已注入
@@ -685,71 +631,17 @@ worker-stop 的故障證據；健康基線與 worker 恢復仍要求唯一且嚴
 未知的 Ready condition 一律 fail closed。pod-restart 則要求新的 Pod UID，並明確標示
 `emptyDir` state 可遺失。Namespace、
 kind cluster、worker container identity 或上述資料契約不一致時會 fail closed；PostgreSQL
-durable marker row 與 Kafka marker topic 都只在觀察結果已捕捉、且 PASS 報告發布前清除；cleanup
+durable marker row 與 Kafka marker topic 都只在觀察結果已確認、且成功退出前清除；cleanup
 失敗也會讓診斷 fail closed。
 
-這是針對 #154/#155 的 focused local diagnostic，只支持實際執行的 dependency recovery
-property；不宣稱跨節點 PVC takeover、production HA、外部環境認證，也不存在需要由
-parent #151 聚合的 fault-family verdict。
+此診斷不證明跨節點 PVC takeover、production HA 或外部環境認證。
 
-### 13.4 Kafka Connect worker-loss focused diagnostic（#156）
+### 13.4 CDC 與 optional service recovery
 
-**歷史流程（Issue #202 已退役）**：原本專用的 Kubernetes Connect worker-loss runner
-與對應 Java verifier、fixtures 已移除，不可再使用該舊命令。現行保留的 CDC 驗證入口是
-`./gradlew :tools:dependency-tests:cdcTest`，涵蓋 RF1/RF3 broker outage、connector pause/recovery、
-worker crash 與真正事件 redelivery，但**不驗證** Kubernetes Connect Pod 消失後 task 重新指派。
-本節其餘敘述與歷史證據只適用於 #156 當時的程式碼及環境。
-
-以下保留 #156 原診斷的驗證條件，僅供追溯既有報告。原流程使用具 `disposable`
-ownership label 的 production-like namespace。這些步驟已無可執行的 Shell 入口。
-現行 `recovery-evidence-verifier` Java Module 由 CDC 測試直接呼叫 outbox 與 Kafka
-publication API；舊 CDC CLI 和 `scripts/lib/cdc-verifier.sh` 均已退役。
-
-保留規則前先確認它保護的實際風險。已解決問題的 debug 檢查、重複摘要與來源寫法檢查可以刪除。
-必要的 ownership、故障後資料正確性與清理結果則必須透過實際介面保留。
-
-原命令的 `--retained-evidence-dir` 必須指向同一個 production-like run；其 `run-context` 的 namespace、
-run-id、`cdc_runtime_signature` 與 `cdc_verifier_signature` 都必須存在。舊命令在任何 Pod mutation
-前比較 runtime fingerprint；runtime 不一致會 fail-closed。verifier fingerprint 不一致時不會重用舊 diagnostic，而是記錄 drift、先執行
-當時的 fixture contract，再用舊版 verifier 產生新的 report。原命令先確認 Kafka topic provisioning、Account 與 Risk 的
-Flyway Job、PostgreSQL、兩個無 PVC 的 Connect worker、RF3/minISR2 internal topic、
-service-owned connector table 與 task-owning Pod identity。直接刪除 Pod 不測試 PDB eviction，
-因此不要求 PDB 或與此操作無關的其他服務 migration。這些應用層 prerequisite 通過後，才用一個 bounded runtime precondition 檢查
-Deployment 指向的 Connect image 在 eligible kind worker 上有一致的 node-local identity，且
-containerd 能以 `/bin/sh -c true` 啟動；這不重複驗證 Docker/Kubernetes 工具本身。`--deadline-seconds`
-只計算真正 Pod deletion 後的 worker-loss/reassignment recovery window（預設 600 秒，上限
-900 秒），不會被 setup 或 image preflight 消耗。接著用 JSON-Patch 的 UID test 加上 run-unique marker，只刪除唯一被標記且仍是
-原始 UID 的 Account connector task-owning Pod，並確認原始 UID 已消失，要求相同
-task id 改由不同 worker 與新 Pod UID 執行；單獨的 `RUNNING` status、Ready replacement Pod 或
-REST task listing 不能通過歷史 recovery gate。原 runner 曾捕捉 aggregate
-outbox baseline，再定位唯一的 post-transition row 並核對 Kafka exact record。
-
-Connect 報告使用 schema version 3。Java 驗證刪除前 UID、原始 Pod 消失、相同 task 的新 worker
-與新 Pod UID，以及 baseline、transition、publication 的事件關係。新 Pod 可以位於原節點。
-當時的 Shell adapter 曾負責 Kafka payload、key、timestamp 與完整 headers 的精確比對。
-最終報告不再重複驗證整套 prerequisite 或保留環境的前置檢查。
-
-`target-delete-observation.json` 記錄原始 Pod name 與 UID 已不存在。
-`account-publication.json` 仍使用共用 CDC schema version 2。命令必須先清除自己的 outbox fixture
-並關閉 REST tunnel，才發布 PASSED。任何清理失敗都保留 FAILED。舊版報告保留原日期與來源。
-
-這個報告是 diagnostic-only：其中的 run-owned Account lifecycle row 是 transport-level fixture，
-只證明 outbox → Debezium → Kafka 的重指派後傳輸，不宣稱 Account RPC 或完整 business
-transaction semantics，也不能直接升級成 #151 的 `full-local` certification PASS。失敗時會保留
-原始 task/Pod identity、故障目標與 bounded diagnostics；命令不會套用 manifest，也不會刪除 kind
-cluster。
-
-### 13.5 Java placement/serving focused diagnostic（#157）
-
-Issue #202 已將獨立 `run-local-java-placement-serving-check.sh` 與 placement 專用 Java
-報表／fixtures 退役。原 #157 的獨立 60 秒 Redis outage 診斷及其 PASS 報表是歷史證據，
-不能當成目前版本的部署驗收。
-
-`KubernetesQueryHealth` 與其 Redis outage helper 已退役。當前 Local
-採一個 `Recreate` Query Pod；選定的 Jupiter
-情境呼叫 `KubernetesUnifiedMarketData` 與
-`KubernetesQueryPolicyReplacement`。不能將舊的兩 Pod Redis
-測試或歷史 PASS 當成目前 Local 容錯驗收。
+CDC 驗證使用 `./gradlew verifyOutboxPublicationAndRecovery`，驗收範圍見 [CDC verification](../verification/cdc-publication-verification.md)；
+Kubernetes Connect Pod 重指派不屬於該 component gate。
+Local Query 採單一 `Recreate` Pod，依 [Query](../../services/docs/query-service/README.md)
+與 [Unified Market Data](../../services/docs/platform/unified-market-data-local.md) 契約驗證恢復。
 
 ---
 
@@ -968,19 +860,18 @@ kubectl version --client
 test -f config/market-reference/approved/local/2026-08-17/market_reference.json
 test -f config/market-reference/approved/local/2026-08-17/market_reference.sha256
 
-# 3. 執行 S5 完整本機驗證（須先滿足操作與工具前提）
-./gradlew --no-daemon verifyAll
+# 3. 執行完整 core backend scenario（須先滿足操作與工具前提）
+./gradlew --no-daemon --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy -PkubernetesDockerContext=default
 
 # 4. 核對原生 Gradle/JUnit 驗收、業務身分及原生 Kind cleanup
 ```
 
 `-PkubernetesDockerContext=default` 明確覆蓋使用者層級 Gradle properties 可能留存的
 `desktop-linux` 設定。完整 Kubernetes 驗證的設定要求使用 `default` Docker context。
-`verifyAll` 不需要先建立或選取 canonical `simplematch-live` cluster。
-上述 Local delivery 路徑對應 `KubernetesSettings.approvedDelivery(LOCAL_5_400)`；
-`tools/market-reference-builder/config/market-reference/approved/2026-08-17/`
-是保留的 Standard profile 來源，不能代替五分區 Local 交付驗證。
-測試會自行建立及清理 disposable run-owned cluster。先確認 Java 25、
+Local 驗收不需要先建立或選取 canonical `simplematch-live` cluster。
+上述 Local delivery 路徑對應 `KubernetesSettings.approvedDelivery(LOCAL_5_400)`。
+Local 測試使用已授權的 `simplematch-local` cluster，只建立及清理自身的 scenario namespace。
+先確認 Java 25、
 `kind`、bootstrapped `VCPKG_ROOT`、乾淨已提交的建置來源及其它 scope
 前提。Kubernetes owner 會準備所需測試映像。若只診斷單一 service 的
 image build，使用第 9 節的 focused image commands。
@@ -989,7 +880,7 @@ image build，使用第 9 節的 focused image commands。
 
 ```bash
 ./gradlew -q :services:risk-service:test
-./gradlew --no-daemon -q staticAnalysis
+./gradlew --no-daemon -q check -x test
 bash scripts/build-local-images.sh --service risk-service --tag local
 ```
 
@@ -1004,7 +895,7 @@ ctest --preset dev-debug --output-on-failure
 bash scripts/build-local-images.sh --service matching --tag local
 ```
 
-需要只驗證 Matching transport/fleet 時，可使用 Matching-only image preparation 與 certification profile；其 evidence boundary 必須維持 PARTIAL。
+Matching-focused 驗證僅證明實際選取的行為，不代表完整部署驗收。
 
 ### 17.4 一般測試結束後
 
@@ -1053,9 +944,11 @@ kubectl config current-context
 ```
 
 先區分用途。Canonical `simplematch-live` lab 的手動操作才選擇
-`kind-simplematch-live`。完整 `verifyAll` 要求 disposable mode，
-不能藉切換 canonical context 來修復前置條件。使用本次 run receipt
-中的 Kubernetes context／Docker identity，並由測試 owner 管理資源。
+`kind-simplematch-live`。Local 部署驗收使用操作者已授權的
+`simplematch-local`，明確指定 `~/.kube/simplematch-local` 與
+`kind-simplematch-local` context。不能藉切換 canonical context
+來修復前置條件；測試只管理本次 scenario 的 namespace 與 PV，
+不建立或刪除 Local cluster。
 
 ### 18.4 Registry verify 失敗
 
@@ -1114,11 +1007,6 @@ test -w "$VCPKG_ROOT" && echo writable || echo read-only
 
 若 root 不可寫，換成使用者擁有的 vcpkg checkout。不要修改 repository 的 CMake policy 來掩蓋 host toolchain 權限問題。
 
-### 18.11 舊的 resume 命令被拒絕
-
-`--resume` 已於 2026-10-28 退役。請選擇新的證據目錄並重新執行。
-既有的 schema version 1 報告保留原日期與來源，不可修改成新的認證結果。
-
 ---
 
 ## 19. 操作安全規則
@@ -1128,7 +1016,7 @@ test -w "$VCPKG_ROOT" && echo writable || echo read-only
 3. **Registry runtime identity 使用 digest，不使用 mutable `:local`。** `:local` 只是 source/build identity。
 4. **`kind-load` 是 compatibility fallback。** Registry path 不應執行 legacy normalizer。
 5. **每次認證使用新證據目錄。** 選定階段在本次執行，建置工具繼續使用自己的快取。
-6. **明確省略階段會得到 `PARTIAL`。** 舊的 PASS 不會補足本次省略的驗證。
+6. **Focused verification 僅證明所選範圍。** 省略必要契約檢查不能得到完整 Local PASS；Spec 驗收可採相容且來源一致的證據。
 7. **不要直接刪 containerd snapshot files。** 讓 Kubernetes、kubelet 與 containerd 管理 runtime lifecycle。
 8. **Routine cleanup 與 hard reset 是不同工具。** 前者維持 reusable lab；後者是重建手段。
 9. **Daemon-global prune 必須是明確 aggressive opt-in。** 不能因為資源目前 unused 就假設屬於 SimpleMatch。
@@ -1143,23 +1031,14 @@ test -w "$VCPKG_ROOT" && echo writable || echo read-only
 - `README.md`：系統目標與 service landscape。
 - `docs/development/dependencies.md`：Java/Gradle、CMake、vcpkg 與 dependency policy。
 - `deploy/k8s/README.md`：local/staging/production overlays、Secrets、Matching fleet 與 local cluster contract。
-- `docs/verification/archive/local-certification-phase-dag.md`：已退役的 Shell phase DAG 與舊版證據界線，不是目前認證的執行順序。
-- `docs/verification/archive/local-certification-phase-dag-implementation.md`：已退役模組的歷史入口。
-- `docs/verification/archive/local-certification-reuse-measurement.md`：自製重用量測的退役說明。
 - `docs/operations/local-registry-resource-lifecycle.md`：local registry、digest transport、baseline 與 cleanup 設計。
 - `docs/verification/local-production-like-certification.md`：local gate 與 staging/production certification boundary。
 - `config/market-reference/README.md`：Market Reference builder。
 - `docs/verification/risk-matching-command-e2e.md`：Risk-to-Matching accepted-command E2E。
-- `docs/plans/archive/shell-test-reduction-s5.md`：舊 Risk／Kafka Connect restart / equivalent replay operator 的退役決策、仍由哪些驗證負責，以及未保留的聯合證明。
 - `docs/verification/cdc-publication-verification.md`：transactional outbox 與 CDC publication verification。
 
-Query 驗證入口：[query-service certification](../verification/archive/query-service-certification.md)。
-其中的 Redis fallback、兩個 Query Pod 與十五分區 replay 為原 S5 歷史驗收邊界；
-現行 Local Query 使用單副本 `Recreate`、五個 Matching 分區並停用 Redis。
-現行選定的 Jupiter 情境驗證 Query read/replay、policy replacement，以及 Query
-不可用期間的一筆公開 FIX IOC active-processing；新的 `PASS` 須以相符來源、
-環境及完成清理的結構化證據為準，不可沿用舊 Redis PASS。
-
-延伸文件也包含 query-service certification runbook，供操作員依 retained evidence 入口執行。
+Query 驗證入口：[Query 契約](../../services/docs/query-service/README.md)。
+現行 Local Query 使用單副本 `Recreate`、五個 Matching 分區及 PostgreSQL-only reads。
+選定的 Jupiter 情境驗證 Query read/replay、policy replacement、以及 Query 不可用期間的公開 FIX IOC active-processing。依當前來源與適用驗收範圍判定結果。
 
 本手冊應保持「操作入口與安全邊界」導向；若 script interface 或 lifecycle ownership 改變，應同步更新本文件，而不是保留已失效的命令範例。

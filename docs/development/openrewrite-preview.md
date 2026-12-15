@@ -4,8 +4,7 @@ The OpenRewrite pilot uses an **opt-in Gradle Kotlin script plugin** at
 `gradle/openrewrite-preview.gradle.kts`, applied by
 `tools/postgresql-bootstrap/build.gradle.kts` only when
 `-PrewritePreview=true` is explicitly supplied. It covers only that Java
-module and is not applied at the root, `check`, `staticAnalysis`, CI or
-`verifyAll`. The normal build does not resolve the authenticated OpenRewrite
+module and is not applied at the root, `check`, `check -x test` or CI. The normal build does not resolve the authenticated OpenRewrite
 plugin or need Code Genome credentials. Do not use the former init script.
 
 ## License and credentials
@@ -17,8 +16,7 @@ scoped, Apache-2.0 text Recipe for the PMD numeric-literal violation. Both are
 defined in `config/openrewrite/recipes.yml`.
 
 The optional `msal-method-arguments` and `msal-local-variables` profiles use
-`org.openrewrite.recipe:rewrite-static-analysis:2.77.0` (latest upstream tag
-verified on 2026-12-04) with `FinalizeMethodArguments` and
+`org.openrewrite.recipe:rewrite-static-analysis:2.77.0` with `FinalizeMethodArguments` and
 `FinalizeLocalVariables`, respectively. **MSAL permits internal use on one's
 own code without purchasing a commercial subscription**, subject to its
 restrictions on externally offering or distributing the functionality. Its
@@ -56,43 +54,14 @@ From the project root, discover the available recipes without editing sources:
 ./gradlew -PrewritePreview=true :tools:postgresql-bootstrap:rewriteDiscover --console=plain
 ```
 
-`rewriteDiscover` was verified successfully on 2026-12-04 using Gradle 9.7 and
-Java 25: 431 recipes discovered, with only `com.simplematch.rewrite.Imports`
-active. **Recipe discovery does not prove safe source coverage or successful
-recipe execution.**
-
-The requested MSAL `2.77.0` tag is verified as latest on 2026-12-04, but its
-**precompiled JAR returned HTTP 403 Forbidden** during a real `rewriteDiscover`
-attempt, and recipe compatibility has not been confirmed. To use 2.77.0 without a
-commercial subscription, build the exact official source release in an isolated
-environment and publish only to a private, run-owned Maven repository; verify
-its actual version, dependencies and license notices before wiring that repository
-into the opt-in module. An upstream source build may itself fail on restricted
-snapshot/transitive dependencies. Neither source availability nor a free token
-guarantees a successful build.
-
-The version evidence is the official
-[`v2.77.0` source tag](https://github.com/openrewrite/rewrite-static-analysis/tree/v2.77.0),
-also downloaded for isolated source-build assessment. Keep the exact version
-pin; do not substitute `latest.release` in the project's recipe dependency.
-The downloaded source archive has SHA-256
-`c2c7e960ff1cdcaa7d81e2dbf19b80eca6d1be4bcd33e506aed53003e912076f`.
-The official 2.77.0 source build's `compileJava` was also attempted outside
-the project and **failed** on HTTP 403 for OpenRewrite
-`8.125.0-SNAPSHOT` language modules (JavaScript, C#, Python, Go, Ruby,
-Scala). Therefore no locally built MSAL JAR was produced, and no MSAL
-candidate source patch has been run or accepted. Do not assume the source
-build can be made reproducible by downgrading core dependencies.
-
-An additional explicit `git clone --branch v2.77.0 --depth 1` fetched commit
-`dc7c40d487f827ef2877b9e2fbcccbaae3cc2b3f` into a separate clean checkout.
-`./gradlew build` and `./gradlew publishToMavenLocal` were each executed there
-with Maven-local publication redirected to a disposable directory. Both failed
-at `compileJava` because six upstream `8.125.0-SNAPSHOT` language artifacts
-returned HTTP 403; the isolated Maven repository contains **no published JAR**.
-The upstream release plugin also inferred `2.78.0-SNAPSHOT` from the tag
-checkout, so a successful compile alone would still not establish the requested
-`2.77.0` publication identity. Neither outcome authorizes relabeling an artifact.
+Recipe discovery does not prove safe source coverage or successful recipe execution.
+The pinned MSAL artifact and recipe compatibility remain unverified. Use only an
+accessible, lawfully obtained exact version; if building the official
+[v2.77.0 source](https://github.com/openrewrite/rewrite-static-analysis/tree/v2.77.0),
+use an isolated environment and private run-owned Maven repository. Verify actual
+publication identity, dependencies and license notices. Do not substitute
+`latest.release`, relabel snapshot artifacts or downgrade dependencies to bypass
+resolution failures.
 
 Before running a source preview, create a sanitized disposable project copy,
 containing the selected Java module and its required project dependencies but
@@ -120,7 +89,7 @@ For each accepted change, run the affected module's compile, check and relevant
 behavioral tests, inspect changes to the intended lint findings, and repeat
 dry run on an isolated copy of the accepted result to test idempotence. Retire
 existing regression tests only after proving equivalent retained coverage.
-Use independent Standards and Spec reviews; a scoped pass is not `verifyAll`.
+Use independent Standards and Spec reviews; a scoped pass is not complete Local acceptance.
 
 Official references: [Gradle plugin reference](https://openrewrite.github.io/rewrite-gradle-plugin/),
 [configuration](https://docs.openrewrite.org/reference/gradle-plugin-configuration),

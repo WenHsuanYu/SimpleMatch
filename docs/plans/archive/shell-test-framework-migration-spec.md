@@ -45,7 +45,7 @@ Evaluate Helm separately. Introduce rendered-manifest validation without requiri
 | Q8 | Contributors explicitly invoke complete local verification. Do not add an expensive pre-push hook. |
 | Q9 | Use Gradle and the existing Spring Boot test starter. Do not introduce Taskfile initially. |
 | Q10 | Collect diagnostics before default cleanup. Retain local resources only through an explicit option. |
-| Q11, amended 2026-10-29 | Assess requirement-preserving staging. Use focused business CI when complete scenarios exceed the hosted budget. Complete CI is optional. |
+| Q11 | Assess requirement-preserving staging. Use focused business CI when complete scenarios exceed the hosted budget. Complete CI is optional. |
 | Q12 | Deliver cohesive vertical slices under one specification. Delete replaced implementations within each slice. |
 | Q13 | Record existing defects separately. Fix bounded blockers without weakening necessary checks. |
 
@@ -350,39 +350,24 @@ Never rewrite historical evidence to represent the rolled-back or replacement im
 
 These links support the baseline assessment. Future implementation paths can change within reviewed slices.
 
-- [Frozen Shell inventory](../shell-test-reduction-baseline.json).
-- [Archived tool feasibility research](../../research/archive/shell-test-framework-feasibility.md).
+- [Frozen Shell inventory](shell-test-reduction-baseline.json).
+- [Tool feasibility research](../research/shell-test-framework-feasibility.md).
 - [Existing workflow comparison](certification-user-workflow-options.md).
-- [Retired execution contract](../../verification/archive/local-certification-phase-dag.md).
-- [Complete local runbook](../../verification/local-production-like-certification.md).
-- [Development workflow](../../development/development-workflow.md) and [deployment preflight](../../development/development-workflow.md#deployment-tests).
-- [Common Spring service convention](../../../build-logic/src/main/kotlin/com/simplematch/gradle/SimpleMatchSpringServicePlugin.kt).
-- [Query test tasks](../../../services/query-service/build.gradle.kts) and [dependency lock](../../../services/query-service/gradle.lockfile).
-- [Query evidence evaluator](../../../tools/query-evidence-verifier/README.md).
-- Historical Market Data Shell verdict: retired `scripts/end-to-end/market-data/lib/verdict.sh`.
-  The current deployed owner is [KubernetesMarketData](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesMarketData.java).
-- [CDC publication verifier](../../../tools/recovery-evidence-verifier/README.md).
-- Historical phase declarations: retired `scripts/lib/local-certification-phase-graph.sh`.
-  The current complete entry point is the [Gradle/Jupiter verification owner](../../../tools/kubernetes-tests/build.gradle.kts).
-- [Existing lifecycle CI](../../../.github/workflows/ci-local-resource-lifecycle.yml).
+- [Current execution contract](../verification/local-certification-phase-dag.md).
+- [Complete local runbook](../verification/local-production-like-certification.md).
+- [Deployment preflight and lessons](../agents/deployment-test-lessons.md).
+- [Development workflow](../development/development-workflow.md).
+- [Common Spring service convention](../../build-logic/src/main/kotlin/com/simplematch/gradle/SimpleMatchSpringServicePlugin.kt).
+- [Query test tasks](../../services/query-service/build.gradle.kts) and [dependency lock](../../services/query-service/gradle.lockfile).
+- [Query evidence evaluator](../../tools/query-evidence-verifier/README.md).
+- [Market Data verdict](../../scripts/end-to-end/market-data/lib/verdict.sh).
+- [CDC verifier](../../scripts/lib/cdc-verifier.sh).
+- [Current phase declarations](../../scripts/lib/local-certification-phase-graph.sh).
+- [Existing lifecycle CI](../../.github/workflows/ci-local-resource-lifecycle.yml).
 
 ### Approval and handoff
 
-Q1–Q13 establish the agreed direction. The owner approved the complete specification on 2026-10-29.
+Q1–Q13 establish the agreed direction.
 Publish the specification to the project issue tracker and create bounded implementation tickets with native blocking links.
 Approval authorizes publication and task decomposition. It does not report implementation completion.
 Do not claim this specification, research, or static document checks establish runtime feasibility measurements or certification PASS.
-
-### Published implementation issues
-
-These links record publication, not completion. GitHub owns current status and native blocking relationships.
-
-| Slice | Issue | Blocked by |
-| --- | --- | --- |
-| S0 | [#197](https://github.com/WenHsuanYu/SimpleMatch/issues/197) | None |
-| S1 | [#198](https://github.com/WenHsuanYu/SimpleMatch/issues/198) | #197 |
-| S2 | [#199](https://github.com/WenHsuanYu/SimpleMatch/issues/199) | #198 |
-| S3 | [#200](https://github.com/WenHsuanYu/SimpleMatch/issues/200) | #198 |
-| S4 | [#201](https://github.com/WenHsuanYu/SimpleMatch/issues/201) | #197 |
-| S5 | [#202](https://github.com/WenHsuanYu/SimpleMatch/issues/202) | #199, #200, #201 |
-| S6 | [#203](https://github.com/WenHsuanYu/SimpleMatch/issues/203) | #202 |

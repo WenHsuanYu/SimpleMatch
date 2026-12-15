@@ -2,7 +2,7 @@
 
 ## Evidence layers
 
-The current component entry point is `./gradlew verifyCdc` (Java 25 and
+The current component entry point is `./gradlew verifyOutboxPublicationAndRecovery` (Java 25 and
 disposable Docker/Testcontainers dependencies required). Its Gradle owner is
 [`tools/dependency-tests/build.gradle.kts`](../../tools/dependency-tests/build.gradle.kts):
 ordinary dependency contract tests, the live `cdcTest` selection, and the
@@ -68,37 +68,33 @@ owns the UMD source/gRPC contract, #285 the Local startup boundary, and
 The current Unified Market Data source and Local contract belong to
 [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md),
 [`services/unified-market-data`](../../services/unified-market-data) and
-[`UnifiedMarketDataIsolationKubernetesTest`](../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/UnifiedMarketDataIsolationKubernetesTest.java).
+[`KubernetesUnifiedIsolation`](../../tools/kubernetes-tests/src/integrationTest/java/com/simplematch/tools/kubernetes/KubernetesUnifiedIsolation.java).
 Component-level CDC success is neither the Unified fault acceptance gate nor
 a substitute for the blocked #285 deployment prerequisites.
 
 ## Execute, diagnose and report
 
 ```sh
-./gradlew verifyCdc
+./gradlew verifyOutboxPublicationAndRecovery
 ```
 
 Native Memory Tracking is optional for diagnosis, not a verification
 prerequisite. Preserve any caller-supplied `KAFKA_OPTS`.
 
 Perform the applicable [Docker preflight](../development/development-workflow.md#deployment-tests)
-before live tests. `verifyCdc` already depends on the ordinary dependency and
+before live tests. `verifyOutboxPublicationAndRecovery` already depends on the ordinary dependency and
 recovery-verifier tests; do not run them separately beforehand. For PostgreSQL,
-and CDC together, use `verifyDependencies` to share task
-dependencies. `verifyCdc` runs the component owner's live tests anew
+and CDC together, use `./gradlew :tools:dependency-tests:test :services:query-service:test verifyOutboxPublicationAndRecovery` to share task
+dependencies. `verifyOutboxPublicationAndRecovery` runs the component owner's live tests anew
 while retaining normal dependency/build caches. Inspect Gradle/JUnit test
 results and the run-owned diagnostic directory for a failure; distinguish
 unknown Kafka ACK from confirmed delivery. Repeat source-aligned verification after a fix,
 without changing required tests or overriding errors.
 
 The Hosted [CDC workflow](../../.github/workflows/ci-cdc.yml) uses native
-GitHub checkout, validates manifests, runs `verifyCdc` and retains
+GitHub checkout, validates manifests, runs `verifyOutboxPublicationAndRecovery` and retains
 native test reports. Source-aligned Java quality and Flyway verification
 remain independently required when their contracts change.
 
 For complete Local acceptance, including Kubernetes runtime and cleanup,
-use the [Local runbook](local-production-like-certification.md). Historical
-Connect worker-loss experiments, outbox migration timelines, obsolete CLI
-interfaces and older public-path recovery proposals are kept only in the
-[archived CDC record](archive/cdc-publication-verification-legacy.md);
-they are not instructions to operate or certify the current topology.
+use the [Local runbook](local-production-like-certification.md).

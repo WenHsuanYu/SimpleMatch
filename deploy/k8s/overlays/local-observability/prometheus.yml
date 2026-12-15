@@ -1,0 +1,41 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 2s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /prometheus
+    static_configs:
+      - targets:
+          - quickfix-gateway-0.quickfix-gateway-headless:8080
+  - job_name: risk-cdc
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - risk-service:8080
+  - job_name: account-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - account-service:8080
+  - job_name: persistence
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - persistence:8080
+  - job_name: query-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - query-service:8086
+  - job_name: matching-owners
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - matching-metrics-exporter:9109
+  - job_name: unified-market-data
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - unified-market-data-metrics:9108

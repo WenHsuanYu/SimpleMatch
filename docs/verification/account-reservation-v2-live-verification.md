@@ -4,7 +4,7 @@ This runbook is the operational evidence supplement for [#139](https://github.co
 Its repository-local acceptance is the focused Risk-to-Account gRPC and
 PostgreSQL integration scenario described below, using disposable Testcontainers
 databases rather than a Kubernetes deployment. The complete Local
-`verifyAll` gate is separately owned and is not proven by this focused test.
+deployment acceptance is separately owned and is not proven by this focused test.
 This project does not require external production certification.
 
 ## What #139 must prove
@@ -39,11 +39,9 @@ GRADLE_USER_HOME=/tmp/simplematch-gradle-home ./gradlew --no-daemon \
   :services:account-service:test \
   :services:risk-service:test
 
-GRADLE_USER_HOME=/tmp/simplematch-gradle-home ./gradlew --no-daemon -q staticAnalysis
+GRADLE_USER_HOME=/tmp/simplematch-gradle-home ./gradlew --no-daemon -q check -x test
 ```
 
-S5 retired the completed Account v1/v2 source cutover guard.
-The [disposition](../plans/archive/shell-test-reduction-s5.md) records the loss of source-pattern enforcement.
 The first focused test uses the real Account v2 gRPC adapter and independent Account/Risk database
 transactions; it forces Risk's local terminal transaction to fail after Account succeeds, then
 verifies pending recovery replays the same typed request without a second reservation.
@@ -85,7 +83,7 @@ Replace only environment-owned placeholders in a disposable promotion overlay. D
 credentials, private keys, DSNs, registry values, or real endpoint CIDRs.
 
 ```bash
-./gradlew manifestCheck
+./gradlew :tools:kubernetes-tests:manifestTest
 kubectl config current-context
 kubectl auth can-i get secrets -n "$SIMPLEMATCH_NAMESPACE"
 ```

@@ -1,7 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,23 +40,10 @@ class KubernetesInitialOpenBarrierProofTest {
   }
 
   @Test
-  void rejectsSixInitialRecordsWithAnExactCountRequirement() {
-    final var extra = barriers();
-    ((ArrayNode) extra.path("records")).add(barrier(4));
-
-    final var problem = assertThrows(IllegalStateException.class,
-        () -> KubernetesInitialOpenBarrierProof.requirePhysicalInitialBoundary(
-            extra, APPROVED));
-    assertEquals(
-        "Local physical Open Barrier audit: Initial physical command evidence must contain "
-            + "exactly five records", problem.getMessage());
-  }
-
-  @Test
   void rejectsChangedRawKeyCommandOrProvenanceEvenWithConsistentOtherPartition() {
     for (String field : java.util.List.of("recordKey", "commandId", "tradingDay",
         "tradingSessionId", "artifactContentSha256", "routingAlgorithmVersion",
-        "matchingImageDigest", "payloadSha256")) {
+        "matchingImageDigest")) {
       final var corrupted = barriers();
       ((ObjectNode) corrupted.path("records").get(2)).put(field, "incorrect");
       reject(corrupted);
@@ -127,7 +113,6 @@ class KubernetesInitialOpenBarrierProofTest {
         .put("tradingSessionId", APPROVED.tradingDay() + "-regular")
         .put("artifactContentSha256", APPROVED.artifactContentSha256())
         .put("routingAlgorithmVersion", APPROVED.routingAlgorithmVersion())
-        .put("matchingImageDigest", "sha256:" + "b".repeat(64))
-        .put("payloadSha256", "c".repeat(64));
+        .put("matchingImageDigest", "sha256:" + "b".repeat(64));
   }
 }

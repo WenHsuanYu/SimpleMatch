@@ -13,7 +13,7 @@ The separation is intentional:
 ## RM-1 Risk-to-Matching verifier
 
 `risk-matching-e2e-verifier-job.yaml` is the stable Kubernetes contract for
-the `verifyKubernetes` Jupiter entry in `tools/kubernetes-tests`.
+the `:tools:kubernetes-tests:kubernetesTest` Jupiter entry in `tools/kubernetes-tests`.
 
 The manifest owns:
 
@@ -63,7 +63,7 @@ before claiming Local acceptance; see the RM-1 runbook.
 Validate the manifest contract with:
 
 ```bash
-./gradlew manifestCheck
+./gradlew :tools:kubernetes-tests:manifestTest
 ```
 
 Do not add production credentials or Secrets to verification ConfigMaps. If a future verifier needs

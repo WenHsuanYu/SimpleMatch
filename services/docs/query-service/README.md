@@ -4,58 +4,30 @@
 consumes final `matching.events` and `account.lifecycle` facts in independent Kafka consumer
 groups. No critical service calls Query, and the HTTP API never scans Kafka or reads another
 service's database.
-This maintained service contract is evaluated for **Local only**. The historical
-external Query HTTP transport, OAuth/IdP and multi-replica placement
-plans do not block the current Local five-owner read-side tests. Query Redis Cache is retired.
-No external promotion or runtime PASS is implied by their documentation.
+Local uses opaque bearer authentication and PostgreSQL reads. External OAuth/IdP, transport, multi-replica placement and optional onboarding are separately gated.
 
-The [Query security and cache specification](security-external-access-spec.md) records the
-conditionally approved target architecture, with a [decision register](security-decision-register.md),
-[Account semantics review](account-summary-semantics-review.md), and
-[phased implementation plan](../../../docs/plans/query-security-cache-implementation.md).
-**CURRENT — implemented Phase 1 routes:** QS1-01 establishes opaque bearer
-authentication and operations-only Freshness; QS1-02 grants access to Account
-Summary; QS1-03 enforces durable Order ownership; QS1-04 requires an authorized
-parent and a complete consistent Execution collection; QS1-05 makes approved
-Market Reference GET available to every enabled Query Principal without an
-Account Grant. Detailed implementation records are available in the archive:
-[QS1-01](archive/opaque-authentication.md),
-[QS1-02](archive/account-read-authorization.md),
-[QS1-03](archive/order-read-authorization.md),
-[QS1-04](archive/execution-read-authorization.md) and
-[QS1-05](archive/market-read-authorization.md) evidence; their combined
-current contract and executable checks are maintained below.
-The selected [Kubernetes Query policy replacement test](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
-owns current Local credential replacement and recovery checks. External
-transport phases and optional client onboarding are separately gated,
-not prerequisites to Local-only certification.
-The [certification integration contract](certification-integration.md) connects
-private route-specific fixture credentials to collectors and placement observers;
-focused tool/PostgreSQL checks do not replace full deployed acceptance.
+See the [external security specification](security-external-access-spec.md), [open decisions](security-decision-register.md), [Account semantics](account-summary-semantics-review.md) and [future implementation plan](../../../docs/plans/query-security-cache-implementation.md).
 
 ## Current HTTP security boundary
 
-QS1-01 enables GET /api/v1/freshness only for an active registered QueryPrincipal with explicit
-operations-read. QS1-02 enables exact GET /api/v1/accounts/{accountId}/summary with an explicit
+GET /api/v1/freshness requires an active registered QueryPrincipal with explicit operations-read. GET /api/v1/accounts/{accountId}/summary requires an explicit
 Account Grant and verified returned identity. Denied and missing accounts return the same empty
 404; malformed account UUIDs return 400 after authentication. Exact GET liveness/readiness endpoints
 expose minimal health; opt-in POST rebuild retains its independent operator credential.
-QS1-03 enables exact GET /api/v1/orders/{orderId} after trusted Order ownership and Account Grants.
-QS1-04 enables exact GET /api/v1/orders/{orderId}/executions using that authorized parent and
-validates every child Order/Account identity. QS1-05 enables only the existing Market Reference GET
+Require exact GET /api/v1/orders/{orderId} after trusted Order ownership and Account Grants.
+Require exact GET /api/v1/orders/{orderId}/executions using that authorized parent and
+validating every child Order/Account identity. Allow only the existing Market Reference GET
 shape for every enabled QueryPrincipal, including Operations and no-grant D. Other management
 routes and unapproved methods deny by default. Direct HTTP follows the same policy; no anonymous
 compatibility mode exists. This Local Lab policy does not approve external publication.
 
 Every HTTP-serving process requires a complete validated startup policy under
 simplematch.query-service.security; it never generates credentials or reloads policy dynamically.
-The selected Local Jupiter test provisions disposable private policy credentials;
-Supply approved verifier
+The selected Local Jupiter test provisions disposable private policy credentials. Supply approved verifier
 properties through Spring Environment, never through public source or logs.
 See [runtime configuration](../../../docs/reference/runtime-configuration.md)
 and the source-owned Query security and Kubernetes policy tests below.
-Current HTTP/PostgreSQL account-read and focused deployed lifecycle verification
-do not replace complete Local `verifyAll` or external transport certification.
+Apply the relevant L0–L3 acceptance level; Local application security does not establish external transport certification.
 
 ## Read APIs
 
@@ -125,10 +97,9 @@ and their snapshot/startup/negative-policy tests. These verify authorization
 before selection, policy immutability and credential rejection, unknown
 methods, operator separation, mixed-owner results, snapshot interleavings,
 database failures. The independently selected
-[Kubernetes policy-replacement owner](../../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
+[Kubernetes policy-replacement owner](../../../tools/kubernetes-tests/src/testFixtures/java/com/simplematch/tools/kubernetes/KubernetesQueryPolicyReplacement.java)
 verifies normal stop, effective policy transitions, retired credentials and
 Account-source catch-up.
-Test existence is not a new execution result or aggregate `verifyAll` PASS.
 
 ## Projection and rebuild contract
 
@@ -155,30 +126,11 @@ The mounted market-reference artifact is checksum- and trading-day-verified thro
 artifact contract before `QueryProjectionRebuildService.installMarketReference` replaces the active
 day. Production opts into that install after migrations; local and test profiles keep it explicit.
 
-## 現況與尚未完成的 accepted ADR 義務
+## Security and deployment scope
 
-**CURRENT — source boundary:** Query 提供已授權 PostgreSQL read API，
-擁有獨立 inbox/checkpoint 與 rebuildable projection。Local overlay 為
-單一 `Recreate` Pod、Redis Cache 已退役；舊雙副本/Redis outage PASS
-是 **HISTORICAL**，不是現行 Local 整體認證。Query 不得成為
-Risk admission 或 Matching 的同步前置依賴。
+Query uses an independently authorized PostgreSQL read model with inbox/checkpoint and rebuildable projections, a single Local Recreate Pod and non-owner Runtime credentials. [Restricted Runtime integration](../../query-service/src/test/java/com/simplematch/queryservice/store/QueryRestrictedRuntimeIntegrationTest.java) verifies six reconstructible tables reset under Runtime credentials and denies inbox UPDATE/TRUNCATE, owner DDL, cross-schema access, Flyway-history reads and SET ROLE. Query is not a synchronous dependency of Risk admission or Matching. External transport, production authorization lifecycle and integrated external acceptance remain separately gated.
 
-**CURRENT — isolated Runtime verification:** fresh `query_service` Flyway V1/V2
-與 `db/authorization/query-service/afterMigrate.sql` 由專屬 migrator 安裝。現有 JDBC
-projection suite 在實際 restricted Runtime 下驗證 Matching、Account、market
-reference、replay 與 rollback；rebuild service 以相同權限清除六張 reconstructible
-tables，inbox UPDATE、DDL、跨 schema 與 Flyway history access 皆拒絕。
-此為 isolated component evidence，不代表 Local deployment 已驗收。
-
-**TARGET — ADR-0018/0019：**將獨立 owner/migrator 與非 owner Runtime 的最小 grants
-落實於 Local deployment；完成 Standard 15-owner
-profile 清退但不能削弱各 source group 的 offset/inbox/rebuild 契約。
-Query security plan 的外部 transport、授權生命週期與
-整合驗收仍各自 gated，Local Lab 不自動證明 Production ready。
-權威來源：`services/query-service/src/main/`、ADR-0018/0019、
-`docs/plans/query-security-cache-implementation.md`。
-
-## Verification and historical topology
+## Verification
 
 The currently selected deployed Query checks belong to
 `RestingBuyKubernetesTest` and its source-owned Query HTTP/JDBC tests.
@@ -186,34 +138,20 @@ The selected R19 owner requires one Local `Recreate` Query Pod and
 scales Query to zero with a bounded native Pod deletion wait and
 zero-replica/no-Pod observation before policy replacement. The owner
 trusts normal Kubernetes Pod lifecycle in a healthy isolated cluster
-without forced deletion or node partitions. Independent CRI/task/PID/Node
-identity proof and old HTTP connection/endpoint probes are retired.
+without forced deletion or node partitions.
 Native Secret deletion/creation and rollout are followed by real HTTP
 requests against the one-replica Deployment. The effective policy-version
 header, changed Account grant, retained grants, disabled principal and all
-retired credentials establish the new policy. Secret/Pod UID comparisons,
-Secret contents readback, policy digests/annotations and a second rollout
-poller are not required.
+retired credentials establish the new policy.
 The full authorization matrix belongs to Query service integration tests;
 the deployed check does not independently audit CNI routes or ReplicaSet internals.
 Retired bearer credentials must not regain access. While Query is stopped,
 synthetic Kafka Account lifecycle records provide separately observed
 acknowledgements, partition/offset and EventID;
 post-restart inbox/projection/checkpoint catch-up must agree with those
-records. Native Job completion replaces redundant ConfigMap bytecode/UID
-readback and Job status checks; the durable domain evidence remains.
-That synthetic publication is **not** proof of an Account outbox
-or Debezium delivery. The approved source and selected run's evidence own
-the actual verdict; the previous Python Local Lab's two-namespace result
-is **HISTORICAL**, not current acceptance.
+records. The synthetic publication is not proof of Account outbox or Debezium delivery.
 For a focused Local deployed check, use
-`./gradlew verifyKubernetes -PkubernetesScenario=resting-buy --no-daemon`
+`./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy --no-daemon`
 only after completing the [deployment preflight](../../../docs/development/development-workflow.md#deployment-tests)
 and confirming the selected test's actual source and disposable resource
-ownership. A focused run is not a substitute for the
-[complete Local gate](../../../docs/verification/local-production-like-certification.md).
-The [archived Query S5 evidence](../../../docs/verification/archive/query-service-certification.md)
-includes fifteen-partition, two-Query-replica and Redis-outage assertions that
-the current five-owner Local `Recreate` Pod topology do
-not automatically reproduce. Historic PASS does not certify the present
-source or the ADR-0018/0019 target.
+ownership. Apply the [Local acceptance policy](../../../docs/verification/local-production-like-certification.md).

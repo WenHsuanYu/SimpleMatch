@@ -1,26 +1,10 @@
 # Critical Matching Event Consumer Verification
 
-This record captures repository-level verification for the critical
-`matching.events` consumers tracked by issues #130, #131, and #132. It
-supplements the Phase 1 remaining-work inventory; it does not replace the
-repository-owned local production-like certification required before those
-capabilities can be marked complete.
-
-The current tests use PostgreSQL or mocks according to scenario ownership after the #202 cutover.
-Earlier recorded H2 results remain historical. See the [cutover record](../plans/archive/h2-removal.md)
-for the completed P2 PostgreSQL/component suites and separately recorded local FIX certification rerun.
-This does not complete the deployed or aggregate #202 acceptance.
-
-The historical Issue #202 plan selected a bounded **Persistence Pod restart**
-after the first Matching recovery. It required a new Pod's Kafka next offsets
-to match run-owned PostgreSQL durable progress plus one; a separate unit test
-covered startup from stored offsets. Its requirement that another Persistence
-replica retain the same Pod UID describes the earlier multi-replica topology.
-ADR-0018's current Local overlay declares exactly one Persistence replica with
-`Recreate`, so that second-replica predicate cannot be used for Local acceptance.
-Current Local restart verification requires source-pinned evidence for the
-singleton's replacement, durable offset recovery and critical readiness.
-This historical record does not establish that such a live scenario has passed.
+Verify durable consumption of `matching.events` by Persistence, Account and
+QuickFIX Gateway. For Local
+Persistence replacement, require the singleton Recreate Pod to recover the
+Kafka next offset from its durable PostgreSQL progress plus one, preserve
+business state and restore critical readiness.
 
 ## Verification scope
 
@@ -165,7 +149,12 @@ The Java owner suites test durable consumer progress, replay identity, quarantin
 
 QuickFIX delivery remains at least once. Source-aligned deployed FIX session disconnect, resend and restart, PostgreSQL/Kafka failure recovery, and current five-partition acceptance must be assessed against the owning requirements. Gateway operational admission combines consumer readiness and Kafka endpoint observations without taking over Risk or Matching trading-identity authority. Issue closure or prior Hosted CI results cannot substitute for fresh complete Local verification evidence.
 
-Previous CI runs and completion decisions are in the
-[archived evidence record](archive/critical-matching-event-consumer-ci-record.md).
-The retired Shell configuration-check disposition and its intentionally lost
-coverage are tracked separately in the [S5 archived decision](../plans/archive/shell-test-reduction-s5.md).
+The retained client observes the original pending and independently selected
+final ExecutionReports after Gateway replacement by requesting their exact
+sequence numbers and checking ExecID, PossDup and OrigSendingTime on the wire.
+The retry must preserve the original order body and advance its FIX sequence;
+a correlated heartbeat and independent PostgreSQL state comparisons establish
+continued processing without duplicate business effects. After Matching
+recovery, cancellation must return the original order's terminal FIX report
+and agree with the durable delivery and Kafka event. These assertions run
+directly, not through verification-generated JSON receipts.

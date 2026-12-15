@@ -1,15 +1,13 @@
 # Native C++ Disruptor sequencing for Matching
 
-Status: implemented for the two-ring Native transport; full Local
-certification remains a separate acceptance gate. Generic Disruptor
+Status: accepted for the two-ring Native transport. Generic Disruptor
 feature parity is optional research, **not** a Local acceptance gate.
 Supplements ADR 0009.
 
 Identifier notice: the repository also retains
 [`0011-local-production-like-certification-boundary.md`](0011-local-production-like-certification-boundary.md).
-Both historical files use ADR number 0011. Refer to this Native sequencing
+Both files use ADR number 0011. Refer to this Native sequencing
 decision by its full filename or title, not the ambiguous bare identifier.
-Do not renumber historical links without a separately reviewed migration.
 
 ## Problem and scope
 
@@ -95,26 +93,12 @@ publication, exclusive ownership, or a consumer gate. Those conditions must
 come from the caller's dependency graph and lifetime management. The
 processor still exposes a read-only event reference by default.
 
-The Matching Core emits a variable number of events per command. Each input
-also needs one `RuntimeEndOfInput` marker. The high template's maximum is
-`150 * 2 * 4096 + 1 = 1,228,801` Core events, plus the end marker.
-Allocating a worst-case output array in every command slot would require
-extensive memory. On the local GCC build, `sizeof(std::optional<RuntimeOutput>)`
-is 280 bytes. An inline worst-case array would require about 82 MiB per
-command slot for the local template and 328 MiB per slot for the high
-template, before input and other ring overhead. These are type-size
-calculations, not measured RSS. The existing Core event reserve alone
-represents about 291 MiB of virtual storage for the high template, as recorded in
-[Issue 217 capacity measurements](../verification/archive/matching-capacity-issue-217.md).
-Keeping only a reference to `Core::events()` is unsafe: processing the next
-command clears that storage. A production one-ring design would therefore
-need a separately owned bounded output-batch pool or would block the Core
-until the publisher finishes the prior command.
+The Matching Core emits a variable number of events per command, followed by one
+`RuntimeEndOfInput` marker. A one-ring design would need independently owned bounded
+output storage or must block the Core until publication completes. Keeping only a
+reference to `Core::events()` is unsafe because the next command clears that storage.
 
-An in-memory `publisher_done` cursor is not Kafka ACK. The Kafka offset
-ledger must continue to wait for all event delivery ACKs before committing
-the highest contiguous completed input offset. The one-ring example does not
-implement that adapter, Lease fencing, publication retries, or replay.
+An in-memory `publisher_done` cursor is not Kafka ACK or a committed transaction. All outputs and source progress must commit atomically before live publication completion.
 No topology change from ADR 0009 is accepted. Keep both Disruptor SPSC
 directions until a one-ring alternative demonstrates equivalent
 correctness, memory bounds, and acceptable latency under source-aligned tests.
@@ -146,7 +130,6 @@ failure stops subsequent event processing when a processor observes it. A
 failure can race with an acknowledgement already in progress. This module
 does not provide a global atomic failure-and-acknowledgement transaction.
 
-The illustrative two-ring and one-ring Matching examples are retired.
 The actual `MatchingRuntime` tests cover command and event identity,
 framing and backpressure; the generic sequencing tests cover terminal
 gating and dependent-stage ordering. `MatchingRuntime` checks capacity for
@@ -161,18 +144,11 @@ offset commit.
 Capacity checks also stop at the final signed 64-bit sequence number. The
 sequencer does not wrap its absolute sequence ID or reuse a negative ID.
 
-The transport migration retains `RuntimeEndOfInput`, pre-mutation burst
-admission, and one producer per direction in the current driver topology.
-Verify Kafka publication-before-commit, deterministic event bytes, replay,
-ownership fencing, and failure recovery again under complete-local acceptance.
-The remaining **generic Disruptor parity research**, distinct from the selected
-production two-SPSC-ring transport and its current Local correctness obligations,
-includes batch claims, explicit dependency graph lifecycle, stronger
-consumer-access guarantees, and bounded concurrency stress with ThreadSanitizer
-evidence where the toolchain supports it. Do not turn optional generic
-feature-parity research into a prerequisite for five-owner Local certification;
-the production ring correctness, replay, fencing and publication gates remain
-mandatory.
+Preserve `RuntimeEndOfInput`, pre-mutation burst admission, one producer per
+direction, Kafka publication, deterministic event bytes, replay, ownership
+fencing and recovery. Generic Disruptor parity research (batch claims,
+dependency graph lifecycle, consumer-access guarantees and bounded TSan
+stress) is not a prerequisite for five-owner Local certification.
 
 ## Verification and adoption gates
 
@@ -182,18 +158,11 @@ mandatory.
 - Native and sanitizer CTest; bounded concurrency stress and ThreadSanitizer
   when a compatible build is available. Do not infer absence of data races
   from ASan/UBSan alone.
-- Preserve the original 150-book, two-side, 1024-order workload as historical
-  migration evidence. It does not verify ADR-0018's five-owner, 400-book target.
-- Verify the current Local 400-book capacity independently. Preserve event-byte
-  digests, deterministic replay and the retained output-ACK-before-input-commit
-  implementation until the separately accepted ADR-0012 atomic Kafka publication
-  contract has current-source verification.
-- The two production rings use Disruptor SPSC sequencing. Do not claim
-  performance parity or complete-local certification until benchmarks and
-  a source-aligned `verifyAll` pass exist.
-- Staging/production remain offline configuration templates under the
-  amended Issue #217; no staging/production performance certification is
-  required to develop the generic sequencer.
+- Verify current Local 400-book capacity independently. Preserve deterministic
+  event bytes, replay and the atomic Kafka publication contract in ADR-0012.
+- Production uses two Disruptor SPSC rings. Performance parity requires
+  actual benchmarks; applicable Local acceptance follows the
+  [L0–L3 policy](../verification/local-production-like-certification.md#spec-level-acceptance-policy).
 
 ## Remaining decision
 
@@ -203,33 +172,10 @@ graph requires a separate design decision on terminal consumer gates.
 The generic primitives must not silently introduce a new Kafka delivery or
 transactional boundary.
 
-## Retired legacy transport
-
-After migrating both `MatchingRuntime` directions and the librdkafka
-delivery-completion queue, the old `bounded_spsc_ring.hpp` became unused.
-It was removed with `BoundedSpscRing`, `SpscSequence`, and
-`kRuntimeCacheLineSize`. The old `MatchingRuntime::output_ring()` getter was
-also removed because only a test used it to inject synthetic output.
-That test now fills the real output ring through normal command processing.
-The four `BoundedSpscRingTest` cases were removed. Current Disruptor
-sequencing, gating, wrapping, threading, and batch tests own those contracts.
-No obsolete implementation is retained as an alternate production path.
-
+## Callback channel ownership
 The callback channel remains single-producer. The driver services the
 librdkafka producer from one caller thread. If a delivery callback cannot
 enqueue a completion, it records the missing context. The publisher reports
 that publication as fatal without acknowledging it. Do not call `service()`
 or `publish()` concurrently from unrelated threads without a new ownership
 model. Kafka delivery ACKs remain separate from ring consumer sequences.
-
-Local verification: [Native Disruptor sequencing, 2026-11-19]
-(../verification/archive/native-disruptor-sequencing-20261119.md).
-
-Single-ring feasibility verification: [Native Disruptor one-ring pipeline,
-2026-11-19](../verification/archive/native-disruptor-one-ring-20261119.md).
-
-Two-ring production transport migration: [Native Disruptor two-ring migration,
-2026-11-19](../verification/archive/native-disruptor-two-ring-migration-20261119.md).
-
-Java 4.0.0 scope comparison: [Native Disruptor feature parity audit,
-2026-11-19](../verification/archive/native-disruptor-java4-feature-parity-20261119.md).

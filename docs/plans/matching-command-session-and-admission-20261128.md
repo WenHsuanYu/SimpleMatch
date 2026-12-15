@@ -1,8 +1,6 @@
 # Matching CommandSession Deepening 與 Admission Correctness
 
-狀態：**設計已確認；尚未實作、尚未驗收**。
-確認日期：2026-11-28。設計來源基準：`3997b4da96dec6c6b68e4007de53f67dad3efa62`。
-使用者已確認 Grill with Docs Q1–Q26；此確認授權設計文件，不授權實作、提交或部署。
+狀態：**已確認設計；實作須另行授權**。
 架構決策見 [ADR 0014](../adr/0014-matching-command-tracking-before-publication.md)。
 領域術語見 [GLOSSARY.md](../../GLOSSARY.md) 與 [CONTEXT.md](../../CONTEXT.md)。
 
@@ -17,34 +15,16 @@
 [ADR 0011](../adr/0011-native-disruptor-sequencing.md) 與
 [ADR 0012](../adr/0012-atomic-kafka-publication-with-downstream-convergence.md) 的既有邊界：
 
-- Kafka assigned partition 為權威 journal；此 2026-11-28 設計的
-  behavior-preserving 04A 基準採 15 owners 與 pinned trading session identity。
-  後續 accepted ADR-0018 已將全域目標改為 5 owners、每 owner 400 books；
-  原 15-owner 假設不是新工作可直接繼承的不可變目標，實作前必須另行校準 profile。
+- Kafka assigned partition 為權威 journal；遵守 ADR-0018 的五 owners／每 owner 400 books 及 pinned trading session identity。
 - 保留雙 SPSC Rings、單一 ingress producer、單一 Matching Writer、Core 的固定容量及無 I/O、無新增配置/鎖契約。
-- 保留 Kafka at-least-once、ACK-before-commit、contiguous completion、deterministic replay、
-  wire bytes、event/trade identity、output ordering、PVC schema、readiness/status 與外部協定。
+- 保留命令級 Kafka atomic publication、contiguous completion、deterministic replay、wire bytes、event/trade identity、output ordering、PVC schema、readiness/status 與外部協定。
 - 不改 Gateway Operational Admission、Lease deadline、external-effect admission、broker fencing、
   Strict P0、Kafka Transactions、Command Completion Protocol、Order Book 演算法或 Disruptor primitives。
-- ADR 0012 的 atomic publication 是已接受但未啟用的設計要求；本次不宣告該要求或 Strict P0 已實現。
 - 不新增 hot-path allocation、lock、virtual dispatch、Thread、Ring、Kafka operation；
   不以原有 Core 無配置契約誤稱整個 ingress 原先無配置。
 - 不修改 canonical cluster/registry、secrets、現行 CI 或靜態分析政策。不新增 branch/worktree，不 push。
 
-## 2. 現況證據與問題定義
-
-以下行號屬於上述設計來源基準，實作前必須重新定位：
-
-| 原始碼 | 已核對的現行行為 |
-|---|---|
-| `partition_replay_coordinator.cpp:300–409` | 驗證後先 submit/reserve，再 append ledger、登記 fingerprint/offset/pending/active |
-| `matching_runtime.cpp:46–69` | submit 發布 Ring 後消耗 InputSequence；duplicate reserve 不占 Ring slot |
-| `input_offset_ledger.cpp:19–46` | 固定容量 append；拒絕錯序、錯 offset 及不可表示 next 值 |
-| `partition_publication_lifecycle.cpp:50–65` | pending input 建立需配置；現行 emplace 結果未檢查 |
-| `partition_replay_coordinator.cpp:435–496` | 驗證 output frames/EOI，seal、Open/Close transition、完成追蹤 |
-| `partition_recovery.cpp:175–247` | 固定範圍 suppressed replay；驗證 EOI/locator/contiguous watermark 再 restore |
-| `disruptor.hpp:114–195,285–344,401–410` | producer-only preflight；abandoned Claim 發布 poison slot，不可視為取消 |
-| `partition_ownership_permit.cpp:130–142` | processing permission 與 external-effect admission 分別檢查 |
+## 2. 問題定義
 
 InputOffsetLedger 是 process-local、預配置的 InputSequence → Kafka offset 對應與完成追蹤；
 不是 durable journal。InputSequence 是每個 process incarnation 的本機流水號，
@@ -54,9 +34,7 @@ Kafka offset 的連續性是 SimpleMatch 目前的 journal 契約，不是一般
 現行缺口：Writer 可能在完整 tracking 建立前看到新 command；其後 ledger 拒絕、
 map 配置例外或登記不成功，會使該 partition 無法安全繼續。
 正常容量不足已具 backpressure 防護，不是上述正確性錯誤。
-目前是 source-level 可達性分析；未證明正式環境曾發生、發生頻率或實際 RED。
-第一筆有效 Open Barrier 使用 INT64_MAX offset 是可測的邊界反例候選：
-現行 submit 在 ledger 的 max-offset 拒絕之前，並非已證實 Kafka 實際產生此 offset。
+必須驗證第一筆 Open Barrier 使用 INT64_MAX offset 時，ledger 拒絕不可表示的 next offset，且不得在完整 tracking 建立前發布 Ring。
 
 ## 3. 04A — CommandSession Deepening
 
@@ -307,7 +285,7 @@ allocation exceptions 及 ACK/recovery 分別提供測試；只有具獨立 regr
 | B-AC6 | 準備期間已觀察到 ownership loss 時取消、不發布；既有 Writer/effect gates 保留 | controlled permit denial/exception、ownership regression；不主張 strict P0 |
 | B-AC7 | Kafka next offset、domain sequence、signed ring cursor 均無 overflow/wrap | boundary tests、UBSan、source type/representability proof |
 | B-AC8 | 普通準備取消不產生 poison、sequence gap 或 phantom pending；finalization invariant failure 終止且不重試/commit | SPSC proof、existing poison tests、retry/failure checks |
-| B-AC9 | Live/Recovery wire bytes、event IDs/order、EOI、ACK-before-commit 與 verified replay/seek 不變 | byte comparison、recovery/driver/broker regression |
+| B-AC9 | Live/Recovery wire bytes、event IDs/order、EOI、Produce ACK 後原子提交完整 outputs 與 source next offset、verified replay/seek 不變 | byte comparison、recovery/driver/broker regression |
 | B-AC10 | 不增加 Core/ingress hot-path allocations、locks、virtual dispatch、broker operations；零新增診斷 | allocation/performance comparison、source audit、full TU scan、review |
 
 ## 5. 獨立執行與驗收流程
@@ -328,36 +306,8 @@ allocation exceptions 及 ACK/recovery 分別提供測試；只有具獨立 regr
 6. 獨立 Spec Review（正確性/契約）及 Standards Review（C++/design smells/資源/ABI 邊界），
    解決 P0–P2 後再驗收。優先 RAII、強型別、值語意、constexpr、經證明的 noexcept；
    避免 primitive obsession、feature envy、shotgun surgery、speculative generality 與 God Object。
-7. 完成 Retro、文件、owning Issue 對齊及適用 graphify update；保留 source-aligned evidence。
-   如需完整 Local acceptance，依當時 runbook 執行 verifyAll 與 run-owned isolated runtime；
-   focused native 結果不等同 complete-local 或 production certification。任何部署另行授權。
+7. 對齊現行規格與 owning Issue，依 L0–L3 政策完成適用驗收；focused Native 結果不等同完整 Local 或 Production 驗收。任何部署另行授權。
 
 每項 AC 都需記錄 evidence 路徑、結果與限制；尚未執行或失敗者不得標 PASS。
 若 04A 失敗，不進入 04B。若 04B 新增行為超出本規格或 proof obligations 不成立，
 停止該切片並重新確認，不改通用 transport 或 fencing 契約作為捷徑。
-
-## 6. Decision ledger（已確認的 Q1–Q26）
-
-| Round | 已接受決策 |
-|---|---|
-| 1 | Q1 Behavior-preserving Deepening；Q2 A+B private CommandSession；Q3 保留有價值的 test seams；Q4 零新增診斷與完整回歸 |
-| 2 | Q5 唯一狀態所有權；Q6 typed classification/不可逆點；Q7 duplicate/precedence；Q8 強型別 modes；Q9 failure semantics；Q10 EOI transition；Q11 Module authority |
-| 3 | Q12 private Interface；Q13 最小檔案配置；Q14 04A/04B 分離；Q15 TDD 與 AC1–AC10 |
-| 4 | Q16 A+B preflight/staging 並保留 Disruptor；Q17 retry/terminal 區分；Q18 duplicate path；Q19 fencing 獨立；Q20 B-AC1–B-AC10 |
-| 5 | Q21 reversible RAII；Q22 preflight/final publication；Q23 non-throwing tail；Q24 最小成本例外安全；Q25 RED/GREEN/fault injection；Q26 獨立順序與驗收 |
-
-## 7. 設計審查狀態與未驗證事項
-
-- 04A 比較 state-owning Session、typed staged classification、caller-first policy extraction；
-  選前兩者的 hybrid，避免將 Driver orchestration 移入 Session。
-- 04B 兩份獨立初始報告支持 sole-producer preflight 並拒絕修改 generic Claim。
-  Reversible Transaction worker 啟動逾時；後續由 Preflight reviewer 完成補充分析，
-  支持原有 map/iterator RAII、duplicate disarm-before-completion 及隔離 allocation failure test。
-  這是設計審查，不是實作後的兩軸 Code Review。
-- 初始架構 HTML `/tmp/architecture-review-20261127-144900-170647.html` 不在工具核准目錄，
-  未讀取；設計以 repository 原始碼、ADR 與使用者確認為依據。
-- 實際 04A 後 caller graph、nothrow proof、allocation/performance、RED/GREEN、broker/TSan、
-  全 TU 診斷及 complete-local 驗證均待實作階段。未指定 owning Issue 編號，不推測或修改其他 Issue。
-- 本文件的 method names、測試檔案安排及 guard 是否需要 move 是 implementation latitude；
-  不可變契約、scope 與 acceptance criteria 已確認。
-- 目前沒有 C++、測試、build、CI 或部署變更；不宣告可執行功能已交付。

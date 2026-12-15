@@ -25,7 +25,7 @@ or ast-grep as appropriate. Verify both rejected and permitted examples, scan
 applicable handwritten sources, and document detection coverage limits.
 
 Wire blocking CI checks through existing CI analyzers. Keep ast-grep an
-explicit local-only check, outside CI `staticAnalysis` and `verifyAll`.
+explicit local-only check, outside CI and `check -x test`.
 Use behavioral tests for semantic invariants that static analysis cannot
 reliably establish.
 

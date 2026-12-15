@@ -13,13 +13,20 @@ class KubernetesRiskCredentialDenialTest {
   private static final ObjectMapper JSON = new ObjectMapper();
 
   @Test
-  void deletionRequiresTheExactRunOwnerUidAndVersion() {
+  void deletionRequiresTheExactRunOwnerUidAndVersion() throws Exception {
     assertEquals(java.util.Map.of("uid", "uid-1", "resourceVersion", "42"),
-        KubernetesRiskCredentialDenial.secretDeletionPreconditions("uid-1\n42\nrun-1", "run-1"));
-    for (String observation : java.util.List.of("uid-1\n42\nforeign", "\n42\nrun-1",
-        "uid-1\n\nrun-1", "uid-1\n42\n")) {
+        KubernetesRiskCredentialDenial.secretDeletionPreconditions(
+            JSON.readTree("[\"uid-1\",\"42\",{\"simplematch.io/verification-run\":\"run-1\"}]"),
+            "run-1"));
+    for (String observation : java.util.List.of(
+        "[\"uid-1\",\"42\",{\"simplematch.io/verification-run\":\"foreign\"}]",
+        "[\"\",\"42\",{\"simplematch.io/verification-run\":\"run-1\"}]",
+        "[\"uid-1\",\"\",{\"simplematch.io/verification-run\":\"run-1\"}]",
+        "[\"uid-1\",\"42\",{}]", "[\"uid-1\",\"42\"]",
+        "[\"uid-1\",42,{\"simplematch.io/verification-run\":\"run-1\"}]")) {
       assertThrows(IllegalStateException.class, () ->
-          KubernetesRiskCredentialDenial.secretDeletionPreconditions(observation, "run-1"));
+          KubernetesRiskCredentialDenial.secretDeletionPreconditions(
+              JSON.readTree(observation), "run-1"));
     }
   }
 

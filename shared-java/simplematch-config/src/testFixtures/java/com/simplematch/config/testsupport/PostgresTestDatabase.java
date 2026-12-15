@@ -1,6 +1,13 @@
 package com.simplematch.config.testsupport;
 
+import com.simplematch.tools.postgresql.NativePostgresFixture;
+import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
+import java.net.URI;
+import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.UUID;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -10,32 +17,71 @@ public final class PostgresTestDatabase {
   private PostgresTestDatabase() {}
 
   /**
-   * Creates an empty database in the test-owned container without initializing service tables.
+   * Clones the bootstrapped, empty owner schemas in the test-owned container.
    *
    * <p>The caller runs its canonical Flyway migrations. One container serves the test JVM, and
    * Testcontainers removes its resources when the JVM exits. Each call has a separate database.
    *
    * @param service service identity whose schema is selected on connections
-   * @return a datasource for the new isolated database
+   * @return the selected non-superuser migrator datasource for the new isolated database
    * @throws IllegalStateException if database creation fails
    */
   public static DriverManagerDataSource create(String service) {
-    if (!service.matches("[a-z][a-z0-9-]*")) {
-      throw new IllegalArgumentException("A canonical service identity is required");
-    }
+    final Principal owner = principal(service.replace('-', '_') + "_migrator");
+    final Principal runtime = principal(owner.schema() + "_runtime");
     final var container = Fixture.CONTAINER;
     final String database = "simplematch_test_" + UUID.randomUUID().toString().replace("-", "");
-    try (var connection = container.createConnection("");
+    try (var connection = DriverManager.getConnection(
+        url("postgres"), container.getUsername(), container.getPassword());
         var statement = connection.createStatement()) {
-      statement.execute("CREATE DATABASE \"" + database + "\"");
+      statement.execute("CREATE DATABASE " + database + " TEMPLATE " + container.getDatabaseName());
+      statement.execute("REVOKE ALL ON DATABASE " + database + " FROM PUBLIC");
+      statement.execute("GRANT CONNECT ON DATABASE " + database
+          + " TO " + owner.role() + ", " + runtime.role());
     } catch (SQLException failure) {
       throw new IllegalStateException(
           "Cannot create an isolated PostgreSQL test database", failure);
     }
-    final var source = new DriverManagerDataSource(
-        container.getJdbcUrl().replace("/" + container.getDatabaseName(), "/" + database),
-        container.getUsername(), container.getPassword());
-    source.setSchema(service.replace('-', '_'));
+    // A cloned database is not the original run-owned bootstrap target.
+    try (var connection = DriverManager.getConnection(
+        url(database), container.getUsername(), container.getPassword());
+        var statement = connection.createStatement()) {
+      statement.execute("DROP SCHEMA simplematch_bootstrap CASCADE");
+    } catch (SQLException failure) {
+      throw new IllegalStateException("Cannot prepare the isolated PostgreSQL database", failure);
+    }
+    return source(url(database), owner);
+  }
+
+  /** Returns the corresponding restricted Runtime login for a fixture-created database. */
+  public static DriverManagerDataSource runtime(DriverManagerDataSource migrator) {
+    final Principal owner = principal(migrator.getUsername());
+    final String jdbcUrl = java.util.Objects.requireNonNull(migrator.getUrl());
+    final String database = URI.create(jdbcUrl.substring(5)).getPath().substring(1);
+    if (!owner.role().endsWith("_migrator")
+        || !java.util.Objects.equals(migrator.getPassword(),
+            new String(Fixture.PASSWORDS.get(owner)))
+        || !database.matches("simplematch_test_[0-9a-f]{32}")
+        || !jdbcUrl.equals(url(database))) {
+      throw new IllegalArgumentException("Expected a fixture-owned migrator datasource");
+    }
+    return source(migrator.getUrl(), principal(owner.schema() + "_runtime"));
+  }
+
+  private static Principal principal(String role) {
+    return Arrays.stream(Principal.values()).filter(value -> value.role().equals(role))
+        .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown service role"));
+  }
+
+  private static String url(String database) {
+    final var container = Fixture.CONTAINER;
+    return container.getJdbcUrl().replace("/" + container.getDatabaseName(), "/" + database);
+  }
+
+  private static DriverManagerDataSource source(String url, Principal principal) {
+    final var source = new DriverManagerDataSource(url, principal.role(),
+        new String(Fixture.PASSWORDS.get(principal)));
+    source.setSchema(principal.schema());
     return source;
   }
 
@@ -51,18 +97,52 @@ public final class PostgresTestDatabase {
   }
 
   private static final class Fixture {
+    private static final EnumMap<Principal, char[]> PASSWORDS = passwords();
     private static final PostgreSQLContainer CONTAINER = start();
 
     private Fixture() {}
 
     private static PostgreSQLContainer start() {
+      final UUID run = UUID.randomUUID();
+      final String database = "simplematch_run_" + run.toString().replace("-", "");
       final var container = new PostgreSQLContainer("postgres:18.4")
-          .withDatabaseName("simplematch_tests")
+          .withDatabaseName(database)
+          .withCommand("postgres", "-c", "cluster_name=" + database)
           .withUsername("test_owner")
           .withPassword(UUID.randomUUID().toString())
           .withLabel("simplematch.test", "postgres-fixture");
-      container.start();
-      return container;
+      try {
+        NativePostgresFixture.prepare(container, PASSWORDS);
+        container.start();
+        final String identifier;
+        try (var connection = container.createConnection("");
+            var statement = connection.createStatement();
+            var result = statement.executeQuery(
+                "SELECT system_identifier::text FROM pg_control_system()")) {
+          if (!result.next()) {
+            throw new IllegalStateException("Missing PostgreSQL system identifier");
+          }
+          identifier = result.getString(1);
+        }
+        NativePostgresFixture.run(container, new RunOwnership(run, database, identifier),
+            "bootstrap.sql");
+        return container;
+      } catch (Exception | Error failure) {
+        try {
+          container.close();
+        } catch (RuntimeException cleanupFailure) {
+          failure.addSuppressed(cleanupFailure);
+        }
+        throw new IllegalStateException("Cannot bootstrap the PostgreSQL test container", failure);
+      }
+    }
+
+    private static EnumMap<Principal, char[]> passwords() {
+      final var passwords = new EnumMap<Principal, char[]>(Principal.class);
+      for (Principal principal : Principal.values()) {
+        passwords.put(principal, UUID.randomUUID().toString().toCharArray());
+      }
+      return passwords;
     }
   }
 }

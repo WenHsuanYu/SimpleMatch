@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
 class MatchingFleetLiveSafetyTest {
   private static final String DIGEST = "test@sha256:" + "1".repeat(64);
   private final ObjectMapper json = new ObjectMapper();
+  private final Map<String, String> responses = new HashMap<>();
 
   @TempDir Path temporary;
 
@@ -28,7 +30,7 @@ class MatchingFleetLiveSafetyTest {
     final Path script = Path.of(System.getProperty("verificationRepoRoot"),
         "scripts/verify-matching-fleet-live.sh");
     final Path fakeKubectl = createFakeKubectl();
-    write("statefulset", Map.of("spec", Map.of("replicas", 5)));
+    response("FLEET_STATEFULSET", Map.of("spec", Map.of("replicas", 5)));
     writePods(DIGEST, false);
     writeLeases(Instant.now().toString());
     writePvcs();
@@ -37,20 +39,19 @@ class MatchingFleetLiveSafetyTest {
         "--context", "kind-owned");
     check(script, fakeKubectl, false, "must be supplied together", "--context", "kind-owned");
 
-    write("statefulset", Map.of("spec", Map.of("replicas", 15)));
+    response("FLEET_STATEFULSET", Map.of("spec", Map.of("replicas", 15)));
     check(script, fakeKubectl, false, "must declare 5 replicas");
-    write("statefulset", Map.of("spec", Map.of("replicas", 5)));
+    response("FLEET_STATEFULSET", Map.of("spec", Map.of("replicas", 5)));
 
-    final Path leaseFile = temporary.resolve("leases.json");
-    var leases = (ObjectNode) json.readTree(leaseFile.toFile());
+    var leases = (ObjectNode) json.readTree(responses.get("FLEET_LEASES"));
     ((ObjectNode) leases.path("items").get(0).path("spec")).put("holderIdentity",
         "matching-0:old-pod-uid:" + "1".repeat(32));
-    json.writeValue(leaseFile.toFile(), leases);
+    response("FLEET_LEASES", leases);
     check(script, fakeKubectl, false, "different Lease holder");
 
     ((ObjectNode) leases.path("items").get(0).path("spec")).put("holderIdentity",
         "matching-0:uid-0");
-    json.writeValue(leaseFile.toFile(), leases);
+    response("FLEET_LEASES", leases);
     check(script, fakeKubectl, false, "different Lease holder");
 
     writeLeases("2000-01-01T00:00:00Z");
@@ -64,16 +65,15 @@ class MatchingFleetLiveSafetyTest {
     check(script, fakeKubectl, true, null, "--allow-shared-node");
     writePods(DIGEST, false);
 
-    final Path pvcFile = temporary.resolve("pvcs.json");
-    var pvcs = (ObjectNode) json.readTree(pvcFile.toFile());
+    var pvcs = (ObjectNode) json.readTree(responses.get("FLEET_PVCS"));
     ((ObjectNode) pvcs.path("items").get(0).path("spec"))
         .set("accessModes", json.valueToTree(List.of("ReadWriteOnce")));
-    json.writeValue(pvcFile.toFile(), pvcs);
+    response("FLEET_PVCS", pvcs);
     check(script, fakeKubectl, false, "ReadWriteOncePod");
 
     writePvcs();
-    Files.writeString(temporary.resolve("statefulset.json"), "{\"extra\":true}\n",
-        java.nio.file.StandardOpenOption.APPEND);
+    responses.put("FLEET_STATEFULSET",
+        responses.get("FLEET_STATEFULSET") + "\n{\"extra\":true}");
     check(script, fakeKubectl, false, "one JSON document");
   }
 
@@ -87,7 +87,7 @@ class MatchingFleetLiveSafetyTest {
               "containers", List.of(Map.of("image", image))),
           "status", Map.of("conditions", List.of(Map.of("type", "Ready", "status", "True")))));
     }
-    write("pods", Map.of("items", pods));
+    response("FLEET_PODS", Map.of("items", pods));
   }
 
   private void writeLeases(String renewTime) throws Exception {
@@ -98,7 +98,7 @@ class MatchingFleetLiveSafetyTest {
           "spec", Map.of("holderIdentity", "matching-" + i + ":uid-" + i + ":" + "1".repeat(32),
               "leaseDurationSeconds", 15, "renewTime", renewTime)));
     }
-    write("leases", Map.of("items", leases));
+    response("FLEET_LEASES", Map.of("items", leases));
   }
 
   private void writePvcs() throws Exception {
@@ -108,11 +108,11 @@ class MatchingFleetLiveSafetyTest {
           "spec", Map.of("accessModes", List.of("ReadWriteOncePod")),
           "status", Map.of("phase", "Bound")));
     }
-    write("pvcs", Map.of("items", pvcs));
+    response("FLEET_PVCS", Map.of("items", pvcs));
   }
 
-  private void write(String name, Object value) throws Exception {
-    json.writeValue(temporary.resolve(name + ".json").toFile(), value);
+  private void response(String name, Object value) throws Exception {
+    responses.put(name, json.writeValueAsString(value));
   }
 
   private Path createFakeKubectl() throws Exception {
@@ -128,10 +128,10 @@ class MatchingFleetLiveSafetyTest {
           shift 4
         fi
         case "$*" in
-          *"get statefulset "*) cat "$FLEET_FIXTURE/statefulset.json" ;;
-          *"get pods "*) cat "$FLEET_FIXTURE/pods.json" ;;
-          *"get leases "*) cat "$FLEET_FIXTURE/leases.json" ;;
-          *"get pvc "*) cat "$FLEET_FIXTURE/pvcs.json" ;;
+          *"get statefulset "*) printf '%s\\n' "$FLEET_STATEFULSET" ;;
+          *"get pods "*) printf '%s\\n' "$FLEET_PODS" ;;
+          *"get leases "*) printf '%s\\n' "$FLEET_LEASES" ;;
+          *"get pvc "*) printf '%s\\n' "$FLEET_PVCS" ;;
           *) exit 3 ;;
         esac
         """);
@@ -146,7 +146,7 @@ class MatchingFleetLiveSafetyTest {
     final ProcessBuilder builder = new ProcessBuilder("bash", script.toString(),
         "--namespace", "synthetic", "--kubectl", fakeKubectl.toString());
     builder.command().addAll(List.of(options));
-    builder.environment().put("FLEET_FIXTURE", temporary.toString());
+    builder.environment().putAll(responses);
     if (List.of(options).contains("--kubeconfig")) {
       builder.environment().put("FLEET_PRIVATE_CONTEXT", "true");
     }

@@ -21,7 +21,7 @@ class PreparedFixSubmissionReportOrderTest {
     final var account = UUID.randomUUID();
     final var first = new PreparedFixSubmission.IocOrder("first", account, "2330", 1000, 10000);
     final var second = new PreparedFixSubmission.IocOrder("second", account, "2317", 1000, 10000);
-    final var client = new PreparedFixSubmission().new PreparedInitiatorApplication();
+    final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
     client.fromApp(iocReport("second", "pending-2", 'A', 1), null);
     client.fromApp(iocReport("first", "pending-1", 'A', 2), null);
     client.fromApp(iocReport("second", "cancel-2", '4', 3), null);
@@ -41,7 +41,7 @@ class PreparedFixSubmissionReportOrderTest {
   void rejectsInitialIocDenialWithoutAwaitingSecondReport() throws Exception {
     final var order = new PreparedFixSubmission.IocOrder(
         "first", UUID.randomUUID(), "2330", 1000, 10000);
-    final var client = new PreparedFixSubmission().new PreparedInitiatorApplication();
+    final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
     client.fromApp(iocReport("first", "rejected", '8', 1), null);
 
     assertThatThrownBy(() -> client.collectIocWave(List.of(order),
@@ -53,7 +53,7 @@ class PreparedFixSubmissionReportOrderTest {
 
   @Test
   void preservesEarlierTerminalReplyWhileWaitingForPausedOrderRejection() throws Exception {
-    final var client = new PreparedFixSubmission().new PreparedInitiatorApplication();
+    final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
     client.fromApp(report("original", "terminal"), null);
     client.fromApp(report("REJ-original", "rejected"), null);
 
@@ -64,23 +64,25 @@ class PreparedFixSubmissionReportOrderTest {
   }
 
   @Test
-  void preservesUnmatchedStatusForLaterPredicateWithoutReusingTheMatchingReport()
+  void selectsOnlyTheOriginalOrderTerminalCancellationAndPreservesUnmatchedReports()
       throws Exception {
-    final var client = new PreparedFixSubmission().new PreparedInitiatorApplication();
-    client.fromApp(report("original", "pending"), null);
-    client.fromApp(report("original", "terminal"), null);
+    final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
+    client.fromApp(iocReport("original", "pending", '6', 1), null);
+    client.fromApp(iocReport("other", "other-cancel", '4', 2), null);
+    client.fromApp(iocReport("original", "terminal", '4', 3), null);
 
-    assertThat(client.awaitExecutionReport("original", 1,
-        report -> "terminal".equals(report.getOptionalString(ExecID.FIELD).orElse("")))
+    assertThat(client.awaitCancellation("original", 1)
         .getString(ExecID.FIELD)).isEqualTo("terminal");
     assertThat(client.awaitExecutionReport("original", 1).getString(ExecID.FIELD))
         .isEqualTo("pending");
+    assertThat(client.awaitExecutionReport("other", 1).getString(ExecID.FIELD))
+        .isEqualTo("other-cancel");
   }
 
   @Test
   void rejectsOverflowRatherThanDroppingAnUnmatchedPhysicalExecutionReport()
       throws Exception {
-    final var client = new PreparedFixSubmission().new PreparedInitiatorApplication();
+    final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
     for (int i = 0; i <= 64; i++) {
       client.fromApp(report("other-" + i, "report-" + i), null);
     }

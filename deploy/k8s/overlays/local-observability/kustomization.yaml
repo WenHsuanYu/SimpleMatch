@@ -1,0 +1,36 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: simplematch-local
+# Explicit opt-in. Do not add these workloads to overlays/local.
+resources:
+  - ../local
+  - native-exporter.yaml
+  - prometheus.yaml
+  - grafana.yaml
+  - observability-network-policy.yaml
+  - unified-market-data-metrics.yaml
+patches:
+  - path: query-metrics-patch.yaml
+  - path: unified-market-data-metrics-patch.yaml
+configMapGenerator:
+  - name: simplematch-prometheus-config
+    files:
+      - prometheus.yml
+    options:
+      disableNameSuffixHash: true
+  - name: simplematch-grafana-provisioning
+    files:
+      - datasources.yml
+      - dashboards.yml
+    options:
+      disableNameSuffixHash: true
+  - name: simplematch-grafana-dashboard
+    files:
+      - gateway-matching-risk.json
+    options:
+      disableNameSuffixHash: true
+  - name: simplematch-native-exporter-script
+    files:
+      - native-exporter.py
+    options:
+      disableNameSuffixHash: true

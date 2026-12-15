@@ -76,7 +76,7 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
         project.extensions.getByType<SourceSetContainer>().configureEach {
             val sourceSetName = name
             val taskSuffix = sourceSetName.replaceFirstChar(Char::uppercaseChar)
-            val sourceSetRuntimeClasspath = runtimeClasspath
+            val sourceSetRuntimeClasspath = project.provider { runtimeClasspath }
             val sourceSetClassesTask = classesTaskName
             val handwritten = JavaQualitySources(project, this)
             project.tasks.named("checkstyle$taskSuffix", Checkstyle::class.java) {
@@ -92,14 +92,23 @@ class SimpleMatchJavaQualityPlugin : Plugin<Project> {
                     .getByName(sourceSetName).java.srcDirs)
                 auxClassPaths.from(sourceSetRuntimeClasspath)
             }
+            if (sourceSetName == "main") {
+                val mainClasses = output.classesDirs
+                project.pluginManager.withPlugin("com.google.protobuf") {
+                    project.tasks.named("spotbugsMain", SpotBugsTask::class.java) {
+                        // Generated types share packages with owned Java; include them for
+                        // resolution, but analyze only the attributed handwritten classes.
+                        classes = project.files(mainClasses)
+                        onlyIf { handwritten.classNames().isNotEmpty() }
+                        onlyAnalyze.set(project.provider { handwritten.classNames() })
+                        sourceDirs.setFrom(project.projectDir.resolve("src/main/java"))
+                    }
+                }
+            }
             val qualityTasks = listOf("checkstyle$taskSuffix", "pmd$taskSuffix", "spotbugs$taskSuffix")
             project.tasks.named("check") {
                 dependsOn(qualityTasks)
             }
-            project.rootProject.tasks.named("staticAnalysis") {
-                dependsOn(qualityTasks.map { "${project.path}:$it" })
-            }
         }
-
     }
 }

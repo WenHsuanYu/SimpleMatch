@@ -1,6 +1,25 @@
 plugins {
+    `java-test-fixtures`
     id("simplematch.spring-service")
-    id("simplematch.flyway-service")
+}
+
+apply(plugin = "org.flywaydb.flyway")
+
+configure<org.flywaydb.gradle.FlywayExtension> {
+    schemas = arrayOf("query_service")
+}
+
+val integrationTest = sourceSets.create("integrationTest") {
+    compileClasspath = configurations.testCompileClasspath.get()
+    runtimeClasspath = output + configurations.testRuntimeClasspath.get()
+}
+
+configurations.named(integrationTest.annotationProcessorConfigurationName) {
+    extendsFrom(configurations.testAnnotationProcessor.get())
+}
+
+configurations.named("testFixturesCompileClasspath") {
+    shouldResolveConsistentlyWith(configurations.compileClasspath.get())
 }
 
 dependencies {
@@ -23,13 +42,28 @@ dependencies {
     testImplementation(libs.testcontainers.core)
     testImplementation(libs.testcontainers.postgresql)
     testRuntimeOnly(libs.flyway.database.postgresql)
+    testFixturesApi(platform(libs.spring.boot.bom))
+    testFixturesApi("org.springframework:spring-jdbc")
+    testFixturesImplementation(project(":shared-java:market-reference-contract"))
+    testFixturesImplementation(project(":shared-java:simplematch-contracts"))
+    testFixturesImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
+    testFixturesImplementation(testFixtures(project(":shared-java:simplematch-config")) as ProjectDependency) {
+        isTransitive = false
+    }
+    testFixturesImplementation(libs.jackson.databind)
+    testFixturesImplementation("org.springframework.boot:spring-boot")
+    testFixturesImplementation("org.springframework:spring-test")
+    testFixturesImplementation(libs.testcontainers.postgresql)
+    testFixturesImplementation(libs.flyway.core)
+    testFixturesRuntimeOnly(libs.flyway.database.postgresql)
+    testFixturesAnnotationProcessor(platform(libs.spring.boot.bom))
 }
 
-sourceSets.test {
+sourceSets.testFixtures {
     resources.srcDir(rootProject.file("shared-java/market-reference-contract/src/test/resources"))
 }
 
-tasks.processTestResources {
+tasks.named<ProcessResources>(integrationTest.processResourcesTaskName) {
     listOf("query-service", "quickfix-gateway").forEach { service ->
         from(rootProject.file("services/$service/src/main/resources/application.yaml")) {
             into("kubernetes-secret-contract/$service")
@@ -38,17 +72,12 @@ tasks.processTestResources {
 }
 
 tasks.test {
+    testClassesDirs += integrationTest.output.classesDirs
+    classpath += integrationTest.runtimeClasspath
     maxParallelForks = 1
     outputs.upToDateWhen { false }
 }
 
-tasks.register("postgresJdbcTest") {
-    group = "verification"
-    description = "Runs the canonical Query JDBC and HTTP tests once, including PostgreSQL fixtures."
-    dependsOn(tasks.test)
-}
-
-simpleMatchFlyway {
-    serviceId.set("query-service")
-    schemaName.set("query_service")
+tasks.testClasses {
+    dependsOn(integrationTest.classesTaskName)
 }

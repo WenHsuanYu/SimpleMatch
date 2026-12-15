@@ -22,7 +22,8 @@ final class UnifiedMarketDataGrpcServer implements AutoCloseable {
 
   /** Requires mutual TLS; there is deliberately no plaintext runtime mode. */
   static UnifiedMarketDataGrpcServer start(int port, Path certificate, Path privateKey,
-      Path trustCertificate, UnifiedSnapshotSubscriptions subscriptions) throws IOException {
+      Path trustCertificate, UnifiedSnapshotSubscriptions subscriptions,
+      UnifiedRuntimeTelemetry telemetry) throws IOException {
     if (port < 0 || port > 65535) {
       throw new IllegalArgumentException("gRPC listener port is invalid");
     }
@@ -32,8 +33,12 @@ final class UnifiedMarketDataGrpcServer implements AutoCloseable {
             Objects.requireNonNull(privateKey, "private key").toFile())
         .trustManager(Objects.requireNonNull(trustCertificate, "trusted client CA").toFile())
         .clientAuth(ClientAuth.REQUIRE).build();
-    final var server = NettyServerBuilder.forPort(port).sslContext(ssl)
-        .addService(new UnifiedMarketDataGrpcService(subscriptions)).build().start();
+    final var builder = NettyServerBuilder.forPort(port).sslContext(ssl)
+        .addService(new UnifiedMarketDataGrpcService(subscriptions));
+    if (telemetry != null) {
+      telemetry.instrument(builder);
+    }
+    final var server = builder.build().start();
     return new UnifiedMarketDataGrpcServer(server, subscriptions);
   }
 

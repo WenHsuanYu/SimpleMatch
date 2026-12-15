@@ -1,14 +1,13 @@
 # Rendered manifest validation
 
-Scope: [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
-and the 2026-12-02 owner amendment select only Local development and acceptance.
-`manifestCheck` is static validation, not the complete Local runtime gate.
+Scope: [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md) selects only Local development and acceptance.
+`:tools:kubernetes-tests:manifestTest` is static validation, not the complete Local runtime gate.
 Staging/Production templates are deferred; the renderer rejects those profiles.
 
 Run the shared local and CI check before deployment:
 
 ```shell
-./gradlew manifestCheck
+./gradlew :tools:kubernetes-tests:manifestTest
 ```
 
 The task renders `local` with the pinned Kustomize binary.
@@ -58,9 +57,6 @@ Local Matching Pod Burstable QoS, including the optional OCI
 artifact-data-image fallback. Local must not require a static CPU Manager node selector.
 These assertions do not measure memory or transaction throughput.
 
-The owner narrowed S4 on 2026-11-02 to reduce maintenance responsibilities.
-The check does not reproduce historical configuration snapshots or completed compatibility transitions.
-The [S4 disposition](../plans/archive/shell-test-reduction-s4.md) records the retired tests and reduced coverage.
 
 Schema acceptance does not establish admission, storage, scheduling, networking, image execution, TLS enforcement, or business behavior.
 Those properties require their actual runtime interfaces and current evidence.
@@ -71,11 +67,10 @@ No external template render or runtime acceptance is claimed.
 ## Callers and Helm
 
 Java, CDC, and lifecycle CI can select this Gradle validation task.
-The former Shell phase `static-kubernetes-overlays` was retired in Issue #202.
-The current Gradle `verifyAll` task selects manifest validation through its
-typed verification graph. A standalone `manifestCheck` is not a complete
+A standalone `:tools:kubernetes-tests:manifestTest` is not a complete
 Local deployment, readiness, or cleanup certification.
 
-Kustomize remains the rendering owner.
-The [archived Helm assessment](../research/archive/helm-adoption-assessment.md) identifies responsibilities a later approved chart slice could remove.
-Such a slice requires strict lint, rendered-profile validation, runtime installation evidence, and removal of its old rendering path.
+Kustomize remains the rendering owner. The direct module task retains strict
+validation and verified tool/schema acquisition; there is no root alias.
+Only independently useful security and cross-component configuration contracts
+are retained alongside the native render and validation.

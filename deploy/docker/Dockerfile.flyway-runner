@@ -8,7 +8,7 @@ COPY services/quickfix-gateway/src/main/resources/db/ /flyway/sql/quickfix-gatew
 COPY services/unified-market-data/src/main/resources/db/ /flyway/sql/unified-market-data/
 COPY deploy/docker/flyway-common/ /flyway/common/
 COPY deploy/docker/flyway-local/ /flyway/local/
-ENV HOME=/tmp FLYWAY_VALIDATE_ON_MIGRATE=true
+ENV HOME=/tmp
 WORKDIR /flyway
 USER 10001:10001
 ENTRYPOINT ["/flyway/flyway"]

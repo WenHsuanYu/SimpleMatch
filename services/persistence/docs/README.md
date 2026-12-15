@@ -30,14 +30,14 @@ cross-cutting contracts and platform documentation under
 This page is the target specification entry point for persistence-owned projection behavior.
 Keep service-specific consumer, projection, and audit decisions here.
 
-## 現況與尚未完成的 accepted ADR 義務
+## 持久化與驗證契約
 
-**CURRENT — source boundary:** `PersistenceMatchingEventConsumer` 與
+`PersistenceMatchingEventConsumer` 與
 inbox/progress store 實作 service-owned Matching Event 投影及冪等處理。
 Kafka record ACK 必須晚於相應資料庫 commit；consumer 啟用仍取決於
 effective configuration，並非有類別就視為 deployed PASS。
 
-**CURRENT — fresh V1:** 在新建 run-owned database 中直接建立
+在新建 run-owned database 中直接建立
 `matching_event_inbox`、`trades`、`order_fills`、
 `matching_order_projections`、`matching_consumer_progress`、
 `matching_consumer_quarantines`。不建立或遷移歷史 orders/executions/inbox。
@@ -46,8 +46,8 @@ checkpoint，已確認同 EventID/相同 payload 的重播不得倒退 checkpoin
 非連續 offset 拒絕並使本次 application transaction rollback。
 Offset 0 是 fail-closed 的起始條件，不單獨證明 retained source 或 topic identity。
 
-**CURRENT — isolated authorization and consumer verification:** PostgreSQL migration
-使用官方 Flyway 與 `db/authorization/persistence/afterMigrate.sql`，由獨立 migrator 安裝 fresh schema
+PostgreSQL migration
+使用官方 Flyway 與 該服務的 Flyway V1 migration，由獨立 migrator 安裝 fresh schema
 及精確 Runtime grants。受限 Runtime 整合測試使用真正 PostgreSQL、Kafka broker、
 Spring listener 與 application transaction proxy，驗證後段 SQL 失敗時五張
 業務／進度表原子 rollback、Kafka offset 不推進、同 group 重播、duplicate
@@ -55,14 +55,11 @@ Spring listener 與 application transaction proxy，驗證後段 SQL 失敗時�
 PostgreSQL durable state 與 broker committed-next。
 此為隔離元件驗證，不代表 Local Pod 的 credential、pool 或部署啟動已驗收。
 
-**CURRENT — concurrent inbox claim:** 同 EventID 的競爭 INSERT 使用 PostgreSQL
+同 EventID 的競爭 INSERT 使用 PostgreSQL
 `ON CONFLICT DO NOTHING`，在同一個有效 transaction 內比對既有 payload
 fingerprint。不得捕捉唯一鍵違規後，於已 aborted 的 transaction 中繼續查詢；
 真實 PostgreSQL 併發測試驗證只保留一份 facts，且兩個 application transactions 均可完成。
 
-**TARGET — ADR-0018/0019：**將獨立 schema owner、非 owner Runtime、
-精確 grants 與跨 schema/PUBLIC 權限拒絕落實於 Local deployment；
-已退役的 Standard 15-partition selector 不應重新引入；
-維持現行五分區來源身份、連續 checkpoint、重播與 fail-closed。
-通用 PostgreSQL 工具測試及歷史 consumer PASS 不能取代目前 Local 驗證。
+Local deployment 須落實 ADR-0018/0019 的獨立 schema owner、非 owner Runtime、
+精確 grants 與跨 schema/PUBLIC 權限拒絕，維持五分區來源身份、連續 checkpoint、重播與 fail-closed。
 權威來源：`services/persistence/src/main/`、ADR-0018/0019。

@@ -1,9 +1,7 @@
 package com.simplematch.tools.riskmatchinge2e;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.simplematch.contracts.common.v2.OrderType;
 import com.simplematch.contracts.common.v2.Side;
@@ -19,8 +17,6 @@ import com.simplematch.marketreference.ArtifactInstrument;
 import com.simplematch.marketreference.InstrumentEligibility;
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.MarketRule;
-import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionObservation;
-import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.AdmissionPath;
 import com.simplematch.tools.riskmatchinge2e.RiskAdmissionProbe.SubmissionObservation;
 import com.simplematch.tools.riskmatchinge2e.RiskMatchingScenario.CommandIdentity;
 import com.simplematch.tools.riskmatchinge2e.RiskMatchingScenario.MarketExpectation;
@@ -51,12 +47,8 @@ class RiskAdmissionProbeTest {
 
     final SubmissionObservation submission =
         fixture.probe().submit(fixture.scenario(), fixture.deadline());
-    final AdmissionObservation outcome =
-        fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
-
-    assertEquals(AdmissionPath.SYNCHRONOUS_ACCEPTED, outcome.path());
-    assertFalse(outcome.pendingObserved());
-    assertEquals(0, outcome.reconciliationAttempts());
+    fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
+    assertEquals(Status.Code.OK, submission.grpcCode());
     assertEquals(0, fixture.gateway().lookupCalls());
   }
 
@@ -68,13 +60,9 @@ class RiskAdmissionProbeTest {
 
     final SubmissionObservation submission =
         fixture.probe().submit(fixture.scenario(), fixture.deadline());
-    final AdmissionObservation outcome =
-        fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
-
-    assertEquals(AdmissionPath.RECOVERED_ACCEPTED, outcome.path());
-    assertTrue(outcome.pendingObserved());
-    assertEquals(2, outcome.reconciliationAttempts());
-    assertEquals(Status.Code.UNAVAILABLE, outcome.initialGrpcCode());
+    fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
+    assertEquals(2, fixture.gateway().lookupCalls());
+    assertEquals(Status.Code.UNAVAILABLE, submission.grpcCode());
   }
 
   @Test
@@ -84,12 +72,8 @@ class RiskAdmissionProbeTest {
 
     final SubmissionObservation submission =
         fixture.probe().submit(fixture.scenario(), fixture.deadline());
-    final AdmissionObservation outcome =
-        fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
-
-    assertEquals(AdmissionPath.RECOVERED_ACCEPTED, outcome.path());
-    assertFalse(outcome.pendingObserved());
-    assertEquals(1, outcome.reconciliationAttempts());
+    fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
+    assertEquals(1, fixture.gateway().lookupCalls());
   }
 
   @Test
@@ -153,11 +137,8 @@ class RiskAdmissionProbeTest {
 
     final SubmissionObservation submission =
         fixture.probe().submit(fixture.scenario(), fixture.deadline());
-    final AdmissionObservation outcome =
-        fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
-
-    assertEquals(AdmissionPath.RECOVERED_ACCEPTED, outcome.path());
-    assertEquals(2, outcome.reconciliationAttempts());
+    fixture.probe().awaitAccepted(fixture.scenario(), submission, fixture.deadline());
+    assertEquals(2, fixture.gateway().lookupCalls());
   }
 
   @Test
@@ -234,8 +215,7 @@ class RiskAdmissionProbeTest {
     final RiskAdmissionProbe probe =
         new RiskAdmissionProbe(
             gateway,
-            duration -> ticker.addAndGet(duration.toNanos()),
-            ticker::get);
+            duration -> ticker.addAndGet(duration.toNanos()));
     return new Fixture(probe, gateway, deadline, scenario());
   }
 

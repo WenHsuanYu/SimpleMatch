@@ -223,5 +223,3 @@ equivalent criteria before implementing any later persisted consistency boundary
 A phase cannot begin implementation until its transaction criteria are complete. It cannot be marked
 complete until its mapped PostgreSQL-backed integration tests pass.
 Review and integration tests remain authoritative for mechanism selection and behavior.
-S5 retired the documentation-structure checker and its dedicated CI workflow.
-See the [retirement disposition](../plans/archive/shell-test-reduction-s5.md) for remaining owners and coverage limits.

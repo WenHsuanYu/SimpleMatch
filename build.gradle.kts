@@ -3,7 +3,6 @@ plugins {
 }
 
 apply(from = "gradle/native-verification.gradle.kts")
-apply(from = "gradle/complete-verification.gradle.kts")
 
 val sourceLintFixtures = tasks.register<Exec>("sourceLintFixtures") {
     group = "verification"

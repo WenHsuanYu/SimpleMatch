@@ -25,8 +25,7 @@ closed and cannot process application messages or emit FIX execution responses.
 This map is **not** a distributed claim, cross-Pod fencing or standby takeover
 mechanism. The deployment's owner-aware endpoint and same-owner restart model are
 maintained in the [Gateway runtime contract](../README.md) and Local deployment
-configuration. The [historical scale-out study](../../../docs/plans/archive/quickfix-gateway-session-scale-out.md)
-does not authorize multiple Local owners or standby promotion.
+configuration. Multiple Local owners and standby promotion are not authorized.
 
 The admission gate checks `NewOrderSingle` and `OrderCancelRequest` independently.
 `NEW_ORDERS_PAUSED` rejects new orders while permitting cancellation requests
@@ -65,28 +64,23 @@ The gateway must not promote FIX-specific fields such as `ClOrdID`, `ExecID`, or
 shared domain types. The mapper remains responsible for the exact wire representation, which is
 protected by golden-message tests.
 
-## 現況與尚未完成的 accepted ADR 義務
+## 持久化與驗證契約
 
-**CURRENT — source boundary:** Gateway 先強制持久化 normalized FIX WAL
+Gateway 先強制持久化 normalized FIX WAL
 與 UNKNOWN recovery sidecar，再向 Risk 提交；transport uncertainty
 不能被改寫成 business rejection。對同一 FIX `SessionID`，不同
 owner 不能接管處理；最終 Matching Events 透過 durable FIX delivery
 ledger 做重送與冪等回報。same-owner restart 不等於 standby failover。
 
-**CURRENT／TARGET — ADR-0018/0019：**Gateway live collector 已依
-`MatchingTopologyProfile` 選擇五或十五個 Matching owner；Local
-overlay 已指定 `LOCAL_5_400`，focused tests 亦覆蓋五 owner。
-但真實部署的 fail-closed readiness 與必須手動 `open`，仍須
-以現行 Local runtime／完整驗收證據確認，不能把 source 測試當作 PASS。
-**CURRENT — isolated PostgreSQL/Kafka integration:** fresh `quickfix_gateway`
-Flyway V1/V2 已由獨立 migrator 安裝，非 owner Runtime 的實際 JDBC
-Store/Log、交付 ledger、交易回滾及 commit-before-ACK 均有整合測試。
+Gateway live collector 使用 `LOCAL_5_400` 的五個 Matching owner；
+部署驗證須證明 fail-closed readiness 與手動 `open`。
+Fresh `quickfix_gateway` schema 由獨立 migrator 安裝；整合驗證非 owner Runtime
+的 JDBC Store/Log、交付 ledger、交易回滾及 commit-before-ACK。
 Live ingestion 綁定完整五 partition 的 Kafka topic instance，以 verified
 read-committed cursor 證明可見位置及 durable predecessor；不允許 raw
-history 接管已綁定的 checkpoint。此項並不代表 admission readiness 已切換。
+history 接管已綁定的 checkpoint。
 QuickFIX/J 中斷於 message 持久化與 sender sequence 更新之間時，
 重試需要 `messages.UPDATE`；其他 inbox、audit 與 log 權限維持原政策。
-部署時的 restricted principal wiring、live FIX session restart、
-五 owner cutover 及 Local `verifyAll` 仍須各自驗證。
+部署驗收須驗證 restricted principal wiring 與 live FIX session restart。
 權威來源：`services/quickfix-gateway/src/main/`、
 `services/quickfix-gateway/README.md`、ADR-0018/0019。

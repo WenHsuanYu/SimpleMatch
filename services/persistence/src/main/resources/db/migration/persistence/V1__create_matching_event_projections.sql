@@ -90,10 +90,21 @@ CREATE TABLE persistence.matching_consumer_progress
     partition_id               SMALLINT    NOT NULL,
     last_processed_offset      BIGINT      NOT NULL,
     updated_at_unix_ms         BIGINT      NOT NULL,
+    source_topic_id       VARCHAR(36),
+    last_event_id         BYTEA,
     PRIMARY KEY (consumer_name, partition_id),
     CONSTRAINT ck_matching_consumer_progress_partition CHECK (partition_id BETWEEN 0 AND 4),
-    CONSTRAINT ck_matching_consumer_progress_offset CHECK (last_processed_offset >= 0),
-    CONSTRAINT ck_matching_consumer_progress_updated_at CHECK (updated_at_unix_ms >= 0)
+    CONSTRAINT ck_matching_consumer_progress_offset
+        CHECK (last_processed_offset >= 0
+            OR (last_processed_offset = -1 AND source_topic_id IS NOT NULL)),
+    CONSTRAINT ck_matching_consumer_progress_updated_at CHECK (updated_at_unix_ms >= 0),
+    CONSTRAINT ck_matching_consumer_source_topic_id
+        CHECK (source_topic_id IS NULL OR LENGTH(TRIM(source_topic_id)) > 0),
+    CONSTRAINT ck_matching_consumer_progress_identity
+        CHECK ((source_topic_id IS NULL OR last_processed_offset = -1)
+            AND last_event_id IS NULL
+            OR (source_topic_id IS NOT NULL AND last_processed_offset >= 0
+                AND last_event_id IS NOT NULL AND OCTET_LENGTH(last_event_id) = 32))
 );
 
 CREATE TABLE persistence.matching_consumer_quarantines
@@ -134,3 +145,11 @@ CREATE TABLE persistence.matching_consumer_quarantines
             OR (status = 'RECOVERED' AND recovered_at_unix_ms IS NOT NULL)
         )
 );
+
+REVOKE ALL ON ALL TABLES IN SCHEMA persistence FROM PUBLIC, persistence_runtime;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA persistence FROM PUBLIC, persistence_runtime;
+GRANT SELECT, INSERT ON persistence.matching_event_inbox, persistence.trades,
+    persistence.order_fills TO persistence_runtime;
+GRANT SELECT, INSERT, UPDATE ON persistence.matching_order_projections,
+    persistence.matching_consumer_progress,
+    persistence.matching_consumer_quarantines TO persistence_runtime;

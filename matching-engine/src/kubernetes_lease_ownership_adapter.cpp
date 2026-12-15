@@ -3,6 +3,7 @@
 #include <curl/curl.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <climits>
 #include <cstddef>
@@ -17,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
@@ -221,42 +223,29 @@ class CurlRequest final {
 };
 
 std::optional<unsigned> parse_timestamp_fraction(std::string_view value) {
-  unsigned microseconds = 0;
-  if (value[kUtcSuffixOffset] == 'Z') {
-    if (value.size() != kMinimumUtcTimestampLength) {
-      return std::nullopt;
-    }
-  } else if (value[kUtcSuffixOffset] == '.' &&
-             value.size() > kMinimumFractionalLengthExclusive &&
-             value.back() == 'Z') {
-    std::size_t digits = 0;
-    bool discarded_nonzero_digit = false;
-    for (std::size_t index = kFractionalDigitStartOffset;
-         index < value.size() - 1; ++index) {
-      const char digit = value[index];
-      if (digit < '0' || digit > '9') {
-        return std::nullopt;
-      }
-      if (digits < kMicrosecondDigits) {
-        microseconds =
-            (microseconds * kDecimalRadix) + static_cast<unsigned>(digit - '0');
-      } else if (digit != '0') {
-        discarded_nonzero_digit = true;
-      }
-      ++digits;
-    }
-    while (digits < kMicrosecondDigits) {
-      microseconds *= kDecimalRadix;
-      ++digits;
-    }
-    if (discarded_nonzero_digit) {
-      ++microseconds;
-    }
-  } else {
+  if (value.size() == kMinimumUtcTimestampLength && value.back() == 'Z') {
+    return 0U;
+  }
+  if (value[kUtcSuffixOffset] != '.' ||
+      value.size() <= kMinimumFractionalLengthExclusive || value.back() != 'Z') {
     return std::nullopt;
   }
-
-  return microseconds;
+  const auto digits = value.substr(kFractionalDigitStartOffset,
+                                   value.size() - kFractionalDigitStartOffset - 1);
+  const auto prefix = digits.substr(0, kMicrosecondDigits);
+  const auto suffix = digits.substr(prefix.size());
+  unsigned microseconds{};
+  const auto* end = std::to_address(prefix.end());
+  const auto parsed = std::from_chars(std::to_address(prefix.begin()), end, microseconds);
+  if (parsed.ec != std::errc{} || parsed.ptr != end ||
+      suffix.find_first_not_of("0123456789") != std::string_view::npos) {
+    return std::nullopt;
+  }
+  for (auto count = prefix.size(); count < kMicrosecondDigits; ++count) {
+    microseconds *= kDecimalRadix;
+  }
+  return microseconds + static_cast<unsigned>(
+      suffix.find_first_not_of('0') != std::string_view::npos);
 }
 
 std::optional<SystemTime> parse_timestamp(std::string_view value) {
@@ -269,13 +258,12 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
   }
 
   auto number_at = [value](std::size_t offset, std::size_t count) -> std::optional<unsigned> {
-    unsigned result = 0;
-    for (std::size_t index = offset; index < offset + count; ++index) {
-      if (value[index] < '0' || value[index] > '9') {
-        return std::nullopt;
-      }
-      result =
-          (result * kDecimalRadix) + static_cast<unsigned>(value[index] - '0');
+    const auto digits = value.substr(offset, count);
+    unsigned result{};
+    const auto* end = std::to_address(digits.end());
+    const auto parsed = std::from_chars(std::to_address(digits.begin()), end, result);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) {
+      return std::nullopt;
     }
     return result;
   };
@@ -303,8 +291,8 @@ std::optional<SystemTime> parse_timestamp(std::string_view value) {
     return std::nullopt;
   }
 
-  // Kubernetes emits microseconds. Round up a finer fraction so a competing
-  // holder's Lease cannot be considered expired before its actual deadline.
+  // Preserve the adapter's microsecond representation, including upward
+  // rounding of finer fractions.
   const auto timestamp = std::chrono::sys_days{date} + std::chrono::hours{*hour} +
                          std::chrono::minutes{*minute} + std::chrono::seconds{*second} +
                          std::chrono::microseconds{*microseconds};
@@ -347,7 +335,7 @@ std::optional<SystemTime> parse_kubernetes_lease_timestamp(std::string_view valu
 }
 
 std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
-    const Json& spec, SystemTime /*now*/) {
+    const Json& spec) {
   if (!spec.is_object()) {
     return std::nullopt;
   }
@@ -383,15 +371,11 @@ std::optional<KubernetesLeaseObservation> inspect_kubernetes_lease_spec(
       return std::nullopt;
     }
   }
-  // An unheld Lease may lack renewTime; a held Lease without it has unknown expiry.
+  // An unheld Lease may lack renewTime; a held Lease requires a valid renewal.
   if (!holder.empty() && !renewed_at.has_value()) {
     return std::nullopt;
   }
-  // A foreign holder's wall-clock timestamp is never expiry authority.
-  const bool expired = holder.empty();
-  return KubernetesLeaseObservation{.holder_identity = holder,
-                                    .duration_seconds = kPinnedLeaseDurationSeconds,
-                                    .expired = expired};
+  return KubernetesLeaseObservation{.holder_identity = std::move(holder)};
 }
 
 namespace {
@@ -728,7 +712,7 @@ struct LeaseSnapshot {
       resource_version->get_ref<const std::string&>().empty()) {
     return std::nullopt;
   }
-  const auto observation = detail::inspect_kubernetes_lease_spec(*spec, {});
+  const auto observation = detail::inspect_kubernetes_lease_spec(*spec);
   if (!observation.has_value()) {
     return std::nullopt;
   }
@@ -864,7 +848,7 @@ bool KubernetesLeaseOwnershipAdapter::release_after_handover() {
     const auto returned_uid = returned_metadata.value("uid", std::string{});
     const auto returned_version =
         returned_metadata.value("resourceVersion", std::string{});
-    const auto released = detail::inspect_kubernetes_lease_spec(updated.at("spec"), {});
+    const auto released = detail::inspect_kubernetes_lease_spec(updated.at("spec"));
     return returned_uid == record->uid && !returned_version.empty() &&
            returned_version != record->resource_version && released.has_value() &&
            released->holder_identity.empty();

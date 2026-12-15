@@ -28,7 +28,7 @@ SimpleMatch 是 Java 與 C++ 共存的 monorepo，處理現金股票的 FIX 訂�
 | 每日 Market Reference artifact | `tools/market-reference-builder/`、`shared-java/market-reference-contract/` | [Builder 使用指南](../../config/market-reference/README.md)、[artifact contract](../reference/market-reference-artifact-contract.md) |
 | 跨服務 protocol 與 wire contract | `proto/`、`shared-java/` | [Contracts 索引](../../services/docs/contracts/README.md) |
 
-Market-data 與 streaming 的責任及範圍先從 [CONTEXT.md](../../CONTEXT.md) 和 [系統規格](../../services/docs/architecture/system-boundaries.md) 進入，再以現行 source、owning GitHub Issues 和來源一致的驗證結果查核實作。[Phase 1 能力清單](../status/archive/phase-1-capability-inventory.md) 僅保留當時基線。目標圖上的方塊不能單獨證明對應功能已經完成。
+Market-data 與 streaming 的責任及範圍先從 [CONTEXT.md](../../CONTEXT.md) 和 [系統規格](../../services/docs/architecture/system-boundaries.md) 進入，再以現行 source、owning GitHub Issues 和來源一致的驗證結果查核實作。目標圖不能單獨證明功能已完成。
 
 ## 分清規格、現況、工作狀態與證據
 
@@ -38,16 +38,16 @@ Market-data 與 streaming 的責任及範圍先從 [CONTEXT.md](../../CONTEXT.md
 | --- | --- | --- |
 | 系統為何如此劃分、名詞和不變量是什麼？ | [CONTEXT.md](../../CONTEXT.md)、[總索引中的 ADR 入口](../README.md) | ADR 要確認是否已被取代，再判定目前適用的決策。 |
 | 系統應該滿足什麼契約？ | [Target documentation](../../services/docs/README.md)、service-owned specs | 目標規格表達應有行為；與 source 不符時，需要判斷是實作缺口或文件過時。 |
-| Repository 目前完成哪些能力？ | 現行 source/config/tests、owning GitHub Issues、來源一致的驗證結果 | Phase 1 能力清單只代表歷史基線，須核對後續 ADR 與實作差異。 |
-| 目前要做什麼、誰負責、是否被阻擋？ | Owning GitHub Issue | Issue 是 executable workflow state 的權威；`tasks.md` 提供歷史導覽。 |
-| 某項驗證實際證明什麼？ | 對應 verification 文件及其保留證據 | 核對 source revision、執行日期、環境與測試範圍；本機、聚焦測試與完整認證有不同的證據邊界。 |
+| Repository 目前完成哪些能力？ | 現行 source/config/tests、owning GitHub Issues、來源一致的驗證結果 | 核對有效 ADR 與實作。 |
+| 目前要做什麼、誰負責、是否被阻擋？ | Owning GitHub Issue | Issue 是 executable workflow state 的權威。 |
+| 某項驗證實際證明什麼？ | 原生測試結果、verification 契約與 owning Issue 里程碑 | 核對 source revision、環境與測試範圍。 |
 
 有衝突時，把不一致的位置與可查核依據寫清楚，再處理 owning scope；完整的文件分工見 [Issue tracker authority model](../agents/issue-tracker.md#authority-model)。
 
 ## 建議閱讀順序與完成條件
 
 1. 讀根目錄 [README](../../README.md) 與 [CONTEXT.md](../../CONTEXT.md)，確認自己能說明 admission、reservation、matching 與 projection 的 owner。
-2. 用 [target documentation 索引](../../services/docs/README.md) 找與任務相關的規格，再查 owning Issues 與 source；將 [Phase 1 能力清單](../status/archive/phase-1-capability-inventory.md) 當歷史基線，寫下應有行為、目前行為與尚缺證據。
+2. 用 [target documentation 索引](../../services/docs/README.md) 找相關規格，再查 owning Issues 與 source，確認應有行為、目前行為與尚缺證據。
 3. 依 [本機開發起步](local-development.md) 選 Java 或 native 路徑，完成最小驗證並找到測試輸出。
 4. 按 [第一次修改](first-change.md) 從 Issue、驗收條件和 owner 開始，完成一個容易 review 的變更。
 

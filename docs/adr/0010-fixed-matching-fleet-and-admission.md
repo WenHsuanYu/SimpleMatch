@@ -2,12 +2,7 @@
 
 Status: accepted.
 
-Later scope decision: ADR-0018 supersedes this ADR's original 15-owner fleet
-with five fixed Matching owners, each allowed up to 400 books. The original
-Phase 1 deployment and Market Data projection descriptions below remain
-historical decisions, not current final-topology authority. Lease fencing,
-single-owner permits and Gateway admission rules continue to apply.
-Environment-specific CPU, scheduling and security still need verification.
+ADR-0018 defines five fixed Matching owners, each allowed up to 400 books. Environment-specific scheduling and security require separate verification.
 
 ## Context
 
@@ -21,13 +16,9 @@ trading system also needs one place to combine operational facts for admission d
 - Quarantine.
 - Session time.
 
-Before this decision, the QuickFIX StatefulSet declared two replica slots. It configured only one
-FIX session and stored ownership inside each process. That incomplete scale-out design did not
-provide a safe deployment with multiple owners.
-
 ## Decision
 
-Phase 1 runs one QuickFIX Gateway and 15 native Matching pods. `matching-N` maps directly to
+Local runs one QuickFIX Gateway and five native Matching pods. `matching-N` maps directly to
 partition `N`. StatefulSet identity, a dedicated `ReadWriteOncePod` PVC, and a renewable Kubernetes
 Lease protect each Matching ordinal. A pod requires a valid infrastructure-owned
 `PartitionOwnershipPermit` before it can poll, replay, match, publish, or become Ready. The process
@@ -51,10 +42,7 @@ and Persistence/Account/QuickFIX critical-consumer status. Gateway domain logic 
 values for those services, combined as `TradingSystemStatus`. It does not depend directly on
 Kubernetes or Kafka client types.
 
-State silence over five seconds pauses new orders. A critical consumer's oldest unprocessed record
-triggers a warning at 30 seconds and a pause at 120 seconds. Zero market activity creates no pending
-record and remains compatible with Ready status. An artifact, session, schema, algorithm, or
-event-payload identity conflict interrupts the market. It requires operator investigation.
+Admission uses fresh, consistent observations and fails closed on expired or unsafe evidence. See the [current admission policy](../../services/docs/platform/gateway-admission-operations.md). Zero market activity is compatible with Ready status; identity conflicts require operator investigation.
 
 Market-data projection is non-critical and does not participate in admission readiness.
 Persistence, Account, and QuickFIX use independent critical consumer groups and durable inboxes.
@@ -62,8 +50,7 @@ Persistence stores immutable trades and two order-fill legs. Account atomically 
 reservation transitions.
 
 QuickFIX durably stores event receipt and delivery intent for each order. It uses stable FIX
-execution identity and a JDBC-backed session message store. Market-data projection is rebuildable
-and may use delayed retry and a dead-letter queue (DLQ).
+execution identity and a JDBC-backed session message store. Unified Market Data is non-critical and fails closed independently on incomplete source or identity conflicts.
 
 ## Consequences
 
@@ -77,12 +64,7 @@ allows through `NEW_ORDERS_PAUSED`. See the
 [current Gateway/Risk source gap](../../services/docs/platform/gateway-admission-operations.md).
 The system neither reassigns partitions nor adds order books intraday.
 
-At this ADR's **original 15-owner Phase 1 decision baseline**, the external
-Production template required three integer CPUs per pod, Guaranteed QoS,
-CPU pinning/static CPU Manager certification and capacity/recovery evidence.
-Those quantities are **historical**, not a certified resource prescription
-for ADR-0018's five-owner target. Local development may use different
-scheduling and durability policies; it cannot certify an external deployment.
+External CPU pinning, scheduling and recovery certification are separate from Local acceptance.
 
 ## Considered options
 

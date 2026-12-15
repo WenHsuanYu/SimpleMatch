@@ -3,12 +3,11 @@
 ## Scope
 
 GitHub Actions verifies focused changed-code contracts on push and pull
-requests; it does not run `verifyAll` or claim complete Local certification.
+requests; it does not claim complete Local certification.
 The authoritative scope decision is
 [CI scope](../plans/verification-ci-scope-decision.md). Complete Local
-verification remains `./gradlew --no-daemon verifyAll` on clean, committed,
-unchanged source under the full-native, disposable-Kubernetes, required
-fixture and cleanup prerequisites of
+verification uses the required L0–L3 native entry points on clean, committed,
+unchanged source under the applicable fixture and cleanup prerequisites of
 the [runbook](local-production-like-certification.md).
 
 All selected tests and their native failure propagation remain required.
@@ -19,11 +18,10 @@ replace real integration behavior with a manifest-only assertion.
 
 | Workflow | Required proof |
 | --- | --- |
-| `ci-java.yml` | `manifestCheck`, `staticAnalysis`, Java tests, Gateway certification |
+| `ci-java.yml` | `:tools:kubernetes-tests:manifestTest`, `check` (includes Gateway protocol tests) |
 | `ci-native.yml` | SHA-verified vcpkg, `ci-fast` build and CTest; **not** full Native Kafka messaging |
-| `ci-native-clang-tidy.yml` | Pinned LLVM 21 advisory analysis; warnings are not a blocking style gate |
-| `ci-flyway.yml` | Flyway, disposable PostgreSQL, JDBC and bootstrap/migration integration via `verifyPostgres` |
-| `ci-cdc.yml` | Manifest validation and real `verifyCdc` |
+| `ci-flyway.yml` | Disposable database authority and integrity plus Query JDBC via the owning `test` tasks |
+| `ci-cdc.yml` | Manifest validation and real `verifyOutboxPublicationAndRecovery` |
 | `ci-business-kind.yml` | Disposable focused `risk-command` Kubernetes; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
 | `ci-local-resource-lifecycle.yml` | Four existing lifecycle shell contracts |
 | `dependency-submission.yml` | Dependency graph publication; `contents: write` belongs only to its publication job |
@@ -36,9 +34,9 @@ the corresponding cache entries. Broader service triggers may run some extra che
 for service documentation changes; this is preferable to silently omitting a
 required test. Direct pushes to `master` or `main` also run lifecycle checks.
 
-Java, Flyway and CDC upload JUnit evidence even after failure. The clang-tidy
-advisory also attempts to upload its redacted report on failure; when the analyzer
-fails before a report exists, its job remains failed rather than inventing evidence.
+Java, Flyway and CDC upload JUnit evidence even after failure.
+Clang-tidy is Local-only under the
+[Native static analysis policy](../reference/native-static-analysis.md).
 External actions use commit SHA pins, and standard verification tokens are read-only,
 including against job-level permission overrides. Dependency submission has a
 read-only workflow token and grants `contents: write` only to the job running
@@ -61,10 +59,7 @@ CSV continuity parser or secondary JSON success verdict is maintained.
 The post-run native commands have bounded timeouts, and the filesystem
 containing Docker RootDir is measured separately from the workspace.
 These host snapshots are **not** time-correlated container memory peaks,
-image transfer bytes, Kafka durability, or business success. The 2026-12-09
-owner decision retires separate mandatory cgroup/RSS/OOM observations and
-custom infrastructure identity checks. Business fault and durability
-assertions remain. The actual Gradle `verifyKubernetes` exit status and cleanup
+image transfer bytes, Kafka durability, or business success. Separate cgroup/RSS/OOM observations and custom infrastructure identity checks are not acceptance gates. Business fault and durability assertions remain. The actual Gradle `:tools:kubernetes-tests:kubernetesTest` exit status and cleanup
 remain the required Hosted gate; the advisory diagnostics never override it.
 
 ## Verification authority
@@ -79,6 +74,4 @@ a second workflow-verdict parser.
 
 This document describes the currently configured scope, not evidence that
 every hosted workflow has passed at a particular source revision. A passing
-focused job never supersedes a complete-Local `verifyAll` result.
-The CI redesign history and source-scoped audits are preserved in the
-[archived policy decision](../plans/archive/verification-ci-scope-decision-legacy.md).
+focused job never supersedes complete Local acceptance evidence.

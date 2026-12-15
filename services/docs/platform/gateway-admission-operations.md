@@ -141,8 +141,14 @@ close is 13:30 Asia/Taipei; the local lab overlay alone uses 23:59 without disab
 
 The scheduled monitor evaluates the most recent complete observation at least every second. It:
 
-- pauses new orders if required status is more than five seconds old, a component is unavailable,
-  a partition is unrecovered, or a required consumer has lag;
+- pauses new orders if required status exceeds the configured freshness bound (five seconds
+  by default, eight seconds in the Local profile), a component is unavailable, or a partition
+  is unrecovered;
+- during Local OPEN only, permits comparable Matching and critical-consumer backlog within
+  the eight-second stall and twelve-second continuous-backlog limits. Only fresh durable
+  cursor advancement renews the stall window; invalid evidence or an expired window pauses
+  admission. These critical-consumer limits are conservative, not measured downstream SLAs;
+- requires caught-up progress for explicit OPEN, recovery and non-Local environments;
 - records a warning at 30 seconds for the oldest pending critical event and requires a pause at 120
   seconds;
 - interrupts the market for identity/schema/artifact/algorithm/image mismatch, invalid fixed Kafka
@@ -164,7 +170,7 @@ five Matching runtime documents and matching Kafka group offsets under
 `LOCAL_5_400`. The Local overlay and base application default select the same
 profile. `GatewayLiveStatusClient` and
 `AdminKafkaAdmissionClient` enforce this count. This is source-level support, **not** a deployed
-five-owner admission certification or complete Local `verifyAll` PASS.
+five-owner admission certification or complete Local PASS.
 The collector also reads Risk's verified trading identity, Kafka topic
 topology/end offsets/acknowledged group commits, and critical-consumer
 pending ages and quarantine state. Full trading identity comparison is
@@ -181,8 +187,6 @@ incomplete collection does not republish the last successful observation as fres
 monitor applies the existing five-second expiry and safety action. Infrastructure types remain
 outside the admission evaluator; there is still one admission policy and one state machine.
 
-The source-aligned local deployed smoke verifies `PRE_OPEN`, healthy production observations,
-and authenticated explicit open without posting synthetic observations. Its evidence and limits
-are recorded in the [completion specification](../../../docs/verification/gateway-admission-verification.md#deployed-admission-smoke)
-and the
-[Phase 1 remaining-work inventory](../../../docs/status/archive/phase-1-capability-inventory.md#go-1-operate-one-gateway-admission-authority).
+The deployed smoke verifies `PRE_OPEN`, healthy production observations, and
+authenticated explicit open without synthetic observations. See the
+[completion specification](../../../docs/verification/gateway-admission-verification.md#completion-gate).

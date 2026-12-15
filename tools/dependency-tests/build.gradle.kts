@@ -1,10 +1,18 @@
-import com.simplematch.gradle.SimpleMatchFlywayExtension
 import groovy.json.JsonOutput
-import org.flywaydb.gradle.FlywayExtension
 
 plugins {
+    `java-test-fixtures`
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
+}
+
+val integrationTest = sourceSets.create("integrationTest") {
+    compileClasspath = configurations.testCompileClasspath.get()
+    runtimeClasspath = output + configurations.testRuntimeClasspath.get()
+}
+
+configurations.named(integrationTest.annotationProcessorConfigurationName) {
+    extendsFrom(configurations.testAnnotationProcessor.get())
 }
 
 dependencies {
@@ -15,7 +23,7 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.kafka)
     testImplementation("org.apache.kafka:kafka-clients")
-    testImplementation(project(":tools:recovery-evidence-verifier"))
+    testImplementation(testFixtures(project(":tools:recovery-evidence-verifier")))
     testImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
     testImplementation(project(":services:risk-service")) { isTransitive = false }
     testImplementation(project(":services:account-service")) { isTransitive = false }
@@ -32,43 +40,44 @@ dependencies {
     testRuntimeOnly(libs.flyway.database.postgresql)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testFixturesImplementation(platform(libs.spring.boot.bom))
+    testFixturesImplementation(libs.junit.jupiter)
+    testFixturesImplementation(libs.jackson.databind)
+    testFixturesImplementation(libs.flyway.core)
+    testFixturesImplementation(libs.testcontainers.postgresql)
+    testFixturesImplementation(libs.testcontainers.kafka)
+    testFixturesImplementation("org.apache.kafka:kafka-clients")
+    testFixturesImplementation(testFixtures(project(":tools:recovery-evidence-verifier")))
+    testFixturesImplementation(testFixtures(project(":tools:postgresql-bootstrap")))
+    testFixturesImplementation(project(":services:risk-service")) { isTransitive = false }
+    testFixturesRuntimeOnly(project(":services:account-service")) { isTransitive = false }
+    testFixturesImplementation(project(":shared-java:simplematch-config")) { isTransitive = false }
+    testFixturesImplementation("org.springframework.boot:spring-boot-test")
+    testFixturesImplementation("org.springframework.boot:spring-boot-autoconfigure")
+    testFixturesImplementation("org.springframework.boot:spring-boot-kafka")
+    testFixturesImplementation("org.springframework.kafka:spring-kafka")
+    testFixturesImplementation("org.assertj:assertj-core")
+    testFixturesImplementation("org.springframework:spring-jdbc")
 }
-
-fun ownerConfiguration() = rootProject.subprojects
-    .filter { it.plugins.hasPlugin("simplematch.flyway-service") }
-    .associate { owner ->
-        val identity = owner.extensions.getByType<SimpleMatchFlywayExtension>().serviceId.get()
-        val configuration = owner.extensions.getByType<FlywayExtension>()
-        identity to mapOf(
-            "flyway.locations" to configuration.locations.joinToString(","),
-            "flyway.schemas" to configuration.schemas.joinToString(","),
-            "flyway.defaultSchema" to configuration.defaultSchema,
-            "flyway.baselineOnMigrate" to configuration.baselineOnMigrate.toString(),
-            "flyway.baselineVersion" to configuration.baselineVersion,
-            "flyway.cleanDisabled" to configuration.cleanDisabled.toString()
-        )
-    }.toSortedMap()
 
 tasks.withType<Test>().configureEach {
     systemProperty("dependencyRepoRoot", rootProject.projectDir.absolutePath)
-    inputs.property("flywayOwners", providers.provider { JsonOutput.toJson(ownerConfiguration()) })
-    inputs.files(providers.provider {
-        ownerConfiguration().values.flatMap { it.getValue("flyway.locations").split(',') }
-            .map { fileTree(it.removePrefix("filesystem:")) }
+    inputs.files(rootProject.fileTree("services") {
+        include("*/src/main/resources/db/migration/**")
     })
-    inputs.file("src/test/resources/postgres-contracts.json")
+    inputs.files(rootProject.fileTree("deploy/docker") {
+        include("flyway-common/**", "flyway-local/**")
+    })
+    inputs.file("src/testFixtures/resources/postgres-contracts.json")
     inputs.files(listOf("risk-service", "account-service").map {
         rootProject.file("deploy/compose/$it-outbox-connector.json")
     })
-    inputs.files(listOf("scripts/lib/flyway-services.sh",
-        "scripts/check-service-schema-contracts.sql")
-        .map(rootProject::file))
-    doFirst {
-        systemProperty("dependencyFlywayOwners", JsonOutput.toJson(ownerConfiguration()))
-    }
+    inputs.file(rootProject.file("scripts/check-service-schema-contracts.sql"))
 }
 
 tasks.test {
+    testClassesDirs += integrationTest.output.classesDirs
+    classpath += integrationTest.runtimeClasspath
     val owners = listOf(":services:risk-service", ":services:account-service")
     dependsOn(owners.map { "$it:classes" })
     val classes = owners.associateWith {
@@ -80,40 +89,29 @@ tasks.test {
             entry.value.files.map { it.absolutePath }
         }))
     }
-    exclude("**/PostgresIntegrationTest.class", "**/PostgresLiveTest.class", "**/PostgresQueryPlansTest.class", "**/OutboxCdcIntegrationTest.class", "**/KafkaTransactionalFencingL2Test.class")
+    exclude("**/PostgresLiveTest.class", "**/PostgresQueryPlansTest.class", "**/OutboxCdcIntegrationTest.class", "**/KafkaTransactionalFencingL2Test.class")
+}
+
+tasks.testClasses {
+    dependsOn(integrationTest.classesTaskName)
 }
 
 fun registerLiveTest(name: String, testClass: String) = tasks.register<Test>(name) {
     group = "verification"
-    testClassesDirs = sourceSets.test.get().output.classesDirs
-    classpath = sourceSets.test.get().runtimeClasspath
+    testClassesDirs = integrationTest.output.classesDirs
+    classpath = integrationTest.runtimeClasspath
     filter.includeTestsMatching("com.simplematch.tools.dependencies.$testClass")
     outputs.upToDateWhen { false }
     maxParallelForks = 1
 }
 
-val postgresTest = registerLiveTest("postgresTest", "PostgresIntegrationTest")
-postgresTest.configure {
-    dependsOn(":prepareFlywayRuntimeAll")
-}
 registerLiveTest("postgresLiveTest", "PostgresLiveTest")
 registerLiveTest("queryPlanTest", "PostgresQueryPlansTest")
 registerLiveTest("txFenceTest", "KafkaTransactionalFencingL2Test")
 
-rootProject.tasks.register("verifyPostgres") {
-    group = "verification"
-    description = "Verifies all Flyway owners and Query JDBC contracts with disposable PostgreSQL."
-    dependsOn(tasks.test, postgresTest, ":services:query-service:postgresJdbcTest")
-}
-
 val cdcTest = registerLiveTest("cdcTest", "OutboxCdcIntegrationTest")
-rootProject.tasks.register("verifyCdc") {
+rootProject.tasks.register("verifyOutboxPublicationAndRecovery") {
     group = "verification"
-    description = "Verifies exact outbox delivery and dependency recovery with real Kafka and Connect."
+    description = "Verifies Risk and Account outbox publication, authorization and recovery with real PostgreSQL, Connect and Kafka."
     dependsOn(tasks.test, cdcTest, ":tools:recovery-evidence-verifier:test")
-}
-rootProject.tasks.register("verifyDependencies") {
-    group = "verification"
-    description = "Runs all S2 dependency and transport contracts locally or in CI."
-    dependsOn("verifyPostgres", "verifyCdc")
 }

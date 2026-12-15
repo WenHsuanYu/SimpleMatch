@@ -1,6 +1,6 @@
 # Require atomic Kafka Matching publication and downstream convergence
 
-Status: accepted design requirement; **not a statement of implemented or certified Kafka transactions**.
+Status: accepted design requirement.
 
 ## Context
 
@@ -12,4 +12,4 @@ Require the entire output set of a Matching command and its source next-offset t
 
 ## Consequences
 
-This accepted **future atomic-publication design target** does not imply that Kafka transactions or stronger cross-owner Broker fencing are implemented or certified today. Current Local Matching safety, functionality, validation and progress have one maintained [plan](../plans/matching-local-safety-and-verification.md); the stronger owner-authority target remains distinct from current Local acceptance. Consumer compatibility remains necessary even if authoritative Kafka atomic publication is later proven. An additional application-level Command Completion Protocol is a **candidate**, not an approved requirement; it needs a demonstrated correctness gap before adoption. Preserve the existing two-SPSC-ring Matching and current at-least-once implementation until an alternative is separately proven and approved.
+Kafka atomic publication does not itself certify stronger cross-owner Broker fencing or independent downstream effects. Consumer compatibility, deterministic replay, dual SPSC rings and the Local recovery requirements in the [Matching specification](../plans/matching-local-safety-and-verification.md) remain binding. An application-level Command Completion Protocol is a candidate only, requiring a demonstrated correctness gap and separate approval.

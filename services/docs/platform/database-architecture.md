@@ -43,9 +43,8 @@ Other services receive a schema only when they have a clear persistent ownership
 ## Schema evolution and publication
 
 Every schema change is a versioned Flyway migration owned by the corresponding service and executed
-through the shared
-`simplematch.flyway-service`
-convention. The owner keeps its Flyway history in its own schema, may evolve versions independently,
+through the official Flyway Gradle plugin or Flyway API.
+The owner keeps its Flyway history in its own schema, may evolve versions independently,
 and validates the migration before deployment.
 
 For fresh environments, ADR-0019 requires a separate privileged Database Bootstrap phase.

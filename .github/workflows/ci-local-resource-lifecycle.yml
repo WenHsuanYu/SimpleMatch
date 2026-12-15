@@ -19,6 +19,8 @@ on:
       - 'scripts/archive/**'
       - 'services/quickfix-gateway/*'
       - 'services/quickfix-gateway/src/test/java/com/simplematch/quickfixgateway/fix/**'
+      - 'services/quickfix-gateway/src/integrationTest/java/com/simplematch/quickfixgateway/fix/**'
+      - 'services/quickfix-gateway/src/testFixtures/java/com/simplematch/quickfixgateway/fix/**'
       - 'docs/verification/**'
       - 'docs/operations/**'
       - 'docs/agents/**'

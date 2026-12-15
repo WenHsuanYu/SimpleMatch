@@ -4,11 +4,13 @@
 
 GitHub Actions runs **focused, requirement-owning checks** on selected push
 and pull-request changes. Hosted workflows do not execute the repository's
-complete Local `verifyAll` and do not certify Staging or Production.
+complete Local deployment acceptance and do not certify Staging or Production.
 Complete Local acceptance remains bound to the
 [Local runbook](../verification/local-production-like-certification.md).
 Changes to shared infrastructure must select all affected verification owners;
 separating jobs never permits dropping failure, cleanup or business assertions.
+Local LLVM 21.1.8 analysis remains separate from CI,
+Gradle and CTest; the Native CI build and tests remain unchanged.
 
 The actual workflow YAML and Gradle task graph own exact triggers, timeouts,
 test lists and failure propagation. The current mapping is maintained in
@@ -51,8 +53,3 @@ diagnostics, security and exact run-owned cleanup. Remaining cross-service
 deployment requirements belong to their current Issues and
 [Local runbook](../verification/local-production-like-certification.md),
 not to a historical hosted-runner capacity estimate.
-
-Prior runner-capacity assessments, implementation experiments and CI policy
-transition records are available in the
-[archived decision](archive/verification-ci-scope-decision-legacy.md);
-they are not live task or deployment acceptance requirements.
