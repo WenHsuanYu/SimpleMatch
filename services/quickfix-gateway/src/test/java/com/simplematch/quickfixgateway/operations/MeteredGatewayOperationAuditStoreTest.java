@@ -20,36 +20,6 @@ import org.junit.jupiter.api.Test;
 
 class MeteredGatewayOperationAuditStoreTest {
   @Test
-  void durablePauseHasStableMonotonicCounterIndependentOfScrapeTiming() {
-    final List<GatewayOperationAudit> durable = new ArrayList<>();
-    final var registry = new SimpleMeterRegistry();
-    final var metered = new MeteredGatewayOperationAuditStore(durable::add, registry);
-    final GatewayOperationAudit open = audit(GatewayOperation.OPEN,
-        GatewayAdmissionGate.State.OPEN, GatewayOperationOutcome.ACCEPTED);
-    final GatewayOperationAudit pause = pauseAudit();
-    final GatewayOperationAudit nextPause = new GatewayOperationAudit(
-        UUID.fromString("00000000-0000-0000-0000-000000000002"),
-        pause.operation(), pause.actor(), pause.reason(), pause.outcome(),
-        pause.gateState(), pause.readiness(), pause.recordedAt());
-
-    metered.append(open);
-    metered.append(pause);
-    metered.append(nextPause);
-
-    assertThat(durable).containsExactly(open, pause, nextPause);
-    assertThat(registry.get("simplematch.gateway.operations")
-        .tag("operation", "pause_new_orders")
-        .tag("state", "new_orders_paused")
-        .tag("outcome", "accepted")
-        .functionCounter().count()).isEqualTo(2.0);
-    assertThat(registry.get("simplematch.gateway.transitions")
-        .tag("from", "open")
-        .tag("to", "new_orders_paused")
-        .tag("operation", "pause_new_orders")
-        .functionCounter().count()).isEqualTo(1.0);
-  }
-
-  @Test
   void trueOpenPauseReopenSequenceIsDurableBeforeEachTransitionCount() {
     final List<GatewayOperationAudit> durable = new ArrayList<>();
     final var registry = new SimpleMeterRegistry();
@@ -91,10 +61,16 @@ class MeteredGatewayOperationAuditStoreTest {
         .toList();
     assertThat(zeroBaseline).hasSize(1);
     assertThat(zeroBaseline.getFirst()).endsWith(" 0.0");
-    metered.append(audit(GatewayOperation.OPEN,
-        GatewayAdmissionGate.State.OPEN, GatewayOperationOutcome.ACCEPTED));
-    metered.append(pauseAudit());
-    metered.append(pauseAudit());
+    final var open = audit(GatewayOperation.OPEN,
+        GatewayAdmissionGate.State.OPEN, GatewayOperationOutcome.ACCEPTED);
+    final var pause = pauseAudit();
+    final var repeatedPause = new GatewayOperationAudit(
+        UUID.fromString("00000000-0000-0000-0000-000000000002"),
+        pause.operation(), pause.actor(), pause.reason(), pause.outcome(),
+        pause.gateState(), pause.readiness(), pause.recordedAt());
+    metered.append(open);
+    metered.append(pause);
+    metered.append(repeatedPause);
 
     final List<String> matching = registry.scrape().lines()
         .filter(line -> line.startsWith("simplematch_gateway_transitions_total{"))
@@ -105,9 +81,14 @@ class MeteredGatewayOperationAuditStoreTest {
     assertThat(matching.getFirst())
         .contains("operation=\"pause_new_orders\"")
         .endsWith(" 1.0");
+    assertThat(registry.get("simplematch.gateway.operations")
+        .tag("operation", "pause_new_orders")
+        .tag("state", "new_orders_paused")
+        .tag("outcome", "accepted")
+        .functionCounter().count()).isEqualTo(2.0);
     assertThat(registry.scrape()).doesNotContain("MATCHING_PARTITION_0_LAGGING")
         .doesNotContain("00000000-0000-0000");
-    assertThat(durable).hasSize(3);
+    assertThat(durable).containsExactly(open, pause, repeatedPause);
   }
 
   @Test

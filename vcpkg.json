@@ -24,7 +24,11 @@
       "description": "Native Kafka messaging capabilities",
       "dependencies": [
         "curl",
-        "librdkafka"
+        "librdkafka",
+        {
+          "name": "opentelemetry-cpp",
+          "features": ["otlp-http"]
+        }
       ]
     },
     "postgres": {
@@ -37,13 +41,6 @@
       "description": "Native JSON configuration support",
       "dependencies": [
         "nlohmann-json"
-      ]
-    },
-    "observability": {
-      "description": "Native tracing and metrics capabilities",
-      "dependencies": [
-        "opentelemetry-cpp",
-        "prometheus-cpp"
       ]
     }
   }

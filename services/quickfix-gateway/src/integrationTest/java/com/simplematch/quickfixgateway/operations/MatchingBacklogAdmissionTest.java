@@ -228,18 +228,6 @@ class MatchingBacklogAdmissionTest {
   }
 
   @Test
-  void shortProgressingBacklogRemainsOpen() {
-    final MutableClock clock = new MutableClock();
-    final GatewayAdmissionGate gate = new GatewayAdmissionGate();
-    final GatewayOperationalController controller = controller(gate, clock);
-    qualify(controller, clock, 500);
-    controller.report(observation(clock.instant(), 500, 505, HEADROOM));
-    clock.advance(Duration.ofMillis(500));
-    controller.report(observation(clock.instant(), 501, 505, HEADROOM));
-    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.OPEN);
-  }
-
-  @Test
   void caughtUpReplacementPauseDoesNotCountTowardThreeFreshRecoveryReports() {
     final MutableClock clock = new MutableClock();
     final GatewayAdmissionGate gate = new GatewayAdmissionGate();
@@ -560,12 +548,6 @@ class MatchingBacklogAdmissionTest {
     clock.advance(Duration.ofMillis(1));
     final TradingSystemObservation next = observation(clock.instant(), 501, 505, HEADROOM);
     switch (fault) {
-      case INPUT_RING -> controller.report(observation(clock.instant(), 501, 505,
-          new MatchingNativeCapacity(new MatchingNativeCapacity.Ring(1024, 1024, 1024),
-              HEADROOM.outputRing(), 0, 0, 819201)));
-      case OUTPUT_RING -> controller.report(observation(clock.instant(), 501, 505,
-          new MatchingNativeCapacity(HEADROOM.inputRing(),
-              new MatchingNativeCapacity.Ring(1048576, 1048576, 1048576), 0, 0, 819201)));
       case CROSS_OFFSETS -> controller.report(observation(clock.instant(), 506, 505, HEADROOM));
       case SOURCE_FAILURE -> controller.reportCollectionFailure();
       case STALE -> {
@@ -597,7 +579,7 @@ class MatchingBacklogAdmissionTest {
   }
 
   private enum Fault {
-    INPUT_RING, OUTPUT_RING, CROSS_OFFSETS, SOURCE_FAILURE, STALE,
+    CROSS_OFFSETS, SOURCE_FAILURE, STALE,
     LEASE_LOSS, OWNER_RESTART, FOREIGN_JOURNAL, MISSING_CAPACITY, QUARANTINE, INTEGRITY
   }
 

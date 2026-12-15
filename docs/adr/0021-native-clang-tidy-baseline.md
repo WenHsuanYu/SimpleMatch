@@ -8,7 +8,12 @@ Retained advisories are not evidence of repaired defects or unrelated Native cer
 ## Decision
 
 Use the root `.clang-tidy` and test-scoped `matching-engine/tests/.clang-tidy`.
-Keep CMake reporting advisory with `-warnings-as-errors=-*`.
+Keep direct clang-tidy and CMake reporting advisory with
+`WarningsAsErrors: '-*'` and the existing `-warnings-as-errors=-*` report
+override. The owner-approved #210 risk disposition, not zero warnings,
+is the acceptance standard. Compiler/tool failure and incomplete analysis
+remain failures; confirmed material defects and unaccepted high-impact
+risks block acceptance.
 Exclude `readability-function-cognitive-complexity` only in the test configuration;
 retain the production threshold of 25, all other configured checks and the
 advisory override.
@@ -29,7 +34,7 @@ advisory override.
 - Limit header diagnostic output to first-party paths, with nested external
   and generated exclusions. Preserve the CMake translation-unit source
   filter separately. Tests inherit checks except the approved complexity
-  exclusion and retain the three existing severity exceptions.
+  exclusion; both scopes inherit advisory severity.
 - Treat test complexity as a review concern, not a numerical acceptance
   condition. Macro expansion and independent multi-step test oracles may
   inflate the metric; do not split tests or weaken assertions solely to

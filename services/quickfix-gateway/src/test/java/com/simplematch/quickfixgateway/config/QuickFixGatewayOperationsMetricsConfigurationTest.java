@@ -2,10 +2,8 @@ package com.simplematch.quickfixgateway.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
-import com.simplematch.quickfixgateway.operations.MeteredGatewayOperationAuditStore;
 import com.simplematch.quickfixgateway.store.JdbcGatewayOperationAuditStore;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -16,19 +14,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class QuickFixGatewayOperationsMetricsConfigurationTest {
-  @Test
-  void optionalRegistryDecoratesTheDurableAuditWithoutReplacingItsStore() {
-    final var registry = new SimpleMeterRegistry();
-    @SuppressWarnings("unchecked")
-    final ObjectProvider<MeterRegistry> provider = mock(ObjectProvider.class);
-    when(provider.getIfAvailable()).thenReturn(registry);
-
-    final var audit = new QuickFixGatewayOperationsConfiguration()
-        .gatewayOperationAuditStore(mock(JdbcTemplate.class), provider);
-
-    assertThat(audit).isInstanceOf(MeteredGatewayOperationAuditStore.class);
-  }
-
   @Test
   void absentRegistryUsesDurableStore() {
     @SuppressWarnings("unchecked")

@@ -39,6 +39,8 @@
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 #include "simplematch/matching/runtime/matching_runtime_observation.hpp"
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
+#include "simplematch/matching/runtime/matching_runtime_telemetry_metrics.hpp"
+#include "simplematch/matching/runtime/matching_runtime_trace.hpp"
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
@@ -395,19 +397,28 @@ struct ObservationSource {
 /** The coordinator is sampled only by its owning thread, never by the writer. */
 class RuntimeObservationOutput {
  public:
-  RuntimeObservationOutput(std::string path, std::string status_path, ObservationSource source)
+  RuntimeObservationOutput(const RuntimeConfiguration& configuration, ObservationSource source,
+                           MatchingRuntimeTrace& trace, MatchingRuntimeTelemetryMetrics& metrics)
       : source_(source),
-        status_path_(std::move(status_path)),
-        publisher_([path = std::move(path)](const MatchingRuntimeObservation& observation) {
+        trace_(trace),
+        metrics_(metrics),
+        status_path_(configuration.status_path),
+        publisher_([path = configuration.metrics_path](const MatchingRuntimeObservation& observation) {
           return stage_atomic_file(path, encode_matching_runtime_observation(observation));
         }) {}
 
   void check_failure() { publisher_.check_failure(); }
 
-  void invalidate() { publisher_.invalidate(); }
+  void invalidate() {
+    metrics_.publish_unready();
+    publisher_.invalidate();
+  }
 
   int run_owner(const std::function<int()>& run, const std::function<void()>& revoke) {
-    return publisher_.run_owner(run, revoke);
+    return publisher_.run_owner(run, [&] {
+      revoke();
+      metrics_.publish_unready();
+    });
   }
 
   void boundary(std::string_view state) {
@@ -440,6 +451,7 @@ class RuntimeObservationOutput {
     }
     if (!runtime_ready_ && can_serve) {
       write_status(status_path_, "READY");
+      trace_.ready();
     }
     runtime_ready_ = can_serve;
     safety_ready_ = confirmed;
@@ -447,7 +459,7 @@ class RuntimeObservationOutput {
 
  private:
   void offer(std::string_view state, PartitionReplayStatus replay, std::int64_t sampled_at) {
-    publisher_.offer({
+    MatchingRuntimeObservation observation{
         .partition_id = source_.ownership.partition_id,
         .owner_id = source_.ownership.holder_identity,
         .artifact_id = source_.artifact_id,
@@ -455,10 +467,14 @@ class RuntimeObservationOutput {
         .metrics = source_.coordinator.runtime().metrics(),
         .replay = std::move(replay),
         .runtime_state = std::string(state),
-        .updated_at_epoch_ms = sampled_at});
+        .updated_at_epoch_ms = sampled_at};
+    metrics_.publish(observation);
+    publisher_.offer(std::move(observation));
   }
 
   ObservationSource source_;
+  MatchingRuntimeTrace& trace_;
+  MatchingRuntimeTelemetryMetrics& metrics_;
   std::string status_path_;
   bool runtime_ready_{};
   bool safety_ready_{};
@@ -637,7 +653,8 @@ RuntimeOwnership create_runtime_ownership(
 
 std::optional<int> await_partition_ownership(
     const RuntimeConfiguration& configuration,
-    const RuntimeOwnership& ownership) {
+    const RuntimeOwnership& ownership,
+    MatchingRuntimeTelemetryMetrics& metrics) {
   if (ownership.lease_adapter == nullptr) {
     return std::nullopt;
   }
@@ -651,10 +668,12 @@ std::optional<int> await_partition_ownership(
       report_failure("Matching NOT_READY status reporting failed", [&] {
         write_status(configuration.status_path, "NOT_READY");
       });
+      metrics.publish_unready();
       return kStartupNotReadyExitCode;
     }
     write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
     write_status(configuration.status_path, "NOT_READY");
+    metrics.publish_unready();
     if (shutdown_requested.load(std::memory_order_relaxed)) {
       write_status(configuration.status_path, "STOPPED");
       return 0;
@@ -741,6 +760,10 @@ int run_live_partition(
 int run_runtime() {
   const RuntimeConfiguration configuration = load_configuration();
   shutdown_requested.store(false, std::memory_order_relaxed);
+  // Publish authoritative terminal state before draining optional diagnostics,
+  // including when driver or ownership initialization throws.
+  std::optional<MatchingRuntimeTrace> runtime_trace;
+  std::optional<MatchingRuntimeTelemetryMetrics> runtime_metrics;
   try {
     startup::install_shutdown_signals(std::signal, request_shutdown);
     write_runtime_state_metrics(configuration.metrics_path, "STARTING");
@@ -756,12 +779,18 @@ int run_runtime() {
     const std::string artifact_identity =
         configuration.trading_day + ":" + trim_text(checksum);
     const std::string artifact_id = "market-reference-" + configuration.trading_day;
+    runtime_trace.emplace(configuration.partition_id,
+                          environment_value("MATCHING_OTLP_TRACE_ENDPOINT"));
+    runtime_metrics.emplace(configuration.partition_id,
+                            environment_value("MATCHING_OTLP_METRICS_ENDPOINT"));
+    runtime_metrics->publish_unready();
     const PartitionOwnershipIdentity ownership_identity{
         .partition_id = configuration.partition_id,
         .holder_identity = process_holder_identity(configuration),
         .trading_session_id = configuration.trading_session_id};
     const auto ownership = create_runtime_ownership(configuration, ownership_identity);
-    if (const auto terminal_exit = await_partition_ownership(configuration, ownership)) {
+    if (const auto terminal_exit =
+            await_partition_ownership(configuration, ownership, *runtime_metrics)) {
       return *terminal_exit;
     }
 
@@ -808,9 +837,10 @@ int run_runtime() {
     }
     // Unwind the business driver before joining the diagnostic writer on failure.
     RuntimeObservationOutput observations(
-        configuration.metrics_path, configuration.status_path,
+        configuration,
         {.ownership = ownership_identity, .artifact_id = artifact_id,
-         .identity = pinned_identity, .coordinator = coordinator});
+         .identity = pinned_identity, .coordinator = coordinator}, *runtime_trace,
+        *runtime_metrics);
     MatchingPartitionRuntimeDriver driver(
         consumer,
         coordinator,
@@ -818,6 +848,7 @@ int run_runtime() {
         std::make_unique<NativeCpuAffinity>(),
         std::move(supervisor_options));
     return observations.run_owner([&] {
+      runtime_trace->start_recovery();
       return run_live_partition(configuration, driver, coordinator, *ownership.permit,
                                 consumer, publisher, ownership.lease_adapter.get(),
                                 baseline_store, observations);
@@ -829,6 +860,9 @@ int run_runtime() {
     report_failure("Matching FAILED status reporting failed", [&] {
       write_status(configuration.status_path, "FAILED");
     });
+    if (runtime_metrics) {
+      runtime_metrics->publish_unready();
+    }
     log_failure("Matching runtime terminated", failure);
     return kErrorExitCode;
   }

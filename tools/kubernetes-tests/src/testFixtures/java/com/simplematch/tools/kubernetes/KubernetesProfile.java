@@ -16,11 +16,7 @@ record KubernetesProfile(List<JsonNode> documents) {
     documents = List.copyOf(documents);
   }
 
-  static KubernetesProfile restingBuy(Path root, BoundedCommand commands) throws Exception {
-    return new KubernetesProfile(renderDocuments(root, commands, "resting-buy"));
-  }
-
-  static KubernetesProfile core(Path root, BoundedCommand commands) throws Exception {
+  static KubernetesProfile local(Path root, BoundedCommand commands) throws Exception {
     return new KubernetesProfile(renderDocuments(root, commands, "local"));
   }
 
@@ -29,8 +25,7 @@ record KubernetesProfile(List<JsonNode> documents) {
     if (!"resting-buy".equals(settings.scenario())) {
       return render(settings.root(), commands);
     }
-    return settings.telemetry()
-        ? restingBuy(settings.root(), commands) : core(settings.root(), commands);
+    return local(settings.root(), commands);
   }
 
   static KubernetesProfile render(Path root, BoundedCommand commands) throws Exception {
@@ -84,7 +79,7 @@ record KubernetesProfile(List<JsonNode> documents) {
   Set<String> requiredPlatformImages() {
     final var images = new TreeSet<String>();
     for (var document : documents) {
-      if (isObservabilityDeployment(document)) {
+      if (isObservabilityResource(document)) {
         continue;
       }
       for (String group : List.of("containers", "initContainers")) {
@@ -100,15 +95,8 @@ record KubernetesProfile(List<JsonNode> documents) {
     return Set.copyOf(images);
   }
 
-  /** Optional diagnostics belong to the same trading deployment, not the Risk-only scenario. */
-  List<String> observabilityDeployments() {
-    return documents.stream().filter(KubernetesProfile::isObservabilityDeployment)
-        .map(document -> document.at("/metadata/name").asText()).toList();
-  }
-
-  private static boolean isObservabilityDeployment(JsonNode document) {
-    return "Deployment".equals(document.path("kind").asText())
-        && "observability".equals(
-            document.at("/spec/template/metadata/labels/app.kubernetes.io~1component").asText());
+  static boolean isObservabilityResource(JsonNode document) {
+    return "observability".equals(
+        document.at("/metadata/labels/app.kubernetes.io~1component").asText());
   }
 }

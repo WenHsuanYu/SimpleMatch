@@ -6,7 +6,6 @@ COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certi
 
 ARG VCPKG_VERSION=2026.07.29
 ARG VCPKG_COMMIT_SHA=9e593bb18ea69cc5095e012465dcd675a822ed0d
-ARG VCPKG_PORTS_COMMIT=917aa2532a5b0cbdd369000f884c62a74c41b683
 ARG VCPKG_GLIBC_SHA512=be59d1fdf3725d2fb4bd1c0b435266726aaff2f87cb2503b775f44fb9b392ab474e6370d7e90e9d07b2c584b7deacc0670f98b477905c2e0d5cba5e01cee93dc
 ARG SIMPLEMATCH_BUILD_FIXTURE_TOOLS=OFF
 ARG SIMPLEMATCH_BUILD_PARALLELISM=2
@@ -38,16 +37,11 @@ RUN sed -i \
     && grep -Fqx "VCPKG_GLIBC_SHA=$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/scripts/vcpkg-tool-metadata.txt" \
     && printf '%s  %s\n' "$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/vcpkg" | sha512sum --check -
 
-# The manifest's curl/openssl registry is newer than the checked-out tool
-# baseline. Materialize and verify that exact Git tree before resolution.
-RUN git -C "$VCPKG_ROOT" fetch --filter=blob:none origin "$VCPKG_PORTS_COMMIT" \
-    && git -C "$VCPKG_ROOT" cat-file -e "$VCPKG_PORTS_COMMIT:ports/curl/vcpkg.json" \
-    && git -C "$VCPKG_ROOT" cat-file -e "$VCPKG_PORTS_COMMIT:ports/openssl/vcpkg.json"
-
 WORKDIR /src
 COPY . /src/
 
-RUN --mount=type=cache,target=/root/.cache/vcpkg,sharing=locked \
+# Cache binary packages, not the mutable Git registry checkout.
+RUN --mount=type=cache,target=/root/.cache/vcpkg/archives,sharing=locked \
     cmake -S . -B out/build/container-native -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \

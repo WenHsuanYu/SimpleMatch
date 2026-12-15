@@ -36,15 +36,19 @@ See [ADR-0021](../adr/0021-native-clang-tidy-baseline.md).
 and 4 parameters. Exceeding a limit produces a diagnostic for review; it does
 not by itself establish that extracting a function would improve the design.
 
-Direct clang-tidy invocations use `WarningsAsErrors: '*'`.
+Direct clang-tidy invocations and CMake reports use advisory severity
+(`WarningsAsErrors: '-*'`). The developer's risk-based acceptance in
+[#210](https://github.com/WenHsuanYu/SimpleMatch/issues/210) governs both.
+An optional explicit `--warnings-as-errors='*'` invocation promotes
+diagnostics to errors for investigation; its exit code is not a separate
+acceptance gate.
 `matching-engine/tests/.clang-tidy` inherits the root policy, except that
 `readability-function-cognitive-complexity` is excluded for test,
 benchmark and fixture translation units. GTest macro expansion and
 independent regression oracles can inflate that metric; reviewers still
 assess test readability and regression value. Production translation
-units retain the root threshold of 25. The existing test-only advisory
-severity for magic numbers, non-const globals and mixed member visibility
-is unchanged, as are all other checks. Do not pass a root-only
+units retain the root threshold of 25. Both scopes retain all other
+checks and inherit advisory severity. Do not pass a root-only
 `--config-file` when relying on inheritance. The CMake report
 target explicitly passes `-warnings-as-errors=-*` so local
 reports remain **advisory-only** without disabling enabled checks. Compiler
@@ -170,9 +174,15 @@ approved families and at least 300 checks. The ordinary preset is not
 full messaging coverage. Use native Git, compilation database, LLVM check
 lists, diagnostics and exit status rather than a permanent CI report parser.
 Incomplete coverage or compiler/tool failure is not an analysis PASS.
-Existing warnings remain advisory in the report target, and new findings
-require source review and applicable regression evidence. Do not treat
-unchanged warning counts as diagnostic parity or suppress new warnings.
+Warnings require risk disposition, not a zero-warning count. Individually
+review confirmed or plausible high-impact correctness, lifetime, memory,
+ownership, concurrency and failure-contract findings. Fix confirmed material
+defects with applicable regression evidence; unresolved unaccepted high-impact
+risk blocks acceptance. Justified low-risk advisories may be grouped by
+rule or homogeneous contract with representative source evidence. New
+actionable defects or unexplained diagnostic regressions are unacceptable.
+Do not treat unchanged warning counts as diagnostic parity, disable checks
+or suppress findings to obtain a passing exit status.
 
 Reference: [C++ Best Practices CMake template](https://github.com/cpp-best-practices/cmake_template).
 The template's current clang-tidy config disables `google-*`; this

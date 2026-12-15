@@ -7,21 +7,42 @@ Their failure must not alter trading or projection behavior, data integrity,
 or business acceptance. Admission uses authoritative runtime and durable state,
 not telemetry availability.
 
-## Target integration (not yet implemented)
+## Integration and remaining qualification
 
 The expanded runtime scope in #341 is owned by the existing
 #319/#322/#323/#325 observability and shared acceptance issues.
 
 The [December 8 Solution B design](../../../docs/plans/archive/gateway-progress-aware-admission-spec.md)
-records the earlier Local stack selection. Its JSON metrics adapter was a
-proposal, not a required intermediate stage or deployment result. The
-native instrumentation direction below supersedes that adapter proposal.
+records the earlier Local stack selection. The native instrumentation direction
+below supersedes its JSON metrics adapter, which is now retired.
 
-Keep Micrometer for Java metrics and the existing optional Local
-Prometheus, OpenTelemetry Collector, Tempo and Grafana stack. Retain ECS
+The final complete Local backend has one standard deployment topology,
+including Prometheus, OpenTelemetry Collector, Tempo and Grafana. Do not
+maintain separate business-only, metrics-only or tracing deployment variants
+or a telemetry enablement switch. Standard deployment inclusion does not
+make diagnostics a business startup, readiness, admission or recovery
+dependency. Focused component fixtures are not alternative backend deployments.
+Verify diagnostic functionality separately from business correctness, using
+one shared deployed outage witness rather than a second backend topology.
+
+Use the existing complete backend scenario for positive metrics and trace
+qualification and the outage witness. Collect positive diagnostic evidence
+from the normal workload, Matching recovery, Query and Unified Market Data
+operations before stopping diagnostics. Then stop the run-owned diagnostic
+deployments once, while trading is still open, and prove a real FIX IOC's
+durable business outcome and unchanged admission audit. Preserve the final
+outage observation and existing close, replay and cleanup assertions.
+Report diagnostic qualification (#322/#323) independently of business
+correctness and outage isolation (#325). A failed diagnostic query must not
+prevent otherwise executable business assertions, but missing required
+diagnostic evidence still blocks closure of its owning issue, complete #325
+L3 acceptance and #319.
+Do not duplicate the workload or create a separate certification campaign.
+
+Keep Micrometer for Java metrics and the existing diagnostic stack. Retain ECS
 structured stdout and the authoritative PostgreSQL Gateway operation audit;
 additional log aggregation is not required for this Local scope. Use one
-run-owned diagnostic overlay, short retention, bounded CPU, memory and
+run-owned diagnostic configuration, short retention, bounded CPU, memory and
 storage, namespace-scoped scrape and OTLP access, and local port-forward
 for Grafana. Keep metric labels bounded to service, component, fixed
 partition or other low-cardinality values, never unique business or
@@ -29,21 +50,75 @@ trace identities. Diagnostics must not grant admission or replay authority
 or modify CDC, Matching fencing or atomic Kafka publication guarantees.
 
 Cover all seven Local business runtimes and minimal infrastructure diagnostics
-with maintained native instrumentation and the existing optional stack. Query
+with maintained native instrumentation and the existing stack. Query
 metrics and tracing and standalone Unified Market Data diagnostics already
-have source and overlay wiring; expanded qualification remains open. Use
+have source and overlay wiring; expanded qualification remains open.
+Matching initial recovery has native OTLP/HTTP trace wiring and
+Matching has a native OTLP/HTTP metrics module sourced from the same typed
+owner observation as safety JSON. The standard Local deployment routes
+Native metrics through the pinned Collector's Prometheus exporter. Component
+qualification used actual SDK export, Collector and Prometheus with five
+synthetic partition observations; deployed business workload, trace and
+failure isolation qualification remain open. Use
 native Spring instrumentation for all six Java runtimes, including Unified
-Market Data's target Spring Boot runtime.
-Retire the custom Matching exporter after selecting a supported replacement
-that preserves necessary diagnostics. Prefer maintained native instrumentation,
-including OpenTelemetry C++ metrics and traces with native export/collection,
-over custom JSON parsing and exposition. Prefer evaluating OTLP metrics and
-traces through the existing Collector to Prometheus and Tempo first; native
-Prometheus scrape is the alternative. A declarative JSON adapter is not a
-required migration stage. Compare the supported native paths;
-select on net custom code, operational complexity, measured build cost,
-runtime performance and diagnostic failure isolation, not dependency count.
-Avoid collecting the same metrics through two paths.
+Market Data's target Spring Boot runtime. Keep Java metrics on the existing
+Micrometer Prometheus scrape path; do not migrate Java metrics to OTLP merely
+to standardize transport. Send traces from all seven runtimes through the
+existing OpenTelemetry Collector to Tempo.
+Use maintained native instrumentation rather than custom JSON parsing and
+exposition. Native Matching OTLP metrics use the Collector's Prometheus exporter
+with a 30-second series expiration. The custom exporter and its exclusive tests
+are removed. Measure runtime performance and diagnostic failure isolation in
+the shared deployed acceptance scenario.
+Use one collection path per metric family. Prometheus and Grafana remain the
+common metrics storage and query surfaces, regardless of source transport.
+
+Apply [ADR-0007](../../../docs/adr/0007-retire-pre-release-compatibility.md).
+There is no historical telemetry compatibility or data migration requirement.
+Qualify the necessary diagnostic meanings and failure isolation of the final
+implementation, not exact parity with obsolete metric names, labels, endpoints
+or dashboards. Update active queries and configuration together. No dual
+collection, compatibility alias or migration harness is retained.
+
+Select Native Matching metrics by independent diagnostic value, not the old
+exporter's gauge inventory. Cover owner runtime, partition, ownership and
+recovery status; source observation freshness; input/output ring utilization
+and capacity; pending inputs and publications; publication capacity; and
+local processing progress. Use the highest contiguous completed offset as the
+local progress watermark, not the transient next-commit candidate that
+disappears after acknowledgement. Neither is the broker-committed offset.
+The metric reports -1 for an unknown completion watermark instead of
+refreshing a retained prior value. Replace the old adapter-specific source-up gauge with native
+collection availability, per-owner series presence and source freshness;
+Collector reachability alone does not establish owner health. Retain ring
+high-water marks or additional progress offsets only if they provide
+independent diagnostic value; sampled occupancy cannot prove between-sample
+peaks. Do not impose a fixed metric count or permanent metric-by-metric
+migration tests. This minimization applies only to diagnostic telemetry,
+not authoritative observation fields or safety validation.
+
+Native metrics use the pinned OpenTelemetry SDK's observable gauges and
+periodic reader. A contended diagnostic snapshot may be dropped rather than
+stall the owner. Independent callbacks may observe different captures.
+Flag-only unready reports invalidate readiness without refreshing the last
+complete source timestamp; a fresh complete terminal capture retains its
+own capture timestamp. The SDK and Collector may retain last
+values; correlate them with readiness, source freshness and series expiry,
+not the Prometheus scrape timestamp. Partition-open also represents recovery
+completion in the current replay model; do not duplicate that metric.
+
+Minimize infrastructure diagnostics by using existing service metrics and
+supported native management interfaces first: Kafka broker/client metrics
+and JMX, Connect REST status, Debezium JMX and Risk CDC observations,
+PostgreSQL statistics views, Redis INFO, and the Kubernetes API and kubectl.
+On-demand inspection is sufficient unless a concrete diagnostic need
+requires continuous time series or cross-service correlation not provided
+by existing metrics. In that case use a maintained native receiver or
+exporter with bounded resources and least privilege. Do not require an
+exporter, dashboard or alert set for every infrastructure component, create
+custom infrastructure exporters, or retest infrastructure internals.
+Preserve independent SimpleMatch CDC, atomic publication, persistence,
+ownership and recovery verification.
 
 Keep Gateway's safety observation contract separate from diagnostic export.
 The current Matching publisher moves routine observation serialization and
@@ -53,7 +128,7 @@ Capture coherent typed facts on their owning thread and publish bounded,
 immutable snapshots for readers; do not read mutable replay state concurrently
 without synchronization. Preserve observation source timestamps, terminal
 invalidation, ownership/capacity identity, freshness and fail-closed behavior.
-SDK callbacks may consume only safely published facts. Optional telemetry
+SDK callbacks may consume only safely published facts. Diagnostic telemetry
 outage or diagnostic write failure must not cause business failure; failure
 of the authoritative safety observation still fails closed independently. Keep essential
 status/baseline and ownership semantics intact; no new general telemetry
@@ -106,7 +181,7 @@ delivery semantics when telemetry is unavailable.
 
 Persistence exposes the native Micrometer Prometheus registry at
 `/actuator/prometheus`. Query uses the same registry but does not expose the
-scrape endpoint by default. The optional Local telemetry deployment must
+scrape endpoint by default. The standard Local deployment must
 explicitly expose the Prometheus endpoint and restrict its network reach.
 Query's security chain permits only an exact GET of that exposed endpoint;
 other management routes and business authorization retain their existing

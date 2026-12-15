@@ -10,7 +10,7 @@ import java.time.LocalDate;
  */
 record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate day,
     Path delivery, String tag, DockerContext dockerContext,
-    String scenario, MatchingTopologyProfile topologyProfile, boolean telemetry) {
+    String scenario, MatchingTopologyProfile topologyProfile) {
   static Path coordinationDirectory() {
     return Path.of("/tmp/simplematch-kubernetes-coordination");
   }
@@ -35,14 +35,6 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
     if (!java.util.Set.of("risk-command", "resting-buy").contains(scenario)) {
       throw new IllegalArgumentException("unsupported Kubernetes scenario: " + scenario);
     }
-    final boolean telemetry = switch (System.getProperty("kubernetesTelemetry", "false")) {
-      case "true" -> true;
-      case "false" -> false;
-      default -> throw new IllegalArgumentException("kubernetesTelemetry must be true or false");
-    };
-    if (telemetry && !"resting-buy".equals(scenario)) {
-      throw new IllegalArgumentException("Kubernetes telemetry requires complete resting-buy");
-    }
     // The current runtime has exactly one supported five-owner Local topology.
     final var topologyProfile = MatchingTopologyProfile.valueOf(
         System.getProperty("kubernetesTopologyProfile", "LOCAL_5_400"));
@@ -53,7 +45,7 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
         LocalDate.parse(day), root.resolve(System.getProperty("kubernetesDeliveryManifest",
             approvedDelivery)), tag,
         new DockerContext(System.getProperty("kubernetesDockerContext", "default")),
-        scenario, topologyProfile, telemetry);
+        scenario, topologyProfile);
   }
 
 }

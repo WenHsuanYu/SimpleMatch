@@ -65,25 +65,26 @@
     },
     {
       "id": 5,
-      "title": "Native next-commit candidate (not durable Kafka offset)",
-      "description": "Process-local next commit candidate from the Native writer; NOT Kafka consumer-group durable committed-next, physical broker LEO, or a count of orders. This diagnostic cannot authorize trading.",
+      "title": "Native contiguous completed offset (not durable Kafka offset)",
+      "description": "Local completion watermark; -1 means unknown. NOT Kafka consumer-group durable committed-next, physical broker LEO, or a count of orders. This diagnostic cannot authorize trading.",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
       "targets": [
-        {"refId": "A", "expr": "simplematch_matching_next_commit_offset{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
+        {"refId": "A", "expr": "simplematch_matching_highest_contiguous_completed_offset{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
       ],
-      "fieldConfig": {"defaults": {"min": 0}, "overrides": []},
+      "fieldConfig": {"defaults": {"min": -1}, "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
     },
     {
       "id": 6,
-      "title": "Matching source valid (per Owner)",
+      "title": "Matching series present (per partition)",
+      "description": "Presence is not validity, freshness or ownership proof. Missing series are absent, not zero; compare source age and runtime flags separately.",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
       "targets": [
-        {"refId": "A", "expr": "simplematch_matching_source_up{job=\"matching-owners\"}", "legendFormat": "partition {{partition}}"}
+        {"refId": "A", "expr": "group by (partition) (simplematch_matching_updated_at_epoch_ms{job=\"matching-owners\"})", "legendFormat": "partition {{partition}}"}
       ],
       "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
@@ -151,7 +152,7 @@
     {
       "id": 11,
       "title": "Matching source observation age (seconds)",
-      "description": "Timestamp of the Native source document, not its last scrape time. A valid /metrics response does not prove that the owner observation itself remains fresh.",
+      "description": "Native observation capture time, not scrape or export time. A reachable Collector does not establish owner freshness. Negative age indicates clock skew or a future source timestamp.",
       "type": "timeseries",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
@@ -162,7 +163,7 @@
           "legendFormat": "partition {{partition}}"
         }
       ],
-      "fieldConfig": {"defaults": {"min": 0, "unit": "s"}, "overrides": []},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom"}}
     },
     {
@@ -175,8 +176,7 @@
       "targets": [
         {"refId": "A", "expr": "simplematch_matching_runtime_ready{job=\"matching-owners\"}", "legendFormat": "{{partition}} runtime_ready"},
         {"refId": "B", "expr": "simplematch_matching_partition_open{job=\"matching-owners\"}", "legendFormat": "{{partition}} partition_open"},
-        {"refId": "C", "expr": "simplematch_matching_ownership_permitted{job=\"matching-owners\"}", "legendFormat": "{{partition}} ownership_permitted"},
-        {"refId": "D", "expr": "simplematch_matching_recovery_complete{job=\"matching-owners\"}", "legendFormat": "{{partition}} recovery_complete"}
+        {"refId": "C", "expr": "simplematch_matching_ownership_permitted{job=\"matching-owners\"}", "legendFormat": "{{partition}} ownership_permitted"}
       ],
       "fieldConfig": {"defaults": {"min": 0, "max": 1}, "overrides": []},
       "options": {"legend": {"displayMode": "list", "placement": "bottom"}}

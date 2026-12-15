@@ -34,6 +34,16 @@ _Avoid_: Cross-service atomic visibility, immediate consistency
 
 ## Gateway ingress
 
+**Authoritative Observation**:
+Source-owned trading and recovery facts whose validity and freshness are
+required for Gateway operational admission decisions.
+_Avoid_: Monitoring sample, dashboard status
+
+**Diagnostic Telemetry**:
+Measurements and traces used to explain system behavior without granting
+trading, recovery or data-integrity authority.
+_Avoid_: Authoritative Observation, business acceptance verdict
+
 **Durable Receipt**:
 The Gateway's durable preservation of a validated, authenticated command
 intent bound to its original trading session and business identity, before

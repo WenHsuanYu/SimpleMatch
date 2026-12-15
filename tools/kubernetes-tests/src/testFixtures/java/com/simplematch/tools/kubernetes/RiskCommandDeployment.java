@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.HashSet;
@@ -12,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeoutException;
 
 /** Deploys canonical business dependencies in their explicit migration/topic/barrier order. */
 final class RiskCommandDeployment {
@@ -38,6 +40,7 @@ final class RiskCommandDeployment {
       throw new IllegalArgumentException("public FIX deployment requires run-owned access");
     }
     createInfrastructure();
+    createDiagnostics();
     final ObjectNode riskSecret = configureInputs(credentials, admission, queryCredentials);
     for (String name : List.of("postgres", "kafka")) {
       createNamed(name);
@@ -160,8 +163,8 @@ final class RiskCommandDeployment {
 
   private void createInfrastructure() throws Exception {
     for (var document : inputs.profile().documents()) {
-      if (Set.of("Deployment", "StatefulSet", "Job")
-          .contains(document.path("kind").asText())) {
+      if (KubernetesProfile.isObservabilityResource(document)
+          || Set.of("Deployment", "StatefulSet", "Job").contains(document.path("kind").asText())) {
         continue;
       }
       if ("NetworkPolicy".equals(document.path("kind").asText())
@@ -170,6 +173,30 @@ final class RiskCommandDeployment {
         target.create(KindApiEgress.bind(document, controlPlaneIp));
       } else {
         target.create(document);
+      }
+    }
+  }
+
+  private void createDiagnostics() throws Exception {
+    // Create configuration and network policies before any diagnostic workload.
+    // A failed diagnostic creation must not prevent the business scenario.
+    final var diagnostics = inputs.profile().documents().stream()
+        .filter(KubernetesProfile::isObservabilityResource)
+        .sorted(java.util.Comparator.comparing(document ->
+            "Deployment".equals(document.path("kind").asText())))
+        .toList();
+    for (var document : diagnostics) {
+      try {
+        target.create(document);
+      } catch (IOException | TimeoutException unavailable) {
+        if (Thread.currentThread().isInterrupted()) {
+          throw unavailable;
+        }
+        System.getLogger(RiskCommandDeployment.class.getName()).log(
+            System.Logger.Level.WARNING, "Diagnostic creation failed: "
+                + document.at("/metadata/name").asText() + ": "
+                + DiagnosticText.redact(unavailable.getMessage()));
+        return;
       }
     }
   }
@@ -193,9 +220,6 @@ final class RiskCommandDeployment {
     }
     if (inputs.profile().javaServices().contains("unified-market-data")) {
       startWorkload("deployment", "unified-market-data");
-    }
-    for (String name : inputs.profile().observabilityDeployments()) {
-      createNamed(name);
     }
   }
 

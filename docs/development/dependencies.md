@@ -114,7 +114,7 @@ This repo is primarily a Gradle/Java workspace today.
 - Native dependencies are installed through **vcpkg** using the manifest at `vcpkg.json`
   and the pinned registries at `vcpkg-configuration.json`.
 - The manifest keeps Protobuf as the native core dependency and groups optional capabilities into
-  `tests`, `rpc`, `messaging`, `postgres`, `json-config`, and `observability` features.
+  `tests`, `rpc`, `messaging`, `postgres`, and `json-config` features.
 - CMake consumes vcpkg-provided package configuration directly: Protobuf uses
   `find_package(protobuf CONFIG REQUIRED)`, `protobuf::libprotobuf`, and `protobuf_generate()`, while
   GoogleTest uses `find_package(GTest CONFIG REQUIRED)` and the `GTest::` imported targets. Avoid
@@ -122,7 +122,8 @@ This repo is primarily a Gradle/Java workspace today.
   headers and archives that the package targets already describe.
 - CMake presets select only the capability features required by each configuration policy. The
   `ci-fast` preset enables the current core test closure. `full-native-dev` also enables the active
-  Kafka adapters and their tests. It does not build unused future RPC, database, cache, or tracing libraries.
+  Kafka adapters, their tests, and the native OpenTelemetry OTLP/HTTP metrics and tracing SDK.
+  It does not build unused future RPC, database, or cache libraries.
 - `ci-fast` and `ci-sanitize` use the repository-owned `x64-linux-ci` overlay triplet. SimpleMatch
   remains a Debug build for CI correctness checks, while vcpkg builds third-party target and host
   dependencies as Release-only packages to reduce cold-cache work. Local `dev-debug` and
@@ -161,6 +162,9 @@ baseline fixed to that commit. This retains the selected dependency closure
 without moving unused capabilities or unrelated ports to a new baseline.
 OpenSSL uses the maintained 3.5 LTS branch; curl uses its supported security
 patch level. Neither requires a local overlay or an application-specific fork.
+The Matching Docker builder lets vcpkg acquire the pinned Git registry directly
+and caches only binary archives, not the mutable registry checkout. Fetching
+the port commit into the separate CLI checkout is not registry acquisition.
 
 The pinned `full-native-dev` Linux dependency closure selects these direct
 ports (a `#N` suffix identifies the vcpkg packaging revision):

@@ -53,10 +53,10 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              app.kubernetes.io/name: matching-metrics-exporter
+              app.kubernetes.io/name: simplematch-otel-collector
       ports:
         - protocol: TCP
-          port: 9109
+          port: 8889
     - to:
         - podSelector:
             matchLabels:
@@ -96,45 +96,6 @@ spec:
       ports:
         - protocol: TCP
           port: 9090
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: matching-metrics-exporter-egress
-  labels:
-    app.kubernetes.io/part-of: simplematch
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: matching-metrics-exporter
-  policyTypes:
-    - Ingress
-    - Egress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: simplematch-prometheus
-      ports:
-        - protocol: TCP
-          port: 9109
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: matching
-      ports:
-        - protocol: TCP
-          port: 8081
     - to:
         - namespaceSelector:
             matchLabels:

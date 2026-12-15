@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - prometheus.yaml
+  - grafana.yaml
+  - collector.yaml
+  - tempo.yaml
+  - observability-network-policy.yaml
+  - tracing-network-policy.yaml
+  - unified-market-data-metrics.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/component: observability
+configMapGenerator:
+  - name: simplematch-prometheus-config
+    files: [prometheus.yml]
+  - name: simplematch-grafana-provisioning
+    files: [datasources.yml, dashboards.yml]
+  - name: simplematch-grafana-dashboard
+    files: [gateway-matching-risk.json]
+  - name: simplematch-otel-collector-config
+    files: [collector.yml]
+  - name: simplematch-tempo-config
+    files: [tempo.yml]
+generatorOptions:
+  disableNameSuffixHash: true

@@ -42,14 +42,20 @@ Spec. Existing native test owners and CI checks remain unchanged.
 
 For the complete core backend business scenario, use
 `./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy`.
-This selects the ordinary Local profile and retains its public FIX, durable
-state, recovery and authorization assertions. Select the existing metrics/tracing
-overlay with `-PkubernetesTelemetry=true`. Its deployments use native kubelet
-image acquisition without blocking business startup on diagnostic readiness.
-The telemetry-enabled scenario stops its owned diagnostics stack and verifies
-continued trading and projection correctness against the business authorities.
-Scrapes, traces and dashboards are not acceptance predicates. The Risk-only
-scenario rejects telemetry enablement.
+This selects the single complete Local profile, including its standard diagnostic
+deployments, and retains public FIX, durable state, recovery and authorization
+assertions. Diagnostic images use native kubelet acquisition without blocking
+business startup on diagnostic readiness. Before the single diagnostic outage,
+the scenario queries Grafana's provisioned Prometheus and Tempo datasources
+using the existing real workload. Fresh Java scrapes, five Native partitions,
+Risk CDC metrics and Gateway transition counter increments bracket the
+independently audited critical Persistence fault. Representative traces include
+the admission RPC chain, Query execution read, Persistence consumption, UMD
+subscription and successful Native recovery. Then it stops the owned diagnostic
+stack once and verifies continued trading and projection correctness against
+business authorities. Diagnostic qualification is separate from business
+correctness; missing required evidence blocks the owning observability issues.
+The focused Risk-only fixture excludes diagnostics.
 
 ## Persistent Local cluster
 

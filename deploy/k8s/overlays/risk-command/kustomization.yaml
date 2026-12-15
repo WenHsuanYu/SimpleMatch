@@ -5,6 +5,14 @@ resources:
 # Keep the existing Local workload policy; omit owners unrelated to Risk Command.
 patches:
   - target:
+      labelSelector: app.kubernetes.io/component=observability
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: excluded
+      $patch: delete
+  - target:
       name: (matching|persistence|query-service|quickfix-gateway|unified-market-data|market-data-projection|marketdata-streamer|market-data-connect|simplematch-market-data-connect)(-.*)?|account-service-outbox-connector|simplematch-fix-ingress
     patch: |-
       apiVersion: v1
@@ -21,3 +29,69 @@ patches:
       metadata:
         name: excluded
       $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: account-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: account-service
+                env:
+                  - name: SIMPLEMATCH_OTEL_ENABLED
+                    $patch: delete
+                  - name: SIMPLEMATCH_OTEL_GRPC_ENABLED
+                    $patch: delete
+                  - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+                    $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: risk-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: risk-service
+                env:
+                  - name: SIMPLEMATCH_OTEL_ENABLED
+                    $patch: delete
+                  - name: SIMPLEMATCH_OTEL_GRPC_ENABLED
+                    $patch: delete
+                  - name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES
+                    $patch: delete
+                  - name: MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH
+                    $patch: delete

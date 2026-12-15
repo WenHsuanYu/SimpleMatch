@@ -34,10 +34,6 @@ final class ManifestSchemas {
     return renderDirectory(root.resolve("deploy/k8s/overlays/risk-command"));
   }
 
-  String renderRestingBuy() throws Exception {
-    return renderDirectory(root.resolve("deploy/k8s/overlays/resting-buy"));
-  }
-
   private static void requireLocal(String profile) {
     if (!"local".equals(profile)) {
       throw new IllegalArgumentException("unsupported manifest profile: " + profile);

@@ -129,9 +129,9 @@ Checks:
   - '-cppcoreguidelines-non-private-member-variables-in-classes' # misc-non-private-member-variables-in-classes
   - '-cppcoreguidelines-use-default-member-init'         # modernize-use-default-member-init
 
-# Direct clang-tidy runs are strict. The existing CMake report target explicitly
-# overrides warnings-as-errors to remain advisory during baseline triage.
-WarningsAsErrors: '*'
+# Match the Local advisory report and the risk-based acceptance in #210.
+# Review findings for material defects; warning counts are not a gate.
+WarningsAsErrors: '-*'
 # First-party header diagnostic scope, verified against SimpleMatch CMakeLists.txt.
 # Match relative and absolute Linux compiler paths; the current CMake report
 # target also supplies an exact absolute header filter and a source filter.

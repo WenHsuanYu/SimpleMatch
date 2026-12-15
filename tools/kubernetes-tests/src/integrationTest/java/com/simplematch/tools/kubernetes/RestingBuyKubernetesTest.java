@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
@@ -25,6 +27,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.opentest4j.MultipleFailuresError;
 
 /** Verifies public FIX delivery, Matching recovery, and Market Data in one owned run. */
 @Tag("kubernetes-live")
@@ -41,6 +44,7 @@ class RestingBuyKubernetesTest {
         KubernetesFixCredentials.create(privateFiles.resolve("fix"), account, seller,
             stressAccount)) {
       final var environment = new KubernetesBusinessEnvironment(credentials, account, seller);
+      final Instant started = Instant.now();
       environment.verify(
           run -> {
             try (credentials) {
@@ -49,7 +53,7 @@ class RestingBuyKubernetesTest {
               final var context = environment.publicOrder();
               final var initialFleet = context.target().client().read("get", "pod,lease,pvc",
                   "-o", "json");
-              verify(context, credentials, account, seller, stressAccount, initialFleet);
+              verify(context, credentials, account, seller, stressAccount, initialFleet, started);
             }
           });
     }
@@ -61,7 +65,7 @@ class RestingBuyKubernetesTest {
       UUID account,
       UUID seller,
       UUID stressAccount,
-      JsonNode initialFleet)
+      JsonNode initialFleet, Instant started)
       throws Exception {
     final var target = context.target();
     final var postgres = new KubernetesPostgres(target);
@@ -70,9 +74,6 @@ class RestingBuyKubernetesTest {
     final Path fix = Files.createDirectory(target.run().evidence().resolve("fix"));
     KubernetesFiveOwnerStress.verify(context, credentials, stressAccount,
         order.instrument().instrument(), fix.resolve("client-state"), initialFleet);
-    if (context.settings().telemetry()) {
-      KubernetesTelemetryWitness.verify(context, credentials, order, stressAccount);
-    }
     UUID sourceOrderId = null;
     final var variables =
         Map.of(
@@ -183,11 +184,20 @@ class RestingBuyKubernetesTest {
       active.verify();
     }
     // Keep each bounded observer lifetime separate while reusing the deployed business system.
+    final var diagnosticFailures = new ArrayList<Throwable>();
+    final var metricBaseline = KubernetesMetricsQualification.countersBefore(target,
+        target.run().evidence(), diagnosticFailures);
     KubernetesUnifiedIsolation.verify(context, credentials, order, seller,
         Files.createDirectory(target.run().evidence().resolve("unified-isolation")));
     new KubernetesUnifiedMarketData(context)
         .verify(order.instrument().instrument().venueMic(),
             order.instrument().instrument().symbol());
+    KubernetesMetricsQualification.verify(target, target.run().evidence(),
+        metricBaseline, diagnosticFailures);
+    KubernetesTraceQualification.verify(target, target.run().evidence(), started,
+        diagnosticFailures);
+    KubernetesTelemetryWitness.verify(context, credentials, order, stressAccount,
+        diagnosticFailures);
     try (var events = new KubernetesMatchingEvents(context, "critical-observer-final")) {
       // The delayed BUY must not preempt the real R18 BUY/SELL cross on the same book.
       final var delayedAdmission = verifyDelayedOrder(context, credentials, order, events);
@@ -201,8 +211,11 @@ class RestingBuyKubernetesTest {
           order.instrument().instrument().venueMic(),
           order.instrument().instrument().symbol());
     }
-    if (context.settings().telemetry()) {
-      KubernetesTelemetryWitness.awaitAbsent(target);
+    KubernetesTelemetryWitness.observeAbsence(target, diagnosticFailures);
+    if (!diagnosticFailures.isEmpty()) {
+      throw new MultipleFailuresError(
+          "Diagnostic qualification failed; business assertions completed",
+          diagnosticFailures);
     }
   }
 

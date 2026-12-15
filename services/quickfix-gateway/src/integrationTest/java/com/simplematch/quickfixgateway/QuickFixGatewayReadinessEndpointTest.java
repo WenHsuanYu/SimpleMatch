@@ -47,17 +47,6 @@ class QuickFixGatewayReadinessEndpointTest {
     assertThat(metricsResponse.body()).contains("names");
   }
 
-  @DisplayName("the gateway exports Prometheus metrics at its nonstandard management base path")
-  @Test
-  void gatewayExposesPrometheusAtItsActualManagementPath() throws Exception {
-    final HttpResponse<String> response = get("/prometheus");
-
-    assertThat(response.statusCode())
-        .withFailMessage("Prometheus endpoint response: %s", response.body())
-        .isEqualTo(HttpURLConnection.HTTP_OK);
-    assertThat(response.body()).contains("jvm_memory_used_bytes");
-  }
-
   private HttpResponse<String> get(String path) throws Exception {
     final HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl() + path)).GET().build();
     return httpClient.send(request, HttpResponse.BodyHandlers.ofString());

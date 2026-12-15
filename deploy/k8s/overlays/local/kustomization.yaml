@@ -11,6 +11,7 @@ resources:
   - postgres-owned-initialization.yaml
   - unified-market-data.yaml
   - unified-market-data-flyway.yaml
+  - diagnostics
 components:
   - ../../components/market-reference-oci
 configMapGenerator:
@@ -31,6 +32,10 @@ configMapGenerator:
     options:
       disableNameSuffixHash: true
 patches:
+  - path: diagnostics/query-metrics-patch.yaml
+  - path: diagnostics/unified-market-data-metrics-patch.yaml
+  - path: diagnostics/java-tracing-patch.yaml
+  - path: diagnostics/matching-tracing-patch.yaml
   - path: local-singleton-recreate-patch.yaml
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml

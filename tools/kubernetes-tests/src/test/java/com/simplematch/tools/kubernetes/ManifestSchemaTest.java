@@ -205,7 +205,7 @@ class ManifestSchemaTest {
   }
 
   @Test
-  void localSelectsTheCurrentBusinessTopology() throws Exception {
+  void localSelectsTheCompleteTopology() throws Exception {
     final String rendered = schemas.render("local");
     final var topology = KubernetesProfile.parse(rendered).stream()
         .filter(document -> Set.of("Deployment", "StatefulSet", "PodDisruptionBudget")
@@ -215,7 +215,9 @@ class ManifestSchemaTest {
         .collect(Collectors.toSet());
     assertEquals(Set.of("Deployment/account-service", "Deployment/kafka-connect",
         "Deployment/persistence", "Deployment/query-service", "Deployment/risk-service",
-        "Deployment/unified-market-data", "StatefulSet/kafka", "StatefulSet/matching",
+        "Deployment/unified-market-data", "Deployment/simplematch-prometheus",
+        "Deployment/simplematch-grafana", "Deployment/simplematch-otel-collector",
+        "Deployment/simplematch-tempo", "StatefulSet/kafka", "StatefulSet/matching",
         "StatefulSet/postgres", "StatefulSet/quickfix-gateway",
         "PodDisruptionBudget/kafka", "PodDisruptionBudget/kafka-connect",
         "PodDisruptionBudget/matching", "PodDisruptionBudget/postgres",

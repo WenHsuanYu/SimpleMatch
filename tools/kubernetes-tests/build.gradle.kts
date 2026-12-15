@@ -64,11 +64,6 @@ require(!providers.gradleProperty("kubernetesMode").isPresent) {
 val scenario = providers.gradleProperty("kubernetesScenario")
     .orElse("risk-command").get()
 require(scenario in setOf("risk-command", "resting-buy")) { "Unsupported Kubernetes scenario" }
-val telemetry = providers.gradleProperty("kubernetesTelemetry")
-    .orElse("false").get().toBooleanStrict()
-require(!telemetry || scenario == "resting-buy") {
-    "Kubernetes telemetry requires the complete resting-buy scenario."
-}
 val javaServices = if (scenario == "resting-buy")
     listOf("account-service", "risk-service", "persistence", "quickfix-gateway",
         "unified-market-data", "query-service")
@@ -138,7 +133,6 @@ val coldLayers = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true
 val runProperties = providers.gradlePropertiesPrefixedBy("kubernetes").get() + mapOf(
     "verificationRepoRoot" to rootProject.projectDir.absolutePath,
     "kubernetesScenario" to scenario,
-    "kubernetesTelemetry" to telemetry.toString(),
     "kubernetesImageTag" to imageTag,
     "kubernetesEvidence" to providers.gradleProperty("kubernetesEvidence")
         .orElse("out/verification/kubernetes/" + UUID.randomUUID()).get())

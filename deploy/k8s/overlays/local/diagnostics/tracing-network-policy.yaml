@@ -20,9 +20,17 @@ spec:
                   - quickfix-gateway
                   - risk-service
                   - unified-market-data
+                  - matching
       ports:
         - protocol: TCP
           port: 4318
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: simplematch-prometheus
+      ports:
+        - protocol: TCP
+          port: 8889
   egress:
     - to:
         - podSelector:

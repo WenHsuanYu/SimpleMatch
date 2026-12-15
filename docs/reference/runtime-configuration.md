@@ -219,6 +219,13 @@ and cannot serve as a deployed acceptance test.
 These capacities do not expire fingerprints automatically. Changes to retention or memory policy
 must preserve Kafka replay, duplicate detection, publication-before-commit, and Lease fencing.
 
+The Native diagnostic SDK accepts `MATCHING_OTLP_TRACE_ENDPOINT` and
+`MATCHING_OTLP_METRICS_ENDPOINT` as OTLP/HTTP URLs. A missing or empty value
+disables that diagnostic path, not the authoritative runtime JSON or health
+probes. Metrics use a two-second export interval, a one-second HTTP timeout
+and one attempt. The standard Local Collector metrics wiring is pending
+qualification under #322.
+
 ## Kubernetes
 
 Each Spring service defaults to `optional:kubernetes:` through Config Data for local use. A
@@ -287,7 +294,7 @@ absent or inconsistent:
   `SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH`: bounded mTLS listener and
   server/client-trust files. The certificate and key are mounted from a run-owned Secret.
 
-The optional Local diagnostics overlays additionally set
+The standard Local deployment sets
 `SIMPLEMATCH_UMD_METRICS_PORT` (9108, native Prometheus `/metrics`) and
 `SIMPLEMATCH_UMD_OTLP_ENDPOINT` (OTLP/HTTP trace URL). Missing values disable
 the corresponding diagnostic. These settings do not govern source admission

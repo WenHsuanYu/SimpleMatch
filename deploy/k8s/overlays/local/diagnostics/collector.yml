@@ -15,6 +15,9 @@ processors:
     timeout: 1s
 
 exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    metric_expiration: 30s
   otlp_grpc:
     endpoint: simplematch-tempo:4317
     timeout: 1s
@@ -39,3 +42,7 @@ service:
       receivers: [otlp]
       processors: [memory_limiter, batch]
       exporters: [otlp_grpc]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [prometheus]

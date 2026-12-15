@@ -11,6 +11,10 @@ These instructions apply to the whole repository.
   If deletion preserves current contracts, do not replace it with another implementation.
   Avoid over-design, over-engineering and over-testing; prefer native tools, direct implementations
   and the decisive regression seam. Preserve correctness, safety and required performance.
+- **Pre-release development.** Apply [ADR-0007](docs/adr/0007-retire-pre-release-compatibility.md).
+  Design for the final current contracts, not historical source, wire, schema or telemetry
+  compatibility. Change all active callers together and retire obsolete paths and migration tests.
+  This does not authorize resetting active recovery state or deleting unowned resources.
 - Keep code, tests, documentation, the owning GitHub Issue, and configuration aligned in the same change.
 - Do not widen scope without a concrete reason.
 - For every code change, identify applicable design smells before editing. Review them again in the final diff.

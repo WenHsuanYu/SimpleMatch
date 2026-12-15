@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.file.Path;
 import java.util.List;
@@ -36,7 +37,7 @@ class RiskCommandProfileTest {
 
   @Test
   @Tag("manifest")
-  void riskScenarioPreservesExactCanonicalResourcesAndPolicies() throws Exception {
+  void riskFixturePreservesItsRequiredResourcesAndPolicies() throws Exception {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));
     final var schemas = ManifestSchemas.prepare(root);
     final var source = documents(KubernetesProfile.parse(schemas.render("local")));
@@ -45,10 +46,26 @@ class RiskCommandProfileTest {
     final var selected = documents(KubernetesProfile.parse(rendered));
     assertEquals(REQUIRED_RESOURCES, selected.keySet());
     for (String identity : REQUIRED_RESOURCES) {
-      assertEquals(source.get(identity), selected.get(identity), identity);
+      final JsonNode expected = source.get(identity).deepCopy();
+      if (Set.of("Deployment/account-service", "Deployment/risk-service").contains(identity)) {
+        final var env = (ArrayNode) expected.at("/spec/template/spec/containers/0/env");
+        for (int index = env.size() - 1; index >= 0; index--) {
+          if (diagnosticSetting(env.get(index).path("name").asText())) {
+            env.remove(index);
+          }
+        }
+      }
+      assertEquals(expected, selected.get(identity), identity);
     }
     assertEquals(selected, documents(KubernetesProfile.render(root,
         new BoundedCommand(root, Map.of())).documents()));
+  }
+
+  private static boolean diagnosticSetting(String name) {
+    return name.startsWith("SIMPLEMATCH_OTEL_")
+        || name.startsWith("MANAGEMENT_TRACING_")
+        || name.startsWith("MANAGEMENT_OPENTELEMETRY_TRACING_")
+        || name.equals("OTEL_EXPORTER_OTLP_ENDPOINT");
   }
 
   private static Map<String, JsonNode> documents(List<JsonNode> selected) {

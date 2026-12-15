@@ -1,9 +1,7 @@
 package com.simplematch.tools.kubernetes;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.nio.file.Path;
@@ -38,33 +36,6 @@ class KubernetesSettingsProfileTest {
       restore("kubernetesTradingDay", day);
       restore("kubernetesTopologyProfile", profile);
       restore("kubernetesDeliveryManifest", delivery);
-    }
-  }
-
-  @Test
-  @ResourceLock(value = Resources.SYSTEM_PROPERTIES)
-  void rejectsTelemetryOutsideTheCompleteBackendScenario() {
-    final String evidence = System.getProperty("kubernetesEvidence");
-    final String scenario = System.getProperty("kubernetesScenario");
-    final String telemetry = System.getProperty("kubernetesTelemetry");
-    try {
-      System.setProperty("kubernetesEvidence", "out/verification/settings-contract-test");
-      System.setProperty("kubernetesScenario", "risk-command");
-      System.setProperty("kubernetesTelemetry", "true");
-      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected);
-      System.setProperty("kubernetesScenario", "resting-buy");
-      System.setProperty("kubernetesTelemetry", "invalid");
-      assertThrows(IllegalArgumentException.class, KubernetesSettings::selected);
-      System.clearProperty("kubernetesTelemetry");
-      assertFalse(KubernetesSettings.selected().telemetry());
-      System.setProperty("kubernetesTelemetry", "false");
-      assertFalse(KubernetesSettings.selected().telemetry());
-      System.setProperty("kubernetesTelemetry", "true");
-      assertTrue(KubernetesSettings.selected().telemetry());
-    } finally {
-      restore("kubernetesEvidence", evidence);
-      restore("kubernetesScenario", scenario);
-      restore("kubernetesTelemetry", telemetry);
     }
   }
 

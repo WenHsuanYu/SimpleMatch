@@ -83,9 +83,12 @@ simplematch_enable_sanitizers(simplematch_matching_ingress)
 if(SIMPLEMATCH_ENABLE_MESSAGING)
   find_package(RdKafka CONFIG REQUIRED)
   find_package(CURL CONFIG REQUIRED)
+  find_package(opentelemetry-cpp CONFIG REQUIRED)
 
   add_library(simplematch_matching_messaging STATIC
       matching-engine/src/kubernetes_lease_ownership_adapter.cpp
+      matching-engine/src/matching_runtime_telemetry_metrics.cpp
+      matching-engine/src/matching_runtime_trace.cpp
       matching-engine/src/rdkafka_runtime_adapter.cpp)
   target_include_directories(simplematch_matching_messaging
       PUBLIC matching-engine/include
@@ -93,7 +96,11 @@ if(SIMPLEMATCH_ENABLE_MESSAGING)
   target_link_libraries(simplematch_matching_messaging
       PUBLIC simplematch_matching_ingress
              RdKafka::rdkafka++
-             CURL::libcurl)
+             CURL::libcurl
+             opentelemetry-cpp::trace
+             opentelemetry-cpp::metrics
+      PRIVATE opentelemetry-cpp::otlp_http_exporter
+              opentelemetry-cpp::otlp_http_metric_exporter)
   simplematch_enable_warnings(simplematch_matching_messaging)
   simplematch_enable_sanitizers(simplematch_matching_messaging)
 
@@ -177,7 +184,9 @@ if(BUILD_TESTING)
     target_link_libraries(simplematch_matching_ingress_tests
         PRIVATE simplematch_matching_messaging)
     target_sources(simplematch_matching_ingress_tests
-        PRIVATE matching-engine/tests/matching_messaging_adapter_test.cpp)
+        PRIVATE matching-engine/tests/matching_messaging_adapter_test.cpp
+                matching-engine/tests/matching_runtime_telemetry_metrics_test.cpp
+                matching-engine/tests/matching_runtime_trace_test.cpp)
   endif()
   target_include_directories(simplematch_matching_ingress_tests
       PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
