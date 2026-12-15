@@ -222,7 +222,7 @@ final class KubernetesCriticalDelivery implements AutoCloseable {
             remaining());
     final String deliverySql;
     try (var resource = java.util.Objects.requireNonNull(
-        getClass().getResourceAsStream("/resting-buy/gateway-delivery.sql"))) {
+        getClass().getResourceAsStream("/backend-acceptance/gateway-delivery.sql"))) {
       deliverySql = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     }
     final var delivery = postgres.await(deliverySql, variables,

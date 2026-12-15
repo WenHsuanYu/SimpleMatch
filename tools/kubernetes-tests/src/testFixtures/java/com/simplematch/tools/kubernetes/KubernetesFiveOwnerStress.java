@@ -379,7 +379,7 @@ final class KubernetesFiveOwnerStress {
 
   private static String stressSql() throws Exception {
     final var resource = KubernetesFiveOwnerStress.class
-        .getResourceAsStream("/resting-buy/five-owner-stress.sql");
+        .getResourceAsStream("/backend-acceptance/five-owner-stress.sql");
     try (var input = java.util.Objects.requireNonNull(resource)) {
       return new String(input.readAllBytes(), StandardCharsets.UTF_8);
     }

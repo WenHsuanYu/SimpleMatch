@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -70,7 +71,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
 
   @Override
   public void preflight() throws Exception {
-    final String expected = credentials == null ? "risk-command" : "resting-buy";
+    final String expected = credentials == null ? "risk-command" : "backend-acceptance";
     if (!expected.equals(settings.scenario())) {
       throw new IllegalArgumentException(
           "selected Jupiter scenario differs from the build profile");
@@ -87,7 +88,11 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
     requireStorageClass();
     namespace = new KubernetesNamespace(kind.client(), kind.namespace(), run.runId());
     namespace.create();
+    final long acquisitionStarted = System.nanoTime();
     images.load(kind, run, workers);
+    System.getLogger(KubernetesBusinessEnvironment.class.getName()).log(
+        System.Logger.Level.INFO, "Image acquisition: {0} ms",
+        Duration.ofNanos(System.nanoTime() - acquisitionStarted).toMillis());
     target =
         new KubernetesScenarioTarget(
             kind.client(),
@@ -95,7 +100,7 @@ final class KubernetesBusinessEnvironment implements VerificationResources {
             run,
             namespace.uid(),
             images.replacements());
-    final var riskSecret = new RiskCommandDeployment(
+    final var riskSecret = new KubernetesBackendDeployment(
             settings,
             inputs,
             images,

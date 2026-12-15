@@ -59,7 +59,7 @@ CSV continuity parser or secondary JSON success verdict is maintained.
 The post-run native commands have bounded timeouts, and the filesystem
 containing Docker RootDir is measured separately from the workspace.
 These host snapshots are **not** time-correlated container memory peaks,
-image transfer bytes, Kafka durability, or business success. Separate cgroup/RSS/OOM observations and custom infrastructure identity checks are not acceptance gates. Business fault and durability assertions remain. The actual Gradle `:tools:kubernetes-tests:kubernetesTest` exit status and cleanup
+image transfer bytes, Kafka durability, or business success. Separate cgroup/RSS/OOM observations and custom infrastructure identity checks are not acceptance gates. Business fault and durability assertions remain. The actual Gradle `:tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command` exit status and cleanup
 remain the required Hosted gate; the advisory diagnostics never override it.
 
 ## Verification authority

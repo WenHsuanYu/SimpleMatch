@@ -2,6 +2,7 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 /** Carries the validated scenario endpoint without coupling its probes to cluster creation. */
@@ -13,6 +14,11 @@ record KubernetesScenarioTarget(KubernetesClient client, String namespace,
 
   void create(JsonNode document) throws Exception {
     client.create(KubernetesDocuments.relocate(document, namespace, run.runId(), replacements));
+  }
+
+  void createAll(List<? extends JsonNode> documents) throws Exception {
+    client.createAll(documents.stream().map(document ->
+        KubernetesDocuments.relocate(document, namespace, run.runId(), replacements)).toList());
   }
 
   /** Waits for normal graceful scale-down in the private Kubernetes namespace. */

@@ -31,8 +31,8 @@ record KubernetesSettings(Path root, Path evidence, Path coordination, LocalDate
       throw new IllegalArgumentException(
           "Local verification uses only the verification-local image tag");
     }
-    final String scenario = System.getProperty("kubernetesScenario", "risk-command");
-    if (!java.util.Set.of("risk-command", "resting-buy").contains(scenario)) {
+    final String scenario = System.getProperty("kubernetesScenario", "backend-acceptance");
+    if (!java.util.Set.of("risk-command", "backend-acceptance").contains(scenario)) {
       throw new IllegalArgumentException("unsupported Kubernetes scenario: " + scenario);
     }
     // The current runtime has exactly one supported five-owner Local topology.

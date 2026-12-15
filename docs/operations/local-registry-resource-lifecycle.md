@@ -143,6 +143,10 @@ runtime image references through the existing image adapters.
 
 For disposable Local verification, Docker selects linux/amd64 during build,
 pull and export; kind and containerd own image import and content integrity.
+The Local Jupiter runner exports the selected original CNB images together
+to avoid duplicating shared layers across archives, then loads the archive
+into each eligible worker sequentially. Other images keep their existing
+individual acquisition paths; Hosted transport remains unchanged.
 Use the normal `IfNotPresent` workload policy and actual readiness, Job
 completion and business checks. Do not run per-worker execution probes or
 independent CRI/Pod image-ID comparisons. Keep the Matching session digest
@@ -190,9 +194,12 @@ scripts/render-local-kubernetes-manifest.sh
 `build-local-images.sh --list` and the publisher consume the same canonical image inventory rather than maintaining duplicate service lists or parsing one another's human-readable output.
 
 Registry preparation never executes `normalize-local-images-for-kind.sh`.
-That script serves the explicit legacy `kind-load` path. Disposable Local
-verification also uses `Dockerfile.kind-normalized` for the CNB layer-import
-workaround. Keep it until native import of the original images is established.
+That script serves the explicit legacy `kind-load` path. Hosted verification
+retains `Dockerfile.kind-normalized` for the CNB layer-import workaround.
+Local verification builds original CNB images under the fixed verification
+tag and imports AMD64 archives directly. Qualification requires actual
+readiness and business execution of all selected workloads, not import alone.
+Retain the workaround where native execution has not been established.
 
 The lockfile format is:
 

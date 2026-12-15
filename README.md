@@ -79,8 +79,9 @@ parameter-safe APIs are recorded in
 intentional exceptions are listed in
 the [domain parameter-safety refactor](docs/development/domain-parameter-safety-refactor.md).
 
-The `./gradlew :tools:kubernetes-tests:kubernetesTest` entry builds source-bound images and runs the selected
-Kubernetes verification scenario. The [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
+The `./gradlew :tools:kubernetes-tests:kubernetesTest` entry builds source-bound images
+and runs Backend Acceptance by default. The focused Risk witness is selected explicitly with
+`-PkubernetesScenario=risk-command`. The [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
 defines the focused Risk-to-Matching scope. Risk and Account transactional-outbox publication,
 outage recovery, duplicate delivery, and exact Kafka-record evidence are mapped in the
 [CDC publication verification guide](docs/verification/cdc-publication-verification.md).

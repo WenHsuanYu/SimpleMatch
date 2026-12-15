@@ -43,7 +43,7 @@ topic 的情境。Account topic generation 不變是隔離 fixture 的前提，�
 - 部署隔離、具明確所有權的 Local 5/400、PostgreSQL/Flyway、三個 Kafka Broker（RF3/minISR2）、Kafka Connect/CDC、五個 Matching Owners、Gateway 及必要下游服務；首次部署驗證必要全新狀態，啟動 Open Barrier 並確認必要資源健康。Kind Nodes 可安全重用。
 - 真實 public FIX BUY/SELL、resting/cancel/IOC 等適用的業務場景，結果能在 Kafka 事件、資料庫投影與 FIX receipt 中交叉確認；重送不得造成重複交易。
 - **正常 Pod replacement** 能在不強制釋放 Lease、不覆寫 offset 的情況下，讓新 Pod 接手相同 PVC、恢復 Order Book、READY/OPEN，並成功處理後續 FIX 命令。
-- **非受控失敗（SIGKILL、容器重啟）** 不得為了可用性偷越 ownership gate。現行必跑 `RestingBuyKubernetesTest` 也要求同 Pod 重啟後安全恢復至 READY；若做不到，必須如實列為**可用性驗收失敗**。是否允許改為人工恢復屬未來獨立產品決策，現階段不能直接跳過測試。
+- **非受控失敗（SIGKILL、容器重啟）** 不得為了可用性偷越 ownership gate。現行必跑 `BackendAcceptanceKubernetesTest` 也要求同 Pod 重啟後安全恢復至 READY；若做不到，必須如實列為**可用性驗收失敗**。是否允許改為人工恢復屬未來獨立產品決策，現階段不能直接跳過測試。
 - 必須能查到被拒絕的權限／依賴、恢復卡住的原因、Kafka/Lease 與 Pod 身分；所有驗證資源必須隔離且精確清理，不碰 canonical cluster/registry。
 
 ## 二、對應的 Local 驗證標準
@@ -69,7 +69,7 @@ topic 的情境。Account topic generation 不變是隔離 fixture 的前提，�
 - **既有啟動流程內的接手順序**：可靠的接手資格（前代終止或已安全釋放）→ UID／resourceVersion 條件式 Lease claim → 持續 Lease renewal／self-fence 下初始化固定 ID 的 transactional producer 並確認前代交易隔離 → 讀取穩定的 Kafka Committed Recovery Boundary → 驗證 identity、retention、Open Barrier 並重播 → READY／OPEN。Broker 初始化可能阻塞，不能因此停掉 renewal 或放寬 ownership；優先複用既有 RuntimeSupervisor/startup seam，不建立第二套獨立 Activation Gate 狀態機。
 - **交易與錯誤恢復**：partition 同時最多一筆交易，每一命令完整的 0／1／N outputs 及 source next-offset 同一交易提交；Produce ACK 並非權威完成，只有確認 transaction commit 才推進 live 完成／PVC locator。僅依 Kafka Client 明確允許的同一操作重試語義，在有效 ownership 與有界期限內重試；未知結果、fenced producer 或不可恢復錯誤須停止新 admission 並 fail-closed，交由新程序從穩定 committed-next deterministic replay 恢復。不得猜測 commit/abort、繼續使用可能已超前的 Order Book，或新增 rollback／snapshot 機制。正常交接排空已接受的命令及原子交易後，終止 Kafka clients、不可逆撤銷本地權限，再條件式釋放 Lease；不另發獨立 authoritative source commit。
 - **開發期 Local-only 切換**：本階段沒有上線客戶、歷史資料或既有資料遷移問題；驗證使用明確擁有、相容且符合所需初始狀態的 Local 5/400 環境。設計不承擔既有 live session 升級、歷史資料相容／遷移、舊新 Producer 混用、雙寫、永久 feature flag 或 Migration Service；不觸碰 canonical 叢集或 registry。上述限制不改變現行公開 FIX／Proto／Event ID、業務正確性、必要 CI 與 Local 驗收契約。
-- **必要驗證及精簡**：依 LV-01–LV-07 與 L0–L3 政策，保留 Native Runtime／Lease／Recovery、真 Kafka、RestingBuyKubernetesTest 及 FIX／下游業務 seam。須證明原子交易、abort／未知結果、前代隔離、穩定 committed-next 及同 Pod SIGKILL 安全恢復。Kafka physical offsets 不單獨證明 read_committed 可見歷史、event key/bytes、PG inbox/checkpoint/topic pin 或 rolling digest。依 #315 原生替代要求，無等價原生能力時保留必要安全判斷，標示替代 BLOCKED，不宣稱完成原生替代。
+- **必要驗證及精簡**：依 LV-01–LV-07 與 L0–L3 政策，保留 Native Runtime／Lease／Recovery、真 Kafka、BackendAcceptanceKubernetesTest 及 FIX／下游業務 seam。須證明原子交易、abort／未知結果、前代隔離、穩定 committed-next 及同 Pod SIGKILL 安全恢復。Kafka physical offsets 不單獨證明 read_committed 可見歷史、event key/bytes、PG inbox/checkpoint/topic pin 或 rolling digest。依 #315 原生替代要求，無等價原生能力時保留必要安全判斷，標示替代 BLOCKED，不宣稱完成原生替代。
 
 #### 非阻擋的上游 Kafka 情境
 

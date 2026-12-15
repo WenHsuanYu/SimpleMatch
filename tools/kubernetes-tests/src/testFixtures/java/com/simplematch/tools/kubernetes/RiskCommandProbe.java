@@ -55,11 +55,14 @@ final class RiskCommandProbe {
   /** Reads business facts only after the native non-retrying Job completes successfully. */
   static JsonNode completedObservation(KubernetesClient client, String job,
       VerificationContext run) throws Exception {
-    final var pods = KubernetesJobs.awaitComplete(client, job, run).required("items");
+    final var terminal = KubernetesJobs.awaitComplete(client, job, run);
+    final var pods = client.readWithin(Duration.ofSeconds(15),
+        "get", "pods", "-l", "job-name=" + job, "-o", "json").required("items");
     if (!pods.isArray() || pods.size() != 1) {
       throw new IllegalStateException("Risk verifier Job must have exactly one completed Pod");
     }
     final var pod = pods.get(0);
+    KubernetesJobs.requirePodOwner(pod, terminal.at("/metadata/uid").asText(), job);
     final String name = pod.at("/metadata/name").asText();
     if (name.isBlank() || !"Succeeded".equals(pod.at("/status/phase").asText())) {
       throw new IllegalStateException("Risk verifier Pod did not complete successfully");

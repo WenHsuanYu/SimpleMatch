@@ -21,7 +21,7 @@ SimpleMatch 的操作流程分成三個層級，先判斷自己正在做哪一�
 **先做這四件事：**
 
 1. 第一次建立：依 [Persistent Local cluster](../verification/local-production-like-certification.md#persistent-local-cluster) 使用原生 kind/kubectl 建立 Nodes 與 StorageClass。不要接管或刪除其他叢集。
-2. 全新業務驗收：執行 `./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy`。JUnit 自動初始化新 Namespace、Kafka、PG、Flyway、Connect、PVC 與 Open Barrier；完成後刪除自己建立的 Namespace，儲存資源由原生 StorageClass 回收，保留 Nodes。下一次執行同一命令即可重用 Nodes。
+2. 全新業務驗收：執行 `./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest`。JUnit 自動初始化新 Namespace、Kafka、PG、Flyway、Connect、PVC 與 Open Barrier；完成後刪除自己建立的 Namespace，儲存資源由原生 StorageClass 回收，保留 Nodes。下一次執行同一命令即可重用 Nodes。
 3. 保留業務狀態：若已經有明確擁有的開發部署，只建置變更的 Image，使用原生 Kind import 和 Kubernetes rollout 替換該服務。不要執行 Fresh State 驗收來更新既有部署。既有開發資料不屬於 Fresh State 驗收的清理範圍，不得自動重設。
 4. 全新基礎設施驗收：取得操作者授權後，依第一次建立的步驟建立叢集，再執行所需驗收。Local 部署驗收亦重用該叢集；不再提供 `kubernetesMode`。Native broker-only 測試不需要 Kind，只有 Driver 的 Lease 測試需要此叢集。
 
@@ -559,7 +559,7 @@ bash scripts/render-local-kubernetes-manifest.sh \
 
 執行前先完成[部署測試預檢](../development/development-workflow.md#deployment-tests)。
 正式驗證必須從乾淨且已提交的 Git revision 執行，驗證期間來源須保持不變。
-Focused unit tests 可以驗證 WIP，但不得作為部署驗收。完整驗收選擇 `full-native-dev` 與 `resting-buy`，使用操作者授權的 `simplematch-local`。
+Focused unit tests 可以驗證 WIP，但不得作為部署驗收。完整驗收選擇 `full-native-dev` 與 `backend-acceptance`，使用操作者授權的 `simplematch-local`。
 同一 Docker daemon 的固定 `verification-local` 標籤驗證須序列執行，
 不使用 OS lease。必要 fixture 缺失由實際測試報告失敗。
 Java、靜態分析、Native、Flyway／依賴、QuickFIX 與 run-owned Kubernetes
@@ -861,7 +861,7 @@ test -f config/market-reference/approved/local/2026-08-17/market_reference.json
 test -f config/market-reference/approved/local/2026-08-17/market_reference.sha256
 
 # 3. 執行完整 core backend scenario（須先滿足操作與工具前提）
-./gradlew --no-daemon --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy -PkubernetesDockerContext=default
+./gradlew --no-daemon --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesDockerContext=default
 
 # 4. 核對原生 Gradle/JUnit 驗收、業務身分及原生 Kind cleanup
 ```

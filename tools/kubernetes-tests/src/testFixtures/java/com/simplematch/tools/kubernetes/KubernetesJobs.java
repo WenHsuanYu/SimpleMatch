@@ -2,38 +2,37 @@ package com.simplematch.tools.kubernetes;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
-import java.util.concurrent.TimeoutException;
 
-/** Respects canonical retries while requiring successful terminal execution and owned evidence. */
+/** Uses the native terminal Job condition and collects diagnostics only on failure. */
 final class KubernetesJobs {
   private KubernetesJobs() {}
 
   static JsonNode awaitComplete(KubernetesClient client, String name, VerificationContext run)
       throws Exception {
-    final JsonNode terminal;
     try {
-      terminal = awaitTerminal(client, name);
+      final JsonNode terminal = awaitTerminal(client, name);
+      requireOwnedJob(terminal, run);
+      if (condition(terminal, "Failed")) {
+        throw new IllegalStateException("Kubernetes Job failed: " + name);
+      }
+      return terminal;
     } catch (Exception primary) {
       captureFailure(client, name, run, primary);
       throw primary;
     }
-    final var pods = new KubernetesDiagnostics(client, run, Duration.ofSeconds(30)).job(terminal);
-    if (condition(terminal, "Failed") || !hasSuccessfulAttempt(pods)) {
-      throw new IllegalStateException("Kubernetes Job did not execute successfully: " + name);
-    }
-    return pods;
   }
 
   private static JsonNode awaitTerminal(KubernetesClient client, String name) throws Exception {
-    final long deadline = System.nanoTime() + Duration.ofMinutes(10).toNanos();
-    do {
-      final var job = client.read("get", "job", name, "-o", "json");
+    // kubectl wait for Complete alone cannot propagate a Failed terminal condition.
+    final var budget = OperationBudget.start(Duration.ofMinutes(10));
+    while (true) {
+      final var job = client.readWithin(budget.remaining(Duration.ofSeconds(45)),
+          "get", "job", name, "-o", "json");
       if (condition(job, "Complete") || condition(job, "Failed")) {
         return job;
       }
-      Thread.sleep(Duration.ofSeconds(1));
-    } while (System.nanoTime() < deadline);
-    throw new TimeoutException("Kubernetes Job completion deadline exceeded: " + name);
+      Thread.sleep(budget.remaining(Duration.ofSeconds(1)));
+    }
   }
 
   private static void captureFailure(KubernetesClient client, String name, VerificationContext run,
@@ -51,20 +50,25 @@ final class KubernetesJobs {
     }
   }
 
-  private static boolean hasSuccessfulAttempt(JsonNode pods) {
-    for (var pod : pods.path("items")) {
-      if ("Succeeded".equals(pod.path("status").path("phase").asText())
-          && !pod.path("status").path("containerStatuses").isEmpty()) {
-        final boolean zero = java.util.stream.StreamSupport.stream(
-            pod.path("status").path("containerStatuses").spliterator(), false)
-            .allMatch(status ->
-                status.path("state").path("terminated").path("exitCode").asInt(-1) == 0);
-        if (zero) {
-          return true;
-        }
-      }
+  static String requireOwnedJob(JsonNode job, VerificationContext run) {
+    final var uid = job.path("metadata").path("uid");
+    if (!uid.isTextual() || uid.asText().isBlank()
+        || !run.runId().equals(job.path("metadata").path("labels")
+            .path(OwnedNamespace.OWNER_LABEL).asText())) {
+      throw new IllegalStateException(
+          "Job ownership changed: " + job.at("/metadata/name").asText());
     }
-    return false;
+    return uid.asText();
+  }
+
+  static void requirePodOwner(JsonNode pod, String uid, String name) {
+    final boolean owned = java.util.stream.StreamSupport.stream(
+        pod.path("metadata").path("ownerReferences").spliterator(), false)
+        .anyMatch(owner -> "Job".equals(owner.path("kind").asText())
+            && uid.equals(owner.path("uid").asText()));
+    if (!owned) {
+      throw new IllegalStateException("Job Pod belongs to a replaced owner: " + name);
+    }
   }
 
   static boolean condition(JsonNode job, String type) {

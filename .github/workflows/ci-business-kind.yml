@@ -91,6 +91,7 @@ jobs:
           set -euo pipefail
           timeout --signal=TERM --kill-after=240s 65m \
             ./gradlew :tools:kubernetes-tests:kubernetesTest --no-daemon --console=plain --stacktrace --max-workers=2 \
+              -PkubernetesScenario=risk-command \
               -PkubernetesEvidence=out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Record advisory host diagnostics
         if: always()

@@ -192,7 +192,7 @@ Query uses an independently authorized PostgreSQL read model with inbox/checkpoi
 ## Verification
 
 The currently selected deployed Query checks belong to
-`RestingBuyKubernetesTest` and its source-owned Query HTTP/JDBC tests.
+`BackendAcceptanceKubernetesTest` and its source-owned Query HTTP/JDBC tests.
 The selected R19 owner requires one Local `Recreate` Query Pod and
 scales Query to zero with a bounded native Pod deletion wait and
 zero-replica/no-Pod observation before policy replacement. The owner
@@ -210,7 +210,7 @@ acknowledgements, partition/offset and EventID;
 post-restart inbox/projection/checkpoint catch-up must agree with those
 records. The synthetic publication is not proof of Account outbox or Debezium delivery.
 For a focused Local deployed check, use
-`./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy --no-daemon`
+`./gradlew :tools:kubernetes-tests:kubernetesTest --no-daemon`
 only after completing the [deployment preflight](../../../docs/development/development-workflow.md#deployment-tests)
 and confirming the selected test's actual source and disposable resource
 ownership. Apply the [Local acceptance policy](../../../docs/verification/local-production-like-certification.md).

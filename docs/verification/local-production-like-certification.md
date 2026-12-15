@@ -41,7 +41,7 @@ Select the native verification entry points required by the owning ticket or
 Spec. Existing native test owners and CI checks remain unchanged.
 
 For the complete core backend business scenario, use
-`./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy`.
+`./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest`.
 This selects the single complete Local profile, including its standard diagnostic
 deployments, and retains public FIX, durable state, recovery and authorization
 assertions. Diagnostic images use native kubelet acquisition without blocking
@@ -105,8 +105,7 @@ No registry or canonical cluster operation is required for native image import.
 ### Repeated Fresh State verification
 
 ```sh
-./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest \
-  -PkubernetesScenario=resting-buy
+./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest
 ```
 
 Repeat this command after a completed run to reuse the same Nodes. The runner
@@ -178,7 +177,7 @@ Source and API-boundary tests are not deployed lifecycle qualification.
 Run formal verification from a clean, committed worktree. The operator
 records its Git revision and keeps source and approved inputs unchanged.
 Do not use task exclusions or test filters for complete acceptance.
-Use the `full-native-dev` preset, `resting-buy` scenario, authorized Local Kind,
+Use the `full-native-dev` preset, `backend-acceptance` scenario, authorized Local Kind,
 and Native Docker `default` context. Set up the native toolchains normally;
 their actual build and execution failures propagate directly. Focused tests
 may run on candidate source. No separate source or toolchain attestation
@@ -203,11 +202,11 @@ Select the required Java owner tests, quality and manifest checks, Native
 CMake/CTest, PostgreSQL/CDC, FIX protocol and artifact contract tests
 and deployed business scenarios according to the owning Spec. Use the native
 entry points below; select `full-native-dev` for full Native coverage and
-`resting-buy` for the complete core backend. Enable telemetry explicitly
-when its outage contract is required. Retired Market Data Streamer/Projection
+`backend-acceptance` (the default) for the complete core backend, including
+diagnostic qualification and outage. Retired Market Data Streamer/Projection
 coverage must not be restored. Gradle/JUnit/CTest own selection, caching and
 failure propagation.
-The complete resting-buy scenario executes Unified outage, replay and critical
+The complete Backend Acceptance scenario executes Unified outage, replay and critical
 FIX continuity in its existing owned namespace. No separate Unified deployment
 or task is required. The Risk-only scenario remains an independent direct
 gRPC-to-durable-Outbox/Kafka witness and does not constitute complete acceptance.
@@ -303,7 +302,7 @@ Select the required Native fixture and business lifecycle separately; run
 them serially. No separate #285/#267/#268
 cluster or mandatory global campaign is required. The selected business
 scenario must establish its own source/image identity and initial state.
-The selected `RestingBuyKubernetesTest` exercises fresh dependency bootstrap,
+The selected `BackendAcceptanceKubernetesTest` exercises fresh dependency bootstrap,
 the approved five-owner bounded FIX load, and recovery, UMD and durable
 business assertions in one run-owned lifecycle. In-process FIX scenarios use
 the same authenticated QuickFIX/J session directly. Native FIX session stores
@@ -336,7 +335,7 @@ research is not substituted for that evidence.
 | Database authority and integrity, Query integration | `./gradlew :tools:dependency-tests:test :services:query-service:test` |
 | Java quality and manifest contracts | `./gradlew check -x test :tools:kubernetes-tests:manifestTest` |
 | Java owner tests | `./gradlew :services:<owner>:test` (or the owning shared/tool module) |
-| Selected run-owned Kubernetes scenario | `./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy` (complete core) or the risk-command scenario |
+| Selected run-owned Kubernetes scenario | `./gradlew :tools:kubernetes-tests:kubernetesTest` (complete core) or add `-PkubernetesScenario=risk-command` for the focused witness |
 
 Read [deployment preflight](../development/development-workflow.md#deployment-tests)
 before any cluster, fault injection or cleanup. Complete backend acceptance

@@ -18,6 +18,7 @@ final class KubernetesImages {
   private final BoundedCommand commands;
   private final DockerContext context;
   private final List<String> references;
+  private final Set<String> bootImages;
   private final Map<String, String> replacements;
   private final String matchingDigest;
 
@@ -27,10 +28,12 @@ final class KubernetesImages {
   }
 
   private KubernetesImages(BoundedCommand commands, DockerContext context,
-      List<String> references, Map<String, String> replacements, String matchingDigest) {
+      List<String> references, Set<String> bootImages, Map<String, String> replacements,
+      String matchingDigest) {
     this.commands = commands;
     this.context = context;
     this.references = List.copyOf(references);
+    this.bootImages = Set.copyOf(bootImages);
     this.replacements = Map.copyOf(replacements);
     this.matchingDigest = matchingDigest;
   }
@@ -42,6 +45,10 @@ final class KubernetesImages {
     final var references = java.util.stream.Stream.concat(
         replacements.values().stream(), profile.requiredPlatformImages().stream())
         .distinct().sorted().toList();
+    final var bootImages = profile.javaServices().stream()
+        .filter(service -> !"unified-market-data".equals(service))
+        .map(service -> replacements.get("simplematch/" + service + ":local"))
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
     // The digest is part of the Matching session and Open Barrier protocol.
     final String matchingDigest = commands.run(settings.dockerContext().command(
         "image", "inspect", "--format", "{{.Id}}", "simplematch-matching:" + settings.tag()),
@@ -50,7 +57,7 @@ final class KubernetesImages {
       throw new IllegalStateException("Matching image digest is missing or malformed");
     }
     return new KubernetesImages(commands, settings.dockerContext(), references,
-        replacements, matchingDigest);
+        bootImages, replacements, matchingDigest);
   }
 
   void load(KindEnvironment kind, VerificationContext run, List<String> workers)
@@ -111,7 +118,8 @@ final class KubernetesImages {
 
   private void importImages(KindEnvironment kind, VerificationContext run, List<String> workers,
       List<String> selected) throws Exception {
-    for (String image : selected) {
+    for (var batch : importBatches(selected, kind.ownsCluster() ? Set.of() : bootImages)) {
+      final String image = batch.getFirst();
       // A digest-only Docker archive can lose the repository name. Let CRI pull
       // the exact pinned registry reference instead of importing an anonymous alias.
       if (requiresNodePull(image)) {
@@ -125,20 +133,37 @@ final class KubernetesImages {
       }
       final var archive = kind.temporaryImageArchive();
       try {
-        commands.run(context.command("image", "save", "--platform", "linux/amd64", "--output",
-            archive.toString(), image), "", Duration.ofMinutes(2)).checked();
+        final var save = new ArrayList<>(context.command("image", "save", "--platform",
+            "linux/amd64", "--output", archive.toString()));
+        save.addAll(batch);
+        commands.run(save, "", Duration.ofMinutes(2)).checked();
         for (String node : workers) {
           // kind loads all nodes by default. Select one worker to bound import memory.
           final var imported = commands.run(List.of("kind", "load", "image-archive",
               archive.toString(), "--name", kind.cluster(), "--nodes", node), "",
               Duration.ofMinutes(3));
-          recordAcquisition(run, image, node, imported);
+          recordAcquisition(run, String.join(",", batch), node, imported);
           imported.checked();
         }
       } finally {
         Files.deleteIfExists(archive);
       }
     }
+  }
+
+  static List<List<String>> importBatches(List<String> selected, Set<String> bootImages) {
+    final var batches = new ArrayList<List<String>>();
+    final var bootBatch = selected.stream().filter(bootImages::contains).toList();
+    for (String image : selected) {
+      if (!bootImages.contains(image)) {
+        batches.add(List.of(image));
+      }
+    }
+    // One native archive shares common CNB layers without trusting mutable-tag cache hits.
+    if (!bootBatch.isEmpty()) {
+      batches.add(bootBatch);
+    }
+    return List.copyOf(batches);
   }
 
   private static boolean requiresNodePull(String image) {

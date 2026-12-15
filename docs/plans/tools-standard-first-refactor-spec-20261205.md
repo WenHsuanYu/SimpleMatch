@@ -32,7 +32,7 @@ Do **not** add a generic framework/interface for invoking tools. Create an adapt
 
 ### Phase II — declarations instead of duplicate inventories
 
-**II1 — Scenario manifests.** The risk-command and resting-buy test topology becomes a declarative composition of Kubernetes resources, with Kustomize defining the resources included in each scenario and their stable patches. Capture a before/after manifest contract including IDs, images, RBAC, NetworkPolicy, restart limits and scheduling, and reject missing/unexpected resources; preserve the explicit retirement of legacy Market Data components.
+**II1 — Scenario manifests.** The risk-command and backend-acceptance test topology becomes a declarative composition of Kubernetes resources, with Kustomize defining the resources included in each scenario and their stable patches. Capture a before/after manifest contract including IDs, images, RBAC, NetworkPolicy, restart limits and scheduling, and reject missing/unexpected resources; preserve the explicit retirement of legacy Market Data components.
 
 **II2 — Runtime identity transformation.** Use Kustomize-native namespace/labels/images/patches for transformations they can accurately represent; use the existing kubectl invocation seam and minimal run-data injection only for dynamic values not expressible in immutable manifests. Require the original UID from creation, per-run labels, exact resource ownership, and no adoption or cleanup of an unowned cluster. Do not alter credential generation or weaken secret handling.
 

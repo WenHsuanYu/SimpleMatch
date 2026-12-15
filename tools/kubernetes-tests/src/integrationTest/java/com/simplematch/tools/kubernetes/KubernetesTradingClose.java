@@ -126,7 +126,7 @@ final class KubernetesTradingClose {
     variables.put("exec_type", "C");
     final String deliverySql;
     try (var resource = Objects.requireNonNull(getClass()
-        .getResourceAsStream("/resting-buy/gateway-delivery.sql"))) {
+        .getResourceAsStream("/backend-acceptance/gateway-delivery.sql"))) {
       deliverySql = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
     }
     final var delivery = postgres.await(deliverySql, variables,

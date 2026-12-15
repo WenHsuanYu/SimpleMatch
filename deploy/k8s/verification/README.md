@@ -13,7 +13,7 @@ The separation is intentional:
 ## RM-1 Risk-to-Matching verifier
 
 `risk-matching-e2e-verifier-job.yaml` is the stable Kubernetes contract for
-the `:tools:kubernetes-tests:kubernetesTest` Jupiter entry in `tools/kubernetes-tests`.
+the `:tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command` Jupiter entry in `tools/kubernetes-tests`.
 
 The manifest owns:
 

@@ -3,6 +3,7 @@ package com.simplematch.tools.kubernetes;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.time.Duration;
 import java.util.UUID;
 
 /** Owns setup, Jupiter assertions, failure diagnostics and exact cleanup for one live run. */
@@ -20,7 +21,11 @@ public final class VerificationRun {
     try (var scope = new Scope(context, resources)) {
       try {
         resources.create(scope.context);
+        final long verificationStarted = System.nanoTime();
         scenario.verify(scope.context);
+        System.getLogger(VerificationRun.class.getName()).log(
+            System.Logger.Level.INFO, "Business verification: {0} ms",
+            Duration.ofNanos(System.nanoTime() - verificationStarted).toMillis());
       } catch (Exception | AssertionError failure) {
         scope.primaryFailure = failure;
         if (failure instanceof InterruptedException) {
@@ -79,7 +84,11 @@ public final class VerificationRun {
         }
       }
       try {
+        final long cleanupStarted = System.nanoTime();
         resources.cleanup(context);
+        System.getLogger(VerificationRun.class.getName()).log(
+            System.Logger.Level.INFO, "Cleanup: {0} ms",
+            Duration.ofNanos(System.nanoTime() - cleanupStarted).toMillis());
       } catch (Exception | AssertionError cleanupError) {
         failure = recordFailure(failure, cleanupError);
       }

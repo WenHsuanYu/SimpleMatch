@@ -31,12 +31,12 @@ import org.opentest4j.MultipleFailuresError;
 
 /** Verifies public FIX delivery, Matching recovery, and Market Data in one owned run. */
 @Tag("kubernetes-live")
-class RestingBuyKubernetesTest {
+class BackendAcceptanceKubernetesTest {
   private final ObjectMapper json = new ObjectMapper();
   @TempDir Path privateFiles;
 
   @Test
-  void publicBuySurvivesOwnerRestartsAndDuplicateDelivery() throws Exception {
+  void verifiesBackendBusinessAndRecoveryContracts() throws Exception {
     final UUID account = UUID.randomUUID();
     final UUID seller = UUID.randomUUID();
     final UUID stressAccount = UUID.randomUUID();
@@ -112,7 +112,7 @@ class RestingBuyKubernetesTest {
                   Duration.ofSeconds(90));
           final var delivery =
               postgres.await(
-                  resource("/resting-buy/gateway-delivery.sql"),
+                  resource("/backend-acceptance/gateway-delivery.sql"),
                   variables,
                   value -> "SENT".equals(value.path("status").asText()),
                   Duration.ofSeconds(90));
@@ -145,7 +145,8 @@ class RestingBuyKubernetesTest {
                         legacy(context, "resting-buy-durable-state.sql"), durableVariables));
             final var afterDelivery =
                 json.readTree(
-                    postgres.execute(resource("/resting-buy/gateway-delivery.sql"), variables));
+                    postgres.execute(
+                        resource("/backend-acceptance/gateway-delivery.sql"), variables));
             assertEquals(
                 baseline.admission(),
                 afterAdmission,
@@ -393,7 +394,8 @@ class RestingBuyKubernetesTest {
   private static String resource(String name) throws Exception {
     try (var input =
         java.util.Objects.requireNonNull(
-            RestingBuyKubernetesTest.class.getResourceAsStream(name), "missing scenario SQL")) {
+            BackendAcceptanceKubernetesTest.class.getResourceAsStream(name),
+            "missing scenario SQL")) {
       return new String(input.readAllBytes(), StandardCharsets.UTF_8);
     }
   }

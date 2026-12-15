@@ -1,5 +1,6 @@
 package com.simplematch.tools.kubernetes;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -7,6 +8,7 @@ import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -16,14 +18,14 @@ import java.util.UUID;
 import java.util.concurrent.TimeoutException;
 
 /** Deploys canonical business dependencies in their explicit migration/topic/barrier order. */
-final class RiskCommandDeployment {
+final class KubernetesBackendDeployment {
   private final KubernetesSettings settings;
   private final KubernetesPrerequisites inputs;
   private final KubernetesImages images;
   private final KubernetesScenarioTarget target;
   private final String controlPlaneIp;
 
-  RiskCommandDeployment(KubernetesSettings settings, KubernetesPrerequisites inputs,
+  KubernetesBackendDeployment(KubernetesSettings settings, KubernetesPrerequisites inputs,
       KubernetesImages images, KubernetesScenarioTarget target, String controlPlaneIp) {
     this.settings = settings;
     this.inputs = inputs;
@@ -39,6 +41,8 @@ final class RiskCommandDeployment {
         && (credentials == null || admission == null || queryCredentials == null)) {
       throw new IllegalArgumentException("public FIX deployment requires run-owned access");
     }
+    final var logger = System.getLogger(KubernetesBackendDeployment.class.getName());
+    final long bootstrapStarted = System.nanoTime();
     createInfrastructure();
     createDiagnostics();
     final ObjectNode riskSecret = configureInputs(credentials, admission, queryCredentials);
@@ -46,6 +50,12 @@ final class RiskCommandDeployment {
       createNamed(name);
     }
     target.client().waitFor("jsonpath={.status.readyReplicas}=3", "statefulset/kafka");
+    final boolean full = inputs.profile().runsMatching();
+    final long kafkaProvisionStarted = System.nanoTime();
+    if (full) {
+      // Kafka topic provisioning has no PostgreSQL dependency.
+      createNamed("kafka-topic-provisioning");
+    }
     target.client().waitFor("jsonpath={.status.readyReplicas}=1", "statefulset/postgres");
     final var postgres = new KubernetesPostgres(target);
     final String database = LocalPostgresIdentity.database(target.run().runId());
@@ -66,16 +76,37 @@ final class RiskCommandDeployment {
         "FLYWAY_PLACEHOLDERS_DATABASE", database,
         "FLYWAY_PLACEHOLDERS_SYSTEMIDENTIFIER", identifier)));
     completeJob("postgres-bootstrap");
-    for (String name : inputs.profile().migrationJobs()) {
-      completeJob(name);
+    final var migrations = inputs.profile().migrationJobs();
+    if (full) {
+      // Each migrator owns its own schema, role and Flyway history.
+      final long started = System.nanoTime();
+      target.createAll(migrations.stream().map(this::namedDocument).toList());
+      for (String name : migrations) {
+        KubernetesJobs.awaitComplete(target.client(), name, target.run());
+      }
+      logger.log(System.Logger.Level.INFO, "Owner migrations (overlapped): {0} ms",
+          Duration.ofNanos(System.nanoTime() - started).toMillis());
+    } else {
+      for (String name : migrations) {
+        completeJob(name);
+      }
     }
     completeJob("postgres-publications");
     completeJob("postgres-publication-readiness");
-    completeJob("kafka-topic-provisioning");
+    if (full) {
+      awaitJob("kafka-topic-provisioning", kafkaProvisionStarted);
+    } else {
+      completeJob("kafka-topic-provisioning");
+    }
     requireFreshBusinessTopics();
     publishOpenBarriers();
     configureUnifiedSource();
+    logger.log(System.Logger.Level.INFO, "Dependency bootstrap: {0} ms",
+        Duration.ofNanos(System.nanoTime() - bootstrapStarted).toMillis());
+    final long startupStarted = System.nanoTime();
     startBusinessServices();
+    logger.log(System.Logger.Level.INFO, "Application startup: {0} ms",
+        Duration.ofNanos(System.nanoTime() - startupStarted).toMillis());
     return riskSecret;
   }
 
@@ -94,8 +125,16 @@ final class RiskCommandDeployment {
   }
 
   private void completeJob(String name) throws Exception {
+    final long started = System.nanoTime();
     createNamed(name);
+    awaitJob(name, started);
+  }
+
+  private void awaitJob(String name, long started) throws Exception {
     KubernetesJobs.awaitComplete(target.client(), name, target.run());
+    System.getLogger(KubernetesBackendDeployment.class.getName()).log(
+        System.Logger.Level.INFO, "Bootstrap Job {0} (create to observation): {1} ms",
+        name, Duration.ofNanos(System.nanoTime() - started).toMillis());
   }
 
   /** Verifies the physical empty baseline before any journal writer starts. */
@@ -162,6 +201,7 @@ final class RiskCommandDeployment {
   }
 
   private void createInfrastructure() throws Exception {
+    final var infrastructure = new ArrayList<JsonNode>();
     for (var document : inputs.profile().documents()) {
       if (KubernetesProfile.isObservabilityResource(document)
           || Set.of("Deployment", "StatefulSet", "Job").contains(document.path("kind").asText())) {
@@ -170,11 +210,12 @@ final class RiskCommandDeployment {
       if ("NetworkPolicy".equals(document.path("kind").asText())
           && "simplematch-java-services-kubernetes-api".equals(
               document.path("metadata").path("name").asText())) {
-        target.create(KindApiEgress.bind(document, controlPlaneIp));
+        infrastructure.add(KindApiEgress.bind(document, controlPlaneIp));
       } else {
-        target.create(document);
+        infrastructure.add(document);
       }
     }
+    target.createAll(infrastructure);
   }
 
   private void createDiagnostics() throws Exception {
@@ -192,7 +233,7 @@ final class RiskCommandDeployment {
         if (Thread.currentThread().isInterrupted()) {
           throw unavailable;
         }
-        System.getLogger(RiskCommandDeployment.class.getName()).log(
+        System.getLogger(KubernetesBackendDeployment.class.getName()).log(
             System.Logger.Level.WARNING, "Diagnostic creation failed: "
                 + document.at("/metadata/name").asText() + ": "
                 + DiagnosticText.redact(unavailable.getMessage()));
@@ -202,12 +243,12 @@ final class RiskCommandDeployment {
   }
 
   private void startBusinessServices() throws Exception {
-    for (String name : List.of(
-        "account-service", "risk-service", "persistence", "kafka-connect")) {
-      if ("kafka-connect".equals(name) || inputs.profile().javaServices().contains(name)) {
+    for (String name : List.of("account-service", "risk-service", "persistence")) {
+      if (inputs.profile().javaServices().contains(name)) {
         startWorkload("deployment", name);
       }
     }
+    startWorkload("deployment", "kafka-connect");
     final var connectors = new KubernetesConnectors(target);
     connectors.register("risk-service-outbox");
     if (inputs.profile().javaServices().contains("query-service")) {
@@ -224,9 +265,13 @@ final class RiskCommandDeployment {
   }
 
   private void startWorkload(String kind, String name) throws Exception {
+    final long started = System.nanoTime();
     createNamed(name);
     target.client().execute("", Duration.ofMinutes(11), "rollout", "status",
         kind + "/" + name, "--timeout=600s").checked();
+    System.getLogger(KubernetesBackendDeployment.class.getName()).log(
+        System.Logger.Level.INFO, "Workload {0}: {1} ms",
+        name, Duration.ofNanos(System.nanoTime() - started).toMillis());
   }
 
   private ObjectNode configureInputs(KubernetesFixCredentials credentials,
@@ -287,11 +332,14 @@ final class RiskCommandDeployment {
   }
 
   private void createNamed(String name) throws Exception {
+    target.create(namedDocument(name));
+  }
+
+  private JsonNode namedDocument(String name) {
     for (var document : inputs.profile().documents()) {
       if (name.equals(document.path("metadata").path("name").asText())
           && Set.of("Deployment", "StatefulSet", "Job").contains(document.path("kind").asText())) {
-        target.create(document);
-        return;
+        return document;
       }
     }
     throw new IllegalStateException("selected deployment resource is missing: " + name);

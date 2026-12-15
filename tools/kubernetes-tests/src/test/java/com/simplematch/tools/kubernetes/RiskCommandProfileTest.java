@@ -85,12 +85,12 @@ class RiskCommandProfileTest {
     final var profile = KubernetesProfile.render(root, commands);
     assertEquals(List.of("account-service-flyway", "risk-service-flyway"),
         profile.migrationJobs());
-    RiskCommandDeployment.requireDatabaseBootstrap(profile);
+    KubernetesBackendDeployment.requireDatabaseBootstrap(profile);
     final var noBootstrap = new KubernetesProfile(profile.documents().stream()
         .filter(document -> !"postgres-bootstrap".equals(
             document.at("/metadata/name").asText())).toList());
     assertTrue(assertThrows(IllegalStateException.class,
-        () -> RiskCommandDeployment.requireDatabaseBootstrap(noBootstrap))
+        () -> KubernetesBackendDeployment.requireDatabaseBootstrap(noBootstrap))
         .getMessage().contains("initialization Job"));
 
     final var changed = profile.documents().stream()
@@ -102,7 +102,7 @@ class RiskCommandProfileTest {
       }
     }
     assertTrue(assertThrows(IllegalStateException.class,
-        () -> RiskCommandDeployment.requireDatabaseBootstrap(
+        () -> KubernetesBackendDeployment.requireDatabaseBootstrap(
             new KubernetesProfile(changed))).getMessage().contains("dedicated logins"));
   }
 }

@@ -22,7 +22,7 @@ record KubernetesProfile(List<JsonNode> documents) {
 
   static KubernetesProfile selected(KubernetesSettings settings, BoundedCommand commands)
       throws Exception {
-    if (!"resting-buy".equals(settings.scenario())) {
+    if (!"backend-acceptance".equals(settings.scenario())) {
       return render(settings.root(), commands);
     }
     return local(settings.root(), commands);

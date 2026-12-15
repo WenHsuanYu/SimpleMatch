@@ -80,6 +80,16 @@ final class KubernetesClient {
     run(json.writeValueAsString(document), "create", "-f", "-");
   }
 
+  void createAll(List<? extends JsonNode> documents) throws Exception {
+    if (documents.isEmpty()) {
+      return;
+    }
+    final var list = json.createObjectNode().put("apiVersion", "v1").put("kind", "List");
+    list.set("items", json.valueToTree(documents));
+    final var timeout = Duration.ofSeconds(Math.min(1800, 45L * documents.size()));
+    execute(json.writeValueAsString(list), timeout, "create", "-f", "-").checked();
+  }
+
   /** Returns the server's atomic creation response, including its original resource UID. */
   JsonNode createNamespace(JsonNode document) throws Exception {
     final String response =

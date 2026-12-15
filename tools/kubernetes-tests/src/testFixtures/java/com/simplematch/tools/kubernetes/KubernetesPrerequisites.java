@@ -20,7 +20,7 @@ record KubernetesPrerequisites(KubernetesInput input, KubernetesProfile profile)
         settings.delivery(), settings.day(), settings.topologyProfile());
     final var profile = KubernetesProfile.selected(settings, commands);
     requireSelectedTopology(profile.documents(), settings.topologyProfile());
-    RiskCommandDeployment.requireDatabaseBootstrap(profile);
+    KubernetesBackendDeployment.requireDatabaseBootstrap(profile);
     return new KubernetesPrerequisites(input, profile);
   }
 

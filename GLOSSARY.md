@@ -138,3 +138,17 @@ _Avoid_: Strictly increasing physical Kafka log, cross-subscription generation c
 **Market Data Projection Generation / Subscription Boundary (Local Unified)**:
 An internal durable generation identity distinguishes independent projection histories. Ordinary restart preserves that identity; a fresh isolated generation is distinct from ordinary recovery. Each new gRPC subscription resets its per-instrument version watermark; `trading_session_id` is not generation identity, and the existing public protobuf has no required generation field.
 _Avoid_: Trading Session identity, globally comparable Instrument Sequence
+
+## Local verification
+
+**Backend Acceptance**:
+The complete deployed Local business scenario that establishes the required
+cross-service correctness, security, recovery and diagnostic-isolation
+contracts for a Spec. It is not a product release or a substitute for the
+Spec's independent required verification.
+_Avoid_: Resting Buy scenario, global test aggregation
+
+**Focused Risk Command Verification**:
+The independent direct Risk Admission gRPC-to-durable-Outbox/Kafka witness
+with its authorization contract, rather than **Backend Acceptance**.
+_Avoid_: Complete backend verification

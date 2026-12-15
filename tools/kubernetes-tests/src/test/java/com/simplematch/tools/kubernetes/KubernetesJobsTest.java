@@ -21,13 +21,13 @@ class KubernetesJobsTest {
   @TempDir Path temporary;
 
   @Test
-  void canonicalRetryCanCompleteAndStillPreservesTheFailedAttempt() throws Exception {
+  void nativeCompletionDoesNotDependOnPodDiagnostics() throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
       configure(api, "Complete");
+      api.put("/api/v1/namespaces/scenario/pods", Map.of("apiVersion", "v1",
+          "kind", "PodList", "items", List.of()));
       KubernetesJobs.awaitComplete(
           api.client(), "migration", new VerificationContext("run", temporary));
-      assertTrue(
-          Files.readString(temporary.resolve("migration-failed.log")).contains("retry cause"));
     }
   }
 
@@ -73,10 +73,10 @@ class KubernetesJobsTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void preservesInitOnlyAndPreviousExecutionLogsBeforeAcceptingRetry(boolean initOnly)
+  void preservesInitOnlyAndPreviousExecutionLogsOnFailure(boolean initOnly)
       throws Exception {
     try (var api = new KubernetesApiFixture(temporary)) {
-      configure(api, "Complete");
+      configure(api, "Failed");
       final var failed = new LinkedHashMap<>(pod("failed", "Failed", 1));
       if (initOnly) {
         failed.put(
@@ -108,8 +108,8 @@ class KubernetesJobsTest {
       api.put("/api/v1/namespaces/scenario/pods/failed", failed);
       api.put("/api/v1/namespaces/scenario/pods", Map.of("apiVersion", "v1", "kind", "PodList",
           "items", List.of(failed, pod("succeeded", "Succeeded", 0))));
-      KubernetesJobs.awaitComplete(
-          api.client(), "migration", new VerificationContext("run", temporary));
+      assertThrows(IllegalStateException.class, () -> KubernetesJobs.awaitComplete(
+          api.client(), "migration", new VerificationContext("run", temporary)));
       assertTrue(
           Files.readString(temporary.resolve("migration-failed.log")).contains("retry cause"));
       assertTrue(api.requests.stream().anyMatch(uri -> uri.contains("/pods/failed/log")

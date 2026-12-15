@@ -49,7 +49,7 @@ final class KubernetesMatchingRecovery {
     assertEquals(original.path("orderId"), cancel.path("orderId"));
     final String deliverySql;
     try (var input = java.util.Objects.requireNonNull(getClass()
-        .getResourceAsStream("/resting-buy/gateway-delivery.sql"))) {
+        .getResourceAsStream("/backend-acceptance/gateway-delivery.sql"))) {
       deliverySql = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     }
     final var cancellation = postgres.await(deliverySql, variables,

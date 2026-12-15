@@ -20,6 +20,66 @@ remain mandatory. The messaging-enabled Native tests obtain their isolated
 Kafka and Lease fixtures from CTest's native fixture lifecycle without operator
 configuration or an additional bespoke verdict interface.
 
+### Accepted refinement
+
+Backend Acceptance is the default `kubernetesTest` scenario, named
+`backend-acceptance`. Focused Risk Command Verification retains the explicit
+`risk-command` selector, including in Hosted CI. The `resting-buy` selector is
+retired without an alias; the native task and existing scenario assertions are unchanged. The
+current executable entry points are documented in the Local runbook.
+
+Reduce acceptance latency by removing unnecessary ordering and redundant
+infrastructure verification. Preserve actual causal dependencies, ownership,
+least privilege, resource capacity, business/recovery oracles and native
+failure propagation. Prefer native scheduling, creation and lifecycle tools
+over new orchestration abstractions. Retire redundant mechanisms only after
+their necessary contracts have been verified at the decisive seam.
+
+Tenfold acceleration is an exploratory objective, not an acceptance gate.
+Compare equivalent workloads, initial state, hardware and cache conditions;
+do not shorten required deadlines or reduce domain coverage to claim speedup.
+
+Implementation and acceptance criteria:
+
+- Rename the complete scenario, its test class and the shared backend
+  deployment module to reflect their actual responsibilities. Update active
+  callers and documentation together. Hosted CI must explicitly select
+  `risk-command` without changing its existing test scope, runner or budget.
+- Measure end-to-end wall-clock time and attribute elapsed time to image
+  build, image acquisition, dependency bootstrap, application startup,
+  business verification and cleanup. Prefer Gradle `--profile`, native
+  command output, JUnit timings and minimal phase logging; do not introduce
+  a profiler, report generator or additional performance gate.
+- Remove false ordering dependencies using native Gradle task dependencies
+  and Kubernetes scheduling. Independent owner migrations may be submitted
+  after PostgreSQL bootstrap, subject to available capacity and verified
+  schema dependencies. Preserve completion of all owner migrations before
+  dependent publication setup and preserve fresh Kafka source and Open
+  Barrier requirements before journal writers. Start workloads according to
+  their actual prerequisites, not merely their position in a list.
+- Prefer native batch creation for independent namespaced resources; retain
+  create-only semantics, run identity, namespace ownership and failure
+  handling for partially created batches. Do not introduce a deployment
+  engine, custom DAG scheduler, executor framework or concurrency switch.
+- Treat the native Job terminal condition as the normal completion authority.
+  Prefer native waiting and failure diagnostics; retain bounded failure
+  propagation, including Failed conditions and timeouts. Do not require
+  successful Pod/exit-code evidence again merely to certify Job completion.
+  Preserve the Risk verifier's independent business observation and any
+  resource identity required by a domain oracle or cleanup.
+- Use Docker, BuildKit, Paketo and kind's supported image and cache paths.
+  Preserve platform selection, pinned inputs and Matching session identity.
+  Retire image normalization only after successful native import and actual
+  workload execution establish a replacement. Respect the existing memory
+  constraints; do not add custom image caches, OCI checks or registry paths.
+- Validate the affected native tasks and independent safety oracles before
+  removing redundant tests. Run complete Backend Acceptance on equivalent
+  Local inputs, confirm cleanup and compare elapsed times with the baseline.
+  Perform independent Standards and Spec reviews of module-level changes.
+  Remove one-time migration tests and temporary performance experiments;
+  retain only decisive regressions for current contracts. Report unverified
+  optimizations or evidence gaps instead of asserting a speedup or PASS.
+
 The project has no pre-release compatibility obligation to obsolete report
 schemas. Do not add duplicate success receipts, snapshot-only comparisons,
 JUnit/Gradle verdict parsers or historical PASS reuse when the owning test

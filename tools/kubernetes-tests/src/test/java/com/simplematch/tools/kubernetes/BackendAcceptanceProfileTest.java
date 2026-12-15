@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Protects the deployed public-order scenario from omitting its durable business owners. */
-class RestingBuyProfileTest {
+class BackendAcceptanceProfileTest {
   @Test
   @Tag("manifest")
   void standardLocalIncludesBoundedDiagnosticDeployments() throws Exception {
@@ -152,12 +152,12 @@ class RestingBuyProfileTest {
     final Path root = Path.of(System.getProperty("verificationRepoRoot"));
     final var commands = new BoundedCommand(root, Map.of());
     final var trading = KubernetesProfile.local(root, commands);
-    RiskCommandDeployment.requireDatabaseBootstrap(trading);
+    KubernetesBackendDeployment.requireDatabaseBootstrap(trading);
     final var noReadiness = new KubernetesProfile(trading.documents().stream()
         .filter(document -> !"postgres-publication-readiness".equals(
             document.at("/metadata/name").asText())).toList());
     assertTrue(Assertions.assertThrows(IllegalStateException.class,
-        () -> RiskCommandDeployment.requireDatabaseBootstrap(noReadiness))
+        () -> KubernetesBackendDeployment.requireDatabaseBootstrap(noReadiness))
         .getMessage().contains("initialization Job"));
   }
 

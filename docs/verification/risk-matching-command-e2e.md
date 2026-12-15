@@ -1,6 +1,6 @@
 # RM-1 Risk-to-Matching deployed E2E verification
 
-The selected `./gradlew :tools:kubernetes-tests:kubernetesTest` scenario exercises a real BUY command
+The selected `./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command` scenario exercises a real BUY command
 through Risk admission/outbox, Debezium and `matching.commands` on the
 five-partition Local topology. Its scope ends at the command topic; it does
 not certify Matching execution or HA. Use the authorized Local cluster and
@@ -85,10 +85,10 @@ Prepare the [persistent Local cluster](local-production-like-certification.md#pe
 once. For a true fresh-cluster contract, the operator separately authorizes
 native infrastructure creation before verification.
 
-Run without custom Gradle properties:
+Select the focused Risk scenario explicitly:
 
 ```bash
-./gradlew :tools:kubernetes-tests:kubernetesTest
+./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command
 ```
 
 The selected Local FINAL Artifact must
@@ -101,18 +101,34 @@ Local teardown deletes only the run-owned namespace and relies on native
 storage reclamation. The Hosted runner delegates deletion of its own cluster to Kind.
 
 The normal entry acquires AMD64 platform images and builds the selected
-application/helper images with ordinary native caches. The optional Local
-aggregate uses the same image cache policy. Keep the fixed
+application/helper images with ordinary native caches. Backend Acceptance
+uses the same image cache policy. Keep the fixed
 `verification-local` tag and run serially; no lock is acquired. Do not
 modify these tags outside the verifier during a run.
 
 `prepareKubernetesImageInputs` builds the approved artifact image and pulls
 the platform prerequisites. Native BootBuildImage and Docker tasks build
-the application/helper images. Both live test tasks depend on the complete
-build chain. No build receipt or source attestation is maintained.
+the application/helper images. The selected live test depends on its required
+image tasks. Local image producers retain native task ordering to respect the
+shared daemon capacity, without requiring unrelated image builds when one
+image is selected. Local BootBuildImage produces the original CNB image under
+the final verification tag; Hosted retains its existing build and normalization
+sequence. Actual selected workload readiness and business execution qualify
+the Local transport.
+No build receipt or source attestation is maintained.
+Backend Acceptance submits independent owner migrations together after
+PostgreSQL bootstrap and starts Kafka topic provisioning as soon as Kafka is
+ready. The dependent publication and Open Barrier checks still join all
+required Jobs before writers start. Connect retains its immediate rollout
+observation so the existing startup timeout is not extended. Nested Job
+timings measure creation to terminal observation, including overlapping work;
+they must not be added to the enclosing elapsed bootstrap phase.
 Read the Matching image digest once for its session/Open Barrier
-contract. Native Docker selects `linux/amd64` during export; kind imports
-sequentially to bound memory. Actual readiness, Job completion and business
+contract. Native Docker selects `linux/amd64` during export. Local exports
+the selected original CNB images in one archive to share common layers;
+other images and Hosted retain individual archives. Digest-only references
+retain exact node pulls. Kind imports one archive into one worker at a time
+to bound memory. Actual readiness, Job completion and business
 assertions establish execution, not per-worker probes or Pod image-ID checks.
 The mandatory Hosted `:tools:kubernetes-tests:kubernetesTest` entry point and failure propagation
 remain unchanged, with advisory native host diagnostics.
@@ -208,9 +224,10 @@ or collection acknowledgement. Native Job failure, absent/duplicate/malformed
 business observations and failed durable assertions all fail the existing Jupiter test.
 The Job deadline remains unchanged.
 
-Before deletion, native Job/Pod state is checked directly and bounded logs are
-retained for failed attempts of retryable migration Jobs. A successful retry
-satisfies the canonical Job policy; earlier failure logs remain diagnostic.
+Native Job terminal conditions determine ordinary completion. Bounded logs
+are collected on failure; a successful retry satisfies the canonical Job
+policy without a second Pod/container success check. The Risk verifier still
+requires the single successful Job-owned Pod and its business observation.
 The verifier itself retains `backoffLimit: 0`. Native `kind delete cluster` is the only
 cluster deletion actuator after successful creation. An uncertain partial creation
 requires manual inspection rather than adopting or deleting a cluster on a name match.

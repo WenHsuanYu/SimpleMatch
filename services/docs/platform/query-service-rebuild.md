@@ -41,7 +41,7 @@ group-offset check. The runtime commit-before-ACK contract is unchanged.
 The selected Jupiter scenario owns the source-bound, run-owned reset and replay:
 
 ```bash
-./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy --no-daemon
+./gradlew :tools:kubernetes-tests:kubernetesTest --no-daemon
 ```
 
 This selected test creates its own disposable identities and uses a separate

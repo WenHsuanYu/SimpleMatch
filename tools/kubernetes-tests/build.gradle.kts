@@ -62,9 +62,9 @@ require(!providers.gradleProperty("kubernetesMode").isPresent) {
     "kubernetesMode is retired; Local verification requires the authorized simplematch-local cluster."
 }
 val scenario = providers.gradleProperty("kubernetesScenario")
-    .orElse("risk-command").get()
-require(scenario in setOf("risk-command", "resting-buy")) { "Unsupported Kubernetes scenario" }
-val javaServices = if (scenario == "resting-buy")
+    .orElse("backend-acceptance").get()
+require(scenario in setOf("risk-command", "backend-acceptance")) { "Unsupported Kubernetes scenario" }
+val javaServices = if (scenario == "backend-acceptance")
     listOf("account-service", "risk-service", "persistence", "quickfix-gateway",
         "unified-market-data", "query-service")
 else listOf("account-service", "risk-service")
@@ -112,7 +112,7 @@ val kubernetesTest = tasks.register<Test>("kubernetesTest") {
     useJUnitPlatform { includeTags("kubernetes-live") }
     filter {
         includeTestsMatching("com.simplematch.tools.kubernetes." +
-            if (scenario == "resting-buy") "RestingBuyKubernetesTest" else "RiskCommandKubernetesTest")
+            if (scenario == "backend-acceptance") "BackendAcceptanceKubernetesTest" else "RiskCommandKubernetesTest")
     }
     outputs.upToDateWhen { false }
     failOnNoDiscoveredTests.set(true)
@@ -148,14 +148,19 @@ val imageInputs = tasks.register<JavaExec>("prepareKubernetesImageInputs") {
     }
 }
 var previous: TaskProvider<out Task> = imageInputs
+val imageTasks = mutableListOf<TaskProvider<out Task>>()
+val bootImages = mutableMapOf<String, TaskProvider<BootBuildImage>>()
 for (service in bootServices) {
     evaluationDependsOn(":services:$service")
     val owner = project(":services:$service")
     val predecessor = previous
-    previous = owner.tasks.register<BootBuildImage>("bootBuildKubernetesImage") {
-        dependsOn(predecessor)
+    val priorImages = imageTasks.toList()
+    val task = owner.tasks.register<BootBuildImage>("bootBuildKubernetesImage") {
+        dependsOn(imageInputs)
+        if (coldLayers) dependsOn(predecessor)
+        else mustRunAfter(priorImages)
         archiveFile.set(owner.tasks.named<BootJar>("bootJar").flatMap { it.archiveFile })
-        imageName.set("simplematch/$service:$imageTag-boot")
+        imageName.set("simplematch/$service:$imageTag" + if (coldLayers) "-boot" else "")
         imagePlatform.set("linux/amd64")
         cleanCache.set(coldLayers)
         // Retain Paketo CNB image building while preventing :latest builder drift.
@@ -172,11 +177,21 @@ for (service in bootServices) {
             })
         }
     }
+    bootImages[service] = task
+    imageTasks.add(task)
+    previous = task
 }
-fun dockerBuild(name: String, arguments: List<String>): TaskProvider<Exec> {
+fun dockerBuild(name: String, arguments: List<String>,
+                sourceImage: TaskProvider<out Task>? = null): TaskProvider<Exec> {
     val predecessor = previous
+    val priorImages = imageTasks.toList()
     val task = tasks.register<Exec>(name) {
-        dependsOn(predecessor)
+        dependsOn(imageInputs)
+        sourceImage?.let { dependsOn(it) }
+        if (coldLayers) dependsOn(predecessor)
+        // Local image producers share one daemon and host memory budget.
+        // Order selected tasks without pulling unrelated image builds into their graph.
+        else mustRunAfter(priorImages)
         workingDir(rootProject.projectDir)
         executable = "docker"
         argumentProviders.add(CommandLineArgumentProvider {
@@ -186,6 +201,7 @@ fun dockerBuild(name: String, arguments: List<String>): TaskProvider<Exec> {
                 arguments + "."
         })
     }
+    imageTasks.add(task)
     previous = task
     return task
 }
@@ -201,19 +217,22 @@ for (image in auxiliaryImages) {
         it.replaceFirstChar(Char::uppercaseChar)
     } + "Image", listOf("-f", "deploy/docker/Dockerfile.$image", "-t", "simplematch/$image:$imageTag"))
 }
-if (scenario == "resting-buy") {
+if (scenario == "backend-acceptance") {
     dockerBuild("buildKubernetesUnifiedMarketDataImage",
         listOf("-f", "deploy/docker/Dockerfile.unified-market-data",
             "-t", "simplematch/unified-market-data:$imageTag"))
 }
-for (service in bootServices) {
-    dockerBuild("normalizeKubernetes" + service.substringBefore('-').replaceFirstChar(Char::uppercaseChar),
-        listOf("-f", "deploy/docker/Dockerfile.kind-normalized", "--build-arg",
-            "SOURCE_IMAGE=simplematch/$service:$imageTag-boot", "-t", "simplematch/$service:$imageTag"))
+if (coldLayers) {
+    // Hosted retains its existing transport until independently qualified.
+    for (service in bootServices) {
+        dockerBuild("normalizeKubernetes" + service.substringBefore('-').replaceFirstChar(Char::uppercaseChar),
+            listOf("-f", "deploy/docker/Dockerfile.kind-normalized", "--build-arg",
+                "SOURCE_IMAGE=simplematch/$service:$imageTag-boot", "-t", "simplematch/$service:$imageTag"),
+            bootImages.getValue(service))
+    }
 }
-val builtImages = previous
 kubernetesTest.configure {
-    dependsOn(builtImages)
+    dependsOn(imageInputs, imageTasks)
     systemProperties(runProperties)
     doFirst { systemProperty("kubernetesDockerContext", dockerContext.get()) }
 }

@@ -193,7 +193,7 @@ The Java `verifyOutboxPublicationAndRecovery` scenarios exercise broker, connect
 Risk additionally owns a dedicated Kafka observer group: its source contract
 persists exact Debezium `id` headers, requires committed offsets through the
 selected `matching.commands` partition heads, and only then refreshes durable
-admission lag. `RestingBuyKubernetesTest` pauses/resumes the Risk connector and proves held-command and business delivery behavior, not standalone deployed metric correctness. The Local profile uses its own plaintext/Secret-backed settings; external TLS/SASL promotion is separate.
+admission lag. `BackendAcceptanceKubernetesTest` pauses/resumes the Risk connector and proves held-command and business delivery behavior, not standalone deployed metric correctness. The Local profile uses its own plaintext/Secret-backed settings; external TLS/SASL promotion is separate.
 
 The base deliberately reuses the reviewed flat Matching and QuickFIX manifests. The renderer uses
 `--load-restrictor LoadRestrictionsNone` for those repository-local files; it does not permit
@@ -352,7 +352,7 @@ check is not a substitute for the full Gate 4 stress verification. The complete 
 QuickFIX sequence is recorded in
 [Production Live Certification](../../docs/verification/local-production-like-certification.md).
 
-For the complete core backend, use `./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=resting-buy`.
+For the complete core backend, use `./gradlew --no-configuration-cache :tools:kubernetes-tests:kubernetesTest`.
 The `:tools:kubernetes-tests:kubernetesTest` owner builds the required images and runs the selected
-Kubernetes `resting-buy` scenario in an isolated run-owned namespace on the authorized
+Kubernetes `backend-acceptance` scenario in an isolated run-owned namespace on the authorized
 Local cluster. This scenario does not certify an external production runtime.

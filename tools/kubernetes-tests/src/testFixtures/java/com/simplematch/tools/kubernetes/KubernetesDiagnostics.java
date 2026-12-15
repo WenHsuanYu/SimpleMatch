@@ -80,32 +80,17 @@ final class KubernetesDiagnostics {
     }
   }
 
-  JsonNode job(JsonNode job) throws Exception {
+  void job(JsonNode job) throws Exception {
     final String name = job.path("metadata").path("name").asText();
-    final String uid = job.path("metadata").path("uid").asText();
-    if (uid.isBlank() || !run.runId().equals(job.path("metadata").path("labels")
-        .path(OwnedNamespace.OWNER_LABEL).asText())) {
-      throw new IllegalStateException("Job diagnostic ownership changed: " + name);
-    }
+    final String uid = KubernetesJobs.requireOwnedJob(job, run);
     final var pods = query(List.of("get", "pods", "-l", "job-name=" + name, "-o", "json"));
     for (var pod : pods.path("items")) {
-      requirePodOwner(pod, uid, name);
+      KubernetesJobs.requirePodOwner(pod, uid, name);
       if ("Failed".equals(pod.path("status").path("phase").asText())
           || (!KubernetesJobs.condition(job, "Complete")
               && !"Succeeded".equals(pod.path("status").path("phase").asText()))) {
         log(pod, name + "-" + pod.path("metadata").path("name").asText());
       }
-    }
-    return pods;
-  }
-
-  private static void requirePodOwner(JsonNode pod, String uid, String name) {
-    final boolean owned = java.util.stream.StreamSupport.stream(
-        pod.path("metadata").path("ownerReferences").spliterator(), false)
-        .anyMatch(owner -> "Job".equals(owner.path("kind").asText())
-          && uid.equals(owner.path("uid").asText()));
-    if (!owned) {
-      throw new IllegalStateException("Job Pod belongs to a replaced owner: " + name);
     }
   }
 
