@@ -127,9 +127,9 @@ val imageTag = "verification-local"
 require(providers.gradleProperty("kubernetesImageTag").orElse(imageTag).get() == imageTag) {
     "Local verification uses only the verification-local image tag."
 }
-// All Local verification uses native build caches.
-// Preserve the existing Hosted image-layer/CNB policy.
-val coldLayers = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+// Both environments use native build caches. Hosted retains CNB normalization
+// and its existing image build sequence until transport is qualified separately.
+val hosted = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
 val runProperties = providers.gradlePropertiesPrefixedBy("kubernetes").get() + mapOf(
     "verificationRepoRoot" to rootProject.projectDir.absolutePath,
     "kubernetesScenario" to scenario,
@@ -157,12 +157,11 @@ for (service in bootServices) {
     val priorImages = imageTasks.toList()
     val task = owner.tasks.register<BootBuildImage>("bootBuildKubernetesImage") {
         dependsOn(imageInputs)
-        if (coldLayers) dependsOn(predecessor)
+        if (hosted) dependsOn(predecessor)
         else mustRunAfter(priorImages)
         archiveFile.set(owner.tasks.named<BootJar>("bootJar").flatMap { it.archiveFile })
-        imageName.set("simplematch/$service:$imageTag" + if (coldLayers) "-boot" else "")
+        imageName.set("simplematch/$service:$imageTag" + if (hosted) "-boot" else "")
         imagePlatform.set("linux/amd64")
-        cleanCache.set(coldLayers)
         // Retain Paketo CNB image building while preventing :latest builder drift.
         builder.set("docker.io/paketobuildpacks/builder-noble-java-tiny@sha256:0f0f579dc8d5aacdb93694e95eb9bb11f7b8441c0ff6e36137a82d3e104ed909")
         // Local Kubernetes uses explicit Secret/env configuration, not CNB service bindings.
@@ -188,7 +187,7 @@ fun dockerBuild(name: String, arguments: List<String>,
     val task = tasks.register<Exec>(name) {
         dependsOn(imageInputs)
         sourceImage?.let { dependsOn(it) }
-        if (coldLayers) dependsOn(predecessor)
+        if (hosted) dependsOn(predecessor)
         // Local image producers share one daemon and host memory budget.
         // Order selected tasks without pulling unrelated image builds into their graph.
         else mustRunAfter(priorImages)
@@ -196,7 +195,6 @@ fun dockerBuild(name: String, arguments: List<String>,
         executable = "docker"
         argumentProviders.add(CommandLineArgumentProvider {
             listOf("--context", dockerContext.get(), "build", "--platform", "linux/amd64") +
-                (if (coldLayers) listOf("--no-cache") else emptyList()) +
                 (if (dockerBuildNetwork == "host") listOf("--network", "host") else emptyList()) +
                 arguments + "."
         })
@@ -222,7 +220,7 @@ if (scenario == "backend-acceptance") {
         listOf("-f", "deploy/docker/Dockerfile.unified-market-data",
             "-t", "simplematch/unified-market-data:$imageTag"))
 }
-if (coldLayers) {
+if (hosted) {
     // Hosted retains its existing transport until independently qualified.
     for (service in bootServices) {
         dockerBuild("normalizeKubernetes" + service.substringBefore('-').replaceFirstChar(Char::uppercaseChar),

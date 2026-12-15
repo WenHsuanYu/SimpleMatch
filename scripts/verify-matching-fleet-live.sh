@@ -21,11 +21,11 @@ usage() {
     '  --context NAME        Explicit kube-context; requires --kubeconfig.' \
     '  --allow-shared-node    Permit the five Local owners to share worker nodes.' \
     '  --allow-local-image IMAGE' \
-    '                         kind-load fallback. Require this exact non-digest local image.' \
+    '                         Require this exact directly imported image reference.' \
     '' \
     'The gate requires five Ready pods, five current incarnation Lease holders and five Bound' \
     'ReadWriteOncePod PVCs. Registry mode requires real digest-pinned images.' \
-    'The explicit kind-load fallback may require one exact local image reference.'
+    'Native kind verification and direct-import deployments require the selected local image.'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -144,7 +144,7 @@ else
   node_summary='five distinct nodes'
 fi
 if [[ -n "$local_image_reference" ]]; then
-  image_summary="exact kind-load image $local_image_reference"
+  image_summary="exact local image $local_image_reference"
 else
   image_summary='digest-pinned images'
 fi

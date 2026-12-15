@@ -72,6 +72,21 @@ retired under Issue #202. The selected Jupiter Query scenario observes actual FI
 orders and executions. The service HTTP/JDBC tests retain cross-account authorization
 and parent identity checks. The old independent scratch-fixture SQL selection is not repeated.
 
+### Dependency graph submission
+
+The repository's pinned Gradle submission action publishes the dependency
+graph on pushes to `master` that change the wrapper, Gradle configuration,
+build scripts, properties, lockfiles, convention plugin sources or its
+workflow. Ordinary application source and unrelated documentation changes
+do not trigger publication. Manual dispatch may submit only from `master`;
+pull requests do not publish. The job runs on the standard Ubuntu 24.04
+runner with wrapper validation and job-scoped `contents: write`.
+
+GitHub also lists its managed Automatic Dependency Submission workflow as
+active. That separate mechanism can overlap repository-managed publication;
+inspect its run history and repository settings before changing either
+submission policy. The repository workflow does not change that setting.
+
 ### Updating dependency locks
 
 The repository tracks each Java module's `gradle.lockfile` and the root and included-build
@@ -121,10 +136,11 @@ This repo is primarily a Gradle/Java workspace today.
   mixing vcpkg Config mode with CMake's legacy `FindProtobuf` Module mode or manually rediscovering
   headers and archives that the package targets already describe.
 - CMake presets select only the capability features required by each configuration policy. The
-  `ci-fast` preset enables the current core test closure. `full-native-dev` also enables the active
+  `ci-fast` preset enables the current core test closure. `ci-messaging` and
+  `full-native-dev` also enable the active
   Kafka adapters, their tests, and the native OpenTelemetry OTLP/HTTP metrics and tracing SDK.
   It does not build unused future RPC, database, or cache libraries.
-- `ci-fast` and `ci-sanitize` use the repository-owned `x64-linux-ci` overlay triplet. SimpleMatch
+- `ci-fast`, `ci-messaging` and `ci-sanitize` use the repository-owned `x64-linux-ci` overlay triplet. SimpleMatch
   remains a Debug build for CI correctness checks, while vcpkg builds third-party target and host
   dependencies as Release-only packages to reduce cold-cache work. Local `dev-debug` and
   `full-native-dev` continue to use vcpkg's standard `x64-linux` triplet semantics.
@@ -138,7 +154,7 @@ This repo is primarily a Gradle/Java workspace today.
 
 ### vcpkg acquisition (pinned network bootstrap)
 
-Native CI clones the upstream vcpkg repository, checks out
+Native Verification clones the upstream vcpkg repository, checks out
 `2026.07.29` (commit `9e593bb18ea69cc5095e012465dcd675a822ed0d`),
 verifies that commit, and runs `bootstrap-vcpkg.sh` over the network. The Matching Docker
 build starts from Ubuntu 26.04 and performs the same pinned bootstrap in its builder
@@ -148,7 +164,7 @@ The vcpkg `vcpkg-glibc` CLI is different from the native ports installed from
 `vcpkg.json`. Its Linux tool checksum comes from the checked-out
 [official metadata](https://github.com/microsoft/vcpkg/blob/9e593bb18ea69cc5095e012465dcd675a822ed0d/scripts/vcpkg-tool-metadata.txt).
 The Matching Docker build additionally compares the CLI SHA-512 with that metadata.
-Native CI caches built port packages and source downloads; these caches
+Native Verification caches built port packages and source downloads; these caches
 do not replace the initial CLI bootstrap. A first build also requires reachable port
 sources unless the corresponding downloads have already been cached.
 
@@ -225,8 +241,10 @@ The main configuration policies are:
 
 - `dev-debug`: current active native development dependencies plus tests, using the standard vcpkg
   Linux triplet.
-- `ci-fast`: minimal current dependency closure used by pull-request CI; SimpleMatch is Debug while
+- `ci-fast`: core-only dependency closure; SimpleMatch is Debug while
   vcpkg dependencies use the release-only `x64-linux-ci` triplet.
+- `ci-messaging`: pull-request Native Runtime gate; inherits the CI triplet and
+  adds production Messaging dependencies and service-independent tests.
 - `ci-sanitize`: the `ci-fast` policy with ASan/UBSan enabled and the same release-only dependency
   triplet.
 - `full-native-dev`: current native core and Kafka runtime adapters, fixture tools, and tests,

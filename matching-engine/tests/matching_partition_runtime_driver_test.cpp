@@ -1,6 +1,5 @@
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 #include "matching_test_support.hpp"
-#include "native_fixture.hpp"
 
 #include <gtest/gtest.h>
 
@@ -32,13 +31,17 @@
 #include "common_v2.pb.h"
 #include "matching_runtime_v1.pb.h"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
-#include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 #include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 #include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
+
+#if defined(SIMPLEMATCH_TEST_ENABLE_MESSAGING)
+#include "native_fixture.hpp"
+#include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
+#endif
 
 namespace simplematch::matching {
 namespace {
@@ -96,10 +99,7 @@ constexpr int kSupervisorStartupTimeoutSeconds = 10;
 constexpr int kSupervisorDrainTimeoutSeconds = 10;
 constexpr int kShortDrainTimeoutMillis = 50;
 constexpr int kShutdownTimeoutSeconds = 2;
-// A new Broker's group coordinator can need more than one second for its first offset query.
-constexpr auto kBrokerPollTimeout = std::chrono::seconds(5);
 constexpr auto kBrokerHandoverTimeout = std::chrono::seconds(5);
-constexpr auto kLeaseRenewInterval = std::chrono::seconds(2);
 
 DirectKafkaPartitionAssignment assignment() {
   return {.topic = "matching.commands", .partition = 0};
@@ -738,6 +738,11 @@ TEST(MatchingPartitionRuntimeDriverTest, AtomicDriverCommitsBarrierAndOutputWith
   EXPECT_EQ(replay.baseline_metadata()->committed_offset, 1);
 }
 
+#if defined(SIMPLEMATCH_TEST_ENABLE_MESSAGING)
+// A new Broker's group coordinator can need more than one second for its first offset query.
+constexpr auto kBrokerPollTimeout = std::chrono::seconds(5);
+constexpr auto kLeaseRenewInterval = std::chrono::seconds(2);
+
 std::vector<simplematch::matching::runtime::v1::MatchingEvent>
 read_committed_driver_events(const std::string& bootstrap, const std::string& group) {
   RdkafkaDirectPartitionKafkaConsumer reader(
@@ -973,6 +978,7 @@ TEST(RdkafkaDriverBrokerTest, AtomicRuntimeCommitsCompleteCommandsOnRealBroker) 
     EXPECT_EQ(replayed[index].SerializeAsString(), events[index].SerializeAsString());
   }
 }
+#endif
 
 TEST(MatchingPartitionRuntimeDriverTest, AtomicUnknownCommitFailsClosedWithoutLocalProgress) {
   auto replay = coordinator();

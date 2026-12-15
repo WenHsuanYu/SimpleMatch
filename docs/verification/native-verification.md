@@ -5,24 +5,32 @@ The task configures and builds `dev-debug`, then executes the existing CTest sui
 Install the normal CMake, Ninja, compiler, and vcpkg prerequisites first.
 Set `VCPKG_ROOT` to the existing vcpkg installation.
 This task does not install host tools. The messaging-enabled full preset uses
-CTest-owned disposable Docker and kind fixtures; the ordinary core presets do not.
+CTest-owned disposable Docker and kind fixtures; the ordinary core presets and
+the focused `ci-messaging` preset do not select those fixtures.
 
 CMake and CTest remain the native build and assertion owners.
 Gradle calls them directly without a Shell launcher or a Java copy of their tests.
 Normal dependency and compilation caches remain available.
 CTest executes the selected tests on every invocation. Gradle calls CTest
 with its native no-tests and failure handling and retains the JUnit XML.
-The ordinary presets exclude the approved Local artifact label; the full
-preset selects all required tests. Selected fixture tests fail directly
+The ordinary presets exclude the approved Local artifact label; `ci-messaging`
+also excludes the existing `kafka-integration` label. The full preset selects
+all required tests. Selected fixture tests fail directly
 when their necessary inputs are absent.
 
 | Property | Meaning |
 | --- | --- |
-| `nativePreset` | `dev-debug` by default. Also accepts `full-native-dev`, `ci-fast`, and `ci-sanitize`. |
+| `nativePreset` | `dev-debug` by default. Also accepts `full-native-dev`, `ci-fast`, `ci-messaging`, and `ci-sanitize`. |
 | `nativeParallelism` | Build and test parallelism from 1 through 8. The default is 2. |
 | `nativeEvidence` | New evidence directory. The default is `out/verification/native/<UUID>`. Existing paths fail before configuration. |
 
-For the messaging-enabled native suite, use:
+To reproduce the Hosted Native Runtime scope, use
+`./gradlew nativeTest -PnativePreset=ci-messaging`. It compiles and links the
+production executable, exercises the existing service-independent Core,
+Messaging/Lease adapter, telemetry, startup and liveness tests, and does
+not certify live Broker or Lease integration.
+
+For the full messaging-enabled native suite, use:
 
 ```bash
 ./gradlew nativeTest -PnativePreset=full-native-dev -PnativeParallelism=2

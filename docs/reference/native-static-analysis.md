@@ -158,8 +158,8 @@ Native CTest suite or complete Local certification.
 ## Local-only enforcement
 
 clang-tidy is a Local development and review
-tool, not a GitHub Actions job or a Gradle verification gate. Native CI
-continues its independent `ci-fast` configure, build and CTest. No Hosted
+tool, not a GitHub Actions job or a Gradle verification gate. Native Verification
+continues its independent `ci-messaging` configure, build and CTest. No Hosted
 analyzer installer, report adapter, upload or replacement workflow remains.
 
 For full-source review, compare the selected handwritten translation units

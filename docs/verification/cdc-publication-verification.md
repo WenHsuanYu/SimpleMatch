@@ -91,10 +91,11 @@ results and the run-owned diagnostic directory for a failure; distinguish
 unknown Kafka ACK from confirmed delivery. Repeat source-aligned verification after a fix,
 without changing required tests or overriding errors.
 
-The Hosted [CDC workflow](../../.github/workflows/ci-cdc.yml) uses native
-GitHub checkout, validates manifests, runs `verifyOutboxPublicationAndRecovery` and retains
-native test reports. Source-aligned Java quality and Flyway verification
-remain independently required when their contracts change.
+The Hosted [Java workflow](../../.github/workflows/ci-java.yml) uses native
+GitHub checkout and runs `check verifyOutboxPublicationAndRecovery` together,
+sharing dependency and recovery tasks while retaining native test reports.
+The [Kubernetes workflow](../../.github/workflows/ci-kubernetes.yml) validates
+manifests through its deployment task graph.
 
 For complete Local acceptance, including Kubernetes runtime and cleanup,
 use the [Local runbook](local-production-like-certification.md).

@@ -1,24 +1,18 @@
-name: Focused Business Kubernetes CI
+name: Kubernetes Integration
 
 on:
   push:
     branches:
       - master
-      - main
-    paths: &business_paths
-      - '.github/workflows/ci-business-kind.yml'
+    paths: &kubernetes_paths
+      - '.github/workflows/ci-kubernetes.yml'
       - '.github/actions/setup-java-gradle/**'
       - '.dockerignore'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
-      - 'cmake/**'
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
       - 'triplets/**'
-      - 'third_party/**'
-      - 'src/**'
-      - 'include/**'
-      - 'tests/**'
       - 'matching-engine/**'
       - 'proto/**'
       - 'shared-java/**'
@@ -31,16 +25,20 @@ on:
       - 'settings-gradle.lockfile'
       - 'gradle.properties'
       - 'gradlew'
+      - 'gradlew.bat'
       - 'config/**'
       - 'deploy/k8s/**'
       - 'deploy/kind/**'
+      - 'deploy/compose/**'
       - 'deploy/docker/**'
       - 'scripts/**'
       # Documentation with no selected build or verification inputs.
       - '!services/docs/**/*.md'
-      - '!scripts/archive/README.md'
+      - '!services/*/docs/**/*.md'
   pull_request:
-    paths: *business_paths
+    branches:
+      - master
+    paths: *kubernetes_paths
   workflow_dispatch:
 
 concurrency:
@@ -52,7 +50,7 @@ permissions:
 
 jobs:
   risk-command:
-    name: Risk admission / durable outbox / Kafka (disposable kind)
+    name: Risk Command Integration
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -85,7 +83,7 @@ jobs:
           sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
           kind version
           kubectl version --client
-      - name: Verify focused risk command in run-owned kind
+      - name: Validate manifests and verify risk command in run-owned kind
         shell: bash
         run: |
           set -euo pipefail
@@ -93,6 +91,16 @@ jobs:
             ./gradlew :tools:kubernetes-tests:kubernetesTest --no-daemon --console=plain --stacktrace --max-workers=2 \
               -PkubernetesScenario=risk-command \
               -PkubernetesEvidence=out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload manifest and Kubernetes test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kubernetes-test-reports
+          if-no-files-found: warn
+          path: |
+            tools/kubernetes-tests/build/reports/tests/**
+            tools/kubernetes-tests/build/test-results/**
+            **/build/reports/problems/**
       - name: Record advisory host diagnostics
         if: always()
         shell: bash

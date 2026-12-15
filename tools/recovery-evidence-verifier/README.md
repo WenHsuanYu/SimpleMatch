@@ -10,9 +10,9 @@ It uses the project's existing Jackson and JUnit libraries.
 ```
 
 The Java conventions select the JDK and quality checks.
-Java CI runs the repository-wide `check` lifecycle, which
-include this module's Java tests and test-fixture analysis.
-The separate Local Resource Lifecycle CI workflow runs its four selected
+Java Verification runs the repository-wide `check` lifecycle, which
+includes this module's Java tests and test-fixture analysis.
+The separate Local Resource Lifecycle CI workflow runs its two selected
 Shell lifecycle contracts; it does **not** independently execute
 `:tools:recovery-evidence-verifier:test`.
 

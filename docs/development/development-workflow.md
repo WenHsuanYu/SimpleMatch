@@ -283,7 +283,8 @@ Complete the applicable validation steps below.
 
 1. Run the narrowest native build or test target first.
 2. Use `dev-debug` for normal local native validation.
-3. Use `ci-fast` when reproducing the pull-request native gate, or `ci-sanitize` for ASan/UBSan.
+3. Use `ci-messaging` to reproduce the pull-request Native Runtime gate,
+   `ci-fast` for core-only CI-style checks, or `ci-sanitize` for core ASan/UBSan.
 
 ### Deployment tests
 
@@ -436,11 +437,15 @@ When a failure establishes a necessary regression contract, retain its decisive 
       reduce lifecycle noise while retaining actionable diagnostics.
     - GitHub Actions runs PostgreSQL integration checks with Flyway's native API for
       Flyway-managed services.
-    - GitHub Actions uses the `ci-fast` CMake preset for the current native dependency and test
-      closure.
+    - The Native Runtime job in Native Verification uses the `ci-messaging`
+      CMake and CTest presets. It builds the production Matching executable
+      and runs existing core, adapter, telemetry, startup and liveness tests;
+      real Kafka/Lease integration and approved Local artifact tests remain
+      in full Local verification. Clang-tidy and sanitizers remain separate.
 - Native build:
     - `./gradlew nativeTest` configures, builds, and executes the existing `dev-debug` CTest suite.
-      Use `-PnativePreset=<preset>` to select `full-native-dev`, `ci-fast`, or `ci-sanitize`.
+      Use `-PnativePreset=<preset>` to select `full-native-dev`, `ci-fast`,
+      `ci-messaging`, or `ci-sanitize`.
       See the [native verification interface](../verification/native-verification.md).
     - `cmake --preset dev-debug`
     - `cmake --build --preset dev-debug --parallel`

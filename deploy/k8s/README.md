@@ -124,7 +124,7 @@ Update version pins together with the upstream compatibility review and the loca
 | Spring Boot | 4.1.0 | `gradle/libs.versions.toml` |
 | vcpkg | 2026.07.29 | `ci-native.yml`, `Dockerfile.matching` |
 | Apache Kafka | 4.4.0 | `kafka-kraft.yaml` and local Compose profile |
-| PostgreSQL | 18.4 | `postgresql.yaml` and local Compose/Flyway CI |
+| PostgreSQL | 18.4 | `postgresql.yaml` and Java Verification database checks |
 | Debezium Kafka Connect | 3.6.0.Final | `debezium-kafka-connect-local.yaml` and local Compose profile |
 | Matching build base | Ubuntu 26.04 LTS | `Dockerfile.matching` |
 
@@ -156,33 +156,11 @@ storage returns. Kafka is a fixed three-member KRaft StatefulSet with one broker
 RF3/minimum ISR 2 topic durability, and a two-available PDB. These are local lab contracts, not
 cross-node storage HA or production certification.
 
-The dependency lifecycle seam is available without rerunning the full local runner:
-`scripts/run-local-resilience-dependencies.sh --component postgresql|kafka --namespace NAME --namespace-run-id ID`
-
-**This bare command defaults to `--fault-mode worker-stop`, which stops an
-entire kind worker container and can disrupt workloads in other namespaces.**
-The namespace run-id check does not constrain that blast radius. Worker-stop
-requires separate explicit authorization from the cluster/worker owner and
-proof of an exclusively owned, isolated worker. For a namespace-owned Pod fault,
-specify `--fault-mode pod-restart` explicitly; its evidence does **not**
-substitute for worker-loss certification. See the
-[operator safety boundary](../../docs/operations/operation-manual.zh-TW.md#133-依賴生命週期-focused-diagnostic).
-
-The diagnostic consumes an existing lifecycle-labelled disposable namespace only after proving the exact run-id,
-captures exact Pod/Node/PVC/PV and data identity, injects one bounded worker-stop (or Pod restart),
-and checks the observed facts directly. Before fault injection it also requires a bounded stable window
-with Ready `etcd`, `kube-controller-manager`, and `kube-scheduler`, unchanged restart counts,
-and no recent control-plane lease/probe/failure event.
-PostgreSQL must return with its original node-local PVC and the Flyway-owned
-`risk_service.local_resilience_marker` row; this diagnostic marker is separate from the observer-owned
-`risk_service.cdc_delivery_lag` health row. Kafka must retain its RF3 marker, two-broker availability
-during the fault, and all three ISR after rejoin; during a PostgreSQL worker-stop, the diagnostic also
-checks that no replacement Pod is assigned to another worker before the original worker returns.
-Namespace, worker-container, cluster
-identity, or data mismatches fail closed. PostgreSQL's diagnostic marker is deleted after the durable
-row observation is captured; cleanup failure is itself a failed diagnostic.
-The native command exit status establishes only the recovery behavior it actually observes; it does not
-establish a broader resilience, production-HA, or cross-node storage claim.
+PostgreSQL and Kafka recovery verification uses the current owning native tests and
+business assertions. See [CDC verification](../../docs/verification/cdc-publication-verification.md)
+for component-level recovery and the [Local certification runbook](../../docs/verification/local-production-like-certification.md)
+for deployed acceptance. A process or Pod restart does not establish worker-loss or cross-node
+storage recovery.
 
 The local overlay also runs two Debezium Kafka Connect workers against the in-cluster Kafka and
 PostgreSQL Services. The certification phase applies this Connect Deployment only after the Flyway

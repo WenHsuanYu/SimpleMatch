@@ -17,32 +17,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 /** Current-schema PostgreSQL constraints; privilege tests use actual bootstrap identities. */
 class RiskServiceFlywayMigrationTest {
 
-  @DisplayName("local resilience markers reject blank values and negative timestamps")
-  @Test
-  void localResilienceMarkerConstraintsRejectInvalidValues() {
-    final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
-
-    migrate(jdbcTemplate.getDataSource());
-
-    assertThatThrownBy(
-            () ->
-                jdbcTemplate.update(
-                    "INSERT INTO risk_service.local_resilience_marker "
-                        + "(run_id, marker_value, created_at_unix_ms) VALUES (?, ?, ?)",
-                    " ",
-                    "marker",
-                    1L))
-        .isInstanceOf(DataIntegrityViolationException.class);
-    assertThatThrownBy(() ->
-            jdbcTemplate.update(
-                "INSERT INTO risk_service.local_resilience_marker "
-                    + "(run_id, marker_value, created_at_unix_ms) VALUES (?, ?, ?)",
-                "run-1",
-                "marker",
-                -1L))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
-
   @DisplayName("risk outbox constraints reject a negative Kafka partition")
   @Test
   void constraintsRejectNegativeOutboxPartition() {

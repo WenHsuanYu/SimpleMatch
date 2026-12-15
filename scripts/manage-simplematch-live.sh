@@ -10,16 +10,12 @@ source "$script_dir/lib/local-common.sh"
 source "$script_dir/lib/local-kind.sh"
 # shellcheck source=scripts/lib/local-registry.sh
 source "$script_dir/lib/local-registry.sh"
-# shellcheck source=scripts/lib/local-resource.sh
-source "$script_dir/lib/local-resource.sh"
 
 cluster_name="${SIMPLEMATCH_KIND_CLUSTER_NAME:-simplematch-live}"
 context="kind-$cluster_name"
 config="$repo_root/deploy/kind/local-four-node.yaml"
 storage_manifest="$repo_root/deploy/kind/local-storageclass.yaml"
 storage_class=simplematch-rwo-pod
-resource_baseline_file="${SIMPLEMATCH_LOCAL_RESOURCE_BASELINE_FILE:-$repo_root/out/local-resource-baseline.json}"
-resource_baseline_timeout="${SIMPLEMATCH_LOCAL_RESOURCE_BASELINE_TIMEOUT_SECONDS:-120}"
 kubelet_image_minimum_gc_age=2m0s
 kubelet_image_maximum_gc_age=0s
 kubelet_image_gc_high_threshold=80
@@ -33,7 +29,7 @@ Usage: scripts/manage-simplematch-live.sh {create|verify|delete} [--dry-run]
 Manage the repository-owned canonical kind lab with one control plane and three workers.
 The create command also creates or connects the repository-owned local registry.
 It checks the cluster-wide local kubelet image-GC policy.
-After topology and storage verification and probe cleanup, it records a clean resource baseline.
+Creation succeeds after topology and storage verification and probe cleanup.
 The registry cache remains after cluster deletion.
 A rebuilt cluster can pull current images without publishing them again.
 Normal resilience runs reuse the cluster. The delete command is for explicit rebuilds.
@@ -238,28 +234,6 @@ verify_delete_identity() {
   [[ "$control_planes" -eq 1 ]] || simplematch_die 'cluster must have exactly one canonical control plane before deletion'
 }
 
-establish_resource_baseline() {
-  local temp_baseline
-  [[ "$resource_baseline_timeout" =~ ^[1-9][0-9]*$ ]] ||
-    simplematch_die 'SIMPLEMATCH_LOCAL_RESOURCE_BASELINE_TIMEOUT_SECONDS must be a positive integer'
-
-  simplematch_local_resource_wait_clean_cluster "$cluster_name" "$resource_baseline_timeout" ||
-    simplematch_die 'cluster did not become clean enough to establish a resource baseline'
-  temp_baseline="$(mktemp "${TMPDIR:-/tmp}/simplematch-resource-baseline.XXXXXX.json")"
-  if ! bash "$script_dir/local-resource-report.sh" \
-      --cluster "$cluster_name" --no-baseline --json >"$temp_baseline"; then
-    rm -f "$temp_baseline"
-    simplematch_die 'failed to collect clean resource baseline after bounded snapshot retries'
-  fi
-  if ! simplematch_local_resource_assert_clean_baseline_json "$temp_baseline"; then
-    rm -f "$temp_baseline"
-    simplematch_die 'resource baseline snapshot contains run-owned Kubernetes state'
-  fi
-  mkdir -p "$(dirname -- "$resource_baseline_file")"
-  mv "$temp_baseline" "$resource_baseline_file"
-  printf 'Established clean resource baseline: %s\n' "$resource_baseline_file"
-}
-
 create_cluster() {
   [[ -f "$config" && -f "$storage_manifest" ]] || simplematch_die 'kind configuration or StorageClass manifest is missing'
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
@@ -270,8 +244,7 @@ create_cluster() {
     printf '%s%s%s\n' \
       'DRY RUN: make sure topology and local kubelet image GC policy are correct. ' \
       'Make sure the local registry and StorageClass are correct. ' \
-      'Make sure executable PV node affinity is correct and the resource baseline is clean.'
-    printf 'DRY RUN: write resource baseline %q\n' "$resource_baseline_file"
+      'Make sure executable PV node affinity is correct and probe cleanup completes.'
     return 0
   fi
 
@@ -289,7 +262,6 @@ create_cluster() {
   simplematch_registry_verify "$cluster_name"
   verify_storage_class
   verify_pv_affinity
-  establish_resource_baseline
   printf 'Created and verified %s with local registry %s.\n' "$cluster_name" "$(simplematch_registry_endpoint)"
 }
 
@@ -312,12 +284,12 @@ verify_cluster() {
 delete_cluster() {
   if [[ "$SIMPLEMATCH_DRY_RUN" == true ]]; then
     simplematch_quote_command kind delete cluster --name "$cluster_name"
-    printf '%s\n' 'DRY RUN: The local registry cache and previous resource baseline remain unchanged. The next create operation will replace the baseline for the new cluster generation.'
+    printf '%s\n' 'DRY RUN: The local registry cache remains unchanged.'
     return 0
   fi
   verify_delete_identity
   kind delete cluster --name "$cluster_name"
-  printf 'The tool deleted kind cluster %s. The local registry cache remains unchanged. The previous baseline is for diagnostics only until the next create operation replaces it.\n' "$cluster_name"
+  printf 'The tool deleted kind cluster %s. The local registry cache remains unchanged.\n' "$cluster_name"
 }
 
 [[ $# -ge 1 ]] || { usage >&2; exit 2; }

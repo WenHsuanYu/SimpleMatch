@@ -55,5 +55,3 @@ jobs:
         run: |
           bash scripts/test-local-image-transport.sh
           bash scripts/test-local-image-rendering.sh
-          bash scripts/test-local-resource-report.sh
-          bash scripts/test-local-resilience-dependencies.sh

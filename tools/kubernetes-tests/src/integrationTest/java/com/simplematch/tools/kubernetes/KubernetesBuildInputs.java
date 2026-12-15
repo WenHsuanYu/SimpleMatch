@@ -3,7 +3,6 @@ package com.simplematch.tools.kubernetes;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.List;
 
 /** Prepares approved artifact and platform images for the selected scenario. */
@@ -30,13 +29,9 @@ public final class KubernetesBuildInputs {
       Files.write(artifact, input.artifactBytes(), StandardOpenOption.CREATE_NEW);
       Files.writeString(checksum, input.artifact().identity().contentSha256() + "\n",
           StandardOpenOption.CREATE_NEW);
-      final var arguments = new ArrayList<>(List.of("build", "--platform", "linux/amd64"));
-      if ("true".equals(System.getenv("GITHUB_ACTIONS"))) {
-        arguments.add("--no-cache");
-      }
-      arguments.addAll(List.of("--file",
+      final var arguments = List.of("build", "--platform", "linux/amd64", "--file",
           settings.root().resolve("deploy/docker/market-reference-data.Dockerfile").toString(),
-          "--tag", KubernetesImages.artifactImage(settings.tag()), context.toString()));
+          "--tag", KubernetesImages.artifactImage(settings.tag()), context.toString());
       settings.dockerContext().commands(settings.root()).run(
           settings.dockerContext().command(arguments.toArray(String[]::new)),
           "", java.time.Duration.ofMinutes(5)).checked();

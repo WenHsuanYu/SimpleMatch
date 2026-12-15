@@ -19,7 +19,6 @@ namespace_timeout="${SIMPLEMATCH_NAMESPACE_CLEANUP_TIMEOUT_SECONDS:-180}"
 delete_cluster=false
 aggressive=false
 purge_registry=false
-report_details=false
 SIMPLEMATCH_DRY_RUN=false
 
 usage() {
@@ -37,7 +36,6 @@ Options:
   --delete-cluster       Delete simplematch-live instead of pruning its node caches.
   --purge-registry       Remove local registry container AND registry data volume.
   --namespace-timeout S  Wait at most S seconds per namespace/PV cleanup.
-  --report-details       Show baseline-aware resource snapshots before/after cleanup.
   --aggressive           Also prune globally unused Docker images, volumes, and builder cache.
                          This can affect other projects.
   --dry-run              Print destructive commands without executing them.
@@ -50,8 +48,7 @@ label them explicitly before routine cleanup, or use an explicit cluster rebuild
 The default path preserves the reusable kind cluster, registry cache, daemon-wide
 Pack/BuildKit caches, and unrelated Docker resources. It does not remove containerd
 snapshots directly; kubelet/containerd remain responsible for runtime object
-lifecycle. When a resource baseline exists, --report-details shows growth relative
-to that exact kind cluster generation instead of applying a fixed disk-size threshold.
+lifecycle.
 EOF_USAGE
 }
 
@@ -68,14 +65,6 @@ remove_compose_project() {
     down --volumes --remove-orphans --timeout 30
 }
 
-report_resources() {
-  [[ "$report_details" == true ]] || return 0
-  [[ "$SIMPLEMATCH_DRY_RUN" != true ]] || return 0
-  command -v kind >/dev/null 2>&1 || return 0
-  bash "$script_dir/local-resource-report.sh" --cluster "$cluster_name" ||
-    simplematch_warn 'baseline-aware local resource report failed'
-}
-
 while (($# > 0)); do
   case "$1" in
     --delete-cluster)
@@ -89,10 +78,6 @@ while (($# > 0)); do
     --namespace-timeout)
       namespace_timeout="${2:?--namespace-timeout requires seconds}"
       shift 2
-      ;;
-    --report-details)
-      report_details=true
-      shift
       ;;
     --aggressive)
       aggressive=true
@@ -121,7 +106,6 @@ docker info >/dev/null 2>&1 || simplematch_die 'Docker daemon is not reachable'
 
 simplematch_log 'Docker disk usage before cleanup'
 docker system df || true
-report_resources
 
 remove_compose_project
 
@@ -157,8 +141,5 @@ fi
 
 simplematch_log 'Docker disk usage after cleanup'
 docker system df || true
-if [[ "$delete_cluster" == false ]]; then
-  report_resources
-fi
 
 simplematch_log 'SimpleMatch routine disk cleanup completed'

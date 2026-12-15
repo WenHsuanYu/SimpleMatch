@@ -39,6 +39,15 @@
       }
     },
     {
+      "name": "ci-messaging",
+      "displayName": "CI Native Runtime Validation",
+      "inherits": "ci-fast",
+      "cacheVariables": {
+        "VCPKG_MANIFEST_FEATURES": "tests;messaging;json-config",
+        "SIMPLEMATCH_ENABLE_MESSAGING": "ON"
+      }
+    },
+    {
       "name": "ci-sanitize",
       "displayName": "CI ASan + UBSan",
       "inherits": "ci-fast",
@@ -86,6 +95,10 @@
       "configurePreset": "ci-fast"
     },
     {
+      "name": "ci-messaging",
+      "configurePreset": "ci-messaging"
+    },
+    {
       "name": "ci-sanitize",
       "configurePreset": "ci-sanitize"
     },
@@ -128,6 +141,19 @@
       "filter": {
         "exclude": {
           "label": "approved-local-artifact"
+        }
+      },
+      "output": {
+        "verbosity": "verbose",
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ci-messaging",
+      "configurePreset": "ci-messaging",
+      "filter": {
+        "exclude": {
+          "label": "approved-local-artifact|kafka-integration"
         }
       },
       "output": {

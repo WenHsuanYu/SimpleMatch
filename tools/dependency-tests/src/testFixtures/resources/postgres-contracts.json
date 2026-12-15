@@ -97,8 +97,7 @@
   "risk-service": {
     "tables": [
       "admission_journal",
-      "outbox",
-      "local_resilience_marker"
+      "outbox"
     ],
     "plans": [
       {

@@ -131,7 +131,12 @@ checks. See the [incremental workflow](../development/development-workflow.md#in
 For example, for a compatible Risk change in an already running,
 operator-owned namespace whose Risk workload uses the native
 `simplematch/risk-service:local` image, check the exact namespace and image
-first, then rebuild only that service:
+first, then rebuild only that service.
+
+This example retains the normalization workaround for Preserve State until
+an original-image native import and rollout have been qualified in an
+authorized existing deployment. A successful fresh-state verification or
+archive import does not establish that qualification:
 
 ```sh
 # Set OWNED_NAMESPACE to the operator-confirmed existing namespace.
@@ -245,13 +250,14 @@ adopts retained diagnostic or canonical clusters. Resolve ownership with the
 operator before starting. Serialize Native Lease and business lifecycles;
 do not execute independent live lifecycles concurrently.
 
-Local image builds and platform-image pulls select `linux/amd64`. All Local
-invocations reuse Docker layers, CNB caches and
+Image builds and platform-image pulls select `linux/amd64`. Local and Hosted
+invocations allow reuse of Docker layers, CNB caches and
 ordinary BuildKit cache mounts. The outer Gradle invocation's build and
 configuration cache flags do not control Docker/CNB caches. Retire the custom
 cold-image option; use native build-tool options when diagnosing a specific
-cache or toolchain problem. Hosted retains its existing cold-layer/CNB
-behavior and default cache mounts. Docker and kind own image export and import.
+cache or toolchain problem. Hosted uses the native caches within the same job,
+without a cross-run image cache. Its existing CNB normalization and image
+build ordering remain in place. Docker and kind own image export and import.
 The ordinary Kubernetes `IfNotPresent` policy
 and actual workload readiness, Job completion and business assertions establish
 execution. There are no synthetic image execution Pods, independent OCI

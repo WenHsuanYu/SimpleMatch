@@ -134,17 +134,6 @@ CREATE TABLE risk_service.cdc_delivery_observation
 CREATE INDEX idx_cdc_delivery_observation_position
     ON risk_service.cdc_delivery_observation (topic, partition_id, kafka_offset);
 
--- Only the Local resilience fixture uses these diagnostics, not admission.
-CREATE TABLE risk_service.local_resilience_marker
-(
-    run_id             VARCHAR(128) PRIMARY KEY,
-    marker_value       VARCHAR(128) NOT NULL,
-    created_at_unix_ms BIGINT       NOT NULL,
-    CONSTRAINT ck_local_resilience_marker_run_id CHECK (LENGTH(TRIM(run_id)) > 0),
-    CONSTRAINT ck_local_resilience_marker_value CHECK (LENGTH(TRIM(marker_value)) > 0),
-    CONSTRAINT ck_local_resilience_marker_created CHECK (created_at_unix_ms >= 0)
-);
-
 -- This fingerprint is immutable evidence of the first correlated Outbox envelope.
 -- Preserve the V16 byte encoding exactly; no historical fingerprint backfill.
 CREATE FUNCTION risk_service.cdc_outbox_envelope_sha256(risk_service.outbox)
@@ -196,8 +185,7 @@ CREATE TRIGGER reject_cdc_observation_truncate
 REVOKE ALL ON ALL TABLES IN SCHEMA risk_service FROM PUBLIC, risk_service_runtime;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA risk_service FROM PUBLIC, risk_service_runtime;
 GRANT SELECT, INSERT ON risk_service.outbox,
-    risk_service.cdc_delivery_observation,
-    risk_service.local_resilience_marker TO risk_service_runtime;
+    risk_service.cdc_delivery_observation TO risk_service_runtime;
 GRANT SELECT, INSERT, UPDATE ON risk_service.admission_journal TO risk_service_runtime;
 GRANT SELECT, UPDATE ON risk_service.cdc_delivery_lag TO risk_service_runtime;
 GRANT EXECUTE ON FUNCTION risk_service.cdc_outbox_envelope_sha256(risk_service.outbox)

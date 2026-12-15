@@ -183,6 +183,8 @@ if(BUILD_TESTING)
   if(SIMPLEMATCH_ENABLE_MESSAGING)
     target_link_libraries(simplematch_matching_ingress_tests
         PRIVATE simplematch_matching_messaging)
+    target_compile_definitions(simplematch_matching_ingress_tests
+        PRIVATE SIMPLEMATCH_TEST_ENABLE_MESSAGING)
     target_sources(simplematch_matching_ingress_tests
         PRIVATE matching-engine/tests/matching_messaging_adapter_test.cpp
                 matching-engine/tests/matching_runtime_telemetry_metrics_test.cpp

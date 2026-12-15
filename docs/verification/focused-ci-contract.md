@@ -18,23 +18,24 @@ replace real integration behavior with a manifest-only assertion.
 
 | Workflow | Required proof |
 | --- | --- |
-| `ci-java.yml` | `:tools:kubernetes-tests:manifestTest`, `check` (includes Gateway protocol tests) |
-| `ci-native.yml` | SHA-verified vcpkg, `ci-fast` build and CTest; **not** full Native Kafka messaging |
-| `ci-flyway.yml` | Disposable database authority and integrity plus Query JDBC via the owning `test` tasks |
-| `ci-cdc.yml` | Manifest validation and real `verifyOutboxPublicationAndRecovery` |
-| `ci-business-kind.yml` | Disposable focused `risk-command` Kubernetes; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
-| `ci-local-resource-lifecycle.yml` | Four existing lifecycle shell contracts |
-| `dependency-submission.yml` | Dependency graph publication; `contents: write` belongs only to its publication job |
+| `ci-java.yml` | Java Verification / Java Quality and Integration: `check verifyOutboxPublicationAndRecovery` in one Gradle invocation: Java quality, Gateway protocol tests, database authority/integrity, Query JDBC and live Outbox CDC |
+| `ci-native.yml` | Native Verification / Native Runtime: SHA-verified vcpkg, `ci-messaging` builds the production Matching executable and its Messaging, Lease and telemetry adapters; CTest runs core, adapter, telemetry, startup and liveness tests without external services. Excludes the `kafka-integration` and `approved-local-artifact` labels; clang-tidy and sanitizers remain separate. |
+| `ci-kubernetes.yml` | Kubernetes Integration / Risk Command Integration: manifest validation through `prepareKubernetesImageInputs` and disposable focused `risk-command` Kubernetes; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
+| `ci-local-resource-lifecycle.yml` | Two existing image transport and rendering shell contracts |
+| `dependency-submission.yml` | Dependency Graph Submission / Publish Gradle Dependency Graph; `contents: write` belongs only to its publication job |
 
 Push/PR source filters deliberately cover `services/**`, `proto/**`, shared configuration,
 new PostgreSQL bootstrap/migration code, Compose connectors and Native
 `tools/native/**` inputs. Native binary and source-download cache keys
 include `vcpkg-configuration.json` so registry configuration changes invalidate
-the corresponding cache entries. Broader service triggers may run some extra checks
-for service documentation changes; this is preferable to silently omitting a
-required test. Direct pushes to `master` or `main` also run lifecycle checks.
+the corresponding cache entries. Java and Kubernetes exclude standalone service
+documentation while retaining source, configuration and fixture inputs.
+Relevant pushes to `master` or `main` also run lifecycle checks.
 
-Java, Flyway and CDC upload JUnit evidence even after failure.
+Java and Kubernetes upload native JUnit evidence even after failure.
+The Java invocation shares the dependency, Query and recovery test graph.
+The separately registered PostgreSQL live, query-plan and transactional
+fencing tasks are not selected by the Hosted Java workflow.
 Clang-tidy is Local-only under the
 [Native static analysis policy](../reference/native-static-analysis.md).
 External actions use commit SHA pins, and standard verification tokens are read-only,

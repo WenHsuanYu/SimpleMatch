@@ -113,8 +113,10 @@ image tasks. Local image producers retain native task ordering to respect the
 shared daemon capacity, without requiring unrelated image builds when one
 image is selected. Local BootBuildImage produces the original CNB image under
 the final verification tag; Hosted retains its existing build and normalization
-sequence. Actual selected workload readiness and business execution qualify
-the Local transport.
+sequence while allowing native same-job Docker and CNB cache reuse. The
+fixture-publisher and Matching targets share the same native builder stage.
+No cross-run image cache is configured. Actual selected workload readiness and
+business execution qualify the Local transport.
 No build receipt or source attestation is maintained.
 Backend Acceptance submits independent owner migrations together after
 PostgreSQL bootstrap and starts Kafka topic provisioning as soon as Kafka is

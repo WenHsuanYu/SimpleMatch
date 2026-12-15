@@ -66,7 +66,8 @@ No external template render or runtime acceptance is claimed.
 
 ## Callers and Helm
 
-Java, CDC, and lifecycle CI can select this Gradle validation task.
+Kubernetes Integration selects this Gradle validation task through
+`prepareKubernetesImageInputs`; it is also available directly for Local checks.
 A standalone `:tools:kubernetes-tests:manifestTest` is not a complete
 Local deployment, readiness, or cleanup certification.
 

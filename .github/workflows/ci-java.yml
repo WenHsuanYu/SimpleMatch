@@ -1,14 +1,19 @@
-name: Java CI
+name: Java Verification
 
 on:
   push:
     branches:
       - master
-      - main
     paths: &java_paths
-      - '.github/workflows/**'
+      - '.github/workflows/ci-java.yml'
       - '.github/actions/setup-java-gradle/**'
-      - '*'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'settings-gradle.lockfile'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.dockerignore'
       - 'gradle/**'
       - 'build-logic/**'
       - 'shared-java/**'
@@ -16,10 +21,15 @@ on:
       - 'proto/**'
       - 'services/**'
       - 'deploy/docker/**'
+      - 'deploy/compose/**'
       - 'deploy/k8s/**'
       - 'scripts/**'
       - 'config/**'
+      - '!services/docs/**/*.md'
+      - '!services/*/docs/**/*.md'
   pull_request:
+    branches:
+      - master
     paths: *java_paths
   workflow_dispatch:
 
@@ -32,7 +42,7 @@ permissions:
 
 jobs:
   java:
-    name: Java / Gradle
+    name: Java Quality and Integration
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -44,16 +54,15 @@ jobs:
       - name: Configure Java and Gradle
         id: java-gradle
         uses: ./.github/actions/setup-java-gradle
-      - name: Validate supported manifests
-        run: ./gradlew :tools:kubernetes-tests:manifestTest --no-daemon --stacktrace
-      - name: Run Java quality checks and tests
-        run: ./gradlew --no-daemon --stacktrace check
+      - name: Verify Java quality, database contracts and live outbox recovery
+        run: ./gradlew --no-daemon --stacktrace check verifyOutboxPublicationAndRecovery
       - name: Upload Java reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: java-build-reports
-          if-no-files-found: ignore
+          if-no-files-found: warn
+          retention-days: 14
           path: |
             **/build/reports/checkstyle/**
             **/build/reports/pmd/**

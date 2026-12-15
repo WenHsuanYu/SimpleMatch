@@ -4,7 +4,7 @@ import java.util.UUID
 // CMake and CTest remain the only owners of native builds and assertions.
 val nativePreset = providers.gradleProperty("nativePreset")
     .orElse("dev-debug").get()
-require(nativePreset in setOf("dev-debug", "full-native-dev", "ci-fast", "ci-sanitize")) {
+require(nativePreset in setOf("dev-debug", "full-native-dev", "ci-fast", "ci-messaging", "ci-sanitize")) {
     "nativePreset must name a supported CMake preset"
 }
 val nativeParallelism = providers.gradleProperty("nativeParallelism").orElse("2").get()

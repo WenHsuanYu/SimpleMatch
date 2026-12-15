@@ -336,39 +336,6 @@ Both refuse incompatible inventories; no state or incremental mode exists. See t
 [persistent Local cluster](../verification/local-production-like-certification.md#persistent-local-cluster)
 for ownership, prerequisites and cleanup.
 
-## Local dependency resilience harness
-
-These variables belong only to the focused PostgreSQL and Kafka recovery diagnostic. They
-are command-line harness inputs, not Spring properties or workload configuration:
-
-- `SIMPLEMATCH_RESILIENCE_NAMESPACE` optionally selects an existing disposable namespace owned by
-  `local-resilience` or `local-production-like-certification`; the command still validates its
-  ownership labels and refuses an unowned or missing namespace.
-- `SIMPLEMATCH_RESILIENCE_NAMESPACE_RUN_ID` is required for a state-changing diagnostic and must
-  exactly match the selected namespace's `simplematch.io/run-id` label. It is optional only for
-  `--dry-run`, which performs no namespace or workload inspection.
-- `SIMPLEMATCH_RESILIENCE_DEPENDENCY_EVIDENCE_DIR` optionally selects an empty output directory;
-  otherwise the diagnostic writes one report below
-  `out/resilience/dependencies-<diagnostic-run-id>/`.
-
-The focused command also accepts `--cluster`, `--context`, `--namespace-run-id`, `--fault-mode`,
-`--deadline-seconds`, and `--evidence-dir` as explicit invocation options. The default canonical cluster is
-`simplematch-live`, the default context is `kind-simplematch-live`, and the deadline may not exceed
-300 seconds. **The default `--fault-mode worker-stop` stops an entire kind
-worker container, potentially affecting other namespaces. A namespace run-id
-does not prove exclusive cluster/worker ownership.** Obtain explicit owner
-authorization and check the complete worker blast radius before that mode;
-for a strictly namespace-owned Pod fault, select `--fault-mode pod-restart`
-explicitly, without claiming worker-loss recovery. See
-[operator safety](../operations/operation-manual.zh-TW.md#133-依賴生命週期-focused-diagnostic).
-The tool never applies manifests or deletes the caller namespace; PostgreSQL's durable marker
-row and Kafka's run-owned marker topic are cleaned only after their observations are captured, with
-cleanup attempted under a shared 30-second failure budget. Cleanup failure makes the diagnostic fail
-closed. If Kafka reports an uncertain marker creation outcome, the diagnostic does not delete the
-topic because ownership cannot be proven; inspect that exact topic before any manual cleanup. Its
-report is focused diagnostic evidence and supports only the Kafka recovery property it actually
-observes; it cannot be promoted to a broader resilience or production certification claim.
-
 ## Change Policy
 
 Configuration is startup-only in staging and production. Apply a validated ConfigMap or Secret

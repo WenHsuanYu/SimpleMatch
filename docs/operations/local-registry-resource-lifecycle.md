@@ -53,7 +53,6 @@ delete lifecycle-labeled namespaces
 -> wait for namespace deletion
 -> successfully observe that their PV claim references are gone
 -> crictl rmi --prune on kind nodes
--> compare resource state with the clean baseline
 ```
 
 Kubernetes observation failure is not interpreted as resource absence. If namespace or PV state cannot be confirmed, cleanup fails before CRI image pruning. Normal cleanup never deletes containerd snapshot files directly.
@@ -61,18 +60,27 @@ Use this script's checked sequence for cluster-wide CRI pruning. Check the final
 The script can report a failed node prune as a warning and continue to the next node.
 Reserve daemon-wide Docker prune options for workstation operators.
 
-## 2. Read-only resource baseline
+## 2. Read-only resource observations
 
-`scripts/local-resource-report.sh` collects read-only evidence for the host and each kind node. The snapshot includes:
+Use native commands directly after confirming the authorized Docker daemon,
+Kind cluster, Kubernetes context and node identities. Set `cluster`, `context`
+and `node` to the verified target names before running these examples:
 
-- Docker `system df` rows, covering host images, containers, volumes, and build cache;
-- the local-registry data-volume size when the Docker storage backend exposes a measurable host path;
-- each kind node's total `/var/lib/containerd` size;
-- each node's `io.containerd.content.v1.content` size;
-- each node's overlayfs snapshot-store size;
-- Exited CRI container count;
-- NotReady CRI sandbox count;
-- disposable namespaces, non-baseline Pods, and PV count.
+```bash
+docker system df
+docker buildx du
+kind get nodes --name "$cluster"
+kubectl --context "$context" get namespaces -l simplematch.io/lifecycle=disposable
+kubectl --context "$context" get pods --all-namespaces
+kubectl --context "$context" get pv
+docker exec "$node" du -xhd1 /var/lib/containerd
+docker exec "$node" crictl ps -a --state Exited
+docker exec "$node" crictl pods --state NotReady
+docker volume inspect simplematch-local-registry-data --format '{{.Mountpoint}}'
+```
+
+Measure the verified registry mount with `du -sh` only where the Docker
+storage backend exposes that path. These observations are optional diagnostics.
 
 After a deployment test, inventory Docker builder caches, generated build caches, and duplicate image tags.
 Remove only verified stale run-owned caches or unused image aliases in the authorized cleanup scope.
@@ -82,17 +90,12 @@ Use the same daemon and nodes for both measurements.
 Report Docker, BuildKit, kind containerd, registry, VM filesystem, and host filesystem measurements separately where applicable.
 Use the host filesystem measurement to report reclaimed host space. Keep overlapping measurements separate.
 
-`manage-simplematch-live.sh create` waits for a clean cluster after its storage probe and writes the baseline. A baseline is accepted only when there are no disposable namespaces, no non-baseline Pods, and no PVs. It is tied to the exact kind generation using the Docker container IDs of the kind nodes, so a baseline from a deleted/recreated cluster is not reusable merely because the node names match.
-
-Comparison is baseline-relative rather than threshold-based:
-
-```text
-NO_CONTAINERD_GROWTH
-ACTIVE_WORKLOAD_GROWTH
-IDLE_RESIDUAL_GROWTH
-```
-
-`IDLE_RESIDUAL_GROWTH` makes cluster recycle a measurable candidate; it does not automatically delete the cluster. No fixed GB threshold decides recycle.
+`manage-simplematch-live.sh create` requires native readiness, topology and
+storage verification, including successful deletion of the owned probe namespace
+and disappearance of its PV claim references. Disk observations do not determine
+creation success. Compare measurements from the same verified node identities;
+recreated nodes are different resources even when names match.
+No fixed disk-size threshold or diagnostic observation authorizes cluster recycle.
 
 ## 3. Staged local image transport
 
@@ -200,6 +203,10 @@ Local verification builds original CNB images under the fixed verification
 tag and imports AMD64 archives directly. Qualification requires actual
 readiness and business execution of all selected workloads, not import alone.
 Retain the workaround where native execution has not been established.
+Fresh-state verification does not qualify a Preserve State rollout. Retire the
+legacy Shell preparation and rendering options only after the necessary
+direct-import operations have been qualified in an explicitly owned existing
+deployment, with state preservation and the affected business assertions.
 
 The lockfile format is:
 
@@ -230,7 +237,13 @@ Arbitrary partial locks are rejected. After Kustomize runs, the renderer verifie
 
 `kind-load` rendering intentionally performs no registry image substitution and preserves the tracked local image references. This compatibility mode does not change the registry rule that mutable `:local` references are not valid registry runtime identity.
 
-For Matching, registry mode uses the registry OCI manifest digest as runtime/session/Open Barrier identity. The legacy direct-import path uses the exact local Docker image identity because it imports that image into kind.
+For Matching, registry mode uses the registry OCI manifest digest as
+runtime/session/Open Barrier identity. Direct import uses the exact local Docker
+image identity because it imports that image into kind. The fleet check's
+`--allow-local-image IMAGE` option also serves native Jupiter verification; it
+requires the exact selected workload image reference independently of the legacy
+Shell transport. Preserve the session image identity and the Lease, readiness
+and PVC checks when retiring that transport.
 
 ## Complete-local verification boundary
 
@@ -274,7 +287,7 @@ replacement; registry-backed workloads can pull their retained digest.
 Do not change the policy or rebuild a protected cluster just to reclaim
 space; use the existing authorized cleanup path only when justified.
 
-The live registry smoke is the reliability gate for this ordering. It creates the real 1-control-plane/3-worker cluster, establishes the clean baseline, publishes a canonical Matching image through the real publisher, renders the real digest lock, schedules a digest-backed Pod to one worker, and verifies that only the scheduled worker acquires the application repository.
+The live registry smoke is the reliability gate for this ordering. It creates the real 1-control-plane/3-worker cluster, verifies topology and storage, publishes a canonical Matching image through the real publisher, renders the real digest lock, schedules a digest-backed Pod to one worker, and verifies that only the scheduled worker acquires the application repository.
 
 ## 7. Hard-reset ownership
 
@@ -387,7 +400,6 @@ Registry GC does not remove host Docker images or worker containerd copies.
 Deterministic validation covers:
 
 - lifecycle label ownership and fail-closed namespace/PV observation;
-- resource snapshot invariants and baseline-relative growth classification;
 - local-only registry configuration;
 - registry default plus explicit kind-load fallback;
 - legacy normalizer isolation from the registry path;
@@ -407,6 +419,6 @@ observation, healthy deletion, an already absent cluster, and dry-run. This test
 does not modify or certify a live Docker/kind deployment.
 
 The isolated kind smoke proves registry publication, digest rendering, on-demand node pull,
-baseline behavior, and cleanup. The local-resource CI checks the remaining operator contracts.
+and cleanup. The local-resource CI checks the remaining operator contracts.
 The Testcontainers CDC suite checks Kafka Connect transport recovery; the retired 62-phase
 Shell certification runner no longer has an executable owner.

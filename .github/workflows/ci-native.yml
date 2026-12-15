@@ -1,51 +1,27 @@
-name: Native CI
+name: Native Verification
 
 on:
   push:
     branches:
       - master
-      - main
-    paths:
+    paths: &native-paths
       - '.github/workflows/ci-native.yml'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
-      - 'cmake/**'
-      - '.clang-tidy'
-      - '.clang-format'
       - 'vcpkg.json'
       - 'vcpkg-configuration.json'
       - 'triplets/**'
-      - 'third_party/**'
       - 'matching-engine/**'
       - 'tools/native/**'
-      - 'src/**'
-      - 'include/**'
-      - 'tests/**'
+      - 'scripts/test-matching-liveness-probe.sh'
+      - 'scripts/test-matching-startup.sh'
       - 'proto/**'
-      - 'config/market-reference/approved/local/**'
       - 'shared-java/simplematch-contracts/src/test/resources/native-routing-fixtures/**'
       - 'shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/**'
   pull_request:
-    paths:
-      - '.github/workflows/ci-native.yml'
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - 'cmake/**'
-      - '.clang-tidy'
-      - '.clang-format'
-      - 'vcpkg.json'
-      - 'vcpkg-configuration.json'
-      - 'triplets/**'
-      - 'third_party/**'
-      - 'matching-engine/**'
-      - 'tools/native/**'
-      - 'src/**'
-      - 'include/**'
-      - 'tests/**'
-      - 'proto/**'
-      - 'config/market-reference/approved/local/**'
-      - 'shared-java/simplematch-contracts/src/test/resources/native-routing-fixtures/**'
-      - 'shared-java/market-reference-contract/src/test/resources/market-reference-fixtures/**'
+    branches:
+      - master
+    paths: *native-paths
   workflow_dispatch:
 
 env:
@@ -61,14 +37,14 @@ permissions:
 
 jobs:
   native:
-    name: Native / CMake
+    name: Native Runtime
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.cache/vcpkg/binaries
       VCPKG_DOWNLOADS: ${{ github.workspace }}/.cache/vcpkg/downloads
-      NATIVE_PRESET: ci-fast
+      NATIVE_PRESET: ci-messaging
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -96,13 +72,13 @@ jobs:
           git -C "$VCPKG_ROOT" checkout --detach "$VCPKG_VERSION"
           test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$VCPKG_COMMIT_SHA"
           "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-      - name: Configure native preset
+      - name: Configure Native Runtime
         run: cmake --preset "$NATIVE_PRESET"
-      - name: Build native preset
+      - name: Build Native Runtime
         run: cmake --build --preset "$NATIVE_PRESET" --parallel 2
-      - name: Run native tests
+      - name: Test Native Runtime
         run: ctest --preset "$NATIVE_PRESET"
-      - name: Upload native logs
+      - name: Upload Native Runtime build and test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

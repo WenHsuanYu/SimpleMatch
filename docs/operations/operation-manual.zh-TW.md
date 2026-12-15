@@ -154,7 +154,7 @@ digest 的業務身分檢查，不能只憑標籤宣告通過。
 | S5 complete-local 驗收 | 依 Spec 選擇第 12 節的原生驗證入口 |
 | Rendered manifest checks | `./gradlew :tools:kubernetes-tests:manifestTest` |
 | Runtime recovery diagnostics | 使用第 13 節的 property-specific focused runners |
-| 資源報告 | `scripts/local-resource-report.sh` |
+| 資源觀測 | Docker、kind、kubectl、crictl（第 14 節） |
 | 日常清理 | `scripts/simplematch-clean-local-disk.sh` |
 | 專案 hard reset | `scripts/hard-reset-local.sh` |
 
@@ -228,7 +228,7 @@ ctest --preset full-native-dev --output-on-failure
 
 ### 5.3 CI-oriented presets
 
-`ci-fast` 使用較小的 dependency closure；`ci-sanitize` 在同一類 policy 上加入 ASan/UBSan。不要把 CI preset 和本機 `dev-debug` 的 dependency policy 視為完全相同。
+`ci-messaging` 是 Hosted Native Runtime gate：啟用 Messaging，建置 Matching 執行檔並執行不依賴真實 Broker／Lease fixture 或正式 Local artifact 的既有測試。`ci-fast` 保留較小的 Core-only dependency closure；`ci-sanitize` 在 Core policy 上加入 ASan/UBSan。`full-native-dev` 保留完整整合驗證。不要把 CI preset 和本機 `dev-debug` 的 dependency policy 視為完全相同。
 
 ---
 
@@ -301,7 +301,7 @@ verify 與 cleanup 都必須保留上述 `DOCKER_HOST`。若要操作 native `/v
 ### 7.1 首次建立
 
 這會建立共用 canonical kind cluster、連接 registry 並更動本機
-Kubernetes context／resource baseline，**不是本輪 Local disposable 驗證步驟**。執行前先確認 Docker daemon、
+Kubernetes context，**不是本輪 Local disposable 驗證步驟**。執行前先確認 Docker daemon、
 同名 cluster／registry inventory 與其他工作負載的權責，
 取得工作站擁有者對這次建立的明確授權；不得僅因手冊列出命令就執行。
 
@@ -319,8 +319,7 @@ bash scripts/manage-simplematch-live.sh create
 6. 套用 `simplematch-rwo-pod` StorageClass。
 7. 驗證 topology、worker slots 與 kubelet image GC policy。
 8. 建立 disposable PVC/Pod probe 驗證 PV node affinity。
-9. 等待 probe cleanup 完成。
-10. 建立乾淨 resource baseline，預設寫到 `out/local-resource-baseline.json`。
+9. 等待 probe namespace 刪除及其 PV claim references 消失。
 
 建立後切換 context：
 
@@ -352,7 +351,7 @@ bash scripts/manage-simplematch-live.sh delete
 
 這是 explicit rebuild 操作，不是每次 test 結束都要做。正常 resilience/certification cleanup 應保留 reusable cluster。
 
-`delete` 會保留 local registry cache；下一次 `create` 會建立新的 cluster generation 與新的 resource baseline。
+`delete` 會保留 local registry cache；下一次 `create` 會建立新的 cluster generation。
 
 ---
 
@@ -589,52 +588,13 @@ Runtime recovery 依所需 recovery property 選擇 focused diagnostic。驗收�
 failure/recovery path，不代表 production HA。
 
 
-### 13.3 依賴生命週期 focused diagnostic
+### 13.3 依賴服務故障範圍
 
-PostgreSQL/Kafka dependency-recovery focused fault 僅能在已授權、隔離並確認
-所有權的測試環境執行。依實際存在的元件與所需
-worker-loss／Pod restart 證據選擇操作。
-此工具的**預設 `--fault-mode worker-stop` 會停止整個 kind worker
-container**，其影響跨越該 node 上的所有 namespaces；
-`--namespace-run-id` 只核對目標 namespace ownership，**不能限制 worker-stop 的
-blast radius**。worker-stop 必須另取得整個 cluster/worker 的擁有者明確授權，
-確認 worker 為隔離且獨佔、上面沒有其他工作負載，並核對 Docker daemon、
-kind cluster/context 與 worker identity；只取得 disposable namespace 授權並不足夠。
-僅測試目標 Pod 故障時，明確使用 `--fault-mode pod-restart`，但它
-**不能充當 worker-loss recovery 的驗收證據**。
-
-以下範例只執行受 namespace-run-id 限定的 **Pod restart diagnostic**；
-在已存在且具 `disposable` ownership label 的 namespace 中，必須同時提供
-與 label 完全相符的 `--namespace-run-id`。這仍是 state-changing 故障注入，
-應先取得該 namespace owner 授權，且不能指向 canonical 環境中的未隔離工作負載：
-
-```bash
-bash scripts/run-local-resilience-dependencies.sh \
-  --component postgresql --fault-mode pod-restart --namespace <run-namespace> --namespace-run-id <namespace-run-id>
-bash scripts/run-local-resilience-dependencies.sh \
-  --component kafka --fault-mode pod-restart --namespace <run-namespace> --namespace-run-id <namespace-run-id>
-```
-
-每次執行只注入一個明確的 fault，使用單一 300 秒 monotonic deadline；所有可能阻塞的
-`kubectl`、`docker`、`kind`、Pod exec 與等待命令都套用剩餘 deadline 的 bounded timeout；失敗
-清理則另有 30 秒 best-effort 上限。以原生指令與直接斷言的退出狀態判定結果，不產生 JSON 報告。
-collector 必須驗證
-原本的 worker slot、Pod、RWO PVC/PV 與 Flyway 管理的 `risk_service.local_resilience_marker` row
-在 recovery observation 時存在；worker-stop 期間並確認沒有 PostgreSQL replacement Pod
-被指派到其他 worker；該 marker
-與 observer-owned 的 `risk_service.cdc_delivery_lag` 分離，不可用來偽造
-CDC 健康資料。Kafka collector 必須驗證
-三個固定 ordinal 的 cluster/node identity、RF3 marker、兩個存活 broker 與恢復後 ISR3；
-worker-stop 後 kubelet 可能將被停止的
-worker 回報為 `Ready=Unknown`，這與 `Ready=False` 同樣表示該 worker 不可用，只能作為已注入
-worker-stop 的故障證據；健康基線與 worker 恢復仍要求唯一且嚴格的 `Ready=True`，缺少、重複或
-未知的 Ready condition 一律 fail closed。pod-restart 則要求新的 Pod UID，並明確標示
-`emptyDir` state 可遺失。Namespace、
-kind cluster、worker container identity 或上述資料契約不一致時會 fail closed；PostgreSQL
-durable marker row 與 Kafka marker topic 都只在觀察結果已確認、且成功退出前清除；cleanup
-失敗也會讓診斷 fail closed。
-
-此診斷不證明跨節點 PVC takeover、production HA 或外部環境認證。
+PostgreSQL 採 node-local RWO PVC，Kafka 採三個固定 broker 與 RF3/minISR2。
+元件恢復依現行 CDC 與部署驗收的實際業務斷言；Pod 或 process restart 不證明 worker-loss、
+跨節點 PVC takeover 或 production HA。任何整個 worker 的手動操作都必須另外取得
+cluster/worker owner 明確授權，確認該 worker 所有 workloads 的影響範圍；namespace
+ownership 不代表整個 worker 的操作權限。
 
 ### 13.4 CDC 與 optional service recovery
 
@@ -645,50 +605,27 @@ Local Query 採單一 `Recreate` Pod，依 [Query](../../services/docs/query-ser
 
 ---
 
-## 14. Read-only resource report
+## 14. Read-only resource observations
 
-不要用「看起來大概幾 GB」決定是否 recycle cluster。Repository 使用 clean baseline + growth classification。
-
-### 14.1 查看目前資源狀態
+先確認授權的 Docker daemon、kind cluster、Kubernetes context 及 node 身分，再使用原生工具觀察資源。以下的 `cluster`、`context` 和 `node` 需設定成已核對的名稱：
 
 ```bash
-bash scripts/local-resource-report.sh
+docker system df
+docker buildx du
+kind get nodes --name "$cluster"
+kubectl --context "$context" get namespaces -l simplematch.io/lifecycle=disposable
+kubectl --context "$context" get pods --all-namespaces
+kubectl --context "$context" get pv
+docker exec "$node" du -xhd1 /var/lib/containerd
+docker exec "$node" crictl ps -a --state Exited
+docker exec "$node" crictl pods --state NotReady
+docker volume inspect simplematch-local-registry-data --format '{{.Mountpoint}}'
 ```
 
-若 `out/local-resource-baseline.json` 存在，預設會自動比較。
-
-### 14.2 只輸出 JSON
-
-```bash
-bash scripts/local-resource-report.sh --json
-```
-
-### 14.3 保存 snapshot
-
-```bash
-bash scripts/local-resource-report.sh --output out/local-resource-current.json
-```
-
-### 14.4 建立 baseline
-
-一般不需要手動做，因為 `manage-simplematch-live.sh create` 會建立 baseline。需要手動建立時，cluster 必須完全 clean/idle：
-
-```bash
-bash scripts/local-resource-report.sh \
-  --write-baseline out/local-resource-baseline.json
-```
-
-Baseline 綁定 **同一個 kind cluster generation**。node Docker container IDs 會形成 fingerprint；cluster 刪掉重建後，舊 baseline 不能拿來當新 cluster 的正常比較基準。
-
-### 14.5 Growth classification
-
-主要結果：
-
-- `NO_CONTAINERD_GROWTH`：沒有觀察到 containerd growth。
-- `ACTIVE_WORKLOAD_GROWTH`：cluster 尚有 active/run-owned workload，不能把 growth 當成 idle residue。
-- `IDLE_RESIDUAL_GROWTH`：cluster 已 idle，但 containerd 儲存仍高於 baseline，可視為 recycle candidate。
-
-`IDLE_RESIDUAL_GROWTH` 不是自動 delete 指令，也沒有固定 GB threshold。
+若 Docker storage backend 能直接存取 registry volume 的 mountpoint，可使用 `du -sh` 量測其使用量。
+如需比較清理前後的變化，應對同一 daemon、相同 Docker container IDs 的 nodes 使用相同指令。
+資源觀測是選用診斷，不影響 cluster 建立成功與否，也不授權任何清理；不要僅依磁碟用量判定是否重建。
+詳見[資源觀測契約](local-registry-resource-lifecycle.md#2-read-only-resource-observations)。
 
 ---
 
@@ -701,7 +638,6 @@ Baseline 綁定 **同一個 kind cluster generation**。node Docker container ID
 `simplematch.io/lifecycle=disposable` label 的 namespaces；
 它**不**以 `managed-by` 或 `run-id` 限定本次工作。
 之後還會對該 cluster **所有 kind worker** 執行 unused CRI image prune。
-`--report-details` 不會縮小這些破壞性範圍。
 
 執行前必須先確認 Docker daemon、Compose project、kind cluster/context 的
 **實際身分**；列出所有符合該 lifecycle label 的 namespace，逐一核對
@@ -733,9 +669,7 @@ bash scripts/simplematch-clean-local-disk.sh
 
 ### 15.1 看清理前後資源變化
 
-```bash
-bash scripts/simplematch-clean-local-disk.sh --report-details
-```
+依第 14 節在清理前後執行相同的原生唯讀指令。
 
 ### 15.2 同時刪除 canonical cluster
 
@@ -900,17 +834,17 @@ Matching-focused 驗證僅證明實際選取的行為，不代表完整部署驗
 ### 17.4 一般測試結束後
 
 一般測試結束後**不要直接執行全域預設清理**。
-`--report-details` 仍會關閉 Compose project、刪除所有
+預設清理會關閉 Compose project、刪除所有
 lifecycle-labelled disposable namespaces 並 prune 整個 kind cluster 的
 unused CRI images。必須先完成[§15 清理範圍盤點與逐一授權](#15-routine-cleanup)；
 否則只清理該測試確切擁有的 resources。以下僅是已完成 preflight
 並獲得完整 scope 授權時的選用命令：
 
 ```bash
-bash scripts/simplematch-clean-local-disk.sh --report-details
+bash scripts/simplematch-clean-local-disk.sh
 ```
 
-不要每次都 hard reset，也不要每次都 delete canonical cluster。Reusable cluster 的目的就是保留穩定 lab，並用 lifecycle cleanup + baseline growth 觀察殘留狀態。
+不要每次都 hard reset，也不要每次都 delete canonical cluster。Reusable cluster 的目的就是保留穩定 lab，並透過原生工具觀察殘留狀態。
 
 ---
 
@@ -980,9 +914,9 @@ bash scripts/build-local-images.sh --service <service> --tag local
 
 這通常不是 renderer bug。Full local overlay 要求完整 lock；目前另外明確支援 Matching-only profile。任意 service subset 不應被默認成有效 runtime identity。
 
-### 18.7 Resource baseline 無法比較
+### 18.7 資源量測無法比較
 
-如果 cluster 被刪除重建，generation fingerprint 會改變。建立新 cluster 時讓 manager 重建 baseline，不要強迫舊 baseline 與新 nodes 比較。
+如果 cluster 被刪除重建，即使 node 名稱相同，Docker container IDs 也已變更。確認量測對象的身分一致後再比較。
 
 ### 18.8 Routine cleanup 沒刪掉舊 namespace
 

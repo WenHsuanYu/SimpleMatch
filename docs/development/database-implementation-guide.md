@@ -50,7 +50,7 @@ not rely on implicit `public`.
 | Market-reference authority | The offline `tools/market-reference-builder` emits the approved artifact consumed by Risk and Matching; no runtime owner schema or publication outbox exists.                                  |
 | Outbox connector            | Compose/Kubernetes connector configuration uses schema-qualified owner outbox tables.                                                                                                               |
 | Migration tests             | Service integration tests validate fresh V1 schemas, constraints, effective authorization and transaction behavior.                                                                |
-| Flyway CI                   | All registered Flyway services, including Query Service, migrate into one CI database while retaining independent owner schemas and independent `flyway_schema_history`.                         |
+| Java Verification (Flyway verification) | All registered Flyway services, including Query Service, migrate into one CI database while retaining independent owner schemas and independent `flyway_schema_history`.                         |
 
 ### Target persistence design (not yet implemented)
 

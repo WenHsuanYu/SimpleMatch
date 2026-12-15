@@ -10,7 +10,11 @@ Complete Local acceptance remains bound to the
 Changes to shared infrastructure must select all affected verification owners;
 separating jobs never permits dropping failure, cleanup or business assertions.
 Local LLVM 21.1.8 analysis remains separate from CI,
-Gradle and CTest; the Native CI build and tests remain unchanged.
+Gradle and CTest. Native Verification uses `ci-messaging` to build the
+production Matching runtime and run its existing tests that do not require
+a real Kafka Broker, Kubernetes Lease fixture or approved Local artifact.
+Full Native acceptance retains all those integration witnesses under
+`full-native-dev`. The smaller `ci-fast` core preset remains available.
 
 The actual workflow YAML and Gradle task graph own exact triggers, timeouts,
 test lists and failure propagation. The current mapping is maintained in
