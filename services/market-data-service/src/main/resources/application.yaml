@@ -1,0 +1,81 @@
+spring:
+  application:
+    name: market-data-service
+  datasource:
+    hikari:
+      schema: market_data
+      connection-timeout: 2000
+  dao:
+    exceptiontranslation:
+      # Preserve the original database error if transaction timeout closes the session.
+      enabled: false
+  flyway:
+    enabled: false
+  grpc:
+    server:
+      enabled: false
+      reflection:
+        enabled: false
+
+server:
+  port: -1
+
+management:
+  server:
+    port: 8080
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  opentelemetry:
+    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+simplematch:
+  market-data:
+    startup-timeout: ${SIMPLEMATCH_MDS_STARTUP_TIMEOUT:2m}
+    source:
+      kafka:
+        bootstrap: ${SIMPLEMATCH_MDS_KAFKA_BOOTSTRAP:}
+        group-id: ${SIMPLEMATCH_MDS_KAFKA_GROUP_ID:}
+        proof-timeout: ${SIMPLEMATCH_MDS_PROOF_TIMEOUT:30s}
+      session:
+        generation-id: ${SIMPLEMATCH_MDS_GENERATION_ID:}
+        trading-session-id: ${SIMPLEMATCH_TRADING_SESSION_ID:}
+        trading-day: ${SIMPLEMATCH_TRADING_DAY:}
+        topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:FIVE_PARTITIONS}
+      artifacts:
+        market-reference-sha256: ${SIMPLEMATCH_MARKET_REFERENCE_SHA256:}
+        routing-algorithm-version: ${SIMPLEMATCH_ROUTING_ALGORITHM_VERSION:}
+        matching-image-digest: ${SIMPLEMATCH_MATCHING_IMAGE_DIGEST:}
+        market-reference-path: ${SIMPLEMATCH_MDS_MARKET_REFERENCE_PATH:}
+      polling:
+        poll-timeout: ${SIMPLEMATCH_MDS_POLL_TIMEOUT:250ms}
+        verification-poll-timeout: ${SIMPLEMATCH_MDS_VERIFICATION_POLL_TIMEOUT:200ms}
+        max-poll-records: ${SIMPLEMATCH_MDS_MAX_POLL_RECORDS:50}
+        stop-timeout: ${SIMPLEMATCH_MDS_STOP_TIMEOUT:60s}
+    grpc:
+      port: ${SIMPLEMATCH_MDS_GRPC_PORT:50053}
+      tls:
+        certificate-path: ${SIMPLEMATCH_GRPC_SECURITY_CERTIFICATE_PATH:}
+        private-key-path: ${SIMPLEMATCH_GRPC_SECURITY_PRIVATE_KEY_PATH:}
+        trust-certificate-path: ${SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH:}
+      subscribers:
+        queue-capacity: ${SIMPLEMATCH_MDS_QUEUE_CAPACITY:32}
+        maximum-subscribers: ${SIMPLEMATCH_MDS_MAX_SUBSCRIBERS:64}
+      shutdown-timeout: ${SIMPLEMATCH_MDS_GRPC_SHUTDOWN_TIMEOUT:5s}
+    database:
+      lock-timeout: ${SIMPLEMATCH_MDS_DB_LOCK_TIMEOUT:2s}
+      statement-timeout: ${SIMPLEMATCH_MDS_DB_STATEMENT_TIMEOUT:5s}
+      transaction-timeout: ${SIMPLEMATCH_MDS_DB_TRANSACTION_TIMEOUT:10s}
+      query-timeout: ${SIMPLEMATCH_MDS_DB_QUERY_TIMEOUT:2s}
