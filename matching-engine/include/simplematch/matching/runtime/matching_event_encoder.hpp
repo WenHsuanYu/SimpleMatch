@@ -20,10 +20,10 @@ struct MatchingEventRecord {
 /** Converts fixed core events to the final deterministic Protobuf record contract. */
 class MatchingEventEncoder {
 public:
-  [[nodiscard]] std::optional<MatchingEventRecord> encode(
+  [[nodiscard]] static std::optional<MatchingEventRecord> encode(
       const MatchingCommandContext &context,
       std::int64_t source_input_offset,
-      const CoreEvent &event) const;
+      const CoreEvent &event);
 };
 
 } // namespace simplematch::matching

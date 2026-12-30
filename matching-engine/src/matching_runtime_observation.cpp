@@ -10,7 +10,7 @@
 #include <string_view>
 #include <utility>
 
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
+#include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
@@ -18,7 +18,6 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr std::int32_t kPartitionCount = 5;
 constexpr std::size_t kSha256HexDigits = 64;
 constexpr std::string_view kImageDigestPrefix = "sha256:";
 
@@ -62,10 +61,6 @@ std::pair<std::string, std::string> artifact_parts(std::string_view artifact_ide
   return {std::move(trading_day), std::move(checksum)};
 }
 
-bool ownership_permitted(const MatchingRuntimeObservation &observation) {
-  return observation.replay.ownership.state == PartitionOwnershipState::kPermitted;
-}
-
 bool recovery_complete(const MatchingRuntimeObservation &observation) {
   return observation.replay.state == PartitionSessionState::kOpen;
 }
@@ -79,9 +74,10 @@ void validate_observation(
     const MatchingRuntimeObservation &observation,
     std::string_view trading_day) {
   const auto &identity = observation.identity;
-  if (observation.partition_id < 0 ||
-      observation.partition_id >= kPartitionCount ||
+  if (!valid_matching_partition(MatchingTopologyProfile::kFifteenPartitions,
+                                observation.partition_id) ||
       observation.owner_id.empty() || observation.updated_at_epoch_ms <= 0 ||
+      observation.updated_at_boottime_ms <= 0 ||
       observation.artifact_id !=
           "market-reference-" + std::string(trading_day) ||
       identity.trading_session_id.empty() ||
@@ -91,7 +87,6 @@ void validate_observation(
                             .substr(kImageDigestPrefix.size())) ||
       identity.command_schema_version != 1 ||
       identity.event_schema_version != 1 ||
-      identity.event_identity_version != 1 ||
       !supported_runtime_state(observation.runtime_state)) {
     throw std::invalid_argument(
         "Matching observation has invalid partition, owner, identity, "
@@ -114,7 +109,6 @@ Json admission_json(
         {"event_schema_version", observation.identity.event_schema_version},
         {"matching_algorithm_version", observation.identity.routing_algorithm_version},
         {"matching_image_identity", observation.identity.matching_image_digest}}},
-      {"ownership_permitted", ownership_permitted(observation)},
       {"recovery_complete", recovery_complete(observation)}};
 }
 
@@ -128,6 +122,7 @@ std::string encode_matching_runtime_observation(
   const Json encoded = {
       {"schema_version", 1},
       {"updated_at_epoch_ms", observation.updated_at_epoch_ms},
+      {"updated_at_boottime_ms", observation.updated_at_boottime_ms},
       {"runtime_state", observation.runtime_state},
       {"partition_state", partition_state_name(observation.replay.state)},
       {"input_ring",

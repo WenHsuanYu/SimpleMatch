@@ -14,14 +14,11 @@
 #include <vector>
 
 #include "simplematch/matching/runtime/matching_runtime.hpp"
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
 namespace simplematch::matching {
 namespace {
 constexpr auto kObservationFixturePartitionId = 4;
-constexpr auto kFenceClockAdvanceSeconds = 5;
-constexpr auto kExpiredPermitSampleSeconds = 6;
 
 constexpr auto kFixtureInputCapacity = 8;
 constexpr auto kFixtureOutputCapacity = 16;
@@ -29,23 +26,9 @@ constexpr std::size_t kFixturePendingPublicationCapacity = 819'201;
 constexpr auto kFixtureCompletedOffset = 6;
 constexpr auto kFixtureNextCommitOffset = 7;
 constexpr auto kFixtureUpdatedAtEpochMs = 1'759'626'000'000;
-constexpr auto kFixtureLeaseDeadlineSeconds = 5;
+constexpr auto kFixtureUpdatedAtBootMs = 120'000;
 constexpr auto kObservationWaitTimeout = std::chrono::seconds{5};
 
-class ObservationLeaseClock final : public LeaseMonotonicClock {
- public:
-  void advance(std::chrono::steady_clock::duration elapsed) noexcept {
-    elapsed_ += elapsed;
-  }
-
-  [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> now()
-      const noexcept override {
-    return std::chrono::steady_clock::time_point(elapsed_);
-  }
-
- private:
-  std::chrono::steady_clock::duration elapsed_{};
-};
 
 MatchingRuntimeObservation valid_observation() {
   const std::string artifact_checksum(64, 'a');
@@ -66,8 +49,6 @@ MatchingRuntimeObservation valid_observation() {
       .replay =
           PartitionReplayStatus{
               .state = PartitionSessionState::kOpen,
-              .ownership = {.state = PartitionOwnershipState::kPermitted,
-                            .reason = "LEASE_RENEWED"},
               .highest_contiguous_completed_offset = kFixtureCompletedOffset,
               .next_commit_offset = kFixtureNextCommitOffset,
               .pending_input_count = 0,
@@ -75,10 +56,11 @@ MatchingRuntimeObservation valid_observation() {
               .maximum_pending_publications = kFixturePendingPublicationCapacity,
               .reason = "READY"},
       .runtime_state = "READY",
-      .updated_at_epoch_ms = kFixtureUpdatedAtEpochMs};
+      .updated_at_epoch_ms = kFixtureUpdatedAtEpochMs,
+      .updated_at_boottime_ms = kFixtureUpdatedAtBootMs};
 }
 
-TEST(MatchingRuntimeObservationTest, ExposesIdentityOwnershipRecoveryAndProgress) {
+TEST(MatchingRuntimeObservationTest, ExposesIdentityRecoveryAndProgress) {
   const auto observation = valid_observation();
 
   const auto encoded = nlohmann::json::parse(encode_matching_runtime_observation(observation));
@@ -91,46 +73,13 @@ TEST(MatchingRuntimeObservationTest, ExposesIdentityOwnershipRecoveryAndProgress
   EXPECT_EQ(identity.at("artifact").at("content_sha256"), std::string(64, 'a'));
   EXPECT_EQ(identity.at("trading_session_id"), "2026-10-05-regular");
   EXPECT_EQ(identity.at("matching_algorithm_version"), "stable-least-loaded-v1");
-  EXPECT_TRUE(admission.at("ownership_permitted"));
+  EXPECT_FALSE(admission.contains("ownership_permitted"));
   EXPECT_TRUE(admission.at("recovery_complete"));
   EXPECT_EQ(encoded.at("next_commit_offset"), 7);
+  EXPECT_EQ(encoded.at("updated_at_epoch_ms"), kFixtureUpdatedAtEpochMs);
+  EXPECT_EQ(encoded.at("updated_at_boottime_ms"), kFixtureUpdatedAtBootMs);
   EXPECT_EQ(encoded.at("pending_publications_capacity"), 819'201);
   EXPECT_FALSE(encoded.contains("artifact_id"));
-}
-
-TEST(MatchingRuntimeObservationTest, PreservesSelfFencingDespiteACachedReadyState) {
-  auto observation = valid_observation();
-  observation.replay.ownership.state = PartitionOwnershipState::kSelfFenced;
-
-  const auto encoded = nlohmann::json::parse(encode_matching_runtime_observation(observation));
-
-  EXPECT_EQ(encoded.at("runtime_state"), "READY");
-  EXPECT_FALSE(encoded.at("admission").at("ownership_permitted"));
-}
-
-TEST(MatchingRuntimeObservationTest, ReportsUnconfirmedOwnershipDuringProcessingGrace) {
-  auto observation = valid_observation();
-  const PartitionOwnershipIdentity identity{
-      .partition_id = observation.partition_id,
-      .holder_identity = observation.owner_id,
-      .trading_session_id = observation.identity.trading_session_id};
-  ObservationLeaseClock clock;
-  LeaseFencedPartitionOwnershipPermit permit(
-      identity, std::chrono::seconds{kFixtureLeaseDeadlineSeconds}, clock);
-  const auto renewed_at = std::chrono::steady_clock::time_point{};
-  ASSERT_TRUE(permit.confirm_renewal(identity, renewed_at));
-  permit.report_renewal_uncertainty(renewed_at + std::chrono::seconds{1});
-  ASSERT_TRUE(permit.allows_processing());
-  observation.replay.ownership = permit.status();
-
-  const auto encoded = nlohmann::json::parse(encode_matching_runtime_observation(observation));
-
-  EXPECT_EQ(encoded.at("runtime_state"), "READY");
-  EXPECT_FALSE(encoded.at("admission").at("ownership_permitted"));
-  EXPECT_TRUE(encoded.at("admission").at("recovery_complete"));
-  clock.advance(std::chrono::seconds{kFenceClockAdvanceSeconds});
-  permit.evaluate_at(renewed_at + std::chrono::seconds{kExpiredPermitSampleSeconds});
-  EXPECT_FALSE(permit.allows_processing());
 }
 
 TEST(MatchingRuntimeObservationTest, PreservesIncompleteRecoveryDespiteACachedReadyState) {
@@ -152,8 +101,17 @@ TEST(MatchingRuntimeObservationTest, RejectsMalformedPinnedIdentity) {
       std::invalid_argument);
 }
 
-TEST(MatchingRuntimeObservationTest, RejectsRetiredMatchingPartitions) {
-  for (const auto partition : {5, 14}) {
+TEST(MatchingRuntimeObservationTest, AcceptsExternalMatchingPartition) {
+  constexpr auto partition = 14;
+  auto observation = valid_observation();
+  observation.partition_id = partition;
+  observation.owner_id = "matching-14:pod-uid";
+  const auto encoded = nlohmann::json::parse(encode_matching_runtime_observation(observation));
+  EXPECT_EQ(encoded.at("admission").at("partition_id"), partition);
+}
+
+TEST(MatchingRuntimeObservationTest, RejectsInvalidMatchingPartitions) {
+  for (const auto partition : {-1, 15}) {
     auto observation = valid_observation();
     observation.partition_id = partition;
     EXPECT_THROW(
@@ -185,20 +143,23 @@ TEST(MatchingRuntimeObservationTest, InvalidatesStagedReadyAndPublishesOnlyLates
     FAIL() << "Observation was not staged";
   }
   ++ready.updated_at_epoch_ms;
+  ++ready.updated_at_boottime_ms;
   publisher.offer(ready);
   publisher.invalidate();
   auto terminal = ready;
   terminal.runtime_state = "FAILED";
-  terminal.replay.ownership.state = PartitionOwnershipState::kSelfFenced;
+  terminal.replay.state = PartitionSessionState::kFailedClosed;
   ++terminal.updated_at_epoch_ms;
+  ++terminal.updated_at_boottime_ms;
   publisher.offer(terminal);
   resume.set_value();
   publisher.flush();
   ASSERT_EQ(committed.size(), 1U);
   EXPECT_EQ(committed.front().runtime_state, "FAILED");
   EXPECT_EQ(committed.front().updated_at_epoch_ms, terminal.updated_at_epoch_ms);
+  EXPECT_EQ(committed.front().updated_at_boottime_ms, terminal.updated_at_boottime_ms);
   EXPECT_EQ(committed.front().owner_id, terminal.owner_id);
-  EXPECT_EQ(committed.front().replay.ownership.state, PartitionOwnershipState::kSelfFenced);
+  EXPECT_EQ(committed.front().replay.state, PartitionSessionState::kFailedClosed);
 }
 
 TEST(MatchingRuntimeObservationTest, PropagatesWriterFailureToOwner) {
@@ -287,14 +248,18 @@ TEST(MatchingRuntimeObservationTest, CoalescesRoutineSnapshotsWithoutRestamping)
     FAIL() << "Observation was not staged";
   }
   ++snapshot.updated_at_epoch_ms;
+  ++snapshot.updated_at_boottime_ms;
   publisher.offer(snapshot);
   ++snapshot.updated_at_epoch_ms;
+  ++snapshot.updated_at_boottime_ms;
   publisher.offer(snapshot);
   resume.set_value();
   publisher.flush();
   ASSERT_EQ(committed.size(), 2U);
   EXPECT_EQ(committed.front().updated_at_epoch_ms, kFixtureUpdatedAtEpochMs);
   EXPECT_EQ(committed.back().updated_at_epoch_ms, snapshot.updated_at_epoch_ms);
+  EXPECT_EQ(committed.front().updated_at_boottime_ms, kFixtureUpdatedAtBootMs);
+  EXPECT_EQ(committed.back().updated_at_boottime_ms, snapshot.updated_at_boottime_ms);
 }
 
 } // namespace

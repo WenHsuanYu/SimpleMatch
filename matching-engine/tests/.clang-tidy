@@ -1,8 +1,8 @@
-# SimpleMatch test-only advisory analysis policy.
-# Inherit the root checks except the cognitive-complexity metric: GTest macro
-# expansion and independent regression oracles can inflate its score.
-# Production TUs retain the root complexity threshold. Both scopes inherit
-# advisory severity; material defects and compiler errors remain unacceptable.
+# SimpleMatch test-scoped analysis policy.
+# Inherit root checks except cognitive complexity and function size: GTest
+# macro expansion and independent regression oracles can inflate both metrics.
+# Production TUs retain the root complexity thresholds. Both scopes use the
+# root severity policy; material defects and compiler errors remain unacceptable.
 # This directory also contains benchmark/fixture executables; the scoped
 # complexity exception applies to those TUs too. Review production headers in production TUs.
 # Do not pass --config-file=<root> or --config when relying on inheritance.
@@ -10,4 +10,7 @@
 InheritParentConfig: true
 Checks:
   - '-readability-function-cognitive-complexity'
+  - '-readability-function-size'
+
+
 ...

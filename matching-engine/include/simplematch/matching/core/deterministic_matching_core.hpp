@@ -121,12 +121,24 @@ struct MatchingCommandContext {
   FixedText<detail::kArtifactIdentityCapacity> artifact_identity;
   FixedText<detail::kTradingSessionCapacity> trading_session_id;
   FixedText<detail::kRoutingAlgorithmCapacity> routing_algorithm_version;
-  std::int32_t partition_id;
+  std::int32_t partition_id{};
+
+  // Borrowed wire identities are distinct types; create copies them into
+  // fixed-capacity storage before returning.
+  struct ArtifactIdentityView {
+    std::string_view value;
+  };
+  struct TradingSessionIdView {
+    std::string_view value;
+  };
+  struct RoutingAlgorithmVersionView {
+    std::string_view value;
+  };
 
   static std::optional<MatchingCommandContext> create(
-      std::string_view artifact_identity,
-      std::string_view trading_session_value,
-      std::string_view routing_algorithm_value,
+      ArtifactIdentityView artifact_identity_value,
+      TradingSessionIdView trading_session_value,
+      RoutingAlgorithmVersionView routing_algorithm_value,
       std::int32_t partition_id);
 
   bool operator==(const MatchingCommandContext &) const = default;
@@ -161,36 +173,36 @@ struct CoreCancelOrder {
 /** Decoded command with a typed payload and immutable execution context. */
 struct CoreCommand {
   MatchingCommandContext context;
-  CoreCommandType type;
+  CoreCommandType type{CoreCommandType::kNewOrder};
   CoreUuid command_id{};
   std::int32_t expected_partition_count{};
   CoreNewOrder new_order_payload{};
   CoreCancelOrder cancel_order_payload{};
 
   static CoreCommand new_order(
-      MatchingCommandContext context,
-      CoreUuid command_id,
-      CoreUuid order_id,
-      CoreUuid account_id,
-      CoreInstrument instrument,
-      CoreSide side,
-      ShareQuantity quantity,
-      FixedPrice limit_price,
-      CoreOrderType order_type,
-      CoreTimeInForce time_in_force);
+      MatchingCommandContext context, CoreNewOrder payload);
   static CoreCommand open(
       MatchingCommandContext context, CoreUuid command_id, std::int32_t expected_partition_count);
   static CoreCommand cancel(
-      MatchingCommandContext context,
-      CoreUuid command_id,
-      CoreUuid order_id,
-      CoreUuid account_id,
-      CoreInstrument instrument,
-      CoreSide side);
+      MatchingCommandContext context, CoreCancelOrder payload);
   static CoreCommand close(MatchingCommandContext context, CoreUuid command_id = {});
 
   [[nodiscard]] const CoreNewOrder &new_order() const;
   [[nodiscard]] const CoreCancelOrder &cancel_order() const;
+};
+
+/** Zero-allocation UTC millisecond clock seam used when matching forms a trade. */
+struct ExecutionClock {
+  using NowUnixMsFn = std::int64_t (*)(void*) noexcept;
+
+  [[nodiscard]] static std::int64_t default_utc_millis(void* /*unused*/) noexcept;
+
+  NowUnixMsFn read{&default_utc_millis};
+  void* context{nullptr};
+
+  [[nodiscard]] std::int64_t now_unix_ms() const noexcept {
+    return read != nullptr ? read(context) : default_utc_millis(nullptr);
+  }
 };
 
 /** Semantic result produced by the infrastructure-free matching core. */
@@ -220,7 +232,7 @@ struct CoreEvent {
   FixedPrice price{0};
   CoreCancellationReason cancellation_reason{CoreCancellationReason::kNone};
   std::int32_t output_index{};
-  std::int32_t match_index{};
+  std::optional<std::int64_t> executed_at_unix_ms;
 
   bool operator==(const CoreEvent &) const = default;
 };
@@ -234,14 +246,15 @@ struct CoreEvent {
 class DeterministicMatchingCore {
 public:
   DeterministicMatchingCore(
-      std::vector<CoreInstrument> assigned_instruments,
+      const std::vector<CoreInstrument>& assigned_instruments,
       std::size_t maximum_resting_orders_per_instrument,
       std::int32_t owned_partition);
   DeterministicMatchingCore(
       const std::vector<CoreInstrument>& assigned_instruments,
       std::size_t maximum_resting_orders_per_instrument,
       std::int32_t owned_partition,
-      MatchingTopologyProfile profile);
+      MatchingTopologyProfile profile,
+      ExecutionClock clock = {});
   ~DeterministicMatchingCore();
 
   DeterministicMatchingCore(const DeterministicMatchingCore &) = delete;
@@ -284,6 +297,7 @@ private:
   std::size_t maximum_resting_orders_per_instrument_;
   std::int32_t owned_partition_;
   MatchingTopologyProfile profile_;
+  ExecutionClock clock_{};
   std::uint64_t arrival_sequence_{};
 };
 

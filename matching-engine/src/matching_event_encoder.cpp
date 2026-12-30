@@ -2,7 +2,6 @@
 
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
-#include <openssl/sha.h>
 
 #include <algorithm>
 #include <array>
@@ -10,22 +9,20 @@
 #include <cstring>
 #include <limits>
 #include <optional>
-#include <span>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 
-#include "common_v2.pb.h"
-#include "matching_runtime_v1.pb.h"
+#include "simplematch/v1/common.pb.h"
+#include "simplematch/v1/matching.pb.h"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace simplematch::matching {
 namespace {
 
 constexpr std::size_t kSha256HexLength = 64;
-constexpr std::size_t kHashInputCapacity = 256;
-constexpr std::int32_t kIdentityVersion = 1;
+constexpr std::size_t kEventKeyByteLength = 20;
+constexpr std::size_t kUuidByteLength = 16;
 constexpr std::string_view kHex = "0123456789abcdef";
 constexpr std::size_t kCanonicalUuidTextLength = 36;
 constexpr std::size_t kUuidFirstHyphenBytePosition = 4;
@@ -34,93 +31,26 @@ constexpr std::size_t kUuidThirdHyphenBytePosition = 8;
 constexpr std::size_t kUuidFourthHyphenBytePosition = 10;
 constexpr int kHexLowNibbleMask = 0x0F;
 constexpr int kHexNibbleBits = 4;
-constexpr int kMostSignificantHashByteIndex = 3;
+constexpr int kMostSignificantIntByteIndex = 3;
 constexpr int kBitsPerByte = std::numeric_limits<std::uint8_t>::digits;
+constexpr unsigned int kByteMask = 0xFFU;
 
 struct ArtifactParts {
   std::string_view trading_day;
   std::string_view content_sha256;
 };
 
-class HashInput {
-public:
-  void text(std::string_view value) {
-    append_length(value.size());
-    append(value);
+std::array<unsigned char, kEventKeyByteLength> encode_event_key(
+    const CoreUuid &command_id, std::int32_t output_index) {
+  std::array<unsigned char, kEventKeyByteLength> key{};
+  std::memcpy(key.data(), command_id.bytes.data(), kUuidByteLength);
+  const auto unsigned_index = static_cast<std::uint32_t>(output_index);
+  for (int byte = 0; byte <= kMostSignificantIntByteIndex; ++byte) {
+    const int shift = (kMostSignificantIntByteIndex - byte) * kBitsPerByte;
+    key.at(kUuidByteLength + static_cast<std::size_t>(byte)) =
+        static_cast<unsigned char>((unsigned_index >> shift) & kByteMask);
   }
-
-  void integer(std::int32_t value) {
-    const auto unsigned_value = static_cast<std::uint32_t>(value);
-    for (int byte = kMostSignificantHashByteIndex; byte >= 0; --byte) {
-      append_byte(
-          static_cast<std::uint8_t>(unsigned_value >> (byte * kBitsPerByte)));
-    }
-  }
-
-  void uuid(const CoreUuid &value) {
-    for (const auto byte : value.bytes) {
-      append_byte(byte);
-    }
-  }
-
-  [[nodiscard]] std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> digest() const {
-    std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> result{std::in_place};
-    if (SHA256(bytes_.data(), size_, result->data()) == nullptr) {
-      return std::nullopt;
-    }
-    return result;
-  }
-
-private:
-  void append_length(std::size_t value) {
-    if (value > std::numeric_limits<std::uint32_t>::max()) {
-      throw std::invalid_argument("deterministic identity input is too long");
-    }
-    integer(static_cast<std::int32_t>(value));
-  }
-
-  void append(std::string_view value) {
-    if (value.size() > bytes_.size() - size_) {
-      throw std::invalid_argument("deterministic identity input exceeds fixed capacity");
-    }
-    std::memcpy(std::span(bytes_).subspan(size_).data(), value.data(),
-                value.size());
-    size_ += value.size();
-  }
-
-  void append_byte(std::uint8_t value) {
-    if (size_ == bytes_.size()) {
-      throw std::invalid_argument("deterministic identity input exceeds fixed capacity");
-    }
-    bytes_.at(size_++) = value;
-  }
-
-  std::array<unsigned char, kHashInputCapacity> bytes_{};
-  std::size_t size_{};
-};
-
-std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> event_id(
-    const MatchingCommandContext &context, const CoreUuid &command_id, std::int32_t output_index) {
-  HashInput input;
-  input.text("simplematch.event-id.v1");
-  input.integer(kIdentityVersion);
-  input.text(context.trading_session_id.view());
-  input.integer(context.partition_id);
-  input.uuid(command_id);
-  input.integer(output_index);
-  return input.digest();
-}
-
-std::optional<std::array<unsigned char, SHA256_DIGEST_LENGTH>> trade_id(
-    const MatchingCommandContext &context, const CoreUuid &command_id, std::int32_t match_index) {
-  HashInput input;
-  input.text("simplematch.trade-id.v1");
-  input.integer(kIdentityVersion);
-  input.text(context.trading_session_id.view());
-  input.integer(context.partition_id);
-  input.uuid(command_id);
-  input.integer(match_index);
-  return input.digest();
+  return key;
 }
 
 template <std::size_t Size>
@@ -171,15 +101,15 @@ std::string instrument_symbol(const CoreInstrument &instrument) {
   return {instrument.symbol.data(), instrument.symbol_length};
 }
 
-simplematch::common::v2::Side side(CoreSide value) {
-  return value == CoreSide::kBuy ? simplematch::common::v2::SIDE_BUY
-                                 : simplematch::common::v2::SIDE_SELL;
+simplematch::v1::Side side(CoreSide value) {
+  return value == CoreSide::kBuy ? simplematch::v1::SIDE_BUY
+                                 : simplematch::v1::SIDE_SELL;
 }
 
-simplematch::matching::runtime::v1::TradeLegState trade_leg_state(CoreTradeLegState value) {
+simplematch::v1::matching::TradeLegState trade_leg_state(CoreTradeLegState value) {
   return value == CoreTradeLegState::kFilled
-             ? simplematch::matching::runtime::v1::TRADE_LEG_STATE_FILLED
-             : simplematch::matching::runtime::v1::TRADE_LEG_STATE_PARTIALLY_FILLED;
+             ? simplematch::v1::matching::TRADE_LEG_STATE_FILLED
+             : simplematch::v1::matching::TRADE_LEG_STATE_PARTIALLY_FILLED;
 }
 
 bool valid_trade_leg_state(CoreTradeLegState state, std::int64_t leaves_quantity) {
@@ -187,9 +117,9 @@ bool valid_trade_leg_state(CoreTradeLegState state, std::int64_t leaves_quantity
          (leaves_quantity > 0 && state == CoreTradeLegState::kPartiallyFilled);
 }
 
-std::optional<simplematch::matching::runtime::v1::MatchingEventType> event_type(
+std::optional<simplematch::v1::matching::MatchingEventType> event_type(
     CoreEventType value) {
-  using WireEventType = simplematch::matching::runtime::v1::MatchingEventType;
+  using WireEventType = simplematch::v1::matching::MatchingEventType;
   switch (value) {
     case CoreEventType::kOrderRested:
       return WireEventType::MATCHING_EVENT_TYPE_ORDER_RESTED;
@@ -203,9 +133,9 @@ std::optional<simplematch::matching::runtime::v1::MatchingEventType> event_type(
   return std::nullopt;
 }
 
-std::optional<simplematch::matching::runtime::v1::CancellationReason> cancellation_reason(
+std::optional<simplematch::v1::CancellationReason> cancellation_reason(
     CoreCancellationReason value) {
-  using WireReason = simplematch::matching::runtime::v1::CancellationReason;
+  using WireReason = simplematch::v1::CancellationReason;
   switch (value) {
     case CoreCancellationReason::kUserRequest:
       return WireReason::CANCELLATION_REASON_USER_REQUEST;
@@ -223,13 +153,14 @@ std::optional<simplematch::matching::runtime::v1::CancellationReason> cancellati
 
 void set_instrument(
     const CoreInstrument &instrument,
-    simplematch::common::v2::VenueInstrument *wire) {
+    simplematch::v1::VenueInstrument *wire) {
   wire->set_venue_mic(instrument_venue(instrument));
   wire->set_symbol(instrument_symbol(instrument));
 }
 
 bool valid_trade(const CoreEvent &event) {
-  return event.match_index >= 0 && event.quantity.value() > 0 && event.price.value() > 0 &&
+  return event.quantity.value() > 0 && event.price.value() > 0 &&
+         event.executed_at_unix_ms.has_value() && *event.executed_at_unix_ms >= 0 &&
          event.maker_order_id != event.taker_order_id && event.maker_side != event.taker_side &&
          event.maker_cumulative_quantity.value() >= event.quantity.value() &&
          event.taker_cumulative_quantity.value() >= event.quantity.value() &&
@@ -240,7 +171,7 @@ bool valid_trade(const CoreEvent &event) {
 }
 
 bool serialize_deterministically(
-    const simplematch::matching::runtime::v1::MatchingEvent &wire,
+    const simplematch::v1::matching::MatchingEvent &wire,
     std::string *value) {
   google::protobuf::io::StringOutputStream stream(value);
   google::protobuf::io::CodedOutputStream output(&stream);
@@ -253,7 +184,7 @@ bool serialize_deterministically(
 std::optional<MatchingEventRecord> MatchingEventEncoder::encode(
     const MatchingCommandContext &context,
     std::int64_t source_input_offset,
-    const CoreEvent &event) const {
+    const CoreEvent &event) {
   if (context.artifact_identity.length >
           context.artifact_identity.bytes.size() ||
       context.trading_session_id.length >
@@ -274,15 +205,11 @@ std::optional<MatchingEventRecord> MatchingEventEncoder::encode(
     return std::nullopt;
   }
 
-  const auto encoded_event_id = event_id(context, event.source_command_id, event.output_index);
-  if (!encoded_event_id.has_value()) {
-    return std::nullopt;
-  }
-  const std::string event_id_bytes = raw_bytes(*encoded_event_id);
+  const std::string event_id_bytes =
+      raw_bytes(encode_event_key(event.source_command_id, event.output_index));
 
-  simplematch::matching::runtime::v1::MatchingEvent wire;
+  simplematch::v1::matching::MatchingEvent wire;
   wire.set_schema_version(1);
-  wire.set_identity_version(kIdentityVersion);
   wire.set_event_id(event_id_bytes);
   wire.set_trading_session_id(std::string(context.trading_session_id.view()));
   wire.set_partition_id(context.partition_id);
@@ -309,20 +236,16 @@ std::optional<MatchingEventRecord> MatchingEventEncoder::encode(
       break;
     }
     case CoreEventType::kTradeExecuted: {
-      if (!valid_trade(event)) {
+      if (!event.executed_at_unix_ms.has_value() || !valid_trade(event)) {
         return std::nullopt;
       }
-      const auto encoded_trade_id = trade_id(context, event.source_command_id, event.match_index);
-      if (!encoded_trade_id.has_value()) {
-        return std::nullopt;
-      }
+      const std::int64_t executed_at_unix_ms = *event.executed_at_unix_ms;
       auto *trade = wire.mutable_trade_executed();
-      trade->set_trade_id(raw_bytes(*encoded_trade_id));
       set_instrument(event.instrument, trade->mutable_instrument());
-      trade->set_match_index(event.match_index);
       trade->set_aggressor_side(side(event.taker_side));
       trade->set_quantity_shares(event.quantity.value());
       trade->set_price_units(event.price.value());
+      trade->set_executed_at_unix_ms(executed_at_unix_ms);
       auto *maker = trade->mutable_maker();
       maker->set_order_id(uuid_text(event.maker_order_id));
       maker->set_account_id(uuid_text(event.maker_account_id));

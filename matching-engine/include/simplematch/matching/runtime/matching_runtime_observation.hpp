@@ -23,12 +23,13 @@ struct MatchingRuntimeObservation {
   PartitionReplayStatus replay;
   std::string runtime_state;
   std::int64_t updated_at_epoch_ms;
+  /** Owner sample on Linux CLOCK_BOOTTIME, for same-container liveness only. */
+  std::int64_t updated_at_boottime_ms;
 };
 
 /**
  * Encodes one owner's facts without treating process readiness as admission permission.
- * Lease uncertainty can coexist with a READY process during its bounded processing grace period;
- * false ownership or recovery facts must remain observable to the Gateway's readiness policy.
+ * Incomplete recovery remains observable to the Gateway's readiness policy.
  */
 [[nodiscard]] std::string encode_matching_runtime_observation(
     const MatchingRuntimeObservation &observation);

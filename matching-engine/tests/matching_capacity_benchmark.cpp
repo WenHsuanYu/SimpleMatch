@@ -36,12 +36,12 @@ constexpr auto kBenchmarkDecimalPrecision = 3;
 constexpr auto kCommandsPerInstrumentIteration = 2;
 constexpr auto kUsageErrorExitCode = 2;
 
-constexpr std::size_t kProductionBookCount = kLocalFiveFourHundredLimits.maximum_books_per_owner;
+constexpr std::size_t kProductionBookCount = 400;
 constexpr std::size_t kDefaultWarmupIterations = 10;
 constexpr std::size_t kDefaultMeasuredIterations = 100;
-constexpr std::size_t kDefaultMaximumRestingOrders = kLocalFiveFourHundredLimits.maximum_resting_orders_per_side;
+constexpr std::size_t kDefaultMaximumRestingOrders = 1024;
 constexpr std::string_view kArtifactIdentity =
-    "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
+    "2026-08-11:559b20a59b27576d983eb1b45737f9714c9a3b21f44c2bfb119cf0190f12a2e2";
 constexpr std::string_view kTradingSession = "2026-08-11-regular";
 constexpr std::string_view kRoutingAlgorithm = "stable-least-loaded-v1";
 constexpr std::int64_t kFirstInputOffset = 100;
@@ -149,7 +149,6 @@ std::uint64_t checksum_event(std::uint64_t checksum, const CoreEvent &event) {
   mix_integer(static_cast<std::uint64_t>(event.price.value()));
   mix_integer(static_cast<std::uint64_t>(event.cancellation_reason));
   mix_integer(static_cast<std::uint64_t>(event.output_index));
-  mix_integer(static_cast<std::uint64_t>(event.match_index));
   return checksum;
 }
 
@@ -181,7 +180,7 @@ std::size_t parse_positive_size(std::string_view name, std::string_view value) {
   std::size_t parsed = 0;
   if (!value.empty()) {
     const auto [end, error] =
-        std::from_chars(value.data(), std::to_address(value.end()), parsed);
+        std::from_chars(std::to_address(value.begin()), std::to_address(value.end()), parsed);
     if (error == std::errc{} && end == std::to_address(value.end()) &&
         parsed != 0) {
       return parsed;
@@ -211,9 +210,6 @@ std::optional<Options> parse_options(int argc, char **argv) {
       options.measured_iterations = parse_positive_size(argument, value);
     } else if (argument == "--maximum-resting-orders") {
       options.maximum_resting_orders = parse_positive_size(argument, value);
-      if (options.maximum_resting_orders > kLocalFiveFourHundredLimits.maximum_resting_orders_per_side) {
-        throw std::invalid_argument("--maximum-resting-orders exceeds Local capacity");
-      }
     } else {
       throw std::invalid_argument("unknown argument " + std::string(argument));
     }
@@ -236,7 +232,9 @@ std::vector<CoreInstrument> production_instruments() {
 
 MatchingCommandContext benchmark_context() {
   const auto context = MatchingCommandContext::create(
-      kArtifactIdentity, kTradingSession, kRoutingAlgorithm, 0);
+      MatchingCommandContext::ArtifactIdentityView{kArtifactIdentity},
+      MatchingCommandContext::TradingSessionIdView{kTradingSession},
+      MatchingCommandContext::RoutingAlgorithmVersionView{kRoutingAlgorithm}, 0);
   if (!context.has_value()) {
     throw std::logic_error("benchmark context fixture is invalid");
   }
@@ -256,13 +254,24 @@ std::vector<WorkItem> make_work(
       const CoreUuid order_id = uuid(sequence++, 0x02);
       const CoreUuid account_id = uuid(1, 0x03);
       work.push_back(
-          {CoreCommand::new_order(context, command_id, order_id, account_id,
-                                  instrument, CoreSide::kSell,
-                                  ShareQuantity(kFixtureQuantityShares),
-                                  FixedPrice(kFixtureLimitPriceUnits),
-                                  CoreOrderType::kLimit, CoreTimeInForce::kRod),
-           CoreCommand::cancel(context, uuid(sequence++, kCancelCommandIdTag), order_id,
-                               account_id, instrument, CoreSide::kSell)});
+          {CoreCommand::new_order(
+               context,
+               {.command_id = command_id,
+                .order_id = order_id,
+                .account_id = account_id,
+                .instrument = instrument,
+                .side = CoreSide::kSell,
+                .quantity = ShareQuantity(kFixtureQuantityShares),
+                .limit_price = FixedPrice(kFixtureLimitPriceUnits),
+                .order_type = CoreOrderType::kLimit,
+                .time_in_force = CoreTimeInForce::kRod}),
+           CoreCommand::cancel(
+               context,
+               {.command_id = uuid(sequence++, kCancelCommandIdTag),
+                .order_id = order_id,
+                .account_id = account_id,
+                .instrument = instrument,
+                .side = CoreSide::kSell})});
     }
   }
   return work;
@@ -272,6 +281,8 @@ std::uint64_t peak_rss_bytes() {
 #ifdef __linux__
   struct rusage usage {};
   if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    // The public Linux rusage ABI exposes ru_maxrss through a libc union.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
     return static_cast<std::uint64_t>(usage.ru_maxrss) * kBytesPerKiB;
   }
 #endif
@@ -318,7 +329,6 @@ bool record_event(
     CoreEventType expected_type,
     const CoreUuid &command_id,
     const CoreUuid &order_id,
-    const MatchingEventEncoder &encoder,
     const MatchingCommandContext &context,
     std::int64_t source_input_offset,
     bool measure,
@@ -328,7 +338,7 @@ bool record_event(
     return false;
   }
   measurements.event_checksum = checksum_event(measurements.event_checksum, event);
-  const auto encoded = encoder.encode(context, source_input_offset, event);
+  const auto encoded = MatchingEventEncoder::encode(context, source_input_offset, event);
   if (!encoded.has_value()) {
     return false;
   }
@@ -350,7 +360,6 @@ std::optional<ReplayChecksums> replay_checksum(
     const std::vector<WorkItem> &work,
     const Options &options) {
   DeterministicMatchingCore replay(instruments, options.maximum_resting_orders, 0);
-  MatchingEventEncoder const encoder;
   std::uint64_t event_checksum = kEventChecksumSeed;
   std::uint64_t serialized_event_checksum = kEventChecksumSeed;
   std::vector<std::string> serialized_event_bytes;
@@ -361,7 +370,7 @@ std::optional<ReplayChecksums> replay_checksum(
       return std::nullopt;
     }
     event_checksum = checksum_event(event_checksum, replay.events().front());
-    const auto encoded_rest = encoder.encode(
+    const auto encoded_rest = MatchingEventEncoder::encode(
         item.rest.context,
         kFirstInputOffset + static_cast<std::int64_t>(index * 2),
         replay.events().front());
@@ -376,7 +385,7 @@ std::optional<ReplayChecksums> replay_checksum(
       return std::nullopt;
     }
     event_checksum = checksum_event(event_checksum, replay.events().front());
-    const auto encoded_cancel = encoder.encode(
+    const auto encoded_cancel = MatchingEventEncoder::encode(
         item.cancel.context,
         kFirstInputOffset + static_cast<std::int64_t>((index * 2) + 1),
         replay.events().front());
@@ -398,7 +407,6 @@ bool process_one(
     DeterministicMatchingCore &core,
     const CoreCommand &command,
     CoreEventType expected_type,
-    const MatchingEventEncoder &encoder,
     std::int64_t source_input_offset,
     bool measure,
     Measurements &measurements) {
@@ -429,7 +437,6 @@ bool process_one(
       expected_type,
       command.command_id,
       order_id,
-      encoder,
       command.context,
       source_input_offset,
       measure,
@@ -523,7 +530,6 @@ int main(int argc, char **argv) {
   using simplematch::matching::WorkItem;
   using simplematch::matching::make_work;
   using simplematch::matching::DeterministicMatchingCore;
-  using simplematch::matching::MatchingEventEncoder;
   using simplematch::matching::Measurements;
   using simplematch::matching::kCommandsPerInstrumentIteration;
   using simplematch::matching::process_one;
@@ -543,7 +549,6 @@ int main(int argc, char **argv) {
     const std::vector<CoreInstrument> instruments = production_instruments();
     const std::vector<WorkItem> work = make_work(instruments, options);
     DeterministicMatchingCore core(instruments, options.maximum_resting_orders, 0);
-    MatchingEventEncoder const encoder;
     Measurements measurements;
     measurements.process_latencies_ns.reserve(
         options.measured_iterations * instruments.size() * kCommandsPerInstrumentIteration);
@@ -554,11 +559,11 @@ int main(int argc, char **argv) {
     const std::size_t warmup_work_items = options.warmup_iterations * instruments.size();
     for (std::size_t index = 0; index < warmup_work_items; ++index) {
       const WorkItem &item = work[index];
-      if (!process_one(core, item.rest, CoreEventType::kOrderRested, encoder,
+      if (!process_one(core, item.rest, CoreEventType::kOrderRested,
                        kFirstInputOffset + static_cast<std::int64_t>(index * kCommandsPerInstrumentIteration),
                        false, measurements) ||
           !process_one(
-              core, item.cancel, CoreEventType::kOrderCancelled, encoder,
+              core, item.cancel, CoreEventType::kOrderCancelled,
               kFirstInputOffset + static_cast<std::int64_t>((index * kCommandsPerInstrumentIteration) + 1),
               false, measurements)) {
         std::cerr << "benchmark integrity check failed at work item " << index << '\n';
@@ -568,11 +573,11 @@ int main(int argc, char **argv) {
     const auto measurement_started = std::chrono::steady_clock::now();
     for (std::size_t index = warmup_work_items; index < work.size(); ++index) {
       const WorkItem &item = work[index];
-      if (!process_one(core, item.rest, CoreEventType::kOrderRested, encoder,
+      if (!process_one(core, item.rest, CoreEventType::kOrderRested,
                        kFirstInputOffset + static_cast<std::int64_t>(index * kCommandsPerInstrumentIteration),
                        true, measurements) ||
           !process_one(
-              core, item.cancel, CoreEventType::kOrderCancelled, encoder,
+              core, item.cancel, CoreEventType::kOrderCancelled,
               kFirstInputOffset + static_cast<std::int64_t>((index * kCommandsPerInstrumentIteration) + 1),
               true, measurements)) {
         std::cerr << "benchmark integrity check failed at work item " << index << '\n';

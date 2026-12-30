@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,9 +34,9 @@ constexpr auto kFinalPhaseChecksumIndex = 2;
 constexpr auto kRefillPhaseChecksumIndex = 2;
 constexpr auto kLocalFixturePartitionId = 4;
 
-constexpr std::size_t kInstrumentCount = kLocalFiveFourHundredLimits.maximum_books_per_owner;
+constexpr std::size_t kInstrumentCount = 400;
 constexpr std::size_t kLocalBookCount = kInstrumentCount;
-constexpr std::size_t kRestingPerSide = kLocalFiveFourHundredLimits.maximum_resting_orders_per_side;
+constexpr std::size_t kRestingPerSide = 1024;
 constexpr std::size_t kRestingTotal = kInstrumentCount * 2 * kRestingPerSide;
 constexpr std::int64_t kQuantity = 1;
 constexpr std::int64_t kBuyPrice = 1'000'000;
@@ -55,7 +56,7 @@ constexpr auto kOrderIdRole = 0x22;
 constexpr auto kAccountIdRole = 0x33;
 constexpr std::string_view kArtifactIdentity =
     "2026-08-11:"
-    "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
+    "559b20a59b27576d983eb1b45737f9714c9a3b21f44c2bfb119cf0190f12a2e2";
 
 struct Checksum {
   [[nodiscard]] std::uint64_t value() const noexcept { return value_; }
@@ -184,18 +185,26 @@ std::vector<CoreInstrument> instruments(std::size_t count) {
 }
 
 MatchingCommandContext context() {
-  return test_support::checked_optional(MatchingCommandContext::create(kArtifactIdentity, "2026-08-11-regular",
-                                        "stable-least-loaded-v1", 0));
+  return test_support::checked_optional(MatchingCommandContext::create(
+      MatchingCommandContext::ArtifactIdentityView{kArtifactIdentity},
+      MatchingCommandContext::TradingSessionIdView{"2026-08-11-regular"},
+      MatchingCommandContext::RoutingAlgorithmVersionView{"stable-least-loaded-v1"}, 0));
 }
 
 CoreCommand order(const MatchingCommandContext& command_context,
                   const CoreInstrument& instrument, CoreSide side,
                   std::uint64_t serial) {
   return CoreCommand::new_order(
-      command_context, uuid(serial, kCommandIdRole), uuid(serial, kOrderIdRole),
-      uuid(serial, kAccountIdRole), instrument, side, ShareQuantity(kQuantity),
-      FixedPrice(side == CoreSide::kBuy ? kBuyPrice : kSellPrice),
-      CoreOrderType::kLimit, CoreTimeInForce::kRod);
+      command_context,
+      {.command_id = uuid(serial, kCommandIdRole),
+       .order_id = uuid(serial, kOrderIdRole),
+       .account_id = uuid(serial, kAccountIdRole),
+       .instrument = instrument,
+       .side = side,
+       .quantity = ShareQuantity(kQuantity),
+       .limit_price = FixedPrice(side == CoreSide::kBuy ? kBuyPrice : kSellPrice),
+       .order_type = CoreOrderType::kLimit,
+       .time_in_force = CoreTimeInForce::kRod});
 }
 
 struct ReplaySummary {
@@ -291,7 +300,7 @@ class FillEnvelope {
 
   void record(const CoreEvent& event) {
     const auto offset = static_cast<std::int64_t>(100 + serial_);
-    const auto encoded = encoder_.encode(context_, offset, event);
+    const auto encoded = MatchingEventEncoder::encode(context_, offset, event);
     ASSERT_TRUE(encoded.has_value()) << "serial=" << serial_;
     const auto& record = test_support::checked_optional(encoded);
     ASSERT_EQ(record.key.size(), 32U);
@@ -335,7 +344,6 @@ class FillEnvelope {
   std::vector<CoreInstrument> keys_ = instruments(kInstrumentCount);
   MatchingCommandContext context_ = context();
   DeterministicMatchingCore core_{keys_, kRestingPerSide, 0};
-  MatchingEventEncoder encoder_;
   std::unordered_set<std::string> event_keys_;
   ReplaySummary summary_;
   std::uint64_t serial_{};
@@ -379,11 +387,13 @@ CoreCommand staged_command(StagedPhase phase,
                            const StagedOrderSlot& slot,
                            std::uint64_t command_serial) {
   if (phase == StagedPhase::kCancel) {
-    return CoreCommand::cancel(command_context,
-                               uuid(command_serial, kCommandIdRole),
-                               uuid(slot.initial_order_serial, kOrderIdRole),
-                               uuid(slot.initial_order_serial, kAccountIdRole),
-                               slot.instrument, slot.side);
+    return CoreCommand::cancel(
+        command_context,
+        {.command_id = uuid(command_serial, kCommandIdRole),
+         .order_id = uuid(slot.initial_order_serial, kOrderIdRole),
+         .account_id = uuid(slot.initial_order_serial, kAccountIdRole),
+         .instrument = slot.instrument,
+         .side = slot.side});
   }
   return order(command_context, slot.instrument, slot.side, command_serial);
 }
@@ -412,13 +422,12 @@ void expect_staged_event(const CoreCommand& command, const CoreEvent& event,
   }
 }
 
-void expect_staged_encoding(MatchingEventEncoder& encoder,
-                            const MatchingCommandContext& command_context,
+void expect_staged_encoding(const MatchingCommandContext& command_context,
                             const CoreEvent& event,
                             std::uint64_t command_serial,
                             Checksum* serialized_records) {
   const auto source_offset = static_cast<std::int64_t>(100 + command_serial);
-  const auto encoded = encoder.encode(command_context, source_offset, event);
+  const auto encoded = MatchingEventEncoder::encode(command_context, source_offset, event);
   ASSERT_TRUE(encoded.has_value()) << "command_serial=" << command_serial;
   ASSERT_EQ(test_support::checked_optional(encoded).key.size(), 32U);
   ASSERT_FALSE(test_support::checked_optional(encoded).value.empty());
@@ -514,7 +523,7 @@ class StagedEnvelope {
     }
     summary_.observed_events.staged_observed(event);
     expect_staged_encoding(
-        encoder_, context_, event, command_serial, &summary_.serialized_records);
+        context_, event, command_serial, &summary_.serialized_records);
     if (::testing::Test::HasFatalFailure()) {
       return;
     }
@@ -531,7 +540,6 @@ class StagedEnvelope {
   std::vector<CoreInstrument> keys_;
   MatchingCommandContext context_ = context();
   DeterministicMatchingCore core_;
-  MatchingEventEncoder encoder_;
   StagedSummary summary_;
   std::uint64_t serial_{};
 };
@@ -582,6 +590,8 @@ TEST(MatchingCapacityEnvelopeTest, RefillsOneBookAfter1024PerSideCancellation) {
 // the exact environment acknowledgement are needed to run 2,457,600 orders
 // and cancellations. This core-only workload exceeds the daily distinct limit.
 TEST(MatchingCapacityEnvelopeTest, DISABLED_Staged400Books1024PerSide) {
+  // Manual approval is inherited through read-only process environment.
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char* approval = std::getenv("SIMPLEMATCH_HIGH_ENVELOPE_APPROVAL");
   if (approval == nullptr ||
       std::string_view(approval) != "RUN_2457600_CORE_COMMANDS") {
@@ -627,33 +637,48 @@ TEST(MatchingCapacityEnvelopeTest, RejectsExtraRestingOrderOnEachSide) {
   EXPECT_EQ(core.resting_order_count(key), 2U);
 }
 
-TEST(MatchingCapacityEnvelopeTest, RejectsUnsupportedCoreCapacity) {
-  auto keys = instruments(kInstrumentCount + 1);
-  EXPECT_THROW((DeterministicMatchingCore(keys, kRestingPerSide, 0)),
-               std::invalid_argument);
-  keys.pop_back();
+TEST(MatchingCapacityEnvelopeTest, RejectsInvalidOrUnrepresentableCoreCapacity) {
+  const auto keys = instruments(1);
   EXPECT_THROW((DeterministicMatchingCore(keys, 0, 0)), std::invalid_argument);
-  EXPECT_THROW((DeterministicMatchingCore(keys, kRestingPerSide + 1, 0)),
+  EXPECT_THROW((DeterministicMatchingCore(
+                   keys, std::numeric_limits<std::size_t>::max(), 0)),
                std::invalid_argument);
+  EXPECT_THROW((DeterministicMatchingCore(
+                   keys, static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()), 0)),
+               std::invalid_argument);
+  const DeterministicMatchingCore larger(keys, kRestingPerSide + 1, 0);
+  EXPECT_EQ(larger.maximum_output_events(), (2 * (kRestingPerSide + 1)) + 1);
 }
 
-TEST(MatchingCapacityEnvelopeTest, LocalProfileAdmits400BooksButRejects401) {
-  const auto profile = MatchingTopologyProfile::kLocalFiveFourHundred;
-  static_assert(kLocalBookCount == kLocalFiveFourHundredLimits.maximum_books_per_owner);
-  DeterministicMatchingCore local(instruments(kLocalBookCount), 1, kLocalFixturePartitionId, profile);
-  EXPECT_EQ(local.maximum_output_events(), 801U);
-  auto owner_context = context();
-  owner_context.partition_id = kLocalFixturePartitionId;
-  EXPECT_EQ(local.process(CoreCommand::open(owner_context, uuid(0, 0x44), 5)),
-            MatchingProcessResult::kApplied);
-  EXPECT_THROW((DeterministicMatchingCore(instruments(kLocalBookCount + 1), 1, 0, profile)),
-               std::invalid_argument);
+TEST(MatchingCapacityEnvelopeTest, DerivesCapacityFromAssignmentsBeyondFormerLimit) {
+  const auto profile = MatchingTopologyProfile::kFivePartitions;
+  const DeterministicMatchingCore local(
+      instruments(kLocalBookCount + 1), 1, kLocalFixturePartitionId, profile);
+  EXPECT_EQ(local.maximum_output_events(), (2 * (kLocalBookCount + 1)) + 1);
   EXPECT_THROW((DeterministicMatchingCore(instruments(1), 1, 5, profile)),
                std::invalid_argument);
 }
 
+TEST(MatchingCapacityEnvelopeTest, EmptyFifteenOwnerProcessesBarriersWithoutBookEvents) {
+  constexpr auto profile = MatchingTopologyProfile::kFifteenPartitions;
+  constexpr std::int32_t last_partition = kFifteenPartitionCount - 1;
+  DeterministicMatchingCore core({}, 1, last_partition, profile);
+  auto owner_context = context();
+  owner_context.partition_id = last_partition;
+  EXPECT_EQ(core.maximum_output_events(), 1U);
+  EXPECT_EQ(core.process(CoreCommand::open(owner_context, uuid(0, 0x44), kFivePartitionCount)),
+            MatchingProcessResult::kInvalidCommand);
+  EXPECT_EQ(core.process(CoreCommand::open(owner_context, uuid(0, 0x44), kFifteenPartitionCount)),
+            MatchingProcessResult::kApplied);
+  EXPECT_EQ(core.process(CoreCommand::close(owner_context, uuid(1, 0x44))),
+            MatchingProcessResult::kApplied);
+  EXPECT_TRUE(core.events().empty());
+  EXPECT_THROW((DeterministicMatchingCore({}, 1, kFifteenPartitionCount, profile)),
+               std::invalid_argument);
+}
+
 TEST(MatchingCapacityEnvelopeTest, LocalProfileChecksFiveOwnerOpenBarrier) {
-  const auto profile = MatchingTopologyProfile::kLocalFiveFourHundred;
+  const auto profile = MatchingTopologyProfile::kFivePartitions;
   DeterministicMatchingCore local(instruments(1), 1, 0, profile);
   EXPECT_EQ(local.process(CoreCommand::open(context(), uuid(0, 0x44), 5)),
             MatchingProcessResult::kApplied);
@@ -698,6 +723,8 @@ TEST(MatchingCapacityEnvelopeTest,
 #ifdef __linux__
   struct rusage usage{};
   if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    // The public Linux rusage ABI exposes ru_maxrss through a libc union.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
     peak_rss_kib = static_cast<std::uint64_t>(usage.ru_maxrss);
   }
 #endif

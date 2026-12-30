@@ -13,20 +13,17 @@ enum class MarketReferenceArtifactAction { kProceed, kStop };
 struct MarketReferenceArtifactDecision {
   MarketReferenceArtifactAction action;
   std::string reason;
+  std::string content_sha256;
 
   bool operator==(const MarketReferenceArtifactDecision &) const = default;
 };
 
-/** Validates the shared JSON artifact and its external SHA-256 before native startup. */
+/** Validates the shared JSON artifact and derives its content identity before native startup. */
 class MarketReferenceArtifactLoader {
 public:
- [[nodiscard]] MarketReferenceArtifactDecision load(
-     std::string_view artifact_json, std::string_view external_checksum,
-     std::string_view expected_trading_day) const;
-
  [[nodiscard]] static MarketReferenceArtifactDecision load(
-     std::string_view artifact_json, std::string_view external_checksum,
-     std::string_view expected_trading_day, MatchingTopologyProfile profile);
+     std::string_view artifact_json, std::string_view expected_trading_day,
+     MatchingTopologyProfile profile = MatchingTopologyProfile::kFivePartitions);
 };
 
 } // namespace simplematch::matching

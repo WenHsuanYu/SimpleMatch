@@ -1,32 +1,26 @@
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 
+#include <openssl/evp.h>
 #include <openssl/sha.h>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
-#include <ios>
 #include <limits>
 #include <memory>
-#include <nlohmann/json.hpp>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 #include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 #include "simplematch/matching/ingress/matching_command_decoder.hpp"
 #include "simplematch/matching/runtime/input_offset_ledger.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
-#include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/matching_runtime.hpp"
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 namespace simplematch::matching {
 namespace {
@@ -44,6 +38,22 @@ constexpr std::size_t kUuidThirdHyphenBytePosition = 8;
 constexpr std::size_t kUuidFourthHyphenBytePosition = 10;
 constexpr int kHexLowNibbleMask = 0x0F;
 constexpr int kHexNibbleBits = 4;
+
+const char* decode_failure_reason(MatchingCommandDecodeError error) noexcept {
+  switch (error) {
+    case MatchingCommandDecodeError::kInvalidPayload:
+      return "MATCHING_COMMAND_DECODE_INVALID_PAYLOAD";
+    case MatchingCommandDecodeError::kInvalidHeader:
+      return "MATCHING_COMMAND_DECODE_INVALID_HEADER";
+    case MatchingCommandDecodeError::kInvalidArtifactIdentity:
+      return "MATCHING_COMMAND_DECODE_INVALID_ARTIFACT_IDENTITY";
+    case MatchingCommandDecodeError::kInvalidCommand:
+      return "MATCHING_COMMAND_DECODE_INVALID_COMMAND";
+    case MatchingCommandDecodeError::kNone:
+      break;
+  }
+  return "MATCHING_COMMAND_DECODE_RESULT_UNEXPECTED";
+}
 
 bool canonical_sha256(std::string_view value) {
   return value.size() == kSha256HexLength &&
@@ -69,21 +79,12 @@ bool valid_assignment(const DirectKafkaPartitionAssignment &assignment) {
          valid_matching_partition(assignment.profile, assignment.partition);
 }
 
-std::string_view topology_profile_name(MatchingTopologyProfile profile) {
-  switch (profile) {
-    case MatchingTopologyProfile::kLocalFiveFourHundred:
-      return "LOCAL_5_400";
-  }
-  return {};
-}
-
 bool valid_identity(const PinnedMatchingIdentity &identity) {
   return canonical_artifact_identity(identity.artifact_identity) &&
          !identity.trading_session_id.empty() &&
          !identity.routing_algorithm_version.empty() &&
          canonical_image_digest(identity.matching_image_digest) &&
-         identity.command_schema_version == 1 && identity.event_schema_version == 1 &&
-         identity.event_identity_version == 1;
+         identity.command_schema_version == 1 && identity.event_schema_version == 1;
 }
 
 std::string uuid_text(const CoreUuid &value) {
@@ -105,9 +106,10 @@ std::string uuid_text(const CoreUuid &value) {
 std::optional<std::array<char, kFingerprintTextBufferLength>> payload_fingerprint(
     std::string_view value) {
   std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
-  if (SHA256(
-          reinterpret_cast<const unsigned char *>(value.data()), value.size(),
-          digest.data()) == nullptr) {
+  std::size_t digest_size{};
+  if (EVP_Q_digest(nullptr, "SHA256", nullptr, value.data(), value.size(),
+                   digest.data(), &digest_size) != 1 ||
+      digest_size != digest.size()) {
     return std::nullopt;
   }
   std::optional<std::array<char, kFingerprintTextBufferLength>> encoded{std::in_place};
@@ -118,170 +120,41 @@ std::optional<std::array<char, kFingerprintTextBufferLength>> payload_fingerprin
   return encoded;
 }
 
-nlohmann::json metadata_json(const PartitionBaselineMetadata &metadata) {
-  return {
-      {"topic", metadata.assignment.topic},
-      {"partition", metadata.assignment.partition},
-      {"topologyProfile", std::string(topology_profile_name(metadata.assignment.profile))},
-      {"artifactIdentity", metadata.identity.artifact_identity},
-      {"tradingSessionId", metadata.identity.trading_session_id},
-      {"routingAlgorithmVersion", metadata.identity.routing_algorithm_version},
-      {"matchingImageDigest", metadata.identity.matching_image_digest},
-      {"commandSchemaVersion", metadata.identity.command_schema_version},
-      {"eventSchemaVersion", metadata.identity.event_schema_version},
-      {"eventIdentityVersion", metadata.identity.event_identity_version},
-      {"openBarrierOffset", metadata.open_barrier_offset},
-      {"committedOffset", metadata.committed_offset}};
-}
-
-PartitionBaselineMetadata metadata_from_json(const nlohmann::json &value) {
-  const auto &partition = value.at("partition");
-  // A fresh Local baseline must pin its topology explicitly; never guess a legacy profile.
-  const auto profile_name = value.at("topologyProfile").get<std::string>();
-  const auto profile = parse_matching_topology_profile(profile_name);
-  if (!profile.has_value()) {
-    throw std::runtime_error("PVC baseline specifies an unsupported Matching topology profile");
-  }
-  const auto &command_schema = value.at("commandSchemaVersion");
-  const auto &event_schema = value.at("eventSchemaVersion");
-  const auto &event_identity = value.at("eventIdentityVersion");
-  const auto &open_offset = value.at("openBarrierOffset");
-  const auto &committed_offset = value.at("committedOffset");
-  const auto is_version_one = [](const nlohmann::json &encoded) {
-    return encoded.is_number_integer() && encoded == 1;
-  };
-  const auto valid_offset = [](const nlohmann::json &encoded) {
-    if (!encoded.is_number_integer()) {
-      return false;
-    }
-    if (encoded.is_number_unsigned()) {
-      return encoded.get<std::uint64_t>() <=
-             static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-    }
-    return encoded.get<std::int64_t>() >= 0;
-  };
-  if (!partition.is_number_integer() || partition < 0 ||
-      partition >= matching_topology_limits(*profile).partition_count ||
-      !is_version_one(command_schema) || !is_version_one(event_schema) ||
-      !is_version_one(event_identity) || !valid_offset(open_offset) ||
-      !valid_offset(committed_offset)) {
-    throw std::runtime_error(
-        "PVC baseline has an invalid partition, schema version, or offset");
-  }
-  const PartitionBaselineMetadata metadata{
-      .assignment = {.topic = value.at("topic").get<std::string>(),
-                     .partition = partition.get<std::int32_t>(),
-                     .profile = *profile},
-      .identity = {.artifact_identity =
-                       value.at("artifactIdentity").get<std::string>(),
-                   .trading_session_id =
-                       value.at("tradingSessionId").get<std::string>(),
-                   .routing_algorithm_version =
-                       value.at("routingAlgorithmVersion").get<std::string>(),
-                   .matching_image_digest =
-                       value.at("matchingImageDigest").get<std::string>(),
-                   .command_schema_version = command_schema.get<std::int32_t>(),
-                   .event_schema_version = event_schema.get<std::int32_t>(),
-                   .event_identity_version =
-                       event_identity.get<std::int32_t>()},
-      .open_barrier_offset = open_offset.get<std::int64_t>(),
-      .committed_offset = committed_offset.get<std::int64_t>()};
-  if (!valid_assignment(metadata.assignment) || !valid_identity(metadata.identity) ||
-      metadata.open_barrier_offset < 0 ||
-      metadata.committed_offset < metadata.open_barrier_offset ||
-      metadata.committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    throw std::runtime_error("PVC baseline assignment, identity, or source offsets are invalid");
-  }
-  return metadata;
-}
-
 } // namespace
 
-PvcBaselineMetadataStore::PvcBaselineMetadataStore(std::string file_path)
-    : file_path_(std::move(file_path)) {
-  if (file_path_.empty()) {
-    throw std::invalid_argument("baseline metadata path must not be empty");
-  }
-}
-
-std::optional<PartitionBaselineMetadata> PvcBaselineMetadataStore::load() const {
-  if (!std::filesystem::exists(file_path_)) {
-    return std::nullopt;
-  }
-  std::ifstream input(file_path_);
-  if (!input) {
-    throw std::runtime_error("PVC baseline store could not open its metadata file");
-  }
-  try {
-    nlohmann::json encoded;
-    input >> encoded;
-    return metadata_from_json(encoded);
-  } catch (const nlohmann::json::exception& failure) {
-    throw std::runtime_error(std::string("PVC baseline metadata is invalid: ") +
-                             failure.what());
-  }
-}
-
-void PvcBaselineMetadataStore::save(const PartitionBaselineMetadata &metadata) const {
-  if (!valid_assignment(metadata.assignment) || !valid_identity(metadata.identity) ||
-      metadata.open_barrier_offset < 0 ||
-      metadata.committed_offset < metadata.open_barrier_offset ||
-      metadata.committed_offset == std::numeric_limits<std::int64_t>::max()) {
-    throw std::invalid_argument("PVC baseline assignment, identity, or source offsets are invalid");
-  }
-  const std::filesystem::path destination(file_path_);
-  if (!destination.parent_path().empty()) {
-    std::filesystem::create_directories(destination.parent_path());
-  }
-  const std::filesystem::path temporary = destination.string() + ".next";
-  {
-    std::ofstream output(temporary, std::ios::trunc);
-    if (!output) {
-      throw std::runtime_error("PVC baseline store could not open its temporary metadata file");
-    }
-    output << metadata_json(metadata).dump() << '\n';
-    output.flush();
-    if (!output) {
-      throw std::runtime_error("PVC baseline store could not flush its temporary metadata file");
-    }
-  }
-  std::filesystem::rename(temporary, destination);
-}
-
+// Assignment, pinned identity, core ownership, capacity limits and optional
+// execution-time policy are required at construction.
+// NOLINTNEXTLINE(readability-function-size)
 PartitionReplayCoordinator::PartitionReplayCoordinator(
     DirectKafkaPartitionAssignment assignment, PinnedMatchingIdentity identity,
-    std::shared_ptr<const PartitionOwnershipPermit> ownership_permit,
     std::unique_ptr<DeterministicMatchingCore> core, std::size_t input_capacity,
-    std::size_t output_capacity, std::size_t maximum_distinct_commands,
-    std::size_t maximum_pending_publications)
+    std::size_t maximum_distinct_commands,
+    ExecutionTimePolicy execution_time_policy)
     : assignment_(std::move(assignment)),
       identity_(std::move(identity)),
-      ownership_permit_(std::move(ownership_permit)),
       decoder_(assignment_.profile),
-      runtime_(std::move(core), input_capacity, output_capacity,
-               ownership_permit_),
-      publication_(input_capacity, maximum_pending_publications),
-      maximum_distinct_commands_(maximum_distinct_commands) {
-  const auto limits = matching_topology_limits(assignment_.profile);
-  const bool local_capacity_invalid =
-      assignment_.profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
-      (input_capacity != limits.input_capacity ||
-       output_capacity != limits.output_capacity ||
-       maximum_distinct_commands != limits.maximum_distinct_commands ||
-       maximum_pending_publications != limits.maximum_pending_publications);
+      runtime_(std::move(core), input_capacity),
+      publication_(input_capacity, runtime_.maximum_output_events()),
+      maximum_distinct_commands_(maximum_distinct_commands),
+      execution_time_policy_(execution_time_policy) {
   if (!valid_assignment(assignment_) || !valid_identity(identity_) ||
-      ownership_permit_ == nullptr ||
-      ownership_permit_->partition_id() != assignment_.partition ||
-      maximum_distinct_commands_ == 0 || local_capacity_invalid ||
-      !publication_.can_reserve_outputs(runtime_.maximum_output_events())) {
+      maximum_distinct_commands_ == 0) {
     throw std::invalid_argument(
-        "Replay coordinator requires valid assignment, identity, ownership, "
-        "and capacity");
+        "Replay coordinator requires valid assignment, identity and capacity");
   }
 }
 
 const DirectKafkaPartitionAssignment &PartitionReplayCoordinator::assignment() const {
   return assignment_;
+}
+
+ExecutionTimePolicy PartitionReplayCoordinator::execution_time_policy() const noexcept {
+  return execution_time_policy_;
+}
+
+std::optional<std::int64_t>
+PartitionReplayCoordinator::last_committed_trade_time_ms() const noexcept {
+  return last_committed_trade_time_ms_;
 }
 
 MatchingRuntime &PartitionReplayCoordinator::runtime() {
@@ -292,31 +165,18 @@ const MatchingRuntime &PartitionReplayCoordinator::runtime() const {
   return runtime_;
 }
 
-std::shared_ptr<const PartitionOwnershipPermit>
-PartitionReplayCoordinator::ownership_permit() const {
-  return ownership_permit_;
-}
-
-bool PartitionReplayCoordinator::ownership_permitted() const {
-  return ownership_permit_->partition_id() == assignment_.partition &&
-         ownership_permit_->allows_processing();
-}
-
 PartitionReplayResult PartitionReplayCoordinator::ingest(const AssignedCommandRecord &record) {
   return ingest_internal(record, false, true);
 }
 
 PartitionReplayResult PartitionReplayCoordinator::ingest_for_threaded_writer(
-    const AssignedCommandRecord &record, bool suppress_publication) {
-  return ingest_internal(record, suppress_publication, false);
+    const AssignedCommandRecord &record) {
+  return ingest_internal(record, false, false);
 }
 
 PartitionReplayResult PartitionReplayCoordinator::continue_processing() {
   if (state_ == PartitionSessionState::kFailedClosed) {
     return PartitionReplayResult::kFailedClosed;
-  }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
   }
   if (!active_command_.has_value()) {
     return PartitionReplayResult::kAccepted;
@@ -328,24 +188,17 @@ PartitionReplayResult PartitionReplayCoordinator::drain_threaded_outputs() {
   if (state_ == PartitionSessionState::kFailedClosed) {
     return PartitionReplayResult::kFailedClosed;
   }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
   return drain_active_command_outputs();
 }
 
+// Keep ordered fail-closed admission guards before mutating command state.
+// NOLINTNEXTLINE(readability-function-size)
 PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     const AssignedCommandRecord &record, bool suppress_publication, bool process_immediately) {
   if (state_ == PartitionSessionState::kFailedClosed) {
     return PartitionReplayResult::kFailedClosed;
   }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  if (active_command_.has_value()) {
-    return PartitionReplayResult::kInputBackpressured;
-  }
-  if (atomic_publication_ && publication_.pending_input_count() != 0) {
+  if (active_command_.has_value() || publication_.pending_input_count() != 0) {
     return PartitionReplayResult::kInputBackpressured;
   }
   if (record.assignment != assignment_ || record.offset < 0 || record.key.empty() ||
@@ -359,7 +212,7 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
 
   const MatchingCommandDecodeResult decoded = decoder_.decode(record.value);
   if (!decoded.accepted()) {
-    return fail_closed("MATCHING_COMMAND_DECODE_FAILED");
+    return fail_closed(decode_failure_reason(decoded.error));
   }
   if (record.key != uuid_text(decoded.command.command_id)) {
     return fail_closed("MATCHING_COMMAND_KEY_MISMATCH");
@@ -380,10 +233,10 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
     if (observed->second != *fingerprint) {
       return fail_closed("MATCHING_COMMAND_IDENTITY_CONFLICT");
     }
-    return admit_duplicate(record.offset, decoded.command.context);
+    return admit_duplicate(record.offset, suppress_publication);
   }
   const auto admission =
-      admit_distinct(record.offset, decoded, command_identity, *fingerprint,
+      admit_distinct(record.offset, decoded, *fingerprint,
                      suppress_publication);
   return admission == PartitionReplayResult::kAccepted && process_immediately
              ? drive_active_command()
@@ -391,14 +244,13 @@ PartitionReplayResult PartitionReplayCoordinator::ingest_internal(
 }
 
 PartitionReplayResult PartitionReplayCoordinator::admit_duplicate(
-    std::int64_t offset, const MatchingCommandContext& context) {
+    std::int64_t offset, bool suppress_publication) {
   if (!publication_.has_input_capacity()) {
     return PartitionReplayResult::kInputBackpressured;
   }
   const auto input_sequence = runtime_.reserve_input_sequence();
   if (!input_sequence.has_value()) {
-    return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
-                                 : PartitionReplayResult::kOwnershipDenied;
+    return PartitionReplayResult::kInputBackpressured;
   }
   if (publication_.append_sequence(*input_sequence, offset) !=
       InputLedgerResult::kAccepted) {
@@ -407,16 +259,19 @@ PartitionReplayResult PartitionReplayCoordinator::admit_duplicate(
   if (!accepts_next_offset(offset)) {
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
-  publication_.track_input(offset, *input_sequence, context, true);
-  if (!atomic_publication_) {
+  publication_.track_input(offset, *input_sequence, true);
+  if (suppress_publication) {
     publication_.mark_completed(*this, offset);
+    if (state_ == PartitionSessionState::kFailedClosed) {
+      return PartitionReplayResult::kFailedClosed;
+    }
   }
   return PartitionReplayResult::kDuplicate;
 }
 
 PartitionReplayResult PartitionReplayCoordinator::admit_distinct(
     std::int64_t offset, const MatchingCommandDecodeResult& decoded,
-    const CommandIdentity& command_identity, const CommandFingerprint& fingerprint,
+    const CommandFingerprint& fingerprint,
     bool suppress_publication) {
   if (command_fingerprints_.size() == maximum_distinct_commands_) {
     return fail_closed("MATCHING_COMMAND_DEDUPLICATION_CAPACITY_EXHAUSTED");
@@ -444,27 +299,31 @@ PartitionReplayResult PartitionReplayCoordinator::admit_distinct(
   if (!publication_.has_input_capacity()) {
     return PartitionReplayResult::kInputBackpressured;
   }
-  const auto input_sequence = runtime_.submit(decoded.command);
-  if (!input_sequence.has_value()) {
-    return ownership_permitted() ? PartitionReplayResult::kInputBackpressured
-                                 : PartitionReplayResult::kOwnershipDenied;
+  const auto input_sequence = runtime_.next_input_sequence();
+  if (!input_sequence.has_value() || !runtime_.can_submit()) {
+    return PartitionReplayResult::kInputBackpressured;
   }
   if (publication_.append_sequence(*input_sequence, offset) !=
       InputLedgerResult::kAccepted) {
     return fail_closed("MATCHING_INPUT_LEDGER_APPEND_FAILED");
   }
 
-  command_fingerprints_.emplace(command_identity, fingerprint);
+  command_fingerprints_.emplace(
+      CommandIdentity{decoded.command.command_id.bytes}, fingerprint);
   if (!accepts_next_offset(offset)) {
     return fail_closed("ASSIGNED_COMMAND_OFFSET_GAP");
   }
-  publication_.track_input(offset, *input_sequence, decoded.command.context, false);
+  publication_.track_input(offset, *input_sequence, false);
   active_command_ = ActiveCommand{.input_sequence = *input_sequence,
                                   .input_offset = offset,
                                   .context = decoded.command.context,
                                   .type = decoded.command.type,
                                   .suppress_publication = suppress_publication,
                                   .output_count = 0};
+  const auto submitted = runtime_.submit(decoded.command);
+  if (!submitted.has_value() || *submitted != *input_sequence) {
+    return fail_closed("MATCHING_INPUT_RING_SUBMIT_FAILED");
+  }
   return PartitionReplayResult::kAccepted;
 }
 
@@ -472,21 +331,19 @@ PartitionReplayResult PartitionReplayCoordinator::drive_active_command() {
   if (state_ == PartitionSessionState::kFailedClosed) {
     return PartitionReplayResult::kFailedClosed;
   }
-  if (!ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
   if (!active_command_.has_value()) {
     return PartitionReplayResult::kAccepted;
   }
-  const MatchingRuntimeStep step = runtime_.process_one();
+  const auto result = runtime_.process_one();
+  if (const auto* rejection = std::get_if<MatchingProcessResult>(&result)) {
+    return fail_closed(matching_core_rejection_reason(*rejection));
+  }
+  const auto step = std::get<MatchingRuntimeStep>(result);
   if (step == MatchingRuntimeStep::kOutputBackpressured) {
     return PartitionReplayResult::kOutputBackpressured;
   }
-  if (step == MatchingRuntimeStep::kOwnershipDenied) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  if (step == MatchingRuntimeStep::kCoreRejected || step == MatchingRuntimeStep::kNoInput) {
-    return fail_closed("MATCHING_CORE_REJECTED_COMMAND");
+  if (step == MatchingRuntimeStep::kNoInput) {
+    return fail_closed("MATCHING_RUNTIME_NO_INPUT");
   }
 
   return drain_active_command_outputs();
@@ -533,143 +390,98 @@ PartitionReplayResult PartitionReplayCoordinator::queue_active_event(
   }
   ++active.output_count;
   if (active.suppress_publication) {
+    if (execution_time_policy_ == ExecutionTimePolicy::kEnforceMonotonic) {
+      replay_expected_events_.push_back(ExpectedReplayEvent{
+          .source_input_offset = active.input_offset,
+          .output_index = event.event.output_index,
+          .source_command_id = event.event.source_command_id,
+          .type = event.event.type});
+    }
     return PartitionReplayResult::kAccepted;
+  }
+  if (event.event.type == CoreEventType::kTradeExecuted) {
+    if (!event.event.executed_at_unix_ms.has_value() ||
+        *event.event.executed_at_unix_ms < 0) {
+      return fail_closed("MATCHING_EXECUTION_TIME_INVALID");
+    }
+    if (execution_time_policy_ == ExecutionTimePolicy::kEnforceMonotonic) {
+      const auto floor = pending_trade_time_high_water_ms_.has_value()
+                             ? pending_trade_time_high_water_ms_
+                             : last_committed_trade_time_ms_;
+      if (floor.has_value() && *event.event.executed_at_unix_ms < *floor) {
+        return fail_closed("MATCHING_EXECUTION_TIME_REGRESSION");
+      }
+      pending_trade_time_high_water_ms_ = event.event.executed_at_unix_ms;
+    }
   }
   if (publication_.publication_full()) {
     return fail_closed("MATCHING_PUBLICATION_CAPACITY_EXHAUSTED");
   }
-  const auto encoded = event_encoder_.encode(active.context, active.input_offset, event.event);
+  const auto encoded = MatchingEventEncoder::encode(active.context, active.input_offset, event.event);
   if (!encoded.has_value()) {
     return fail_closed("MATCHING_EVENT_ENCODING_FAILED");
   }
-  return publication_.enqueue(*this, *encoded);
+  publication_.enqueue(*encoded);
+  return PartitionReplayResult::kAccepted;
 }
 
 PartitionReplayResult PartitionReplayCoordinator::complete_active_command(
     ActiveCommand& active) {
+  const bool committed_replay = active.suppress_publication;
   const auto expected_output_count =
-      active.suppress_publication ? 0 : active.output_count;
-  publication_.seal_input(active.input_offset, expected_output_count);
+      committed_replay ? 0 : active.output_count;
+  if (!publication_.seal_input(active.input_offset, expected_output_count)) {
+    return fail_closed("MATCHING_PENDING_INPUT_MISSING");
+  }
   if (active.type == CoreCommandType::kOpenBarrier ||
       active.type == CoreCommandType::kCloseBarrier) {
-    if (atomic_publication_) {
+    if (!committed_replay) {
       pending_atomic_barrier_ = active.type;
     } else if (active.type == CoreCommandType::kOpenBarrier) {
       state_ = PartitionSessionState::kOpen;
-      open_barrier_offset_ = active.input_offset;
     } else {
       state_ = PartitionSessionState::kClosed;
     }
   }
   const auto completed_input_offset = active.input_offset;
   active_command_.reset();
-  if (expected_output_count == 0 && !atomic_publication_) {
+  if (committed_replay) {
     publication_.mark_completed(*this, completed_input_offset);
+    if (state_ == PartitionSessionState::kFailedClosed) {
+      return PartitionReplayResult::kFailedClosed;
+    }
   }
   return PartitionReplayResult::kAccepted;
 }
 
-std::optional<MatchingEventRecord>
-PartitionReplayCoordinator::next_unacknowledged_publication() const {
-  auto offer = publication_.next_publication(*this);
-  if (!offer.has_value()) {
-    return std::nullopt;
-  }
-  return std::move(offer->record);
-}
-
-bool PartitionReplayCoordinator::publication_retry_pending() const noexcept {
-  return publication_.publication_retry_pending();
-}
-
-std::optional<std::uint64_t> PartitionReplayCoordinator::publication_id_for(
-    std::int64_t input_offset, std::int32_t output_index) const {
-  const auto id = publication_.publication_id_for(input_offset, output_index);
-  return id.has_value() ? std::optional{id->value} : std::nullopt;
-}
-
-PartitionReplayResult PartitionReplayCoordinator::mark_publication_submitted(
-    std::int64_t input_offset, std::int32_t output_index,
-    std::uint64_t publication_id) {
-  return publication_.mark_publication_submitted(
-      *this, input_offset, output_index,
-      PartitionPublicationLifecycle::PublicationId{publication_id});
-}
-
-PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
-    std::int64_t input_offset, std::int32_t output_index) {
-  return publication_.acknowledge_published(*this, input_offset, output_index);
-}
-
-PartitionReplayResult PartitionReplayCoordinator::acknowledge_published(
-    std::uint64_t publication_id, MatchingPublicationDelivery delivery) {
-  return publication_.acknowledge_published(
-      *this, PartitionPublicationLifecycle::PublicationId{publication_id},
-      delivery);
-}
-
-std::optional<std::int64_t> PartitionReplayCoordinator::next_commit_offset()
-    const {
-  const auto offset = publication_.next_commit_offset(*this);
-  return offset.has_value() ? std::optional{offset->value} : std::nullopt;
-}
-
-bool PartitionReplayCoordinator::acknowledge_commit(std::int64_t next_offset) {
-  return publication_.acknowledge_commit(
-      *this, PartitionPublicationLifecycle::KafkaNextOffset{next_offset});
-}
-
-void PartitionReplayCoordinator::enable_atomic_publication() {
-  if (atomic_publication_ || active_command_ ||
-      publication_.pending_input_count() != 0 ||
-      publication_.pending_publication_count() != 0) {
-    throw std::logic_error("Atomic Matching publication must be selected before admission");
-  }
-  atomic_publication_ = true;
-}
-
 std::optional<PartitionReplayCoordinator::AtomicCommandBatch>
 PartitionReplayCoordinator::sealed_atomic_command() const {
-  return atomic_publication_ ? publication_.sealed_atomic_command(*this) : std::nullopt;
+  return publication_.sealed_atomic_command(*this);
 }
 
 bool PartitionReplayCoordinator::acknowledge_atomic_commit(std::int64_t source_offset) {
-  if (!atomic_publication_ || source_offset == std::numeric_limits<std::int64_t>::max() ||
-      !publication_.acknowledge_atomic_batch(*this, source_offset) ||
-      !acknowledge_commit(source_offset + 1)) {
+  if (source_offset == std::numeric_limits<std::int64_t>::max() ||
+      !publication_.acknowledge_atomic_batch(*this, source_offset)) {
     return false;
   }
   if (pending_atomic_barrier_ == CoreCommandType::kOpenBarrier) {
     state_ = PartitionSessionState::kOpen;
-    open_barrier_offset_ = source_offset;
   } else if (pending_atomic_barrier_ == CoreCommandType::kCloseBarrier) {
     state_ = PartitionSessionState::kClosed;
   }
   pending_atomic_barrier_.reset();
+  if (pending_trade_time_high_water_ms_.has_value()) {
+    last_committed_trade_time_ms_ = pending_trade_time_high_water_ms_;
+    pending_trade_time_high_water_ms_.reset();
+  }
   return true;
-}
-
-std::optional<PartitionBaselineMetadata> PartitionReplayCoordinator::baseline_metadata() const {
-  if (!open_barrier_offset_.has_value()) {
-    return std::nullopt;
-  }
-  const auto committed_offset = publication_.committed_offset();
-  if (!committed_offset.has_value()) {
-    return std::nullopt;
-  }
-  return PartitionBaselineMetadata{
-      .assignment = assignment_,
-      .identity = identity_,
-      .open_barrier_offset = *open_barrier_offset_,
-      .committed_offset = *committed_offset};
 }
 
 PartitionReplayStatus PartitionReplayCoordinator::status() const {
   return {.state = state_,
-          .ownership = ownership_permit_->status(),
           .highest_contiguous_completed_offset =
               publication_.highest_contiguous_completed_offset(),
-          .next_commit_offset = next_commit_offset(),
+          .next_commit_offset = publication_.next_commit_offset(*this),
           .pending_input_count = publication_.pending_input_count(),
           .pending_publication_count = publication_.pending_publication_count(),
           .maximum_pending_publications = publication_.maximum_pending_publications(),
@@ -708,7 +520,6 @@ bool PartitionReplayCoordinator::accepts_open_barrier(
     const MatchingCommandDecodeResult &decoded) const {
   return decoded.metadata.command_schema_version == identity_.command_schema_version &&
          decoded.metadata.event_schema_version == identity_.event_schema_version &&
-         decoded.metadata.event_identity_version == identity_.event_identity_version &&
          decoded.metadata.matching_image_digest == identity_.matching_image_digest;
 }
 
@@ -725,60 +536,13 @@ bool PartitionReplayCoordinator::accepts_next_offset(std::int64_t offset) {
 }
 
 PartitionReplayResult PartitionReplayCoordinator::fail_closed(std::string reason) {
-  state_ = PartitionSessionState::kFailedClosed;
-  failure_reason_ = std::move(reason);
+  record_runtime_failure(std::move(reason));
   return PartitionReplayResult::kFailedClosed;
 }
 
 PartitionReplayResult PartitionReplayCoordinator::fail_retention(std::string reason) {
-  state_ = PartitionSessionState::kFailedClosed;
-  failure_reason_ = std::move(reason);
+  record_runtime_failure(std::move(reason));
   return PartitionReplayResult::kRetentionInsufficient;
-}
-
-DirectPartitionRuntimeDriver::DirectPartitionRuntimeDriver(
-    DirectPartitionKafkaConsumer &consumer, PartitionReplayCoordinator &coordinator)
-    : consumer_(consumer), coordinator_(coordinator) {}
-
-bool DirectPartitionRuntimeDriver::start() {
-  if (!coordinator_.ownership_permitted()) {
-    return false;
-  }
-  consumer_.assign(coordinator_.assignment());
-  pending_threaded_record_.reset();
-  return true;
-}
-
-PartitionReplayResult DirectPartitionRuntimeDriver::poll_once() {
-  if (!coordinator_.ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  const auto record = consumer_.poll();
-  return record.has_value() ? coordinator_.ingest(*record) : coordinator_.continue_processing();
-}
-
-PartitionReplayResult DirectPartitionRuntimeDriver::poll_once_threaded() {
-  if (!coordinator_.ownership_permitted()) {
-    return PartitionReplayResult::kOwnershipDenied;
-  }
-  if (!pending_threaded_record_.has_value()) {
-    pending_threaded_record_ = consumer_.poll();
-  }
-  if (!pending_threaded_record_.has_value()) {
-    return PartitionReplayResult::kAccepted;
-  }
-  const auto result =
-      coordinator_.ingest_for_threaded_writer(*pending_threaded_record_);
-  if (result != PartitionReplayResult::kInputBackpressured &&
-      result != PartitionReplayResult::kOutputBackpressured &&
-      result != PartitionReplayResult::kOwnershipDenied) {
-    pending_threaded_record_.reset();
-  }
-  return result;
-}
-
-bool DirectPartitionRuntimeDriver::commit_completed_synchronously() {
-  return coordinator_.commit_completed(consumer_);
 }
 
 } // namespace simplematch::matching

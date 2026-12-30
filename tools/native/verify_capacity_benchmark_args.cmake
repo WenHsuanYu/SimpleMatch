@@ -24,12 +24,12 @@ endforeach()
 
 execute_process(
     COMMAND "${BENCHMARK_EXECUTABLE}"
-            --warmup 1 --iterations 1 --maximum-resting-orders 1025
+            --warmup 1 --iterations 1 --maximum-resting-orders 2147483647
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error
     TIMEOUT 5)
 if(NOT "${result}" STREQUAL "2" OR
-   NOT "${error}" MATCHES "--maximum-resting-orders exceeds Local capacity")
-  message(FATAL_ERROR "Over-capacity benchmark must reject before construction: ${error}")
+   NOT "${error}" MATCHES "matching output capacity is invalid or too large")
+  message(FATAL_ERROR "Unrepresentable output capacity must reject before allocation: ${error}")
 endif()

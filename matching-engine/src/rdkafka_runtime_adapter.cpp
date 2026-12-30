@@ -1,8 +1,10 @@
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
 
 #include <librdkafka/rdkafkacpp.h>
+#include <fmt/format.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -20,7 +22,6 @@
 #include <vector>
 
 #include "simplematch/matching/config/matching_topology_profile.hpp"
-#include "simplematch/matching/disruptor/spsc_channel.hpp"
 #include "simplematch/matching/runtime/matching_event_encoder.hpp"
 #include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
@@ -35,6 +36,7 @@ using KafkaTopic = std::unique_ptr<RdKafka::Topic>;
 using KafkaPartition = std::unique_ptr<RdKafka::TopicPartition>;
 using KafkaMessage = std::unique_ptr<RdKafka::Message>;
 constexpr auto kMinimumOffsetQueryTimeout = std::chrono::milliseconds(1000);
+constexpr auto kTopicMetadataTimeout = std::chrono::milliseconds(10'000);
 constexpr std::size_t kMaximumOffsetQueryAttempts = 5;
 constexpr std::size_t kMaximumRetainedBatchIdlePolls = 1000;
 
@@ -162,8 +164,8 @@ struct RdkafkaDirectPartitionKafkaConsumer::Implementation {
 };
 
 RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
-    std::string bootstrap_servers,
-    std::string consumer_group,
+    const std::string& bootstrap_servers,
+    const std::string& consumer_group,
     std::chrono::milliseconds poll_timeout)
     : implementation_(std::make_unique<Implementation>()), poll_timeout_(poll_timeout) {
   if (bootstrap_servers.empty() || consumer_group.empty() ||
@@ -177,7 +179,7 @@ RdkafkaDirectPartitionKafkaConsumer::RdkafkaDirectPartitionKafkaConsumer(
   set_required_configuration(configuration.get(), "group.id", consumer_group);
   set_required_configuration(configuration.get(), "enable.auto.commit", "false");
   set_required_configuration(configuration.get(), "enable.auto.offset.store", "false");
-  set_required_configuration(configuration.get(), "auto.offset.reset", "earliest");
+  set_required_configuration(configuration.get(), "auto.offset.reset", "error");
   set_required_configuration(configuration.get(), "isolation.level",
                              "read_committed");
   set_required_configuration(configuration.get(), "allow.auto.create.topics", "false");
@@ -193,39 +195,68 @@ RdkafkaDirectPartitionKafkaConsumer::~RdkafkaDirectPartitionKafkaConsumer() {
   }
 }
 
-bool RdkafkaDirectPartitionKafkaConsumer::finish_for_handover() {
-  if (implementation_->consumer == nullptr ||
-      implementation_->consumer->close() != RdKafka::ERR_NO_ERROR) {
-    return false;
+void RdkafkaDirectPartitionKafkaConsumer::validate_topic_topology(
+    const std::string& topic, MatchingTopologyProfile profile,
+    std::chrono::milliseconds timeout) {
+  const auto count = matching_partition_count(profile);
+  if (implementation_->consumer == nullptr || topic.empty() || count == 0 ||
+      !valid_librdkafka_timeout(timeout)) {
+    throw std::invalid_argument("Matching topic metadata requires a consumer and topology");
   }
-  implementation_->consumer.reset();
-  assignment_.reset();
-  return true;
+  std::string error;
+  const KafkaTopic handle(
+      RdKafka::Topic::create(implementation_->consumer.get(), topic, nullptr, error));
+  if (handle == nullptr) {
+    throw std::runtime_error("Cannot inspect Matching Kafka topic " + topic + ": " + error);
+  }
+  RdKafka::Metadata* raw = nullptr;
+  const auto result = implementation_->consumer->metadata(
+      false, handle.get(), &raw, static_cast<int>(timeout.count()));
+  const std::unique_ptr<RdKafka::Metadata> metadata(raw);
+  if (result != RdKafka::ERR_NO_ERROR || metadata == nullptr || metadata->topics() == nullptr) {
+    throw std::runtime_error("Cannot read Matching Kafka topic metadata: " + kafka_error(result));
+  }
+  const auto& topics = *metadata->topics();
+  if (topics.size() != 1 || topics.front() == nullptr ||
+      topics.front()->topic() != topic || topics.front()->err() != RdKafka::ERR_NO_ERROR ||
+      topics.front()->partitions() == nullptr ||
+      topics.front()->partitions()->size() != static_cast<std::size_t>(count)) {
+    throw std::runtime_error("Matching Kafka partition count mismatch: " + topic);
+  }
+  std::array<bool, kFifteenPartitionCount> observed{};
+  for (const auto* partition : *topics.front()->partitions()) {
+    if (partition == nullptr || partition->err() != RdKafka::ERR_NO_ERROR ||
+        partition->id() < 0 || partition->id() >= count ||
+        std::exchange(observed.at(static_cast<std::size_t>(partition->id())), true)) {
+      throw std::runtime_error("Matching Kafka partition metadata invalid: " + topic);
+    }
+  }
 }
 
 void RdkafkaDirectPartitionKafkaConsumer::assign(
     const DirectKafkaPartitionAssignment &assignment) {
   if (implementation_->consumer == nullptr) {
-    throw std::logic_error("Matching Kafka consumer was closed for handover");
+    throw std::logic_error("Matching Kafka consumer is unavailable");
   }
   checked_partition(assignment.partition, assignment.profile);
   if (assignment.topic.empty()) {
     throw std::invalid_argument("Matching Kafka assignment topic must not be empty");
   }
-  auto partition = new_partition(assignment.topic, assignment.partition,
-                                 RdKafka::Topic::OFFSET_STORED);
-  std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
-  const auto error = implementation_->consumer->assign(partitions);
-  if (error != RdKafka::ERR_NO_ERROR) {
-    throw std::runtime_error("Kafka consumer could not assign the Matching partition: " +
-                             kafka_error(error));
+  if (assignment_.has_value()) {
+    const auto error = implementation_->consumer->unassign();
+    if (error != RdKafka::ERR_NO_ERROR) {
+      throw std::runtime_error("Kafka consumer could not unassign the Matching partition: " +
+                               kafka_error(error));
+    }
   }
+  // Pin the logical partition before querying its stable committed boundary.
+  // Fetching begins only when seek explicitly assigns the validated offset.
   assignment_ = assignment;
 }
 
 std::optional<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::poll() {
   if (implementation_->consumer == nullptr) {
-    throw std::logic_error("Matching Kafka consumer was closed for handover");
+    throw std::logic_error("Matching Kafka consumer is unavailable");
   }
   const auto timeout = static_cast<int>(poll_timeout_.count());
   KafkaMessage message(implementation_->consumer->consume(timeout));
@@ -260,22 +291,6 @@ std::optional<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::poll()
       .value = std::string(static_cast<const char*>(message->payload()),
                            message->len())};
   return record;
-}
-
-void RdkafkaDirectPartitionKafkaConsumer::commit_synchronously(std::int64_t next_offset) {
-  if (implementation_->consumer == nullptr || !assignment_.has_value()) {
-    throw std::logic_error("Assign the Matching Kafka partition before committing its offset");
-  }
-  auto partition = new_partition(assignment_->topic,
-                                 checked_partition(assignment_->partition,
-                                                   assignment_->profile),
-                                 checked_offset(next_offset));
-  std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
-  const auto error = implementation_->consumer->commitSync(partitions);
-  if (error != RdKafka::ERR_NO_ERROR) {
-    throw std::runtime_error("Kafka consumer could not commit the Matching offset: " +
-                             kafka_error(error));
-  }
 }
 
 DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
@@ -337,9 +352,11 @@ DirectKafkaPartitionOffsets RdkafkaDirectPartitionKafkaConsumer::offsets() {
 }
 
 std::vector<AssignedCommandRecord> RdkafkaDirectPartitionKafkaConsumer::read_retained_batch(
-    std::int64_t first_offset,
-    std::int64_t end_offset,
+    RecordOffset first,
+    RecoveryNextOffset end,
     std::size_t maximum_records) {
+  const auto first_offset = first.value;
+  const auto end_offset = end.value;
   if (first_offset < 0 || end_offset < first_offset || maximum_records == 0) {
     throw std::invalid_argument("invalid Matching Kafka retained range");
   }
@@ -386,328 +403,26 @@ void RdkafkaDirectPartitionKafkaConsumer::seek(std::int64_t next_offset) {
                                  checked_partition(assignment_->partition,
                                                    assignment_->profile),
                                  checked_offset(next_offset));
-  const auto error = implementation_->consumer->seek(
-      *partition, static_cast<int>(poll_timeout_.count()));
+  // Native manual assignment starts fetching at the caller-authorized offset.
+  std::vector<RdKafka::TopicPartition*> partitions{partition.get()};
+  const auto error = implementation_->consumer->assign(partitions);
   if (error != RdKafka::ERR_NO_ERROR) {
     throw std::runtime_error("Kafka consumer could not seek to the Matching offset: " +
                              kafka_error(error));
   }
 }
 
-struct DeliveryContext;
-
-struct DeliveryCompletion {
-  std::uint64_t publication_id{};
-  MatchingPublicationDelivery delivery{MatchingPublicationDelivery::kFatal};
-  DeliveryContext *context{};
-};
-
-class DeliveryState {
- public:
-  explicit DeliveryState(std::size_t capacity) : completions(capacity) {}
-
- private:
-  friend class RdkafkaMatchingEventPublisher;
-  friend void delivery_report(RdKafka::Message& message);
-
-  // Delivery callbacks run on the thread polling/flushing this producer.
-  // The publisher's driver owns that polling thread and completion consumer.
-  disruptor::DisruptorSpscChannel<DeliveryCompletion> completions;
-  // A full completion channel violates the in-flight context bound. Preserve
-  // the first missing callback so the coordinator fails closed without an ACK.
-  std::atomic<DeliveryContext*> first_lost_context;
-  bool fatal_reported{};  // Written only by the completion consumer.
-};
-
-struct DeliveryContext {
-  std::uint64_t publication_id{};
-  std::atomic<bool> occupied;
-  DeliveryState *state{};
-};
-
-MatchingPublicationDelivery delivery_status(const RdKafka::Message& message) {
-  if (message.err() == RdKafka::ERR_NO_ERROR ||
-      message.err() == RdKafka::ERR__FATAL) {
-    return message.err() == RdKafka::ERR__FATAL
-               ? MatchingPublicationDelivery::kFatal
-               : MatchingPublicationDelivery::kPersisted;
-  }
-  return message.status() == RdKafka::Message::MSG_STATUS_POSSIBLY_PERSISTED
-             ? MatchingPublicationDelivery::kPossiblyPersisted
-             : MatchingPublicationDelivery::kNotPersisted;
-}
-
-void delivery_report(RdKafka::Message& message) {
-  auto* context = static_cast<DeliveryContext*>(message.msg_opaque());
-  if (context == nullptr || context->state == nullptr) {
-    return;
-  }
-  DeliveryState &state = *context->state;
-  if (!state.completions.try_push(
-          DeliveryCompletion{.publication_id = context->publication_id,
-                             .delivery = delivery_status(message),
-                             .context = context})) {
-    DeliveryContext *expected = nullptr;
-    static_cast<void>(state.first_lost_context.compare_exchange_strong(
-        expected, context, std::memory_order_release, std::memory_order_relaxed));
-  }
-}
-
-class KafkaDeliveryReport final : public RdKafka::DeliveryReportCb {
- public:
-  void dr_cb(RdKafka::Message& message) override { delivery_report(message); }
-};
-
-struct RdkafkaMatchingEventPublisher::Implementation {
- public:
-  explicit Implementation(std::size_t maximum_in_flight)
-      : delivery_state(maximum_in_flight), contexts(maximum_in_flight) {
-    for (auto &context : contexts) {
-      context.state = &delivery_state;
-    }
-  }
-
- private:
-  friend class RdkafkaMatchingEventPublisher;
-
-  DeliveryState delivery_state;
-  std::vector<DeliveryContext> contexts;
-  KafkaDeliveryReport delivery_callback;
-  // Keep the callback and its contexts alive until the producer is destroyed.
-  KafkaProducer producer;
-  KafkaTopic topic;
-  std::size_t next_context{};
-  std::uint64_t next_synchronous_id{1};
-};
-
-bool power_of_two(std::size_t value) {
-  return value != 0 && (value & (value - 1)) == 0;
-}
-
-RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
-    // This by-value parameter preserves the existing 4-argument ABI.
-    // NOLINTNEXTLINE(performance-unnecessary-value-param)
-    std::string bootstrap_servers,
-    std::string topic,
-    std::chrono::milliseconds flush_timeout,
-    std::size_t maximum_in_flight)
-    : RdkafkaMatchingEventPublisher(
-          bootstrap_servers, std::move(topic), flush_timeout,
-          maximum_in_flight,
-          MatchingTopologyProfile::kLocalFiveFourHundred) {}
-
-RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
-    const std::string &bootstrap_servers,
-    std::string topic,
-    std::chrono::milliseconds flush_timeout,
-    MatchingTopologyProfile profile)
-    : RdkafkaMatchingEventPublisher(
-          bootstrap_servers, std::move(topic), flush_timeout,
-          kDefaultMaximumInFlight, profile) {}
-
-RdkafkaMatchingEventPublisher::RdkafkaMatchingEventPublisher(
-    const std::string &bootstrap_servers,
-    std::string topic,
-    std::chrono::milliseconds flush_timeout,
-    std::size_t maximum_in_flight,
-    MatchingTopologyProfile profile)
-    : implementation_(
-          power_of_two(maximum_in_flight)
-              ? std::make_unique<Implementation>(maximum_in_flight)
-              : nullptr),
-      topic_(std::move(topic)),
-      flush_timeout_(flush_timeout),
-      maximum_in_flight_(maximum_in_flight),
-      profile_(profile) {
-  if (bootstrap_servers.empty() || topic_.empty() ||
-      !valid_librdkafka_timeout(flush_timeout_) || implementation_ == nullptr) {
-    throw std::invalid_argument(
-        "Kafka publisher requires brokers, topic, and flush timeout between 1 "
-        "and INT_MAX milliseconds");
-  }
-  auto configuration = new_configuration();
-  std::string error;
-  if (configuration->set("dr_cb", &implementation_->delivery_callback, error) !=
-      RdKafka::Conf::CONF_OK) {
-    throw std::invalid_argument(
-        "invalid Kafka delivery callback configuration: " + error);
-  }
-  set_required_configuration(configuration.get(), "bootstrap.servers", bootstrap_servers);
-  set_required_configuration(configuration.get(), "enable.idempotence", "true");
-  set_required_configuration(configuration.get(), "acks", "all");
-  set_required_configuration(configuration.get(), "allow.auto.create.topics", "false");
-  set_required_configuration(
-      configuration.get(), "queue.buffering.max.messages", std::to_string(maximum_in_flight_));
-
-  implementation_->producer =
-      new_producer(configuration, "librdkafka could not create a Kafka producer: ");
-  implementation_->topic.reset(RdKafka::Topic::create(
-      implementation_->producer.get(), topic_, nullptr, error));
-  if (implementation_->topic == nullptr) {
-    throw std::runtime_error("librdkafka could not create the Matching Event topic handle: " +
-                             error);
-  }
-}
-
-RdkafkaMatchingEventPublisher::~RdkafkaMatchingEventPublisher() {
-  if (implementation_ != nullptr && implementation_->producer != nullptr) {
-    static_cast<void>(implementation_->producer->flush(
-        static_cast<int>(flush_timeout_.count())));
-    implementation_->topic.reset();
-    implementation_->producer.reset();
-  }
-}
-
-bool RdkafkaMatchingEventPublisher::finish_for_handover() {
-  if (implementation_->producer == nullptr ||
-      implementation_->producer->flush(static_cast<int>(flush_timeout_.count())) !=
-          RdKafka::ERR_NO_ERROR ||
-      implementation_->delivery_state.first_lost_context.load(std::memory_order_acquire) !=
-          nullptr ||
-      implementation_->delivery_state.completions.size() != 0 ||
-      std::any_of(implementation_->contexts.begin(), implementation_->contexts.end(),
-                  [](const DeliveryContext& context) {
-                    return context.occupied.load(std::memory_order_acquire);
-                  })) {
-    return false;
-  }
-  // The producer must not outlive the Lease release. The destructor then has
-  // no remaining Kafka work to silently flush after successor acquisition.
-  implementation_->topic.reset();
-  implementation_->producer.reset();
-  return true;
-}
-
-bool RdkafkaMatchingEventPublisher::publish(const MatchingEventRecord &record) {
-  if (implementation_->producer == nullptr) {
-    return false;
-  }
-  if (implementation_->delivery_state.first_lost_context.load(std::memory_order_acquire) !=
-      nullptr) {
-    return false;
-  }
-  const bool another_publication_in_flight = std::any_of(
-      implementation_->contexts.begin(), implementation_->contexts.end(),
-      [](const DeliveryContext &context) {
-        return context.occupied.load(std::memory_order_acquire);
-      });
-  if (another_publication_in_flight || implementation_->delivery_state.completions.size() != 0) {
-    return false;
-  }
-  if (implementation_->next_synchronous_id == std::numeric_limits<std::uint64_t>::max()) {
-    return false;
-  }
-  const auto id = implementation_->next_synchronous_id++;
-  if (submit_async(record, id) != MatchingPublicationSubmitResult::kSubmitted) {
-    return false;
-  }
-  if (implementation_->producer->flush(
-          static_cast<int>(flush_timeout_.count())) != RdKafka::ERR_NO_ERROR) {
-    return false;
-  }
-  if (implementation_->delivery_state.first_lost_context.load(std::memory_order_acquire) !=
-      nullptr) {
-    return false;
-  }
-  while (const auto completion = next_completion()) {
-    if (completion->publication_id == id) {
-      return completion->delivery == MatchingPublicationDelivery::kPersisted;
-    }
-  }
-  return false;
-}
-
-MatchingPublicationSubmitResult RdkafkaMatchingEventPublisher::submit_async(
-    const MatchingEventRecord &record, std::uint64_t publication_id) {
-  if (implementation_->producer == nullptr) {
-    return MatchingPublicationSubmitResult::kFailedClosed;
-  }
-  if (implementation_->delivery_state.first_lost_context.load(std::memory_order_acquire) !=
-      nullptr) {
-    return MatchingPublicationSubmitResult::kFailedClosed;
-  }
-  checked_partition(record.partition_id, profile_);
-  if (record.key.empty() || record.value.empty()) {
-    throw std::invalid_argument("Matching Event publication requires a key and value");
-  }
-  DeliveryContext *context = nullptr;
-  for (std::size_t attempt = 0; attempt < implementation_->contexts.size(); ++attempt) {
-    const std::size_t index =
-        (implementation_->next_context + attempt) % implementation_->contexts.size();
-    if (!implementation_->contexts[index].occupied.load(std::memory_order_acquire)) {
-      context = &implementation_->contexts[index];
-      implementation_->next_context = (index + 1) % implementation_->contexts.size();
-      break;
-    }
-  }
-  if (context == nullptr) {
-    return MatchingPublicationSubmitResult::kBackpressured;
-  }
-  context->publication_id = publication_id;
-  context->occupied.store(true, std::memory_order_release);
-  // The C++ API requires a mutable payload pointer even with RK_MSG_COPY;
-  // librdkafka copies the bytes before returning and never mutates the input.
-  const auto error = implementation_->producer->produce(
-      implementation_->topic.get(), record.partition_id,
-      RdKafka::Producer::RK_MSG_COPY, const_cast<char*>(record.value.data()),
-      record.value.size(), record.key.data(), record.key.size(), context);
-  if (error != RdKafka::ERR_NO_ERROR) {
-    context->occupied.store(false, std::memory_order_release);
-    if (error == RdKafka::ERR__QUEUE_FULL) {
-      return MatchingPublicationSubmitResult::kBackpressured;
-    }
-    return error == RdKafka::ERR__FATAL
-               ? MatchingPublicationSubmitResult::kFailedClosed
-               : MatchingPublicationSubmitResult::kUnavailable;
-  }
-  return MatchingPublicationSubmitResult::kSubmitted;
-}
-
-void RdkafkaMatchingEventPublisher::service() {
-  if (implementation_->producer != nullptr) {
-    static_cast<void>(implementation_->producer->poll(0));
-  }
-}
-
-std::optional<MatchingPublicationCompletion> RdkafkaMatchingEventPublisher::next_completion() {
-  if (implementation_->producer == nullptr) {
-    return std::nullopt;
-  }
-  // Keep the failing context occupied: its ID must never be reused while the
-  // terminal callback failure is being reported to the offset coordinator.
-  DeliveryState &state = implementation_->delivery_state;
-  if (const DeliveryContext *lost = state.first_lost_context.load(std::memory_order_acquire);
-      lost != nullptr) {
-    if (state.fatal_reported) {
-      return std::nullopt;
-    }
-    state.fatal_reported = true;
-    return MatchingPublicationCompletion{
-        .publication_id = lost->publication_id,
-        .delivery = MatchingPublicationDelivery::kFatal};
-  }
-  const auto completion = state.completions.try_pop();
-  if (!completion.has_value()) {
-    return std::nullopt;
-  }
-  completion->context->occupied.store(false, std::memory_order_release);
-  return MatchingPublicationCompletion{
-      .publication_id = completion->publication_id,
-      .delivery = completion->delivery};
-}
-
 struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryReportCb {
-  enum class State { kNew, kReady, kActive, kFailed, kClosed };
+  enum class State { kNew, kReady, kActive, kFailed };
   using Deadline = std::chrono::steady_clock::time_point;
   static constexpr auto kMaximumOperationWait = std::chrono::milliseconds(1000);
   static constexpr auto kRetryBackoff = std::chrono::milliseconds(10);
   static constexpr std::size_t kMaximumInFlight = 1024;
 
   Implementation(std::string bootstrap_servers, std::string events_topic,
-                 RdkafkaDirectPartitionKafkaConsumer& source_consumer,
-                 std::shared_ptr<const PartitionOwnershipPermit> ownership)
+                 RdkafkaDirectPartitionKafkaConsumer& source_consumer)
       : brokers(std::move(bootstrap_servers)), events(std::move(events_topic)),
-        source(source_consumer), permit(std::move(ownership)) {}
+        source(source_consumer) {}
 
   [[nodiscard]] static int timeout(Deadline deadline) {
     const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -716,56 +431,117 @@ struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryRe
                                     std::min(remaining, kMaximumOperationWait)).count());
   }
 
-  [[nodiscard]] bool fail(std::string reason) {
-    if (state != State::kClosed) {
-      state = State::kFailed;
-    }
+  [[nodiscard]] bool fail(std::string_view reason, std::string_view stage) noexcept {
+    state = State::kFailed;
     if (failure.empty()) {
-      failure = std::move(reason);
+      try {
+        failure.assign(reason);
+        failure += " stage=";
+        failure += stage;
+      } catch (...) {
+        // The terminal state and any already captured reason remain primary.
+        return false;
+      }
     }
     return false;
   }
 
-  [[nodiscard]] int admit(Deadline deadline) {
+  void append_native_code(std::string_view operation, RdKafka::ErrorCode code) noexcept {
+    try {
+      failure += fmt::format(" native_operation={} code={} native_reason={}",
+                             operation, static_cast<int>(code), kafka_error(code));
+    } catch (...) {
+      // Native detail is best effort after the terminal failure.
+      return;
+    }
+  }
+
+  void append_transaction_result(std::string_view stage, const RdKafka::Error* error,
+                                 bool attempted) noexcept {
+    try {
+      if (stage == "commit") {
+        if (!attempted) {
+          failure += " native_commit=not_attempted";
+        } else {
+          failure += error == nullptr ? " native_commit=confirmed"
+                                      : " native_commit=unconfirmed";
+        }
+      } else if (attempted && error == nullptr) {
+        failure += " native_result=success";
+      }
+      if (error != nullptr) {
+        append_native_code(stage, error->code());
+        failure += fmt::format(" fatal={} retriable={} requires_abort={}",
+                               error->is_fatal(), error->is_retriable(),
+                               error->txn_requires_abort());
+      }
+    } catch (...) {
+      // Do not replace the already latched terminal failure.
+      return;
+    }
+  }
+
+  [[nodiscard]] int admit(Deadline deadline, std::string_view stage) {
     if (runtime_revoked || (runtime_permitted && !runtime_permitted())) {
-      static_cast<void>(fail("MATCHING_TRANSACTION_RUNTIME_STOPPED"));
+      static_cast<void>(fail("MATCHING_TRANSACTION_RUNTIME_STOPPED", stage));
       return 0;
     }
-    const auto admission = permit->try_begin_external_admission();
     const int wait = timeout(deadline);
-    if (!admission || wait == 0) {
-      static_cast<void>(fail("MATCHING_TRANSACTION_PERMISSION_OR_DEADLINE"));
+    if (wait == 0) {
+      static_cast<void>(fail("MATCHING_TRANSACTION_DEADLINE_EXPIRED", stage));
       return 0;
     }
     return wait;
   }
 
-  [[nodiscard]] bool continuing(Deadline deadline) {
-    if (runtime_revoked || (runtime_permitted && !runtime_permitted()) ||
-        !permit->allows_processing() || timeout(deadline) == 0) {
-      return fail("MATCHING_TRANSACTION_PERMISSION_OR_DEADLINE");
+  [[nodiscard]] bool continuing(Deadline deadline, std::string_view stage) {
+    if (runtime_revoked || (runtime_permitted && !runtime_permitted())) {
+      static_cast<void>(fail("MATCHING_TRANSACTION_RUNTIME_STOPPED", stage));
+
+    } else if (timeout(deadline) == 0) {
+      static_cast<void>(fail("MATCHING_TRANSACTION_DEADLINE_EXPIRED", stage));
+    } else if (delivery_error) {
+      static_cast<void>(fail("MATCHING_TRANSACTION_DELIVERY_FAILED", "delivery"));
+    } else {
+      return true;
     }
-    return !delivery_error || fail(kafka_error(delivery_error.value()));
+    if (delivery_error) {
+      append_native_code("delivery_report", *delivery_error);
+    }
+    return false;
   }
 
   template <typename Operation>
-  [[nodiscard]] bool transaction_operation(Deadline deadline,
-                                           const Operation& operation) {
-    while (const int wait = admit(deadline)) {
-      const std::unique_ptr<RdKafka::Error> error(operation(wait));
-      if (!continuing(deadline)) {
+  [[nodiscard]] bool transaction_operation(Deadline deadline, std::string_view stage,
+                                           const Operation& operation,
+                                           const std::atomic<bool>* shutdown_requested = nullptr) {
+    std::unique_ptr<RdKafka::Error> error;
+    while (const int wait = admit(deadline, stage)) {
+      if (shutdown_requested && shutdown_requested->load(std::memory_order_relaxed)) {
+        if (error) {
+          static_cast<void>(fail("MATCHING_TRANSACTION_INITIALIZATION_INTERRUPTED", stage));
+          append_transaction_result(stage, error.get(), true);
+        }
+        return false;
+      }
+      error.reset(operation(wait));
+      if (!continuing(deadline, stage)) {
+        append_transaction_result(stage, error.get(), true);
         return false;
       }
       if (!error) {
         return true;
       }
       if (error->is_fatal() || error->txn_requires_abort() || !error->is_retriable()) {
-        return fail(error->str());
+        static_cast<void>(fail("MATCHING_TRANSACTION_NATIVE_FAILED", stage));
+        append_transaction_result(stage, error.get(), true);
+        return false;
       }
       // Retry only this same client operation. Never retry a complete command.
       std::this_thread::sleep_for(std::min(kRetryBackoff,
           std::chrono::milliseconds(timeout(deadline))));
     }
+    append_transaction_result(stage, error.get(), error != nullptr);
     return false;
   }
 
@@ -788,7 +564,7 @@ struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryRe
                                    std::span<const MatchingEventRecord> records) const {
     if (source_offset < 0 || source_offset == std::numeric_limits<std::int64_t>::max() ||
         (next_source_offset && *next_source_offset != source_offset) ||
-        records.size() > matching_topology_limits(pinned.profile).maximum_pending_publications) {
+        std::cmp_greater(records.size(), std::numeric_limits<std::int32_t>::max())) {
       return false;
     }
     for (std::size_t index = 0; index < records.size(); ++index) {
@@ -802,15 +578,16 @@ struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryRe
     return true;
   }
 
-  [[nodiscard]] bool produce_record(const MatchingEventRecord& record, Deadline deadline) {
-    while (admit(deadline)) {
+  [[nodiscard]] bool produce_record(MatchingEventRecord& record, Deadline deadline) {
+    auto error = RdKafka::ERR_NO_ERROR;
+    while (admit(deadline, "produce")) {
       // RK_MSG_COPY owns the bytes after successful enqueue; no whole-batch
       // copy or per-event opaque context is required.
-      const auto error = producer->produce(events, record.partition_id,
-          RdKafka::Producer::RK_MSG_COPY, const_cast<char*>(record.value.data()),
+      error = producer->produce(events, record.partition_id,
+          RdKafka::Producer::RK_MSG_COPY, record.value.data(),
           record.value.size(), record.key.data(), record.key.size(), 0, nullptr);
-      if (!continuing(deadline)) {
-        return false;
+      if (!continuing(deadline, "produce")) {
+        break;
       }
       if (error == RdKafka::ERR_NO_ERROR) {
         return true;
@@ -818,43 +595,63 @@ struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryRe
       // QUEUE_FULL is a definitive local non-enqueue; no broker-ambiguous
       // delivery may be resubmitted by this application.
       if (error != RdKafka::ERR__QUEUE_FULL) {
-        return fail(kafka_error(error));
+        static_cast<void>(fail("MATCHING_TRANSACTION_NATIVE_FAILED", "produce"));
+        break;
       }
-      const int wait = admit(deadline);
+      const int wait = admit(deadline, "produce");
       if (wait == 0) {
-        return false;
+        break;
       }
       static_cast<void>(producer->poll(wait));
-      if (!continuing(deadline)) {
-        return false;
+      if (!continuing(deadline, "delivery")) {
+        break;
       }
+    }
+    if (error != RdKafka::ERR_NO_ERROR) {
+      append_native_code("produce", error);
     }
     return false;
   }
 
-  [[nodiscard]] bool stage_events(std::span<const MatchingEventRecord> records,
+  [[nodiscard]] bool stage_events(std::span<MatchingEventRecord> records,
                                   Deadline deadline) {
     delivered = 0;
     delivery_error.reset();
-    if (!transaction_operation(deadline, [this](int) { return producer->begin_transaction(); })) {
+    if (!transaction_operation(deadline, "begin",
+                               [this](int) { return producer->begin_transaction(); })) {
       return false;
     }
-    for (const auto& record : records) {
+    for (auto& record : records) {
       if (!produce_record(record, deadline)) {
         return false;
       }
     }
-    while (const int wait = admit(deadline)) {
-      const auto error = producer->flush(wait);
-      if (!continuing(deadline)) {
-        return false;
+    auto error = RdKafka::ERR_NO_ERROR;
+    while (const int wait = admit(deadline, "delivery")) {
+      error = producer->flush(wait);
+      if (!continuing(deadline, "delivery")) {
+        break;
       }
       if (error == RdKafka::ERR_NO_ERROR) {
-        return delivered == records.size() || fail("MATCHING_TRANSACTION_DELIVERY_INCOMPLETE");
+        if (delivered == records.size()) {
+          return true;
+        }
+        static_cast<void>(fail("MATCHING_TRANSACTION_DELIVERY_INCOMPLETE", "delivery"));
+        try {
+          failure += fmt::format(" delivered={} expected={}", delivered, records.size());
+        } catch (...) {
+          // The missing delivery remains terminal.
+          return false;
+        }
+        return false;
       }
       if (error != RdKafka::ERR__TIMED_OUT) {
-        return fail(kafka_error(error));
+        static_cast<void>(fail("MATCHING_TRANSACTION_NATIVE_FAILED", "delivery"));
+        break;
       }
+    }
+    if (error != RdKafka::ERR_NO_ERROR) {
+      append_native_code("flush", error);
     }
     return false;
   }
@@ -862,7 +659,6 @@ struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryRe
   std::string brokers;
   std::string events;
   RdkafkaDirectPartitionKafkaConsumer& source;
-  std::shared_ptr<const PartitionOwnershipPermit> permit;
   std::optional<DirectKafkaPartitionAssignment> assignment;
   std::optional<std::int64_t> next_source_offset;
   std::size_t delivered{};
@@ -876,13 +672,11 @@ struct RdkafkaAtomicCommandPublisher::Implementation final : RdKafka::DeliveryRe
 
 RdkafkaAtomicCommandPublisher::RdkafkaAtomicCommandPublisher(
     std::string bootstrap_servers, std::string events_topic,
-    RdkafkaDirectPartitionKafkaConsumer& source,
-    std::shared_ptr<const PartitionOwnershipPermit> permit)
+    RdkafkaDirectPartitionKafkaConsumer& source)
     : implementation_(std::make_unique<Implementation>(
-          std::move(bootstrap_servers), std::move(events_topic), source, std::move(permit))) {
-  if (implementation_->brokers.empty() || implementation_->events.empty() ||
-      !implementation_->permit) {
-    throw std::invalid_argument("Atomic Matching publication requires brokers, events and ownership");
+          std::move(bootstrap_servers), std::move(events_topic), source)) {
+  if (implementation_->brokers.empty() || implementation_->events.empty()) {
+    throw std::invalid_argument("Atomic Matching publication requires brokers and events");
   }
 }
 
@@ -904,20 +698,37 @@ void RdkafkaAtomicCommandPublisher::revoke_runtime_permission() noexcept {
   implementation_->runtime_revoked = true;
 }
 
-bool RdkafkaAtomicCommandPublisher::initialize(std::chrono::steady_clock::time_point deadline) {
+bool RdkafkaAtomicCommandPublisher::initialize(
+    std::chrono::steady_clock::time_point deadline,
+    const std::atomic<bool>& shutdown_requested) {
   auto& publication = *implementation_;
   if (publication.state != Implementation::State::kNew) {
-    return publication.fail("MATCHING_TRANSACTION_LIFECYCLE_INVALID");
+    return publication.fail("MATCHING_TRANSACTION_LIFECYCLE_INVALID", "init");
   }
   publication.state = Implementation::State::kFailed;  // Also on exception.
   publication.assignment = publication.source.assignment_;
   const auto* assignment = publication.pinned_assignment();
   if (!assignment ||
       !publication.source.implementation_->consumer ||
-      assignment->partition != publication.permit->partition_id() ||
       assignment->topic == publication.events ||
-      !publication.admit(deadline)) {
-    return publication.fail("MATCHING_TRANSACTION_INITIALIZATION_DENIED");
+      !publication.admit(deadline, "init")) {
+    return publication.fail("MATCHING_TRANSACTION_INITIALIZATION_DENIED", "init");
+  }
+  // Validate both actual topic topologies before initialization.
+  // This consumes the existing initialization deadline and creates no topics.
+  const std::array<const std::string*, 2> topics{&assignment->topic, &publication.events};
+  for (const auto* topic : topics) {
+    if (!publication.admit(deadline, "metadata") ||
+        shutdown_requested.load(std::memory_order_relaxed)) {
+      return false;
+    }
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - std::chrono::steady_clock::now());
+    publication.source.validate_topic_topology(
+        *topic, assignment->profile, std::min(remaining, kTopicMetadataTimeout));
+    if (!publication.continuing(deadline, "metadata")) {
+      return false;
+    }
   }
   auto configuration = new_configuration();
   // Kafka authority is cluster-scoped. Source topic and partition determine
@@ -932,16 +743,25 @@ bool RdkafkaAtomicCommandPublisher::initialize(std::chrono::steady_clock::time_p
   set_required_configuration(configuration.get(), "queue.buffering.max.messages",
                              std::to_string(Implementation::kMaximumInFlight));
   std::string callback_error;
-  if (configuration->set("dr_cb", &publication, callback_error) != RdKafka::Conf::CONF_OK) {
-    return publication.fail(callback_error);
+  const auto callback_result = configuration->set("dr_cb", &publication, callback_error);
+  if (callback_result != RdKafka::Conf::CONF_OK) {
+    static_cast<void>(publication.fail("MATCHING_TRANSACTION_DELIVERY_CALLBACK_CONFIGURATION_FAILED", "init"));
+    try {
+      publication.failure += fmt::format(" code={}", static_cast<int>(callback_result));
+    } catch (...) {
+      // Preserve the configuration failure.
+      return false;
+    }
+    return false;
   }
-  if (!publication.admit(deadline)) {
+  if (!publication.admit(deadline, "init") ||
+      shutdown_requested.load(std::memory_order_relaxed)) {
     return false;
   }
   publication.producer = new_producer(configuration, "Cannot create atomic Matching producer: ");
-  if (!publication.transaction_operation(deadline, [&](int timeout) {
+  if (!publication.transaction_operation(deadline, "init", [&](int timeout) {
         return publication.producer->init_transactions(timeout);
-      })) {
+      }, &shutdown_requested)) {
     return false;
   }
   publication.state = Implementation::State::kReady;
@@ -949,34 +769,34 @@ bool RdkafkaAtomicCommandPublisher::initialize(std::chrono::steady_clock::time_p
 }
 
 bool RdkafkaAtomicCommandPublisher::publish_command(
-    std::int64_t source_offset, std::span<const MatchingEventRecord> records,
+    std::int64_t source_offset, std::span<MatchingEventRecord> records,
     std::chrono::steady_clock::time_point deadline) {
   auto& publication = *implementation_;
   if (publication.state != Implementation::State::kReady) {
-    return publication.fail("MATCHING_TRANSACTION_LIFECYCLE_INVALID");
+    return publication.fail("MATCHING_TRANSACTION_LIFECYCLE_INVALID", "publish");
   }
   const auto* assignment = publication.pinned_assignment();
   if (!assignment || publication.source.assignment_ != publication.assignment ||
       !publication.source.implementation_->consumer ||
       !publication.valid_command(*assignment, source_offset, records)) {
-    return publication.fail("MATCHING_TRANSACTION_COMMAND_INVALID");
+    return publication.fail("MATCHING_TRANSACTION_COMMAND_INVALID", "publish");
   }
-  // No second transaction or handover is possible while this command is
+  // No second transaction is possible while this command is
   // active, including any exception before confirmed commit.
   publication.state = Implementation::State::kActive;
-  if (!publication.stage_events(records, deadline) || !publication.admit(deadline)) {
+  if (!publication.stage_events(records, deadline) || !publication.admit(deadline, "send_offsets")) {
     return false;
   }
   const auto metadata = std::unique_ptr<RdKafka::ConsumerGroupMetadata>(
       publication.source.implementation_->consumer->groupMetadata());
   if (!metadata) {
-    return publication.fail("MATCHING_TRANSACTION_GROUP_METADATA_MISSING");
+    return publication.fail("MATCHING_TRANSACTION_GROUP_METADATA_MISSING", "send_offsets");
   }
   const auto offset = new_partition(assignment->topic, assignment->partition, source_offset + 1);
   const std::vector<RdKafka::TopicPartition*> offsets{offset.get()};
-  if (!publication.transaction_operation(deadline, [&](int timeout) {
+  if (!publication.transaction_operation(deadline, "send_offsets", [&](int timeout) {
         return publication.producer->send_offsets_to_transaction(offsets, metadata.get(), timeout);
-      }) || !publication.transaction_operation(deadline, [&](int timeout) {
+      }) || !publication.transaction_operation(deadline, "commit", [&](int timeout) {
         return publication.producer->commit_transaction(timeout);
       })) {
     return false;
@@ -986,24 +806,153 @@ bool RdkafkaAtomicCommandPublisher::publish_command(
   return true;
 }
 
-bool RdkafkaAtomicCommandPublisher::finish_for_handover() {
-  auto& publication = *implementation_;
-  if (publication.state != Implementation::State::kReady) {
-    return publication.fail("MATCHING_TRANSACTION_LIFECYCLE_INVALID");
-  }
-  if (!publication.permit->allows_processing()) {
-    return publication.fail("MATCHING_TRANSACTION_OWNERSHIP_LOST");
-  }
-  if (publication.producer->outq_len() != 0) {
-    return publication.fail("MATCHING_TRANSACTION_CLIENT_NOT_IDLE");
-  }
-  publication.state = Implementation::State::kClosed;
-  publication.producer.reset();
-  return publication.permit->allows_processing();
-}
-
 const std::string& RdkafkaAtomicCommandPublisher::failure_reason() const noexcept {
   return implementation_->failure;
+}
+
+RdkafkaCommittedEventHistoryReader::RdkafkaCommittedEventHistoryReader(
+    std::string bootstrap_servers,
+    std::string events_topic,
+    MatchingTopologyProfile profile,
+    std::chrono::milliseconds poll_timeout)
+    : bootstrap_servers_(std::move(bootstrap_servers)),
+      events_topic_(std::move(events_topic)),
+      profile_(profile),
+      poll_timeout_(poll_timeout) {
+  if (bootstrap_servers_.empty() || events_topic_.empty() ||
+      !valid_librdkafka_timeout(poll_timeout_)) {
+    throw std::invalid_argument(
+        "Matching event history reader requires brokers, events topic, and positive poll timeout");
+  }
+}
+
+RdkafkaCommittedEventHistoryReader::~RdkafkaCommittedEventHistoryReader() = default;
+
+namespace {
+
+struct ClosingKafkaConsumer {
+  explicit ClosingKafkaConsumer(KafkaConsumer owned) : handle(std::move(owned)) {}
+  ~ClosingKafkaConsumer() {
+    if (handle != nullptr) {
+      static_cast<void>(handle->close());
+    }
+  }
+  ClosingKafkaConsumer(const ClosingKafkaConsumer&) = delete;
+  ClosingKafkaConsumer& operator=(const ClosingKafkaConsumer&) = delete;
+  ClosingKafkaConsumer(ClosingKafkaConsumer&&) = delete;
+  ClosingKafkaConsumer& operator=(ClosingKafkaConsumer&&) = delete;
+
+  KafkaConsumer handle;
+};
+
+struct HistoryReadTarget {
+  const std::string& topic;
+  std::int32_t partition{};
+  std::int64_t end_offset{};
+  int timeout_ms{};
+};
+
+RetainedMatchingEventRecord to_retained_event_record(const RdKafka::Message& message) {
+  return RetainedMatchingEventRecord{
+      .offset = message.offset(),
+      .key = message.key_pointer() == nullptr
+                 ? std::string{}
+                 : std::string(static_cast<const char*>(message.key_pointer()),
+                               message.key_len()),
+      .value = std::string(static_cast<const char*>(message.payload()), message.len())};
+}
+
+void read_committed_records(
+    RdKafka::KafkaConsumer& consumer,
+    const HistoryReadTarget& target,
+    const std::atomic<bool>& shutdown_requested,
+    std::vector<RetainedMatchingEventRecord>& records) {
+  std::size_t idle_polls = 0;
+  while (!shutdown_requested.load(std::memory_order_relaxed)) {
+    const KafkaMessage message(consumer.consume(target.timeout_ms));
+    if (message == nullptr || message->err() == RdKafka::ERR__TIMED_OUT) {
+      if (++idle_polls >= kMaximumRetainedBatchIdlePolls) {
+        throw std::runtime_error(
+            "Kafka history consumer reached idle-poll limit before partition EOF");
+      }
+      continue;
+    }
+    if (message->err() == RdKafka::ERR__PARTITION_EOF) {
+      return;
+    }
+    if (message->err() != RdKafka::ERR_NO_ERROR ||
+        message->topic_name() != target.topic ||
+        message->partition() != target.partition ||
+        message->payload() == nullptr) {
+      const auto error = message->err() == RdKafka::ERR_NO_ERROR
+                             ? RdKafka::ERR__FAIL
+                             : message->err();
+      throw std::runtime_error(
+          "Kafka history consumer returned an error or invalid event record: " +
+          kafka_error(error));
+    }
+    idle_polls = 0;
+    if (message->offset() >= target.end_offset) {
+      return;
+    }
+    records.push_back(to_retained_event_record(*message));
+  }
+}
+
+}  // namespace
+
+RetainedMatchingEventHistory RdkafkaCommittedEventHistoryReader::read_committed_history(
+    std::int32_t partition,
+    const std::atomic<bool>& shutdown_requested) {
+  const std::int32_t validated_partition = checked_partition(partition, profile_);
+  auto configuration = new_configuration();
+  set_required_configuration(configuration.get(), "bootstrap.servers", bootstrap_servers_);
+  set_required_configuration(configuration.get(), "group.id",
+                             "matching-strict-time-recovery");
+  set_required_configuration(configuration.get(), "enable.auto.commit", "false");
+  set_required_configuration(configuration.get(), "enable.auto.offset.store", "false");
+  set_required_configuration(configuration.get(), "auto.offset.reset", "error");
+  set_required_configuration(configuration.get(), "isolation.level", "read_committed");
+  set_required_configuration(configuration.get(), "enable.partition.eof", "true");
+  set_required_configuration(configuration.get(), "allow.auto.create.topics", "false");
+  const ClosingKafkaConsumer consumer{
+      new_consumer(configuration, "librdkafka could not create a Matching history consumer: ")};
+
+  std::int64_t earliest = -1;
+  std::int64_t end = -1;
+  const int query_timeout_millis = static_cast<int>(
+      detail::kafka_offset_query_timeout(poll_timeout_).count());
+  const auto watermark_error = consumer.handle->query_watermark_offsets(
+      events_topic_, validated_partition, &earliest, &end, query_timeout_millis);
+  if (watermark_error != RdKafka::ERR_NO_ERROR) {
+    throw std::runtime_error(
+        "Kafka history consumer could not query retained offsets: " +
+        kafka_error(watermark_error));
+  }
+  RetainedMatchingEventHistory history{
+      .earliest_retained_offset = earliest,
+      .end_offset = end,
+      .committed_records = {}};
+  if (earliest != 0 || end <= 0) {
+    return history;
+  }
+  auto topic_partition = new_partition(events_topic_, validated_partition, 0);
+  std::vector<RdKafka::TopicPartition*> partitions{topic_partition.get()};
+  const auto assign_error = consumer.handle->assign(partitions);
+  if (assign_error != RdKafka::ERR_NO_ERROR) {
+    throw std::runtime_error(
+        "Kafka history consumer could not assign the Matching events partition: " +
+        kafka_error(assign_error));
+  }
+  read_committed_records(
+      *consumer.handle,
+      HistoryReadTarget{.topic = events_topic_,
+                        .partition = validated_partition,
+                        .end_offset = end,
+                        .timeout_ms = static_cast<int>(poll_timeout_.count())},
+      shutdown_requested,
+      history.committed_records);
+  return history;
 }
 
 } // namespace simplematch::matching

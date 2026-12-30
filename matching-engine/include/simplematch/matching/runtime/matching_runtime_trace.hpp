@@ -8,7 +8,7 @@
 namespace simplematch::matching {
 
 // Optional diagnostic span for the initial partition recovery. Never an
-// admission input, and never flushes on the owner thread while it holds a Lease.
+// admission input, and never flushes on the owner thread during live processing.
 class MatchingRuntimeTrace {
  public:
   MatchingRuntimeTrace(std::int32_t partition_id, std::string_view endpoint) noexcept;

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "simplematch/matching/runtime/matching_event_publisher.hpp"
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
@@ -16,33 +18,26 @@ enum class MatchingPartitionDriverStep {
   kIdle,
   kProcessed,
   kBackpressured,
-  kOwnershipDenied,
-  kPublicationUnavailable,
-  kFailedClosed
+  kFailedClosed,
+  kStopped
 };
 
 /**
  * Coordinates the infrastructure adapters around one partition replay
  * coordinator.
  *
- * <p>Production commits each sealed command's outputs and source next-offset
- * atomically. The legacy independent publisher is retained only for existing
- * test and fixture callers. The Matching Core knows neither transport.</p>
+ * Commits each sealed command's outputs and source next-offset atomically.
+ * The Matching Core knows neither transport.
  */
 class MatchingPartitionRuntimeDriver {
 public:
   MatchingPartitionRuntimeDriver(
       DirectPartitionKafkaConsumer &consumer,
       PartitionReplayCoordinator &coordinator,
-      MatchingEventPublisher &publisher,
-      std::unique_ptr<RuntimeCpuAffinity> cpu_affinity = nullptr,
-      RuntimeSupervisorOptions supervisor_options = {});
-  MatchingPartitionRuntimeDriver(
-      DirectPartitionKafkaConsumer &consumer,
-      PartitionReplayCoordinator &coordinator,
       AtomicCommandPublisher &publisher,
       std::unique_ptr<RuntimeCpuAffinity> cpu_affinity = nullptr,
-      RuntimeSupervisorOptions supervisor_options = {});
+      RuntimeSupervisorOptions supervisor_options = {},
+      CommittedEventHistoryReader* event_history_reader = nullptr);
 
   MatchingPartitionRuntimeDriver(const MatchingPartitionRuntimeDriver&) = delete;
   MatchingPartitionRuntimeDriver& operator=(const MatchingPartitionRuntimeDriver&) = delete;
@@ -50,42 +45,45 @@ public:
   MatchingPartitionRuntimeDriver& operator=(MatchingPartitionRuntimeDriver&&) = delete;
   ~MatchingPartitionRuntimeDriver();
 
-  /** Assigns the fixed partition after ownership has been confirmed. */
-  [[nodiscard]] bool start(const PvcBaselineMetadataStore *baseline_store = nullptr);
+  /** Assigns the fixed partition and recovers the stable Kafka boundary.
+   * A requested stop returns false without latching a failure. */
+  [[nodiscard]] bool start(const std::atomic<bool>& shutdown_requested);
 
   /** Executes one bounded poll and complete command publication cycle. */
-  [[nodiscard]] MatchingPartitionDriverStep run_once();
+  [[nodiscard]] MatchingPartitionDriverStep run_once(
+      const std::atomic<bool>& shutdown_requested);
 
-  /** Stops ingress, drains accepted command transactions and joins the writer. */
+  /** Revokes publication and joins the writer without committing pending commands. */
   [[nodiscard]] bool shutdown(std::chrono::milliseconds deadline);
 
-  /** Graceful owner handover: drain every accepted atomic command before stopping.
-   * A failed or uncertain transaction forbids Lease release by the caller. */
-  [[nodiscard]] bool shutdown_for_handover(std::chrono::milliseconds deadline);
+  /** Reads the first latched failure on the owner thread without sampling status. */
+  [[nodiscard]] std::string failure_reason() const;
 
 private:
-  [[nodiscard]] bool shutdown_impl(std::chrono::milliseconds deadline,
-                                   bool commit_final_offset);
-  [[nodiscard]] bool commit_final_offset_for_handover(
-      std::chrono::steady_clock::time_point deadline);
-  [[nodiscard]] MatchingPartitionDriverStep run_atomic_once();
-  [[nodiscard]] bool shutdown_atomic(std::chrono::milliseconds deadline);
-  [[nodiscard]] bool commit_atomic_batch(
-      const PartitionReplayCoordinator::AtomicCommandBatch& batch,
-      std::chrono::steady_clock::time_point deadline);
+  [[nodiscard]] MatchingPartitionDriverStep poll_once_threaded(
+      const std::atomic<bool>& shutdown_requested);
+  [[nodiscard]] bool prepare_atomic_recovery(const std::atomic<bool>& shutdown_requested);
+  [[nodiscard]] bool verify_recovery_boundary(const std::atomic<bool>& shutdown_requested);
+  [[nodiscard]] bool restore_strict_execution_time_floor(
+      const std::atomic<bool>& shutdown_requested);
+  [[nodiscard]] bool replay_and_seek(
+      const PartitionReplayCoordinator::ReplayPlan& plan,
+      const std::atomic<bool>& shutdown_requested);
+  [[nodiscard]] MatchingPartitionDriverStep commit_atomic_batch(
+      PartitionReplayCoordinator::AtomicCommandBatch& batch,
+      std::chrono::steady_clock::time_point deadline,
+      const std::atomic<bool>& shutdown_requested);
   /** Latches an asynchronous Supervisor failure into the Coordinator. */
   [[nodiscard]] bool supervisor_failed();
-  [[nodiscard]] MatchingPartitionDriverStep run_threaded_once();
-  [[nodiscard]] bool drain_threaded_output_until_complete(
-      std::chrono::steady_clock::time_point maximum_deadline =
-          std::chrono::steady_clock::time_point::max());
+  [[nodiscard]] bool drain_threaded_output_until_complete();
   [[nodiscard]] static MatchingPartitionDriverStep map_result(PartitionReplayResult result);
 
   DirectPartitionKafkaConsumer &consumer_;
-  DirectPartitionRuntimeDriver input_driver_;
   PartitionReplayCoordinator &coordinator_;
-  MatchingEventPublisher *publisher_{};
-  AtomicCommandPublisher *atomic_publisher_{};
+  AtomicCommandPublisher& atomic_publisher_;
+  CommittedEventHistoryReader* event_history_reader_{nullptr};
+  // Retry a backpressured record before polling another.
+  std::optional<AssignedCommandRecord> pending_threaded_record_;
   std::optional<std::int64_t> atomic_next_offset_;
   std::unique_ptr<RuntimeCpuAffinity> cpu_affinity_;
   RuntimeSupervisorOptions supervisor_options_;

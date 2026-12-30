@@ -390,22 +390,20 @@ TEST(DisruptorSequencingTest,
       ring, matching_barrier, matched,
       [&](const StageFrame& frame, SequenceNumber sequence) {
         ring.at_for_stage(sequence).result = frame.input * kStageResultMultiplier;
-      },
-      &failure);
+      });
   std::vector<int> observed;
   observed.reserve(kEvents);
   BatchEventProcessor publisher(
       ring, publishing_barrier, published,
       [&](const StageFrame& frame, SequenceNumber) {
         observed.push_back(frame.result);
-      },
-      &failure);
+      });
 
-  std::jthread matching_thread([&](std::stop_token stop) {
-    matching.run(std::move(stop), WaitStrategy::kBlocking, kProcessorBatchSize);
+  std::jthread matching_thread([&](const std::stop_token& stop) {
+    matching.run(stop, WaitStrategy::kBlocking, kProcessorBatchSize);
   });
-  std::jthread publishing_thread([&](std::stop_token stop) {
-    publisher.run(std::move(stop), WaitStrategy::kBlocking, kProcessorBatchSize);
+  std::jthread publishing_thread([&](const std::stop_token& stop) {
+    publisher.run(stop, WaitStrategy::kBlocking, kProcessorBatchSize);
   });
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -500,8 +498,7 @@ TEST(DisruptorSequencingTest,
       [&](const int&, SequenceNumber) {
         failure.fail(std::make_exception_ptr(
             std::runtime_error("upstream stopped during processing")));
-      },
-      &failure);
+      });
   ASSERT_TRUE(ring.try_publish(17));
   EXPECT_EQ(processor.poll(1), 0U);
   EXPECT_EQ(consumed.load(), kInitialSequence);
@@ -560,18 +557,16 @@ TEST(DisruptorSequencingTest, UpstreamFailureStopsDependentConsumer) {
       ring, upstream_barrier, upstream_done,
       [](const int&, SequenceNumber) {
         throw std::runtime_error("upstream failure");
-      },
-      &failure);
+      });
   BatchEventProcessor downstream(
       ring, downstream_barrier, downstream_done,
       [](const int&, SequenceNumber) {
         FAIL() << "Must not consume failed event";
-      },
-      &failure);
+      });
   ASSERT_TRUE(ring.try_publish(7));
   EXPECT_EQ(downstream.poll(1), 0U);
   EXPECT_EQ(upstream.poll(1), 0U);
-  EXPECT_TRUE(failure.failed());
+  ASSERT_TRUE(failure.failed());
   EXPECT_FALSE(
       downstream_barrier.wait_for(0, WaitStrategy::kBusySpin).has_value());
   EXPECT_EQ(downstream.poll(1), 0U);
@@ -599,16 +594,15 @@ TEST(DisruptorSequencingTest,
         ring.at_for_stage(sequence).output = kPartialStageOutput;
         throw std::runtime_error(
             "Matching stage failed after partial mutation");
-      },
-      &failure);
+      });
   std::size_t publisher_calls = 0;
   BatchEventProcessor publisher(
       ring, publishing_barrier, published,
-      [&](const StageFrame&, SequenceNumber) { ++publisher_calls; }, &failure);
+      [&](const StageFrame&, SequenceNumber) { ++publisher_calls; });
   ASSERT_TRUE(ring.try_publish(StageFrame{7, -1}));
   EXPECT_EQ(publisher.poll(1), 0U);
   EXPECT_EQ(matching.poll(1), 0U);
-  EXPECT_TRUE(failure.failed());
+  ASSERT_TRUE(failure.failed());
   EXPECT_EQ(matched.load(), kInitialSequence);
   EXPECT_EQ(published.load(), kInitialSequence);
   EXPECT_FALSE(

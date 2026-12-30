@@ -1,6 +1,7 @@
 #include "simplematch/matching/runtime/matching_runtime.hpp"
 
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -9,8 +10,8 @@
 #include <utility>
 
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
+#include "simplematch/matching/disruptor/disruptor.hpp"
 #include "simplematch/matching/runtime/input_sequence.hpp"
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 
 namespace simplematch::matching {
 namespace {
@@ -25,28 +26,55 @@ void update_high_watermark(std::atomic<std::size_t> &watermark, std::size_t valu
 
 } // namespace
 
+const char* matching_core_rejection_reason(MatchingProcessResult result) noexcept {
+  switch (result) {
+    case MatchingProcessResult::kPartitionMismatch:
+      return "MATCHING_CORE_PARTITION_MISMATCH";
+    case MatchingProcessResult::kInvalidCommand:
+      return "MATCHING_CORE_INVALID_COMMAND";
+    case MatchingProcessResult::kUnknownInstrument:
+      return "MATCHING_CORE_UNKNOWN_INSTRUMENT";
+    case MatchingProcessResult::kOrderBookFull:
+      return "MATCHING_CORE_ORDER_BOOK_FULL";
+    case MatchingProcessResult::kApplied:
+      break;
+  }
+  return "MATCHING_CORE_RESULT_UNEXPECTED";
+}
+
+std::size_t matching_output_ring_capacity(std::size_t maximum_output_events) {
+  constexpr auto maximum_ring = std::bit_floor(
+      static_cast<std::size_t>(std::numeric_limits<disruptor::SequenceNumber>::max()));
+  // One additional slot is required for the end-of-input marker.
+  if (maximum_output_events >= maximum_ring) {
+    throw std::invalid_argument("Matching output ring capacity is too large");
+  }
+  return std::bit_ceil(maximum_output_events + 1);
+}
+
 MatchingRuntime::MatchingRuntime(
     std::unique_ptr<DeterministicMatchingCore> core,
-    std::size_t input_capacity,
-    std::size_t output_capacity,
-    std::shared_ptr<const PartitionOwnershipPermit> ownership_permit)
-    : ownership_permit_(std::move(ownership_permit)),
-      core_(std::move(core)),
+    std::size_t input_capacity)
+    : core_(core != nullptr
+                ? std::move(core)
+                : throw std::invalid_argument(
+                      "matching runtime requires one core")),
       input_ring_(input_capacity),
-      output_ring_(output_capacity) {
-  if (core_ == nullptr || ownership_permit_ == nullptr) {
-    throw std::invalid_argument("matching runtime requires one core and ownership permit");
+      output_ring_(matching_output_ring_capacity(core_->maximum_output_events())) {}
+
+std::optional<InputSequence> MatchingRuntime::next_input_sequence() const noexcept {
+  if (next_input_sequence_ == std::numeric_limits<InputSequence>::max()) {
+    return std::nullopt;
   }
-  if (output_ring_.capacity() < core_->maximum_output_events() + 1) {
-    throw std::invalid_argument(
-        "matching output ring must hold one worst-case event burst and its end marker");
-  }
+  return next_input_sequence_;
+}
+
+bool MatchingRuntime::can_submit() const noexcept {
+  return next_input_sequence_ != std::numeric_limits<InputSequence>::max() &&
+         input_ring_.available_to_write() > 0;
 }
 
 std::optional<InputSequence> MatchingRuntime::submit(CoreCommand command) {
-  if (!ownership_permit_->allows_processing()) {
-    return std::nullopt;
-  }
   if (next_input_sequence_ == std::numeric_limits<InputSequence>::max()) {
     return std::nullopt;
   }
@@ -61,17 +89,13 @@ std::optional<InputSequence> MatchingRuntime::submit(CoreCommand command) {
 }
 
 std::optional<InputSequence> MatchingRuntime::reserve_input_sequence() {
-  if (!ownership_permit_->allows_processing() ||
-      next_input_sequence_ == std::numeric_limits<InputSequence>::max()) {
+  if (next_input_sequence_ == std::numeric_limits<InputSequence>::max()) {
     return std::nullopt;
   }
   return next_input_sequence_++;
 }
 
-MatchingRuntimeStep MatchingRuntime::process_one() {
-  if (!ownership_permit_->allows_processing()) {
-    return MatchingRuntimeStep::kOwnershipDenied;
-  }
+MatchingRuntimeResult MatchingRuntime::process_one() {
   if (input_ring_.size() == 0) {
     return MatchingRuntimeStep::kNoInput;
   }
@@ -85,7 +109,7 @@ MatchingRuntimeStep MatchingRuntime::process_one() {
   }
   const auto result = core_->process(command->command);
   if (result != MatchingProcessResult::kApplied) {
-    return MatchingRuntimeStep::kCoreRejected;
+    return result;
   }
   std::size_t output_index = 0;
   for (const CoreEvent &event : core_->events()) {

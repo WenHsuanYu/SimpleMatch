@@ -2,12 +2,13 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <string_view>
 
-#include "common_v2.pb.h"
-#include "matching_runtime_v1.pb.h"
+#include "simplematch/v1/common.pb.h"
+#include "simplematch/v1/matching.pb.h"
 #include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
@@ -15,6 +16,7 @@ namespace simplematch::matching {
 namespace {
 
 constexpr std::size_t kSha256HexDigits = 64;
+constexpr std::int32_t kCommandSchemaVersion = 1;
 constexpr std::string_view kImageDigestPrefix = "sha256:";
 
 MatchingCommandDecodeResult failure(MatchingCommandDecodeError error) {
@@ -23,35 +25,35 @@ MatchingCommandDecodeResult failure(MatchingCommandDecodeError error) {
           .metadata = {}};
 }
 
-std::optional<CoreSide> side(simplematch::common::v2::Side value) {
+std::optional<CoreSide> side(simplematch::v1::Side value) {
   switch (value) {
-    case simplematch::common::v2::SIDE_BUY:
+    case simplematch::v1::SIDE_BUY:
       return CoreSide::kBuy;
-    case simplematch::common::v2::SIDE_SELL:
+    case simplematch::v1::SIDE_SELL:
       return CoreSide::kSell;
     default:
       return std::nullopt;
   }
 }
 
-std::optional<CoreOrderType> order_type(simplematch::common::v2::OrderType value) {
+std::optional<CoreOrderType> order_type(simplematch::v1::OrderType value) {
   switch (value) {
-    case simplematch::common::v2::ORDER_TYPE_LIMIT:
+    case simplematch::v1::ORDER_TYPE_LIMIT:
       return CoreOrderType::kLimit;
-    case simplematch::common::v2::ORDER_TYPE_MARKET:
+    case simplematch::v1::ORDER_TYPE_MARKET:
       return CoreOrderType::kMarket;
     default:
       return std::nullopt;
   }
 }
 
-std::optional<CoreTimeInForce> time_in_force(simplematch::common::v2::TimeInForce value) {
+std::optional<CoreTimeInForce> time_in_force(simplematch::v1::TimeInForce value) {
   switch (value) {
-    case simplematch::common::v2::TIME_IN_FORCE_ROD:
+    case simplematch::v1::TIME_IN_FORCE_ROD:
       return CoreTimeInForce::kRod;
-    case simplematch::common::v2::TIME_IN_FORCE_IOC:
+    case simplematch::v1::TIME_IN_FORCE_IOC:
       return CoreTimeInForce::kIoc;
-    case simplematch::common::v2::TIME_IN_FORCE_FOK:
+    case simplematch::v1::TIME_IN_FORCE_FOK:
       return CoreTimeInForce::kFok;
     default:
       return std::nullopt;
@@ -77,12 +79,12 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
   if (payload.empty() || payload.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     return failure(MatchingCommandDecodeError::kInvalidPayload);
   }
-  simplematch::matching::runtime::v1::MatchingCommand wire;
+  simplematch::v1::matching::MatchingCommand wire;
   if (!wire.ParseFromArray(payload.data(), static_cast<int>(payload.size())) || !wire.has_header()) {
     return failure(MatchingCommandDecodeError::kInvalidPayload);
   }
   const auto &header = wire.header();
-  if (header.schema_version() != 1 || header.command_id().empty() ||
+  if (header.command_id().empty() ||
       header.trading_session_id().empty() ||
       !valid_matching_partition(profile_, header.partition_id()) ||
       !header.has_artifact_identity() || header.routing_algorithm_version().empty()) {
@@ -96,15 +98,17 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
   }
   const auto context =
       MatchingCommandContext::create(
-          artifact.trading_day() + ":" + artifact.content_sha256(),
-          header.trading_session_id(),
-          header.routing_algorithm_version(),
+          MatchingCommandContext::ArtifactIdentityView{
+              artifact.trading_day() + ":" + artifact.content_sha256()},
+          MatchingCommandContext::TradingSessionIdView{header.trading_session_id()},
+          MatchingCommandContext::RoutingAlgorithmVersionView{
+              header.routing_algorithm_version()},
           header.partition_id());
   if (!context.has_value()) {
     return failure(MatchingCommandDecodeError::kInvalidHeader);
   }
   switch (wire.command_case()) {
-    case simplematch::matching::runtime::v1::MatchingCommand::kNewOrder: {
+    case simplematch::v1::matching::MatchingCommand::kNewOrder: {
       const auto &order = wire.new_order();
       const auto order_id = CoreUuid::parse(order.order_id());
       const auto account_id = CoreUuid::parse(order.account_id());
@@ -121,17 +125,21 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
       }
       return {.error = MatchingCommandDecodeError::kNone,
               .command = CoreCommand::new_order(
-                  *context, *command_id, *order_id, *account_id,
-                  *decoded_instrument, *decoded_side,
-                  ShareQuantity(order.quantity_shares()),
-                  FixedPrice(order.limit_price_units()), *decoded_order_type,
-                  *decoded_tif),
-              .metadata = {.command_schema_version = header.schema_version(),
+                  *context,
+                  {.command_id = *command_id,
+                   .order_id = *order_id,
+                   .account_id = *account_id,
+                   .instrument = *decoded_instrument,
+                   .side = *decoded_side,
+                   .quantity = ShareQuantity(order.quantity_shares()),
+                   .limit_price = FixedPrice(order.limit_price_units()),
+                   .order_type = *decoded_order_type,
+                   .time_in_force = *decoded_tif}),
+              .metadata = {.command_schema_version = kCommandSchemaVersion,
                            .event_schema_version = 0,
-                           .event_identity_version = 0,
                            .matching_image_digest = {}}};
     }
-    case simplematch::matching::runtime::v1::MatchingCommand::kCancelOrder: {
+    case simplematch::v1::matching::MatchingCommand::kCancelOrder: {
       const auto &cancel = wire.cancel_order();
       const auto order_id = CoreUuid::parse(cancel.order_id());
       const auto account_id = CoreUuid::parse(cancel.account_id());
@@ -143,20 +151,22 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
         return failure(MatchingCommandDecodeError::kInvalidCommand);
       }
       return {.error = MatchingCommandDecodeError::kNone,
-              .command = CoreCommand::cancel(*context, *command_id, *order_id,
-                                             *account_id, *decoded_instrument,
-                                             *decoded_side),
-              .metadata = {.command_schema_version = header.schema_version(),
+              .command = CoreCommand::cancel(
+                  *context,
+                  {.command_id = *command_id,
+                   .order_id = *order_id,
+                   .account_id = *account_id,
+                   .instrument = *decoded_instrument,
+                   .side = *decoded_side}),
+              .metadata = {.command_schema_version = kCommandSchemaVersion,
                            .event_schema_version = 0,
-                           .event_identity_version = 0,
                            .matching_image_digest = {}}};
     }
-    case simplematch::matching::runtime::v1::MatchingCommand::kOpenBarrier: {
+    case simplematch::v1::matching::MatchingCommand::kOpenBarrier: {
       const auto &barrier = wire.open_barrier();
       if (barrier.expected_partition_count() !=
-              matching_topology_limits(profile_).partition_count ||
+              matching_partition_count(profile_) ||
           barrier.event_schema_version() <= 0 ||
-          barrier.event_identity_version() <= 0 ||
           !canonical_image_digest(barrier.matching_image_digest())) {
         return failure(MatchingCommandDecodeError::kInvalidCommand);
       }
@@ -164,19 +174,17 @@ MatchingCommandDecodeResult MatchingCommandDecoder::decode(std::string_view payl
               .command = CoreCommand::open(*context, *command_id,
                                            barrier.expected_partition_count()),
               .metadata = {
-                  .command_schema_version = header.schema_version(),
+                  .command_schema_version = kCommandSchemaVersion,
                   .event_schema_version = barrier.event_schema_version(),
-                  .event_identity_version = barrier.event_identity_version(),
                   .matching_image_digest = barrier.matching_image_digest()}};
     }
-    case simplematch::matching::runtime::v1::MatchingCommand::kCloseBarrier:
+    case simplematch::v1::matching::MatchingCommand::kCloseBarrier:
       return {.error = MatchingCommandDecodeError::kNone,
               .command = CoreCommand::close(*context, *command_id),
-              .metadata = {.command_schema_version = header.schema_version(),
+              .metadata = {.command_schema_version = kCommandSchemaVersion,
                            .event_schema_version = 0,
-                           .event_identity_version = 0,
                            .matching_image_digest = {}}};
-    case simplematch::matching::runtime::v1::MatchingCommand::COMMAND_NOT_SET:
+    case simplematch::v1::matching::MatchingCommand::COMMAND_NOT_SET:
       return failure(MatchingCommandDecodeError::kInvalidCommand);
   }
   return failure(MatchingCommandDecodeError::kInvalidCommand);

@@ -2,9 +2,7 @@
 
 #include <openssl/evp.h>
 
-#include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -12,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "simplematch/matching/config/matching_topology_profile.hpp"
 
@@ -19,42 +18,17 @@ namespace simplematch::matching {
 namespace {
 
 constexpr std::string_view kReady = "MARKET_REFERENCE_ARTIFACT_READY";
-constexpr std::string_view kChecksumInvalid =
-    "MARKET_REFERENCE_ARTIFACT_CHECKSUM_INVALID";
-constexpr std::string_view kChecksumMismatch =
-    "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH";
+constexpr std::string_view kDigestFailure =
+    "MARKET_REFERENCE_ARTIFACT_DIGEST_FAILURE";
 constexpr std::string_view kInvalid = "MARKET_REFERENCE_ARTIFACT_INVALID";
-constexpr std::size_t kMaximumPartitionCount = static_cast<std::size_t>(
-    matching_topology_limits(MatchingTopologyProfile::kLocalFiveFourHundred)
-        .partition_count);
+constexpr std::size_t kRoutingFieldCount = 3;
+constexpr std::size_t kPriceBandFieldCount = 3;
 constexpr std::size_t kSha256HexLength = 64;
 constexpr unsigned int kSha256DigestLength = 32;
 constexpr int kHexNibbleBits = 4;
 constexpr int kHexLowNibbleMask = 0x0F;
 
 using Json = nlohmann::json;
-
-std::string trim(std::string_view value) {
-  std::size_t first = 0;
-  while (first < value.size() &&
-         (std::isspace(static_cast<unsigned char>(value[first])) != 0)) {
-    ++first;
-  }
-  std::size_t last = value.size();
-  while (last > first &&
-         (std::isspace(static_cast<unsigned char>(value[last - 1])) != 0)) {
-    --last;
-  }
-  return std::string(value.substr(first, last - first));
-}
-
-bool is_lower_sha256(std::string_view value) {
-  return value.size() == kSha256HexLength &&
-         std::ranges::all_of(value, [](unsigned char character) {
-           return (character >= '0' && character <= '9') ||
-                  (character >= 'a' && character <= 'f');
-         });
-}
 
 std::string sha256(std::string_view content) {
   using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
@@ -117,16 +91,24 @@ bool valid_market_rules(const Json &market_rules) {
          market_rules.contains("tickTables") && market_rules.at("tickTables").is_array();
 }
 
+bool valid_price_band(const Json &price_band) {
+  return price_band.is_object() &&
+         price_band.size() == kPriceBandFieldCount &&
+         is_integer(price_band, "referencePriceUnits") &&
+         is_integer(price_band, "lowerPriceLimitUnits") &&
+         is_integer(price_band, "upperPriceLimitUnits") &&
+         price_band.at("lowerPriceLimitUnits").get<std::int64_t>() > 0 &&
+         price_band.at("lowerPriceLimitUnits").get<std::int64_t>() <
+             price_band.at("referencePriceUnits").get<std::int64_t>() &&
+         price_band.at("referencePriceUnits").get<std::int64_t>() <
+             price_band.at("upperPriceLimitUnits").get<std::int64_t>();
+}
+
 bool valid_eligible_instrument(const Json &instrument) {
   return is_string(instrument, "marketRuleId") &&
          instrument.at("marketRuleId") == "regular-board-common-stock" &&
-         is_integer(instrument, "referencePriceUnits") &&
-         is_integer(instrument, "lowerPriceLimitUnits") &&
-         is_integer(instrument, "upperPriceLimitUnits") &&
-         instrument.at("lowerPriceLimitUnits").get<std::int64_t>() <
-             instrument.at("referencePriceUnits").get<std::int64_t>() &&
-         instrument.at("referencePriceUnits").get<std::int64_t>() <
-             instrument.at("upperPriceLimitUnits").get<std::int64_t>();
+         instrument.contains("priceBand") &&
+         valid_price_band(instrument.at("priceBand"));
 }
 
 bool validate_instruments(const Json &snapshot,
@@ -149,7 +131,9 @@ bool validate_instruments(const Json &snapshot,
       }
       eligible_instruments->insert(key);
     } else if (eligibility != "UNSUPPORTED" ||
-               !is_string(instrument, "ineligibilityReason")) {
+               !is_string(instrument, "ineligibilityReason") ||
+               (instrument.contains("priceBand") &&
+                !instrument.at("priceBand").is_null())) {
       return false;
     }
   }
@@ -160,21 +144,19 @@ bool validate_routes(const Json &routing_policy,
                      const Json &metadata,
                      const std::set<std::string> &eligible_instruments,
                      MatchingTopologyProfile profile) {
-  const auto limits = matching_topology_limits(profile);
+  const auto partition_count = matching_partition_count(profile);
   if (!routing_policy.is_object() ||
+      partition_count == 0 ||
+      routing_policy.size() != kRoutingFieldCount ||
       !is_string(routing_policy, "algorithmVersion") ||
       routing_policy.at("algorithmVersion") !=
           metadata.at("routingAlgorithmVersion") ||
       !is_integer(routing_policy, "partitionCount") ||
-      routing_policy.at("partitionCount") != limits.partition_count ||
-      !is_integer(routing_policy, "maximumInstrumentsPerPartition") ||
-      routing_policy.at("maximumInstrumentsPerPartition") !=
-          limits.maximum_books_per_owner ||
+      routing_policy.at("partitionCount") != partition_count ||
       !routing_policy.contains("assignments") ||
       !routing_policy.at("assignments").is_array()) {
     return false;
   }
-  std::array<std::size_t, kMaximumPartitionCount> loads{};
   std::set<std::string> routed_instruments;
   for (const auto &assignment : routing_policy.at("assignments")) {
     const auto key = instrument_key(assignment);
@@ -182,14 +164,11 @@ bool validate_routes(const Json &routing_policy,
       return false;
     }
     const auto &partition_id = assignment.at("partitionId");
-    if (partition_id < 0 || partition_id >= limits.partition_count) {
+    if (partition_id < 0 || partition_id >= partition_count) {
       return false;
     }
-    const auto partition = partition_id.get<std::int32_t>();
     if (!eligible_instruments.contains(key) ||
-        !routed_instruments.insert(key).second ||
-        ++loads.at(static_cast<std::size_t>(partition)) >
-            limits.maximum_books_per_owner) {
+        !routed_instruments.insert(key).second) {
       return false;
     }
   }
@@ -215,32 +194,24 @@ bool valid_artifact(const Json &artifact, std::string_view expected_trading_day,
 } // namespace
 
 MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
-    std::string_view artifact_json, std::string_view external_checksum,
-    std::string_view expected_trading_day) const {
-  return load(artifact_json, external_checksum, expected_trading_day,
-              MatchingTopologyProfile::kLocalFiveFourHundred);
-}
-
-MarketReferenceArtifactDecision MarketReferenceArtifactLoader::load(
-    std::string_view artifact_json, std::string_view external_checksum,
-    std::string_view expected_trading_day, MatchingTopologyProfile profile) {
-  const auto checksum = trim(external_checksum);
-  if (!is_lower_sha256(checksum)) {
-    return {.action = MarketReferenceArtifactAction::kStop,
-            .reason = std::string(kChecksumInvalid)};
-  }
-  if (sha256(artifact_json) != checksum) {
-    return {.action = MarketReferenceArtifactAction::kStop,
-            .reason = std::string(kChecksumMismatch)};
-  }
+    std::string_view artifact_json, std::string_view expected_trading_day,
+    MatchingTopologyProfile profile) {
   const auto artifact = Json::parse(artifact_json, nullptr, false);
   if (artifact.is_discarded() ||
       !valid_artifact(artifact, expected_trading_day, profile)) {
     return {.action = MarketReferenceArtifactAction::kStop,
-            .reason = std::string(kInvalid)};
+            .reason = std::string(kInvalid),
+            .content_sha256 = {}};
+  }
+  auto digest = sha256(artifact_json);
+  if (digest.empty()) {
+    return {.action = MarketReferenceArtifactAction::kStop,
+            .reason = std::string(kDigestFailure),
+            .content_sha256 = {}};
   }
   return {.action = MarketReferenceArtifactAction::kProceed,
-          .reason = std::string(kReady)};
+          .reason = std::string(kReady),
+          .content_sha256 = std::move(digest)};
 }
 
 } // namespace simplematch::matching

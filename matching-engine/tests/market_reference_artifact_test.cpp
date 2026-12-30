@@ -1,8 +1,6 @@
 #include "simplematch/matching/config/market_reference_artifact.hpp"
 
 #include <gtest/gtest.h>
-#include <openssl/evp.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +9,6 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
 #include <string>
@@ -22,13 +19,9 @@
 
 namespace simplematch::matching {
 namespace {
-constexpr auto kBitsPerNibble = 4;
-
-constexpr auto kExpectedSha256DigestBytes = 32;
-constexpr std::size_t kExpectedSha256HexLength = 64;
-constexpr auto kLowHexNibbleMask = 0x0f;
 constexpr std::int32_t kLocalPartitionCount = 5;
-constexpr std::size_t kLocalMaximumBooksPerOwner = 400;
+constexpr std::int32_t kLastFifteenOwner = 14;
+constexpr std::int32_t kFirstInvalidFifteenOwner = 15;
 constexpr std::size_t kOwnerBooksOverLocalLimit = 401;
 
 std::string load_fixture(const std::string &name) {
@@ -48,96 +41,34 @@ std::string load_approved_local_fixture(const std::string &name) {
   return {std::istreambuf_iterator<char>(fixture), {}};
 }
 
-std::string sha256(const std::string &content) {
-  using Context = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
-  const Context context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-  if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1 ||
-      EVP_DigestUpdate(context.get(), content.data(), content.size()) != 1) {
-    return {};
-  }
-  std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-  unsigned int digest_size = 0;
-  if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_size) != 1 ||
-      digest_size != kExpectedSha256DigestBytes) {
-    return {};
-  }
-  constexpr std::string_view kHex = "0123456789abcdef";
-  std::string encoded;
-  encoded.reserve(kExpectedSha256HexLength);
-  for (std::size_t index = 0; index < digest_size; ++index) {
-    encoded.push_back(kHex[digest.at(index) >> kBitsPerNibble]);
-    encoded.push_back(kHex[digest.at(index) & kLowHexNibbleMask]);
-  }
-  return encoded;
-}
-
 TEST(MarketReferenceArtifactTest, DefaultLoaderRejectsArchivedStandardFixture) {
-  MarketReferenceArtifactLoader const loader;
   const auto artifact = load_fixture("market_reference.json");
-  const auto checksum = load_fixture("market_reference.sha256");
 
   ASSERT_FALSE(artifact.empty());
-  ASSERT_FALSE(checksum.empty());
-  EXPECT_EQ(loader.load(artifact, checksum, "2026-08-11"),
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact, "2026-08-11"),
             (MarketReferenceArtifactDecision{
                 MarketReferenceArtifactAction::kStop,
-                "MARKET_REFERENCE_ARTIFACT_INVALID"}));
+                "MARKET_REFERENCE_ARTIFACT_INVALID", {}}));
 }
 
 TEST(ApprovedLocalArtifactTest, LocalProfileLoadsApprovedFivePartitionArtifact) {
   const auto artifact = load_approved_local_fixture("market_reference.json");
-  const auto checksum = load_approved_local_fixture("market_reference.sha256");
 
   ASSERT_FALSE(artifact.empty());
-  ASSERT_FALSE(checksum.empty());
   EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                artifact, checksum, "2026-08-17",
-                MatchingTopologyProfile::kLocalFiveFourHundred),
+                artifact, "2026-08-17",
+                MatchingTopologyProfile::kFivePartitions),
             (MarketReferenceArtifactDecision{
                 MarketReferenceArtifactAction::kProceed,
-                "MARKET_REFERENCE_ARTIFACT_READY"}));
-  EXPECT_EQ(MarketReferenceArtifactLoader{}.load(artifact, checksum, "2026-08-17"),
-            (MarketReferenceArtifactDecision{
-                MarketReferenceArtifactAction::kProceed,
-                "MARKET_REFERENCE_ARTIFACT_READY"}));
-}
-
-TEST(MarketReferenceArtifactTest, LocalProfileAcceptsSyntheticFivePartitionArtifact) {
-  auto artifact = nlohmann::json::parse(load_fixture("market_reference.json"));
-  artifact["routingPolicy"]["partitionCount"] = kLocalPartitionCount;
-  artifact["routingPolicy"]["maximumInstrumentsPerPartition"] =
-      kLocalMaximumBooksPerOwner;
-  const auto bytes = artifact.dump();
-
-  EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                bytes, sha256(bytes), "2026-08-11",
-                MatchingTopologyProfile::kLocalFiveFourHundred),
-            (MarketReferenceArtifactDecision{
-                MarketReferenceArtifactAction::kProceed,
-                "MARKET_REFERENCE_ARTIFACT_READY"}));
-}
-
-TEST(ApprovedLocalArtifactTest, LocalProfilePinsTheApprovedRawByteChecksum) {
-  auto artifact = load_approved_local_fixture("market_reference.json");
-  const auto checksum = load_approved_local_fixture("market_reference.sha256");
-  ASSERT_FALSE(artifact.empty());
-  ASSERT_FALSE(checksum.empty());
-  EXPECT_EQ(sha256(artifact),
-            "3107a01e84724fc0742b6648ceeb158409d7bea69f2179a5a35769613ee0295c");
-
-  artifact.push_back(' ');
-  EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                artifact, checksum, "2026-08-17",
-                MatchingTopologyProfile::kLocalFiveFourHundred),
-            (MarketReferenceArtifactDecision{
-                MarketReferenceArtifactAction::kStop,
-                "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH"}));
+                "MARKET_REFERENCE_ARTIFACT_READY",
+                "c86c2327e195389b5d8bb0ddb5503b87fff19f4d0262fbf87c042aceb5678943"}));
 }
 
 TEST(ApprovedLocalArtifactTest, LocalProfileRejectsMalformedRoutesAtItsBoundary) {
   const MarketReferenceArtifactDecision invalid{
       .action = MarketReferenceArtifactAction::kStop,
-      .reason = "MARKET_REFERENCE_ARTIFACT_INVALID"};
+      .reason = "MARKET_REFERENCE_ARTIFACT_INVALID",
+      .content_sha256 = {}};
   const auto approved_artifact = load_approved_local_fixture("market_reference.json");
   ASSERT_FALSE(approved_artifact.empty());
 
@@ -148,13 +79,13 @@ TEST(ApprovedLocalArtifactTest, LocalProfileRejectsMalformedRoutesAtItsBoundary)
     const auto bytes = artifact.dump();
     SCOPED_TRACE(invalid_partition);
     EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                  bytes, sha256(bytes), "2026-08-17",
-                  MatchingTopologyProfile::kLocalFiveFourHundred),
+                  bytes, "2026-08-17",
+                  MatchingTopologyProfile::kFivePartitions),
               invalid);
   }
 }
 
-TEST(ApprovedLocalArtifactTest, LocalProfileRejectsAnOwnerWithMoreThanFourHundredBooks) {
+TEST(ApprovedLocalArtifactTest, LocalProfileAcceptsAnOwnerWithMoreThanFourHundredBooks) {
   const auto approved_artifact = load_approved_local_fixture("market_reference.json");
   ASSERT_FALSE(approved_artifact.empty());
   auto artifact = nlohmann::json::parse(approved_artifact);
@@ -180,83 +111,93 @@ TEST(ApprovedLocalArtifactTest, LocalProfileRejectsAnOwnerWithMoreThanFourHundre
   const auto bytes = artifact.dump();
 
   EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                bytes, sha256(bytes), "2026-08-17",
-                MatchingTopologyProfile::kLocalFiveFourHundred),
-            (MarketReferenceArtifactDecision{
-                MarketReferenceArtifactAction::kStop,
-                "MARKET_REFERENCE_ARTIFACT_INVALID"}));
+                bytes, "2026-08-17",
+                MatchingTopologyProfile::kFivePartitions).action,
+            MarketReferenceArtifactAction::kProceed);
 }
 
-TEST(ApprovedLocalArtifactTest, LocalProfileRejectsIncorrectDeclaredTopology) {
-  const auto approved_artifact = load_approved_local_fixture("market_reference.json");
-  ASSERT_FALSE(approved_artifact.empty());
-
-  for (const auto &[field, wrong_value] :
-       {std::pair{"partitionCount", 15},
-        std::pair{"maximumInstrumentsPerPartition", 150}}) {
-    auto artifact = nlohmann::json::parse(approved_artifact);
-    artifact["routingPolicy"][field] = wrong_value;
-    const auto bytes = artifact.dump();
-    SCOPED_TRACE(field);
-    EXPECT_EQ(MarketReferenceArtifactLoader::load(
-                  bytes, sha256(bytes), "2026-08-17",
-                  MatchingTopologyProfile::kLocalFiveFourHundred),
-              (MarketReferenceArtifactDecision{
-                  MarketReferenceArtifactAction::kStop,
-                  "MARKET_REFERENCE_ARTIFACT_INVALID"}));
-  }
+TEST(MarketReferenceArtifactTest, FifteenPartitionsAcceptsLastOwnerAndRejectsMismatch) {
+  auto artifact = nlohmann::json::parse(load_fixture("market_reference.json"));
+  auto &routing = artifact["routingPolicy"];
+  routing["assignments"][0]["partitionId"] = kLastFifteenOwner;
+  const auto profile = MatchingTopologyProfile::kFifteenPartitions;
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11", profile).action,
+            MarketReferenceArtifactAction::kProceed);
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11").action,
+            MarketReferenceArtifactAction::kStop);
+  routing["assignments"][0]["partitionId"] = kFirstInvalidFifteenOwner;
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11", profile).action,
+            MarketReferenceArtifactAction::kStop);
+  routing["assignments"][0]["partitionId"] = kLastFifteenOwner;
+  routing["partitionCount"] = kLocalPartitionCount;
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11", profile).action,
+            MarketReferenceArtifactAction::kStop);
 }
 
-TEST(MarketReferenceArtifactTest, RejectsChecksumMismatchBeforeJsonParsing) {
-  MarketReferenceArtifactLoader const loader;
-
-  EXPECT_EQ(loader.load("not json", std::string(64, 'a'), "2026-08-11"),
-            (MarketReferenceArtifactDecision{
-                MarketReferenceArtifactAction::kStop,
-                "MARKET_REFERENCE_ARTIFACT_CHECKSUM_MISMATCH"}));
+TEST(MarketReferenceArtifactTest, RejectsRetiredCapacityField) {
+  auto artifact = nlohmann::json::parse(load_fixture("local_market_reference.json"));
+  auto &routing = artifact["routingPolicy"];
+  routing["maximumInstrumentsPerPartition"] = 1;
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11").action,
+            MarketReferenceArtifactAction::kStop);
+  routing.erase("maximumInstrumentsPerPartition");
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11").action,
+            MarketReferenceArtifactAction::kProceed);
+  routing["unknown"] = 1;
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11").action,
+            MarketReferenceArtifactAction::kStop);
 }
 
 TEST(MarketReferenceArtifactTest, StopsInsteadOfThrowingForOutOfRangePartition) {
-  MarketReferenceArtifactLoader const loader;
-  auto artifact = nlohmann::json::parse(load_fixture("market_reference.json"));
+  auto artifact = nlohmann::json::parse(load_fixture("local_market_reference.json"));
   artifact["routingPolicy"]["assignments"][0]["partitionId"] =
       std::numeric_limits<std::int64_t>::max();
   const auto malformed_artifact = artifact.dump();
 
-  EXPECT_EQ(loader.load(malformed_artifact, sha256(malformed_artifact), "2026-08-11"),
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(malformed_artifact, "2026-08-11"),
             (MarketReferenceArtifactDecision{
                 MarketReferenceArtifactAction::kStop,
-                "MARKET_REFERENCE_ARTIFACT_INVALID"}));
+                "MARKET_REFERENCE_ARTIFACT_INVALID", {}}));
 }
 
 TEST(MarketReferenceArtifactTest, RejectsPartitionIdsThatNarrowToValidValues) {
-  MarketReferenceArtifactLoader const loader;
   const std::array partitions = {
       std::pair{1, 4'294'967'297LL}, std::pair{4, 4'294'967'300LL}};
 
   for (const auto &[legal_partition, oversized_partition] : partitions) {
     auto artifact = nlohmann::json::parse(load_fixture("market_reference.json"));
     artifact["routingPolicy"]["partitionCount"] = kLocalPartitionCount;
-    artifact["routingPolicy"]["maximumInstrumentsPerPartition"] =
-        kLocalMaximumBooksPerOwner;
     auto &assignment = artifact["routingPolicy"]["assignments"][0];
     assignment["partitionId"] = legal_partition;
     const auto legal_artifact = artifact.dump();
 
     SCOPED_TRACE(oversized_partition);
-    EXPECT_EQ(loader.load(legal_artifact, sha256(legal_artifact), "2026-08-11"),
-              (MarketReferenceArtifactDecision{
-                  MarketReferenceArtifactAction::kProceed,
-                  "MARKET_REFERENCE_ARTIFACT_READY"}));
+    EXPECT_EQ(MarketReferenceArtifactLoader::load(legal_artifact, "2026-08-11").action,
+              MarketReferenceArtifactAction::kProceed);
 
     assignment["partitionId"] = oversized_partition;
     const auto malformed_artifact = artifact.dump();
-    EXPECT_EQ(loader.load(malformed_artifact, sha256(malformed_artifact),
-                          "2026-08-11"),
+    EXPECT_EQ(MarketReferenceArtifactLoader::load(malformed_artifact, "2026-08-11"),
               (MarketReferenceArtifactDecision{
                   MarketReferenceArtifactAction::kStop,
-                  "MARKET_REFERENCE_ARTIFACT_INVALID"}));
+                  "MARKET_REFERENCE_ARTIFACT_INVALID", {}}));
   }
+}
+
+TEST(MarketReferenceArtifactTest, RejectsFlatInstrumentWithoutNestedPriceBand) {
+  auto artifact = nlohmann::json::parse(load_fixture("local_market_reference.json"));
+  auto &instrument = artifact["marketSnapshot"]["instruments"][0];
+  ASSERT_TRUE(instrument.contains("priceBand"));
+  const auto band = instrument.at("priceBand");
+  instrument.erase("priceBand");
+  instrument["referencePriceUnits"] = band.at("referencePriceUnits");
+  instrument["lowerPriceLimitUnits"] = band.at("lowerPriceLimitUnits");
+  instrument["upperPriceLimitUnits"] = band.at("upperPriceLimitUnits");
+
+  EXPECT_EQ(MarketReferenceArtifactLoader::load(artifact.dump(), "2026-08-11"),
+            (MarketReferenceArtifactDecision{
+                MarketReferenceArtifactAction::kStop,
+                "MARKET_REFERENCE_ARTIFACT_INVALID", {}}));
 }
 
 } // namespace

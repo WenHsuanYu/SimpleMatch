@@ -17,10 +17,11 @@ inline CoreInstrument instrument() {
 
 inline MatchingCommandContext context() {
   return checked_optional(MatchingCommandContext::create(
-             "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943",
-             "2026-08-11-regular",
-             "stable-least-loaded-v1",
-             0));
+      MatchingCommandContext::ArtifactIdentityView{
+          "2026-08-11:559b20a59b27576d983eb1b45737f9714c9a3b21f44c2bfb119cf0190f12a2e2"},
+      MatchingCommandContext::TradingSessionIdView{"2026-08-11-regular"},
+      MatchingCommandContext::RoutingAlgorithmVersionView{"stable-least-loaded-v1"},
+      0));
 }
 
 } // namespace simplematch::matching::test_support

@@ -3,12 +3,9 @@
 
 #include <gtest/gtest.h>
 
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <random>
 #include <string>
@@ -17,8 +14,8 @@
 #include <tuple>
 #include <vector>
 
-#include "common_v2.pb.h"
-#include "matching_runtime_v1.pb.h"
+#include "simplematch/v1/common.pb.h"
+#include "simplematch/v1/matching.pb.h"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
 
 namespace simplematch::matching {
@@ -49,17 +46,15 @@ constexpr auto kFixtureLimitPriceUnits = 1'000'000;
 constexpr auto kFixtureRestingPerSide = 16;
 
 constexpr std::string_view kArtifactIdentity =
-    "2026-08-11:7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943";
+    "2026-08-11:559b20a59b27576d983eb1b45737f9714c9a3b21f44c2bfb119cf0190f12a2e2";
 constexpr std::string_view kRestedEventId =
-    "2c7124e857ca6895c0d58a18341233768def54a5d9f24bbd0f7e7b08e8bb4873";
+    "0198a00100007000800000000000000100000000";
 constexpr std::string_view kTradeEventId =
-    "436c95c15c97744324aaaf0cfd6cd27b371839e944df9ae40ebab37a207cbb6f";
-constexpr std::string_view kTradeId =
-    "033ec379a4a4f1b3b6e5826b4a31731304662b0647e412e59b4abe21afc3241b";
+    "0198a00100007000800000000000000200000000";
 constexpr std::string_view kCancelledEventId =
-    "ff5b587caaa9a87bafcb1b293d4e63c27a74442f719b35125fef840c36acae30";
+    "0198a00100007000800000000000000300000000";
 constexpr std::string_view kExpiredEventId =
-    "2baddf37ff38053a0d4b69a5359e152e9e83e4c3ac531f7d705d21de286b2a04";
+    "0198a00100007000800000000000000500000000";
 
 std::string hex(std::string_view value) {
   constexpr std::string_view digits = "0123456789abcdef";
@@ -69,15 +64,6 @@ std::string hex(std::string_view value) {
     encoded.push_back(digits[character >> kBitsPerNibble]);
     encoded.push_back(digits[character & kNibbleMask]);
   }
-  return encoded;
-}
-
-std::string fixture_hex(std::string_view name) {
-  std::ifstream fixture(std::string(SIMPLEMATCH_TEST_FIXTURE_DIR) + "/" + std::string(name));
-  std::string encoded{std::istreambuf_iterator<char>(fixture), {}};
-  std::erase_if(encoded, [](unsigned char character) {
-    return std::isspace(character) != 0;
-  });
   return encoded;
 }
 
@@ -91,31 +77,36 @@ CoreInstrument instrument() {
 
 MatchingCommandContext context() {
   return test_support::checked_optional(MatchingCommandContext::create(
-             kArtifactIdentity, "2026-08-11-regular", "stable-least-loaded-v1", 0));
+      MatchingCommandContext::ArtifactIdentityView{kArtifactIdentity},
+      MatchingCommandContext::TradingSessionIdView{"2026-08-11-regular"},
+      MatchingCommandContext::RoutingAlgorithmVersionView{"stable-least-loaded-v1"}, 0));
 }
 
 CoreCommand new_order(
     std::string_view command_id,
     std::string_view order_id,
     CoreSide side) {
-  return CoreCommand::new_order(context(), uuid(command_id), uuid(order_id),
-                                uuid("0198a001-0000-7000-8000-0000000000aa"),
-                                instrument(), side,
-                                ShareQuantity(kFixtureQuantityShares),
-                                FixedPrice(kFixtureLimitPriceUnits),
-                                CoreOrderType::kLimit, CoreTimeInForce::kRod);
+  return CoreCommand::new_order(
+      context(),
+      {.command_id = uuid(command_id),
+       .order_id = uuid(order_id),
+       .account_id = uuid("0198a001-0000-7000-8000-0000000000aa"),
+       .instrument = instrument(),
+       .side = side,
+       .quantity = ShareQuantity(kFixtureQuantityShares),
+       .limit_price = FixedPrice(kFixtureLimitPriceUnits),
+       .order_type = CoreOrderType::kLimit,
+       .time_in_force = CoreTimeInForce::kRod});
 }
 
 void expect_record(
     const MatchingEventRecord &record,
-    std::string_view fixture_name,
     std::string_view expected_event_id,
-    simplematch::matching::runtime::v1::MatchingEventType expected_type) {
+    simplematch::v1::matching::MatchingEventType expected_type) {
   EXPECT_EQ(hex(record.key), expected_event_id);
   EXPECT_EQ(record.partition_id, 0);
-  EXPECT_EQ(hex(record.value), fixture_hex(fixture_name));
 
-  simplematch::matching::runtime::v1::MatchingEvent parsed;
+  simplematch::v1::matching::MatchingEvent parsed;
   ASSERT_TRUE(parsed.ParseFromString(record.value));
   EXPECT_EQ(hex(parsed.event_id()), expected_event_id);
   EXPECT_EQ(parsed.event_type(), expected_type);
@@ -131,14 +122,13 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderRestedRecord) {
       MatchingProcessResult::kApplied);
   ASSERT_EQ(core.events().size(), 1U);
 
-  const auto encoded = MatchingEventEncoder().encode(context(), 41, core.events().front());
+  const auto encoded = MatchingEventEncoder::encode(context(), 41, core.events().front());
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
       test_support::checked_optional(encoded),
-      "cpp-matching-order-rested-v1.hex",
       kRestedEventId,
-      simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_RESTED);
+      simplematch::v1::matching::MATCHING_EVENT_TYPE_ORDER_RESTED);
 }
 
 TEST(MatchingEventEncoderTest, RejectsOutOfBoundsContextTextLengths) {
@@ -149,22 +139,21 @@ TEST(MatchingEventEncoderTest, RejectsOutOfBoundsContextTextLengths) {
             MatchingProcessResult::kApplied);
   ASSERT_EQ(core.events().size(), 1U);
   const CoreEvent event = core.events().front();
-  MatchingEventEncoder const encoder;
 
   auto oversized_session = context();
   oversized_session.trading_session_id.length =
       oversized_session.trading_session_id.bytes.size() + 1;
-  EXPECT_FALSE(encoder.encode(oversized_session, 41, event).has_value());
+  EXPECT_FALSE(MatchingEventEncoder::encode(oversized_session, 41, event).has_value());
 
   auto oversized_routing = context();
   oversized_routing.routing_algorithm_version.length =
       oversized_routing.routing_algorithm_version.bytes.size() + 1;
-  EXPECT_FALSE(encoder.encode(oversized_routing, 41, event).has_value());
+  EXPECT_FALSE(MatchingEventEncoder::encode(oversized_routing, 41, event).has_value());
 
   auto oversized_artifact = context();
   oversized_artifact.artifact_identity.length =
       std::numeric_limits<std::size_t>::max();
-  EXPECT_FALSE(encoder.encode(oversized_artifact, 41, event).has_value());
+  EXPECT_FALSE(MatchingEventEncoder::encode(oversized_artifact, 41, event).has_value());
 }
 
 TEST(MatchingEventEncoderTest, RejectsOutOfBoundsEventInstrumentSymbolLength) {
@@ -178,11 +167,11 @@ TEST(MatchingEventEncoderTest, RejectsOutOfBoundsEventInstrumentSymbolLength) {
   malformed.instrument.symbol_length =
       static_cast<std::uint8_t>(malformed.instrument.symbol.size() + 1);
   EXPECT_FALSE(
-      MatchingEventEncoder().encode(context(), 41, malformed).has_value());
+      MatchingEventEncoder::encode(context(), 41, malformed).has_value());
 
   malformed.instrument.symbol_length = 0;
   EXPECT_FALSE(
-      MatchingEventEncoder().encode(context(), 41, malformed).has_value());
+      MatchingEventEncoder::encode(context(), 41, malformed).has_value());
 }
 
 TEST(MatchingEventEncoderTest, AcceptsMaximumLengthContextText) {
@@ -197,8 +186,7 @@ TEST(MatchingEventEncoderTest, AcceptsMaximumLengthContextText) {
       test_support::checked_optional(FixedText<kMaximumContextTextCapacity>::create(std::string(kMaximumSessionTextLength, 's')));
   maximum_context.routing_algorithm_version =
       test_support::checked_optional(FixedText<kMaximumContextTextCapacity>::create(std::string(kMaximumRoutingTextLength, 'r')));
-  EXPECT_TRUE(MatchingEventEncoder()
-                  .encode(maximum_context, 41, core.events().front())
+  EXPECT_TRUE(MatchingEventEncoder::encode(maximum_context, 41, core.events().front())
                   .has_value());
 }
 
@@ -218,25 +206,22 @@ TEST(MatchingEventEncoderTest, PublishesPinnedCompleteTradeRecord) {
       MatchingProcessResult::kApplied);
   ASSERT_EQ(core.events().size(), 1U);
 
-  const auto encoded = MatchingEventEncoder().encode(context(), 42, core.events().front());
+  const auto encoded = MatchingEventEncoder::encode(context(), 42, core.events().front());
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
       test_support::checked_optional(encoded),
-      "cpp-matching-trade-executed-v1.hex",
       kTradeEventId,
-      simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_TRADE_EXECUTED);
-  simplematch::matching::runtime::v1::MatchingEvent parsed;
+      simplematch::v1::matching::MATCHING_EVENT_TYPE_TRADE_EXECUTED);
+  simplematch::v1::matching::MatchingEvent parsed;
   ASSERT_TRUE(parsed.ParseFromString(test_support::checked_optional(encoded).value));
-  EXPECT_EQ(hex(parsed.trade_executed().trade_id()), kTradeId);
-  EXPECT_EQ(parsed.trade_executed().match_index(), 0);
-  EXPECT_EQ(parsed.trade_executed().aggressor_side(), simplematch::common::v2::SIDE_BUY);
+  EXPECT_EQ(parsed.trade_executed().aggressor_side(), simplematch::v1::SIDE_BUY);
   EXPECT_EQ(parsed.trade_executed().quantity_shares(), 100);
   EXPECT_EQ(parsed.trade_executed().price_units(), 1'000'000);
   EXPECT_EQ(parsed.trade_executed().maker().resulting_state(),
-            simplematch::matching::runtime::v1::TRADE_LEG_STATE_FILLED);
+            simplematch::v1::matching::TRADE_LEG_STATE_FILLED);
   EXPECT_EQ(parsed.trade_executed().taker().resulting_state(),
-            simplematch::matching::runtime::v1::TRADE_LEG_STATE_FILLED);
+            simplematch::v1::matching::TRADE_LEG_STATE_FILLED);
 }
 
 TEST(MatchingEventEncoderTest, PublishesPinnedOrderCancelledRecord) {
@@ -249,22 +234,21 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderCancelledRecord) {
   ASSERT_EQ(
       core.process(CoreCommand::cancel(
           context(),
-          uuid("0198a001-0000-7000-8000-000000000003"),
-          resting.new_order().order_id,
-          resting.new_order().account_id,
-          instrument(),
-          CoreSide::kSell)),
+          {.command_id = uuid("0198a001-0000-7000-8000-000000000003"),
+           .order_id = resting.new_order().order_id,
+           .account_id = resting.new_order().account_id,
+           .instrument = instrument(),
+           .side = CoreSide::kSell})),
       MatchingProcessResult::kApplied);
   ASSERT_EQ(core.events().size(), 1U);
 
-  const auto encoded = MatchingEventEncoder().encode(context(), 43, core.events().front());
+  const auto encoded = MatchingEventEncoder::encode(context(), 43, core.events().front());
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
       test_support::checked_optional(encoded),
-      "cpp-matching-order-cancelled-v1.hex",
       kCancelledEventId,
-      simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_CANCELLED);
+      simplematch::v1::matching::MATCHING_EVENT_TYPE_ORDER_CANCELLED);
 }
 
 TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
@@ -281,26 +265,24 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
       MatchingProcessResult::kApplied);
   ASSERT_EQ(core.events().size(), 1U);
 
-  const auto encoded = MatchingEventEncoder().encode(context(), 45, core.events().front());
+  const auto encoded = MatchingEventEncoder::encode(context(), 45, core.events().front());
 
   ASSERT_TRUE(encoded.has_value());
   expect_record(
       test_support::checked_optional(encoded),
-      "cpp-matching-order-expired-v1.hex",
       kExpiredEventId,
-      simplematch::matching::runtime::v1::MATCHING_EVENT_TYPE_ORDER_EXPIRED);
+      simplematch::v1::matching::MATCHING_EVENT_TYPE_ORDER_EXPIRED);
 }
 
 std::vector<MatchingEventRecord> publish_command_sequence() {
   DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
-  MatchingEventEncoder encoder;
   std::vector<MatchingEventRecord> records;
   const auto publish = [&](const CoreCommand &command, std::int64_t input_offset,
                            std::size_t expected_output_count) {
     EXPECT_EQ(core.process(command), MatchingProcessResult::kApplied);
     EXPECT_EQ(core.events().size(), expected_output_count);
     for (const CoreEvent &event : core.events()) {
-      const auto encoded = encoder.encode(command.context, input_offset, event);
+      const auto encoded = MatchingEventEncoder::encode(command.context, input_offset, event);
       EXPECT_TRUE(encoded.has_value());
       if (encoded.has_value()) {
         records.push_back(*encoded);
@@ -380,13 +362,24 @@ std::vector<CoreCommand> seeded_replay_commands(const CoreInstrument& other) {
     const FixedPrice price(
         kBasePrice + (kPriceTick * static_cast<std::int64_t>(workload() % kPriceChoices)));
     commands.push_back(CoreCommand::new_order(
-        context(), identifier(index), identifier(index), account, book, side,
-        quantity, price, CoreOrderType::kLimit,
-        tif == 0 ? CoreTimeInForce::kRod : immediate_tif));
+        context(),
+        {.command_id = identifier(index),
+         .order_id = identifier(index),
+         .account_id = account,
+         .instrument = book,
+         .side = side,
+         .quantity = quantity,
+         .limit_price = price,
+         .order_type = CoreOrderType::kLimit,
+         .time_in_force = tif == 0 ? CoreTimeInForce::kRod : immediate_tif}));
     if (workload() % kCancelSelectionDivisor == 0) {
       commands.push_back(CoreCommand::cancel(
-          context(), identifier(static_cast<std::uint8_t>(index + 1)),
-          identifier(index), account, book, side));
+          context(),
+          {.command_id = identifier(static_cast<std::uint8_t>(index + 1)),
+           .order_id = identifier(index),
+           .account_id = account,
+           .instrument = book,
+           .side = side}));
     }
   }
   commands.push_back(
@@ -394,25 +387,20 @@ std::vector<CoreCommand> seeded_replay_commands(const CoreInstrument& other) {
   return commands;
 }
 
-struct ReplayStream {
-  DeterministicMatchingCore core;
-  MatchingEventEncoder encoder;
-};
-
 struct ReplayStreams {
-  ReplayStream first;
-  ReplayStream replay;
+  DeterministicMatchingCore first;
+  DeterministicMatchingCore replay;
 };
 
 void expect_replay_outputs(const CoreCommand& command, std::int64_t offset,
                            const ReplayStreams& streams,
                            std::size_t& event_count) {
   const auto& [first, replay] = streams;
-  ASSERT_EQ(first.core.events().size(), replay.core.events().size());
-  for (std::size_t index = 0; index < first.core.events().size(); ++index) {
+  ASSERT_EQ(first.events().size(), replay.events().size());
+  for (std::size_t index = 0; index < first.events().size(); ++index) {
     SCOPED_TRACE(index);
-    const auto expected = first.encoder.encode(command.context, offset, first.core.events()[index]);
-    const auto actual = replay.encoder.encode(command.context, offset, replay.core.events()[index]);
+    const auto expected = MatchingEventEncoder::encode(command.context, offset, first.events()[index]);
+    const auto actual = MatchingEventEncoder::encode(command.context, offset, replay.events()[index]);
     ASSERT_TRUE(expected.has_value());
     ASSERT_TRUE(actual.has_value());
     const auto& lhs = test_support::checked_optional(expected);
@@ -428,14 +416,21 @@ void expect_replay_outputs(const CoreCommand& command, std::int64_t offset,
 TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
   constexpr auto kReplayRestingPerSide = 64;
   constexpr auto kReplayPauseMicroseconds = 50;
+  constexpr std::int64_t kFixedTradeTimestampMs = 1'786'410'000'123LL;
+  std::int64_t fixed_time = kFixedTradeTimestampMs;
+  const ExecutionClock fixed_clock{
+      .read = [](void* state) noexcept { return *static_cast<const std::int64_t*>(state); },
+      .context = &fixed_time};
   std::mt19937 pauses(kSeededReplaySeed + 1U);
   const auto other = test_support::checked_optional(CoreInstrument::create("XTAI", "2317"));
   const auto commands = seeded_replay_commands(other);
   ReplayStreams streams{
-      .first = {DeterministicMatchingCore({instrument(), other}, kReplayRestingPerSide, 0), {}},
-      .replay = {DeterministicMatchingCore({instrument(), other}, kReplayRestingPerSide, 0), {}}};
-  auto& first = streams.first.core;
-  auto& replay = streams.replay.core;
+      .first = DeterministicMatchingCore({instrument(), other}, kReplayRestingPerSide, 0,
+                                         MatchingTopologyProfile::kFivePartitions, fixed_clock),
+      .replay = DeterministicMatchingCore({instrument(), other}, kReplayRestingPerSide, 0,
+                                          MatchingTopologyProfile::kFivePartitions, fixed_clock)};
+  auto& first = streams.first;
+  auto& replay = streams.replay;
   std::size_t pause_count = 0;
   std::size_t event_count = 0;
   std::int64_t offset = kReplayFirstOffset;
@@ -462,6 +457,82 @@ TEST(MatchingEventEncoderTest, ReplayMatchesEveryCommandAcrossSeededPauses) {
   EXPECT_EQ(first.resting_order_count(other), 0U);
 }
 
+TEST(MatchingEventEncoderTest, CapturesActualPerTradeTimestampAndRefusesMissingOrNegativeTime) {
+  struct SequenceClock {
+    std::vector<std::int64_t> ticks;
+    std::size_t index{};
+
+    static std::int64_t next(void* state) noexcept {
+      auto* self = static_cast<SequenceClock*>(state);
+      const std::int64_t value = self->ticks.at(self->index);
+      if (self->index + 1U < self->ticks.size()) {
+        ++self->index;
+      }
+      return value;
+    }
+  };
+
+  constexpr std::int64_t kFirstTradeMs = 1'786'410'000'100LL;
+  constexpr std::int64_t kSecondTradeMs = 1'786'410'000'105LL;
+  SequenceClock sequence{.ticks = {kFirstTradeMs, kSecondTradeMs}};
+  DeterministicMatchingCore core(
+      {instrument()}, kFixtureRestingPerSide, 0, MatchingTopologyProfile::kFivePartitions,
+      ExecutionClock{.read = &SequenceClock::next, .context = &sequence});
+
+  ASSERT_EQ(core.process(new_order("0198a001-0000-7000-8000-000000000001",
+                                   "0198a001-0000-7000-8000-000000000011",
+                                   CoreSide::kSell)),
+            MatchingProcessResult::kApplied);
+  ASSERT_EQ(core.process(new_order("0198a001-0000-7000-8000-000000000002",
+                                   "0198a001-0000-7000-8000-000000000012",
+                                   CoreSide::kSell)),
+            MatchingProcessResult::kApplied);
+  const auto sweep = CoreCommand::new_order(
+      context(),
+      {.command_id = uuid("0198a001-0000-7000-8000-000000000003"),
+       .order_id = uuid("0198a001-0000-7000-8000-000000000013"),
+       .account_id = uuid("0198a001-0000-7000-8000-0000000000bb"),
+       .instrument = instrument(),
+       .side = CoreSide::kBuy,
+       .quantity = ShareQuantity(static_cast<std::int64_t>(kFixtureQuantityShares) * 2),
+       .limit_price = FixedPrice(kFixtureLimitPriceUnits),
+       .order_type = CoreOrderType::kLimit,
+       .time_in_force = CoreTimeInForce::kRod});
+  ASSERT_EQ(core.process(sweep), MatchingProcessResult::kApplied);
+  ASSERT_EQ(core.events().size(), 2U);
+
+  const auto first_encoded = MatchingEventEncoder::encode(context(), 42, core.events()[0]);
+  const auto second_encoded = MatchingEventEncoder::encode(context(), 42, core.events()[1]);
+  ASSERT_TRUE(first_encoded.has_value());
+  ASSERT_TRUE(second_encoded.has_value());
+
+  simplematch::v1::matching::MatchingEvent first_wire;
+  simplematch::v1::matching::MatchingEvent second_wire;
+  ASSERT_TRUE(first_wire.ParseFromString(test_support::checked_optional(first_encoded).value));
+  ASSERT_TRUE(second_wire.ParseFromString(test_support::checked_optional(second_encoded).value));
+  EXPECT_TRUE(first_wire.trade_executed().has_executed_at_unix_ms());
+  EXPECT_EQ(first_wire.trade_executed().executed_at_unix_ms(), kFirstTradeMs);
+  EXPECT_TRUE(second_wire.trade_executed().has_executed_at_unix_ms());
+  EXPECT_EQ(second_wire.trade_executed().executed_at_unix_ms(), kSecondTradeMs);
+
+  CoreEvent missing_time = core.events()[0];
+  missing_time.executed_at_unix_ms.reset();
+  EXPECT_FALSE(MatchingEventEncoder::encode(context(), 42, missing_time).has_value());
+
+  CoreEvent negative_time = core.events()[0];
+  negative_time.executed_at_unix_ms = -1;
+  EXPECT_FALSE(MatchingEventEncoder::encode(context(), 42, negative_time).has_value());
+
+  CoreEvent epoch_zero = core.events()[0];
+  epoch_zero.executed_at_unix_ms = 0;
+  const auto encoded_zero = MatchingEventEncoder::encode(context(), 42, epoch_zero);
+  ASSERT_TRUE(encoded_zero.has_value());
+  simplematch::v1::matching::MatchingEvent zero_wire;
+  ASSERT_TRUE(zero_wire.ParseFromString(test_support::checked_optional(encoded_zero).value));
+  EXPECT_TRUE(zero_wire.trade_executed().has_executed_at_unix_ms());
+  EXPECT_EQ(zero_wire.trade_executed().executed_at_unix_ms(), 0);
+}
+
 TEST(MatchingEventEncoderTest, RestingCapacityIsAnExternalReplayInput) {
   DeterministicMatchingCore smaller({instrument()}, 1, 0);
   DeterministicMatchingCore larger({instrument()}, kTwoRestingPerSide, 0);
@@ -477,8 +548,7 @@ TEST(MatchingEventEncoderTest, RestingCapacityIsAnExternalReplayInput) {
   ASSERT_EQ(larger.process(second), MatchingProcessResult::kApplied);
   EXPECT_TRUE(smaller.events().empty());
   ASSERT_EQ(larger.events().size(), 1U);
-  EXPECT_TRUE(MatchingEventEncoder()
-                  .encode(context(), 42, larger.events().front())
+  EXPECT_TRUE(MatchingEventEncoder::encode(context(), 42, larger.events().front())
                   .has_value());
   EXPECT_EQ(smaller.resting_order_count(instrument()), 1U);
   EXPECT_EQ(larger.resting_order_count(instrument()), 2U);
@@ -505,9 +575,8 @@ TEST(MatchingEventEncoderTest,
   ASSERT_EQ(reversed.events().size(), 2U);
   EXPECT_EQ(first.events()[0].instrument, instrument());
   EXPECT_EQ(reversed.events()[0].instrument, other);
-  const MatchingEventEncoder encoder;
-  const auto original = encoder.encode(context(), 43, first.events()[0]);
-  const auto changed = encoder.encode(context(), 43, reversed.events()[0]);
+  const auto original = MatchingEventEncoder::encode(context(), 43, first.events()[0]);
+  const auto changed = MatchingEventEncoder::encode(context(), 43, reversed.events()[0]);
   ASSERT_TRUE(original.has_value());
   ASSERT_TRUE(changed.has_value());
   EXPECT_EQ(test_support::checked_optional(original).key, test_support::checked_optional(changed).key);

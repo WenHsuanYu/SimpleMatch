@@ -24,7 +24,10 @@
 
 namespace {
 
+// Replacement global new and the test scope share process-wide instrumentation.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<bool> count_allocations{false};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<std::size_t> allocation_count{0};
 
 void record_allocation() {
@@ -34,6 +37,7 @@ void record_allocation() {
 }
 
 void *allocate(std::size_t size) {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Replacement new must not recurse.
   void *pointer = std::malloc(size == 0 ? 1 : size);
   if (pointer == nullptr) {
     throw std::bad_alloc();
@@ -64,6 +68,7 @@ void deallocate_aligned(void *pointer) noexcept {
 #ifdef _MSC_VER
   _aligned_free(pointer);
 #else
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Pairs with aligned_alloc, not delete.
   std::free(pointer);
 #endif
 }
@@ -142,18 +147,22 @@ void* operator new[](std::size_t size, std::align_val_t alignment,
 }
 
 void operator delete(void *pointer) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Pairs with replacement new's malloc.
   std::free(pointer);
 }
 
 void operator delete[](void *pointer) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Pairs with replacement new[]'s malloc.
   std::free(pointer);
 }
 
 void operator delete(void* pointer, std::size_t /*unused*/) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Sized delete releases malloc storage.
   std::free(pointer);
 }
 
 void operator delete[](void* pointer, std::size_t /*unused*/) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Sized delete[] releases malloc storage.
   std::free(pointer);
 }
 
@@ -186,11 +195,13 @@ void operator delete[](void* pointer, std::align_val_t /*unused*/,
 }
 
 void operator delete(void* pointer, const std::nothrow_t& /*unused*/) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Releases nothrow new's malloc storage.
   std::free(pointer);
 }
 
 void operator delete[](void* pointer,
                        const std::nothrow_t& /*unused*/) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-no-malloc) -- Releases nothrow new[]'s malloc storage.
   std::free(pointer);
 }
 
@@ -210,7 +221,7 @@ constexpr auto kCrossingPriceUnits = 2'000'000;
 using test_support::context;
 using test_support::uuid;
 
-constexpr std::size_t kInstrumentCount = kLocalFiveFourHundredLimits.maximum_books_per_owner;
+constexpr std::size_t kInstrumentCount = 400;
 static_assert(kInstrumentCount <= kInstrumentIndexCardinality);
 
 CoreUuid uuid_for_instrument(std::string_view text,
@@ -231,11 +242,16 @@ CoreCommand order_for_book(
     std::size_t instrument_index,
     CoreTimeInForce time_in_force = CoreTimeInForce::kRod) {
   return CoreCommand::new_order(
-      context(), uuid_for_instrument(command_id, instrument_index),
-      uuid_for_instrument(order_id, instrument_index),
-      uuid("0198a001-0000-7000-8000-0000000000aa"), book_instrument, side,
-      ShareQuantity(kRepresentativeOrderShares), FixedPrice(price),
-      CoreOrderType::kLimit, time_in_force);
+      context(),
+      {.command_id = uuid_for_instrument(command_id, instrument_index),
+       .order_id = uuid_for_instrument(order_id, instrument_index),
+       .account_id = uuid("0198a001-0000-7000-8000-0000000000aa"),
+       .instrument = book_instrument,
+       .side = side,
+       .quantity = ShareQuantity(kRepresentativeOrderShares),
+       .limit_price = FixedPrice(price),
+       .order_type = CoreOrderType::kLimit,
+       .time_in_force = time_in_force});
 }
 
 std::vector<CoreInstrument> target_instruments() {
@@ -277,12 +293,13 @@ RepresentativeCommands representative_commands(
                      instrument_index, CoreTimeInForce::kFok),
       CoreCommand::cancel(
           context(),
-          uuid_for_instrument("0198a001-0000-7000-8000-000000000106",
-                              instrument_index),
-          uuid_for_instrument("0198a001-0000-7000-8000-000000000111",
-                              instrument_index),
-          uuid("0198a001-0000-7000-8000-0000000000aa"), book_instrument,
-          CoreSide::kBuy),
+          {.command_id = uuid_for_instrument("0198a001-0000-7000-8000-000000000106",
+                                            instrument_index),
+           .order_id = uuid_for_instrument("0198a001-0000-7000-8000-000000000111",
+                                          instrument_index),
+           .account_id = uuid("0198a001-0000-7000-8000-0000000000aa"),
+           .instrument = book_instrument,
+           .side = CoreSide::kBuy}),
       order_for_book("0198a001-0000-7000-8000-000000000107",
                      "0198a001-0000-7000-8000-000000000117", CoreSide::kBuy,
                      kNonCrossingBuyPriceUnits, book_instrument,

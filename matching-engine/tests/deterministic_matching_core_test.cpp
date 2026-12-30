@@ -34,15 +34,15 @@ CoreCommand new_order(
     CoreOrderType order_type = CoreOrderType::kLimit) {
   return CoreCommand::new_order(
       context(),
-      uuid(command_id),
-      uuid(order_id),
-      uuid("0198a001-0000-7000-8000-0000000000aa"),
-      instrument(),
-      side,
-      ShareQuantity(quantity),
-      FixedPrice(price),
-      order_type,
-      tif);
+      {.command_id = uuid(command_id),
+       .order_id = uuid(order_id),
+       .account_id = uuid("0198a001-0000-7000-8000-0000000000aa"),
+       .instrument = instrument(),
+       .side = side,
+       .quantity = ShareQuantity(quantity),
+       .limit_price = FixedPrice(price),
+       .order_type = order_type,
+       .time_in_force = tif});
 }
 
 DeterministicMatchingCore core() {
@@ -118,7 +118,6 @@ TEST(DeterministicMatchingCoreTest, AppliesPriceTimePriorityAndEmitsStableMakerT
   EXPECT_EQ(trade.maker_resulting_state, CoreTradeLegState::kFilled);
   EXPECT_EQ(trade.taker_resulting_state, CoreTradeLegState::kFilled);
   EXPECT_EQ(trade.output_index, 0);
-  EXPECT_EQ(trade.match_index, 0);
   EXPECT_EQ(trade.quantity.value(), 100);
   EXPECT_EQ(trade.price.value(), 1'000'000);
   EXPECT_EQ(first.events().size(), replay.events().size());
@@ -149,7 +148,6 @@ TEST(DeterministicMatchingCoreTest, IocNeverRestsAndFokNeverPartiallyFills) {
   ASSERT_EQ(engine.events().size(), 2U);
   EXPECT_EQ(engine.events()[0].type, CoreEventType::kTradeExecuted);
   EXPECT_EQ(engine.events()[0].output_index, 0);
-  EXPECT_EQ(engine.events()[0].match_index, 0);
   EXPECT_EQ(engine.events()[1].type, CoreEventType::kOrderCancelled);
   EXPECT_EQ(engine.events()[1].output_index, 1);
   EXPECT_EQ(engine.events()[1].leaves_quantity.value(), 50);
@@ -212,7 +210,6 @@ TEST(DeterministicMatchingCoreTest, MarketOrderIndexesTradesAndPublishesResultin
   const CoreEvent &first_trade = engine.events()[0];
   EXPECT_EQ(first_trade.type, CoreEventType::kTradeExecuted);
   EXPECT_EQ(first_trade.output_index, 0);
-  EXPECT_EQ(first_trade.match_index, 0);
   EXPECT_EQ(first_trade.price.value(), 1'000'000);
   EXPECT_EQ(first_trade.quantity.value(), 100);
   EXPECT_EQ(first_trade.maker_resulting_state, CoreTradeLegState::kFilled);
@@ -221,7 +218,6 @@ TEST(DeterministicMatchingCoreTest, MarketOrderIndexesTradesAndPublishesResultin
   const CoreEvent &second_trade = engine.events()[1];
   EXPECT_EQ(second_trade.type, CoreEventType::kTradeExecuted);
   EXPECT_EQ(second_trade.output_index, 1);
-  EXPECT_EQ(second_trade.match_index, 1);
   EXPECT_EQ(second_trade.price.value(), 1'010'000);
   EXPECT_EQ(second_trade.quantity.value(), 50);
   EXPECT_EQ(second_trade.maker_resulting_state, CoreTradeLegState::kPartiallyFilled);
@@ -365,11 +361,11 @@ TEST(DeterministicMatchingCoreTest, StateChecksumChangesWithOrderBookState) {
   ASSERT_EQ(
       engine.process(CoreCommand::cancel(
           context(),
-          uuid("0198a001-0000-7000-8000-000000000009"),
-          resting.new_order().order_id,
-          resting.new_order().account_id,
-          instrument(),
-          CoreSide::kBuy)),
+          {.command_id = uuid("0198a001-0000-7000-8000-000000000009"),
+           .order_id = resting.new_order().order_id,
+           .account_id = resting.new_order().account_id,
+           .instrument = instrument(),
+           .side = CoreSide::kBuy})),
       MatchingProcessResult::kApplied);
   EXPECT_NE(engine.deterministic_state_checksum(), resting_checksum);
 }
@@ -387,11 +383,11 @@ TEST(DeterministicMatchingCoreTest, RejectsCancellationFromDifferentAccount) {
   EXPECT_EQ(
       engine.process(CoreCommand::cancel(
           context(),
-          uuid("0198a001-0000-7000-8000-00000000000a"),
-          resting.new_order().order_id,
-          uuid("0198a001-0000-7000-8000-0000000000bb"),
-          instrument(),
-          CoreSide::kBuy)),
+          {.command_id = uuid("0198a001-0000-7000-8000-00000000000a"),
+           .order_id = resting.new_order().order_id,
+           .account_id = uuid("0198a001-0000-7000-8000-0000000000bb"),
+           .instrument = instrument(),
+           .side = CoreSide::kBuy})),
       MatchingProcessResult::kInvalidCommand);
   EXPECT_TRUE(engine.events().empty());
   EXPECT_EQ(engine.resting_order_count(instrument()), 1U);

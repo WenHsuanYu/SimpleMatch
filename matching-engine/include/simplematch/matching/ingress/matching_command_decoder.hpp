@@ -21,7 +21,6 @@ enum class MatchingCommandDecodeError {
 struct MatchingCommandMetadata {
   std::int32_t command_schema_version{};
   std::int32_t event_schema_version{};
-  std::int32_t event_identity_version{};
   std::string matching_image_digest;
 };
 
@@ -41,7 +40,7 @@ class MatchingCommandDecoder {
 public:
   explicit MatchingCommandDecoder(
       MatchingTopologyProfile profile =
-          MatchingTopologyProfile::kLocalFiveFourHundred) noexcept
+          MatchingTopologyProfile::kFivePartitions) noexcept
       : profile_(profile) {}
 
   [[nodiscard]] MatchingCommandDecodeResult decode(std::string_view payload) const;

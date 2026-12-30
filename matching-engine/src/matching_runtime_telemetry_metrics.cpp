@@ -26,7 +26,6 @@ struct Sample {
   Value updated_at;
   Value ready;
   Value partition_open;
-  Value ownership_permitted;
   Value input_capacity;
   Value input_occupancy;
   Value output_capacity;
@@ -47,8 +46,6 @@ Sample snapshot(const MatchingRuntimeObservation& observation) noexcept {
       .updated_at = observation.updated_at_epoch_ms,
       .ready = observation.runtime_state == "READY" ? 1 : 0,
       .partition_open = observation.replay.state == PartitionSessionState::kOpen ? 1 : 0,
-      .ownership_permitted =
-          observation.replay.ownership.state == PartitionOwnershipState::kPermitted ? 1 : 0,
       .input_capacity = count(observation.metrics.input_capacity),
       .input_occupancy = count(observation.metrics.input_occupancy),
       .output_capacity = count(observation.metrics.output_capacity),
@@ -116,6 +113,7 @@ struct MatchingRuntimeTelemetryMetrics::State {
     if (value.has_value()) {
       if (const auto* observer = opentelemetry::nostd::get_if<
               opentelemetry::nostd::shared_ptr<metrics::ObserverResultT<std::int64_t>>>(&result)) {
+        // NOLINTNEXTLINE(portability-template-virtual-member-function)
         (*observer)->Observe(*value, {{"partition", state.partition_id}});
       }
     }
@@ -149,7 +147,6 @@ struct MatchingRuntimeTelemetryMetrics::State {
     add<&Sample::updated_at>(*meter, "simplematch.matching.updated_at_epoch_ms", "Source capture time in epoch milliseconds");
     add<&Sample::ready>(*meter, "simplematch.matching.runtime_ready", "Runtime reports ready");
     add<&Sample::partition_open>(*meter, "simplematch.matching.partition_open", "Partition is open and recovery is complete");
-    add<&Sample::ownership_permitted>(*meter, "simplematch.matching.ownership_permitted", "Confirmed ownership permission");
     add<&Sample::input_capacity>(*meter, "simplematch.matching.input_ring_capacity", "Input ring capacity");
     add<&Sample::input_occupancy>(*meter, "simplematch.matching.input_ring_occupancy", "Input ring occupancy");
     add<&Sample::output_capacity>(*meter, "simplematch.matching.output_ring_capacity", "Output ring capacity");

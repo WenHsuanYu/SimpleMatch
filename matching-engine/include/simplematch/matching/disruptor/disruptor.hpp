@@ -213,8 +213,7 @@ class MultiProducerSequencer final {
       : capacity_(detail::checked_capacity(capacity)),
         mask_(capacity_ - 1),
         gating_(gating),
-        availability_(
-            std::make_unique<std::atomic<SequenceNumber>[]>(capacity_)) {
+        availability_(capacity_) {
     for (std::size_t index = 0; index < capacity_; ++index) {
       availability_[index].store(kInitialSequence, std::memory_order_relaxed);
     }
@@ -276,7 +275,7 @@ class MultiProducerSequencer final {
   detail::GatingSequences gating_;
   alignas(kCacheLineBytes) std::atomic<SequenceNumber> claimed_{
       kInitialSequence};
-  std::unique_ptr<std::atomic<SequenceNumber>[]> availability_;
+  std::vector<std::atomic<SequenceNumber>> availability_;
   detail::PublicationSignal signal_;
 };
 
@@ -417,8 +416,9 @@ class RingBuffer final {
 
 enum class WaitStrategy { kBusySpin, kYield, kBlocking };
 
-// Share one failure instance across barriers and processors in a dependency
-// graph. The first failure wins. Consumers check before and after handlers,
+// Share one failure instance across barriers in a dependency graph.
+// Processors report through their own barrier. The first failure wins.
+// Consumers check before and after handlers,
 // but failure and acknowledgement are not one atomic transaction.
 class PipelineFailure final {
  public:
@@ -454,7 +454,7 @@ class SequenceBarrier final {
  public:
   SequenceBarrier(const Sequencer& sequencer,
                   std::span<const Sequence* const> dependencies,
-                  const PipelineFailure* pipeline_failure = nullptr)
+                  PipelineFailure* pipeline_failure = nullptr)
       : sequencer_(sequencer),
         dependencies_(dependencies.begin(), dependencies.end()),
         pipeline_failure_(pipeline_failure) {
@@ -515,6 +515,12 @@ class SequenceBarrier final {
     return alerted_.load(std::memory_order_acquire) || failed_pipeline();
   }
 
+  void report_pipeline_failure(const std::exception_ptr& reason) {
+    if (pipeline_failure_ != nullptr) {
+      pipeline_failure_->fail(reason);
+    }
+  }
+
  private:
   [[nodiscard]] bool failed_pipeline() const noexcept {
     return pipeline_failure_ != nullptr && pipeline_failure_->failed();
@@ -522,7 +528,7 @@ class SequenceBarrier final {
 
   const Sequencer& sequencer_;
   std::vector<const Sequence*> dependencies_;
-  const PipelineFailure* pipeline_failure_;
+  PipelineFailure* pipeline_failure_;
   std::atomic<bool> alerted_;
 };
 
@@ -533,13 +539,11 @@ class BatchEventProcessor final {
  public:
   BatchEventProcessor(const RingBuffer<T, Sequencer>& ring,
                       SequenceBarrier<Sequencer>& barrier,
-                      Sequence& consumer_sequence, Handler handler,
-                      PipelineFailure* pipeline_failure = nullptr)
+                      Sequence& consumer_sequence, Handler handler)
       : ring_(ring),
         barrier_(barrier),
         consumed_(consumer_sequence),
-        handler_(std::move(handler)),
-        pipeline_failure_(pipeline_failure) {}
+        handler_(std::move(handler)) {}
 
   [[nodiscard]] std::size_t poll(std::size_t maximum_batch) {
     if (failed_.load(std::memory_order_acquire) || barrier_.alerted() ||
@@ -592,7 +596,7 @@ class BatchEventProcessor final {
     return processed;
   }
 
-  void run(std::stop_token stop, WaitStrategy wait_strategy,
+  void run(const std::stop_token& stop, WaitStrategy wait_strategy,
            std::size_t maximum_batch = detail::kDefaultProcessorBatch) {
     if (maximum_batch == 0) {
       throw std::invalid_argument(
@@ -621,9 +625,7 @@ class BatchEventProcessor final {
  private:
   void report_failure(const std::exception_ptr& reason) {
     failure_ = reason;
-    if (pipeline_failure_ != nullptr) {
-      pipeline_failure_->fail(reason);
-    }
+    barrier_.report_pipeline_failure(reason);
     failed_.store(true, std::memory_order_release);
     barrier_.alert();
   }
@@ -632,7 +634,6 @@ class BatchEventProcessor final {
   SequenceBarrier<Sequencer>& barrier_;
   Sequence& consumed_;
   Handler handler_;
-  PipelineFailure* pipeline_failure_;
   std::atomic<bool> failed_;
   std::exception_ptr failure_;
 };

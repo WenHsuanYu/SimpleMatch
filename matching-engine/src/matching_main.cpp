@@ -9,13 +9,14 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <ios>
+#include <limits>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -25,23 +26,19 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include <sys/random.h>
-#include <unistd.h>
 
 #include "simplematch/matching/config/market_reference_artifact.hpp"
 #include "simplematch/matching/config/matching_topology_profile.hpp"
 #include "simplematch/matching/core/deterministic_matching_core.hpp"
-#include "simplematch/matching/runtime/kubernetes_lease_ownership_adapter.hpp"
 #include "simplematch/matching/runtime/matching_partition_runtime_driver.hpp"
 #include "simplematch/matching/runtime/matching_runtime_observation.hpp"
 #include "simplematch/matching/runtime/matching_runtime_supervisor.hpp"
 #include "simplematch/matching/runtime/matching_runtime_telemetry_metrics.hpp"
 #include "simplematch/matching/runtime/matching_runtime_trace.hpp"
-#include "simplematch/matching/runtime/partition_ownership_permit.hpp"
 #include "simplematch/matching/runtime/partition_replay_coordinator.hpp"
 #include "simplematch/matching/runtime/rdkafka_runtime_adapter.hpp"
 #include "matching_startup.hpp"
@@ -55,16 +52,18 @@ using namespace std::chrono_literals;
 constexpr std::string_view kDefaultStatusPath = "/var/lib/simplematch/matching/runtime-status";
 constexpr std::string_view kDefaultMetricsPath = "/var/lib/simplematch/matching/runtime-metrics.json";
 constexpr std::int64_t kDefaultPollTimeoutMillis = 100;
-constexpr std::int64_t kDefaultFlushTimeoutMillis = 5000;
-constexpr std::int64_t kDefaultLeaseRequestTimeoutMillis = 1000;
-constexpr std::int64_t kRequiredLeaseFenceSeconds = 5;
-constexpr std::int64_t kDefaultLeaseRenewIntervalSeconds = 2;
-constexpr int kLeasePartitionIdWidth = 2;
+constexpr auto kShutdownTimeout = 5000ms;
+constexpr std::size_t kDefaultInputCapacity = 1024;
+constexpr std::size_t kDefaultRestingOrders = 1024;
+constexpr std::size_t kLocalDistinctCommands = 1'000'000;
+constexpr std::size_t kExternalDistinctCommands = 10'000'000;
 constexpr int kErrorExitCode = 2;
 constexpr int kStartupNotReadyExitCode = 3;
 constexpr int kRuntimeFailureExitCode = 4;
 static_assert(std::atomic<bool>::is_always_lock_free,
               "Matching signal handler requires lock-free atomic operations");
+// The signal handler and owner loop share process-lifetime lock-free state.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::atomic<bool> shutdown_requested{};
 
 void request_shutdown(int /*unused*/) noexcept {
@@ -74,35 +73,27 @@ void request_shutdown(int /*unused*/) noexcept {
 struct RuntimeConfiguration {
   MatchingTopologyProfile profile{};
   std::string brokers;
-  std::string consumer_group;
   std::string commands_topic;
   std::string events_topic;
   std::string artifact_path;
-  std::string checksum_path;
   std::string trading_day;
   std::string trading_session_id;
   std::string matching_image_digest;
-  std::string baseline_path;
   std::string status_path;
   std::string metrics_path;
   std::int32_t partition_id{};
   std::size_t input_capacity{};
-  std::size_t output_capacity{};
   std::size_t maximum_resting_orders{};
   std::size_t maximum_distinct_commands{};
-  std::size_t maximum_pending_publications{};
   std::chrono::milliseconds poll_timeout{};
-  std::chrono::milliseconds flush_timeout{};
-  std::chrono::milliseconds lease_request_timeout{};
-  std::chrono::seconds lease_uncertainty_deadline{};
-  std::chrono::seconds lease_renew_interval{};
-  std::string lease_mode;
-  bool static_ownership_confirmed{};
   std::string environment;
+  bool enforce_monotonic_execution_time{};
 };
 
 std::optional<std::string> captured_environment(std::string_view name) {
   const std::string key(name);
+  // Process environment is read-only; copy the value before returning.
+  // NOLINTNEXTLINE(concurrency-mt-unsafe)
   const char *value = std::getenv(key.c_str());
   if (value == nullptr) {
     return std::nullopt;
@@ -158,17 +149,17 @@ Integer non_negative_environment(std::string_view name, Integer fallback) {
 }
 
 bool boolean_environment(std::string_view name, bool fallback) {
-  const auto value = environment_value(name);
-  if (value.empty()) {
+  const auto text = environment_value(name);
+  if (text.empty()) {
     return fallback;
   }
-  if (value == "true") {
+  if (text == "true") {
     return true;
   }
-  if (value == "false") {
+  if (text == "false") {
     return false;
   }
-  throw std::invalid_argument("Matching environment variable must be true or false: " +
+  throw std::invalid_argument("Matching boolean environment variable must be true or false: " +
                               std::string(name));
 }
 
@@ -185,23 +176,16 @@ std::string read_file(const std::string &path) {
   return content.str();
 }
 
-std::string trim_text(std::string value) {
-  while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ' ||
-                            value.back() == '\t')) {
-    value.pop_back();
-  }
-  std::size_t first = 0;
-  while (first < value.size() && (value[first] == ' ' || value[first] == '\t')) {
-    ++first;
-  }
-  return value.substr(first);
-}
-
 std::string process_incarnation_hex() {
-  std::array<unsigned char, 16> random{};
+  constexpr std::size_t kIncarnationBytes = 16;
+  constexpr std::size_t kHexDigitsPerByte = 2;
+  constexpr int kHexNibbleBits = 4;
+  constexpr unsigned char kHexLowNibbleMask = 0x0f;
+  std::array<unsigned char, kIncarnationBytes> random{};
   std::size_t filled = 0;
   while (filled < random.size()) {
-    const auto count = ::getrandom(random.data() + filled, random.size() - filled, 0);
+    const auto remaining = std::span(random).subspan(filled);
+    const auto count = ::getrandom(remaining.data(), remaining.size(), 0);
     if (count < 0 && errno == EINTR) {
       continue;
     }
@@ -210,40 +194,19 @@ std::string process_incarnation_hex() {
     }
     filled += static_cast<std::size_t>(count);
   }
-  constexpr char hex[] = "0123456789abcdef";
+  constexpr std::string_view hex = "0123456789abcdef";
   std::string identity;
-  identity.reserve(random.size() * 2);
+  identity.reserve(random.size() * kHexDigitsPerByte);
   for (const auto byte : random) {
-    identity.push_back(hex[byte >> 4]);
-    identity.push_back(hex[byte & 0x0f]);
+    identity.push_back(hex.at(byte >> kHexNibbleBits));
+    identity.push_back(hex.at(byte & kHexLowNibbleMask));
   }
   return identity;
 }
 
-std::string process_holder_identity(const RuntimeConfiguration& configuration) {
-  std::string holder = required_environment("MATCHING_POD_NAME") + ":" +
-                       required_environment("MATCHING_POD_UID");
-  if (configuration.lease_mode != "kubernetes") {
-    return holder;
-  }
-  // The StatefulSet executes this binary directly as the container's PID 1.
-  // An exec'd helper or shared-process Pod cannot claim a new incarnation.
-  if (::getpid() != 1) {
-    throw std::runtime_error("Kubernetes Matching ownership requires container PID 1");
-  }
-  holder += ":" + process_incarnation_hex();
-  // Kubelet copies this per-container file into lastState.terminated.message,
-  // even after SIGKILL. Publish before touching the Lease or Kafka.
-  std::ofstream message("/dev/termination-log", std::ios::trunc);
-  if (!message) {
-    throw std::runtime_error("Kubernetes process incarnation file is unavailable");
-  }
-  message << holder;
-  message.flush();
-  if (!message) {
-    throw std::runtime_error("Kubernetes process incarnation cannot be published");
-  }
-  return holder;
+std::string process_owner_id() {
+  return required_environment("MATCHING_POD_NAME") + ":" +
+         required_environment("MATCHING_POD_UID") + ":" + process_incarnation_hex();
 }
 
 RuntimeConfiguration load_configuration() {
@@ -252,27 +215,18 @@ RuntimeConfiguration load_configuration() {
   if (!profile.has_value()) {
     throw std::invalid_argument("MATCHING_TOPOLOGY_PROFILE must name an approved topology");
   }
-  const auto limits = matching_topology_limits(*profile);
   RuntimeConfiguration configuration{
       .profile = *profile,
       .brokers = required_environment("MATCHING_KAFKA_BROKERS"),
-      .consumer_group = environment_value("MATCHING_CONSUMER_GROUP",
-                                          "matching-partition-consumer"),
       .commands_topic =
           environment_value("MATCHING_COMMANDS_TOPIC", "matching.commands"),
       .events_topic =
           environment_value("MATCHING_EVENTS_TOPIC", "matching.events"),
       .artifact_path = required_environment("MATCHING_ARTIFACT_PATH"),
-      .checksum_path = environment_value(
-          "MATCHING_ARTIFACT_CHECKSUM_PATH",
-          "/etc/simplematch/market-reference/market_reference.sha256"),
       .trading_day = required_environment("MATCHING_TRADING_DAY"),
       .trading_session_id = required_environment("MATCHING_TRADING_SESSION_ID"),
       .matching_image_digest =
           required_environment("MATCHING_MATCHING_IMAGE_DIGEST"),
-      .baseline_path = environment_value(
-          "MATCHING_BASELINE_PATH",
-          "/var/lib/simplematch/matching/partition-baseline.json"),
       .status_path = environment_value("MATCHING_STATUS_PATH",
                                        std::string(kDefaultStatusPath)),
       .metrics_path = environment_value("MATCHING_METRICS_PATH",
@@ -280,61 +234,37 @@ RuntimeConfiguration load_configuration() {
       .partition_id =
           non_negative_environment<std::int32_t>("MATCHING_PARTITION_ID", -1),
       .input_capacity = positive_environment<std::size_t>(
-          "MATCHING_INPUT_CAPACITY", limits.input_capacity),
-      .output_capacity = positive_environment<std::size_t>(
-          "MATCHING_OUTPUT_CAPACITY", limits.output_capacity),
+          "MATCHING_INPUT_CAPACITY", kDefaultInputCapacity),
       .maximum_resting_orders = positive_environment<std::size_t>(
-          "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT",
-          limits.maximum_resting_orders_per_side),
+          "MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT", kDefaultRestingOrders),
       .maximum_distinct_commands = positive_environment<std::size_t>(
-          "MATCHING_MAX_DISTINCT_COMMANDS", limits.maximum_distinct_commands),
-      .maximum_pending_publications = positive_environment<std::size_t>(
-          "MATCHING_MAX_PENDING_PUBLICATIONS", limits.maximum_pending_publications),
+          "MATCHING_MAX_DISTINCT_COMMANDS",
+          *profile == MatchingTopologyProfile::kFivePartitions
+              ? kLocalDistinctCommands : kExternalDistinctCommands),
       .poll_timeout =
           std::chrono::milliseconds(positive_environment<std::int64_t>(
               "MATCHING_POLL_TIMEOUT_MILLIS", kDefaultPollTimeoutMillis)),
-      .flush_timeout =
-          std::chrono::milliseconds(positive_environment<std::int64_t>(
-              "MATCHING_FLUSH_TIMEOUT_MILLIS", kDefaultFlushTimeoutMillis)),
-      .lease_request_timeout =
-          std::chrono::milliseconds(positive_environment<std::int64_t>(
-              "MATCHING_LEASE_REQUEST_TIMEOUT_MILLIS",
-              kDefaultLeaseRequestTimeoutMillis)),
-      .lease_uncertainty_deadline =
-          std::chrono::seconds(positive_environment<std::int64_t>(
-              "MATCHING_LEASE_UNCERTAINTY_FENCE_SECONDS",
-              kRequiredLeaseFenceSeconds)),
-      .lease_renew_interval =
-          std::chrono::seconds(positive_environment<std::int64_t>(
-              "MATCHING_LEASE_RENEW_INTERVAL_SECONDS", kDefaultLeaseRenewIntervalSeconds)),
-      .lease_mode = environment_value("MATCHING_LEASE_MODE", "kubernetes"),
-      .static_ownership_confirmed =
-          boolean_environment("MATCHING_STATIC_OWNERSHIP_CONFIRMED", false),
-      .environment = environment_value("MATCHING_ENVIRONMENT")};
+      .environment = environment_value("MATCHING_ENVIRONMENT"),
+      .enforce_monotonic_execution_time = boolean_environment(
+          "MATCHING_ENFORCE_MONOTONIC_EXECUTION_TIME", false)};
+  if (configuration.commands_topic != "matching.commands" ||
+      configuration.events_topic != "matching.events") {
+    throw std::invalid_argument("Matching requires its canonical Kafka topics");
+  }
   if (!valid_matching_partition(configuration.profile, configuration.partition_id)) {
     throw std::invalid_argument("MATCHING_PARTITION_ID is outside the selected topology");
   }
-  if (configuration.profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
-      (configuration.environment != "local" ||
-       configuration.input_capacity != limits.input_capacity ||
-       configuration.output_capacity != limits.output_capacity ||
-       configuration.maximum_resting_orders != limits.maximum_resting_orders_per_side ||
-       configuration.maximum_distinct_commands != limits.maximum_distinct_commands ||
-       configuration.maximum_pending_publications != limits.maximum_pending_publications)) {
-    throw std::invalid_argument("Local Matching requires its approved environment and capacities");
+  const bool local = configuration.environment == "local";
+  const bool external = configuration.environment == "staging" ||
+                        configuration.environment == "production";
+  if ((!local && !external) ||
+      local != (configuration.profile == MatchingTopologyProfile::kFivePartitions)) {
+    throw std::invalid_argument("Matching topology must agree with its environment");
   }
   if (configuration.trading_session_id !=
       configuration.trading_day + "-regular") {
     throw std::invalid_argument(
         "trading_session_id must equal trading_day + '-regular'");
-  }
-  if (configuration.lease_mode == "kubernetes" &&
-      (configuration.lease_uncertainty_deadline !=
-           std::chrono::seconds(kRequiredLeaseFenceSeconds) ||
-       configuration.lease_renew_interval >=
-           configuration.lease_uncertainty_deadline)) {
-    throw std::invalid_argument(
-        "Matching Lease requires a five-second deadline and faster renewal");
   }
   return configuration;
 }
@@ -378,17 +308,37 @@ std::int64_t current_epoch_millis() {
       .count();
 }
 
+std::int64_t current_boot_millis() {
+#if defined(__linux__) && defined(CLOCK_BOOTTIME)
+  constexpr auto kTimespecNanosecondsPerSecond = 1000000000L;
+  constexpr auto kCheckedNanosecondsPerSecond = 1000000000LL;
+  timespec value{};
+  if (clock_gettime(CLOCK_BOOTTIME, &value) == 0 && value.tv_sec >= 0 &&
+      value.tv_nsec >= 0 && value.tv_nsec < kTimespecNanosecondsPerSecond &&
+      value.tv_sec <= (std::numeric_limits<std::int64_t>::max() - value.tv_nsec) /
+                          kCheckedNanosecondsPerSecond) {
+    const auto nanos = (static_cast<std::int64_t>(value.tv_sec) *
+                        kCheckedNanosecondsPerSecond) +
+                       static_cast<std::int64_t>(value.tv_nsec);
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::nanoseconds(nanos)).count();
+  }
+#endif
+  throw std::runtime_error("Matching could not read boot-time clock");
+}
+
 void write_runtime_state_metrics(const std::string &path, std::string_view runtime_state) {
   const Json encoded = {
       {"schema_version", 1},
       {"updated_at_epoch_ms", current_epoch_millis()},
+      {"updated_at_boottime_ms", current_boot_millis()},
       {"runtime_state", runtime_state},
   };
   write_atomic_file(path, encoded.dump());
 }
 
 struct ObservationSource {
-  const PartitionOwnershipIdentity& ownership;
+  const std::string& owner_id;
   const std::string& artifact_id;
   const PinnedMatchingIdentity& identity;
   const PartitionReplayCoordinator& coordinator;
@@ -414,60 +364,77 @@ class RuntimeObservationOutput {
     publisher_.invalidate();
   }
 
-  int run_owner(const std::function<int()>& run, const std::function<void()>& revoke) {
-    return publisher_.run_owner(run, [&] {
-      revoke();
-      metrics_.publish_unready();
-    });
+  int run_owner(const std::function<int()>& run, const std::function<void()>& revoke,
+                const auto& on_failure) {
+    try {
+      return publisher_.run_owner(run, [&] {
+        revoke();
+        metrics_.publish_unready();
+      });
+    } catch (const std::exception& failure) {
+      return on_failure(failure);
+    }
   }
 
   void boundary(std::string_view state) {
     publisher_.invalidate();
     const auto sampled_at = current_epoch_millis();
-    offer(state, source_.coordinator.status(), sampled_at);
+    const auto sampled_boot = current_boot_millis();
+    offer(state, source_.coordinator.status(), sampled_at, sampled_boot);
     publisher_.flush();
   }
 
-  void observe(const PartitionOwnershipPermit& permit) {
+  void report_terminal(std::string_view state, const RuntimeConfiguration& configuration,
+                       bool include_observation, const auto& emit_diagnostic);
+
+  void observe() {
+    if (shutdown_requested.load(std::memory_order_relaxed)) {
+      return;
+    }
     const auto sampled_at = current_epoch_millis();
+    const auto sampled_boot = current_boot_millis();
     auto replay = source_.coordinator.status();
-    const bool can_serve = replay.state == PartitionSessionState::kOpen &&
-                           permit.allows_processing();
-    const bool confirmed = can_serve &&
-                           replay.ownership.state == PartitionOwnershipState::kPermitted;
-    const bool boundary = can_serve != runtime_ready_ || (safety_ready_ && !confirmed);
+    const bool can_serve = replay.state == PartitionSessionState::kOpen;
+    const bool boundary = can_serve != runtime_ready_;
     if (boundary) {
       publisher_.invalidate();
     }
     if (runtime_ready_ && !can_serve) {
       write_status(status_path_, "RUNNING");
     }
+    if (shutdown_requested.load(std::memory_order_relaxed)) {
+      return;
+    }
     if (boundary || std::chrono::steady_clock::now() >= next_snapshot_) {
-      offer(can_serve ? "READY" : "RUNNING", std::move(replay), sampled_at);
+      offer(can_serve ? "READY" : "RUNNING", std::move(replay), sampled_at, sampled_boot);
       next_snapshot_ = std::chrono::steady_clock::now() + 1s;
     }
     if (boundary) {
       publisher_.flush();
+    }
+    if (shutdown_requested.load(std::memory_order_relaxed)) {
+      return;
     }
     if (!runtime_ready_ && can_serve) {
       write_status(status_path_, "READY");
       trace_.ready();
     }
     runtime_ready_ = can_serve;
-    safety_ready_ = confirmed;
   }
 
  private:
-  void offer(std::string_view state, PartitionReplayStatus replay, std::int64_t sampled_at) {
+  void offer(std::string_view state, PartitionReplayStatus replay, std::int64_t sampled_at,
+             std::int64_t sampled_boot) {
     MatchingRuntimeObservation observation{
-        .partition_id = source_.ownership.partition_id,
-        .owner_id = source_.ownership.holder_identity,
+        .partition_id = source_.coordinator.assignment().partition,
+        .owner_id = source_.owner_id,
         .artifact_id = source_.artifact_id,
         .identity = source_.identity,
         .metrics = source_.coordinator.runtime().metrics(),
         .replay = std::move(replay),
         .runtime_state = std::string(state),
-        .updated_at_epoch_ms = sampled_at};
+        .updated_at_epoch_ms = sampled_at,
+        .updated_at_boottime_ms = sampled_boot};
     metrics_.publish(observation);
     publisher_.offer(std::move(observation));
   }
@@ -477,7 +444,6 @@ class RuntimeObservationOutput {
   MatchingRuntimeTelemetryMetrics& metrics_;
   std::string status_path_;
   bool runtime_ready_{};
-  bool safety_ready_{};
   std::chrono::steady_clock::time_point next_snapshot_{std::chrono::steady_clock::now()};
   MatchingRuntimeObservationPublisher publisher_;
 };
@@ -506,12 +472,14 @@ int run_probe(std::string_view mode) {
         environment_value("MATCHING_METRICS_PATH", std::string(kDefaultMetricsPath));
     try {
       const auto observation = Json::parse(read_file(heartbeat_path));
-      const auto& timestamp = observation.at("updated_at_epoch_ms");
-      if (!timestamp.is_number_integer()) {
+      const auto& timestamp = observation.at("updated_at_boottime_ms");
+      if (!timestamp.is_number_integer() ||
+          (timestamp.is_number_unsigned() &&
+           !std::in_range<std::int64_t>(timestamp.get<std::uint64_t>()))) {
         return 1;
       }
       const auto sampled_at = timestamp.get<std::int64_t>();
-      const auto now = current_epoch_millis();
+      const auto now = current_boot_millis();
       return sampled_at > 0 && sampled_at <= now &&
                      std::chrono::milliseconds(now - sampled_at) <= 30s
                  ? 0 : 1;
@@ -538,9 +506,6 @@ std::vector<CoreInstrument> assigned_instruments(
     }
     instruments.push_back(*instrument);
   }
-  if (instruments.empty()) {
-    throw std::runtime_error("Matching partition has no assigned instruments");
-  }
   return instruments;
 }
 
@@ -548,51 +513,16 @@ std::string artifact_routing_version(const std::string &artifact_json) {
   return Json::parse(artifact_json).at("metadata").at("routingAlgorithmVersion").get<std::string>();
 }
 
-struct LeaseConnectionConfiguration {
-  std::string host;
-  std::string port;
-  std::string namespace_path;
-  std::string token_path;
-  std::string ca_path;
-  std::string lease_prefix;
-};
-
-LeaseConnectionConfiguration load_lease_configuration(
-    const RuntimeConfiguration& configuration,
-    const std::optional<std::string>& host) {
-  if (configuration.lease_mode != "kubernetes") {
-    throw std::invalid_argument(
-        "Kubernetes Lease adapter requires MATCHING_LEASE_MODE=kubernetes");
-  }
-  if (!host.has_value() || host->empty()) {
-    throw std::invalid_argument(
-        "required Matching environment variable is missing: KUBERNETES_SERVICE_HOST");
-  }
-  return {.host = *host,
-          .port = environment_value("KUBERNETES_SERVICE_PORT_HTTPS", "443"),
-          .namespace_path = environment_value("MATCHING_NAMESPACE_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/namespace"),
-          .token_path = environment_value("MATCHING_TOKEN_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/token"),
-          .ca_path = environment_value("MATCHING_CA_CERTIFICATE_PATH", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"),
-          .lease_prefix = environment_value("MATCHING_LEASE_NAME_PREFIX", "matching-partition-")};
-}
-
-std::unique_ptr<KubernetesLeaseOwnershipAdapter> create_lease_adapter(
-    const RuntimeConfiguration& configuration,
-    const LeaseConnectionConfiguration& connection,
-    LeaseFencedPartitionOwnershipPermit& permit,
-    const PartitionOwnershipIdentity& identity) {
-  const auto namespace_name = trim_text(read_file(connection.namespace_path));
-  const auto token = trim_text(read_file(connection.token_path));
-  std::ostringstream lease_name;
-  lease_name << connection.lease_prefix << std::setfill('0') << std::setw(kLeasePartitionIdWidth) << configuration.partition_id;
-  return std::make_unique<KubernetesLeaseOwnershipAdapter>(
-      permit, identity, lease_name.str(), namespace_name,
-      "https://" + connection.host + ":" + connection.port, token, connection.ca_path,
-      configuration.lease_request_timeout);
-}
-
-void log_failure(const char* summary, const std::exception& failure) noexcept {
+void log_failure(const char* summary, const std::exception& failure,
+                 const MatchingPartitionRuntimeDriver* driver = nullptr) noexcept {
   try {
+    if (driver != nullptr) {
+      const auto reason = driver->failure_reason();
+      if (!reason.empty()) {
+        spdlog::error("{}: {} first_reason={}", summary, failure.what(), reason);
+        return;
+      }
+    }
     spdlog::error("{}: {}", summary, failure.what());
   } catch (...) {
     // No exception from the logger may replace the primary runtime failure.
@@ -622,122 +552,117 @@ void report_failure(const char* summary, const Write& write) noexcept {
   }
 }
 
-struct RuntimeOwnership {
-  std::shared_ptr<PartitionOwnershipPermit> permit;
-  std::unique_ptr<KubernetesLeaseOwnershipAdapter> lease_adapter;
-};
+void RuntimeObservationOutput::report_terminal(
+    std::string_view state, const RuntimeConfiguration& configuration,
+    bool include_observation, const auto& emit_diagnostic) {
+  invalidate();
+  std::exception_ptr reporting_failure;
+  std::exception_ptr metrics_failure;
+  std::exception_ptr status_failure;
+  if (include_observation) {
+    try {
+      write_status(status_path_, state);
+      boundary(state);
+    } catch (...) {
+      reporting_failure = std::current_exception();
+    }
+  }
+  if (!include_observation || reporting_failure) {
+    // Both authoritative outputs are attempted before secondary logging.
+    try {
+      write_runtime_state_metrics(configuration.metrics_path, state);
+    } catch (...) {
+      metrics_failure = std::current_exception();
+    }
+    try {
+      write_status(status_path_, state);
+    } catch (...) {
+      status_failure = std::current_exception();
+    }
+  }
+  report_failure("Matching terminal diagnostic failed", emit_diagnostic);
+  if (reporting_failure) {
+    report_failure("Matching terminal observation reporting failed",
+                   [&] { std::rethrow_exception(reporting_failure); });
+  }
+  if (metrics_failure) {
+    report_failure("Matching terminal metrics fallback failed",
+                   [&] { std::rethrow_exception(metrics_failure); });
+  }
+  if (status_failure) {
+    report_failure("Matching terminal status fallback failed",
+                   [&] { std::rethrow_exception(status_failure); });
+  }
+}
 
-RuntimeOwnership create_runtime_ownership(
+void report_runtime_exception(
     const RuntimeConfiguration& configuration,
-    const PartitionOwnershipIdentity& identity) {
-  const auto kubernetes_host = captured_environment("KUBERNETES_SERVICE_HOST");
-  if (configuration.lease_mode == "static") {
-    // A boolean is not fencing evidence. Never silently bypass Lease in a
-    // Kubernetes Pod or in an explicitly production-labelled process.
-    if (!configuration.static_ownership_confirmed ||
-        kubernetes_host.has_value() ||
-        configuration.environment == "production") {
-      throw std::invalid_argument(
-          "static ownership requires non-production externally certified "
-          "exclusivity");
-    }
-    return {.permit = std::make_shared<StaticPartitionOwnershipPermit>(identity),
-            .lease_adapter = nullptr};
+    std::optional<MatchingRuntimeTelemetryMetrics>& runtime_metrics,
+    const char* stage, const std::exception& failure) {
+  std::exception_ptr metrics_failure;
+  std::exception_ptr status_failure;
+  try {
+    write_runtime_state_metrics(configuration.metrics_path, "FAILED");
+  } catch (...) {
+    metrics_failure = std::current_exception();
   }
-  const auto connection = load_lease_configuration(configuration, kubernetes_host);
-  auto permit = std::make_shared<LeaseFencedPartitionOwnershipPermit>(
-      identity, configuration.lease_uncertainty_deadline);
-  auto adapter = create_lease_adapter(configuration, connection, *permit, identity);
-  return {.permit = std::move(permit), .lease_adapter = std::move(adapter)};
-}
-
-std::optional<int> await_partition_ownership(
-    const RuntimeConfiguration& configuration,
-    const RuntimeOwnership& ownership,
-    MatchingRuntimeTelemetryMetrics& metrics) {
-  if (ownership.lease_adapter == nullptr) {
-    return std::nullopt;
+  try {
+    write_status(configuration.status_path, "FAILED");
+  } catch (...) {
+    status_failure = std::current_exception();
   }
-  // Keep polling until Kubelet's predecessor evidence becomes observable.
-  // An inconclusive Pod status never authorizes a time-based takeover.
-  while (!ownership.lease_adapter->refresh()) {
-    if (ownership.permit->status().state == PartitionOwnershipState::kSelfFenced) {
-      report_failure("Matching NOT_READY metrics reporting failed", [&] {
-        write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
-      });
-      report_failure("Matching NOT_READY status reporting failed", [&] {
-        write_status(configuration.status_path, "NOT_READY");
-      });
-      metrics.publish_unready();
-      return kStartupNotReadyExitCode;
-    }
-    write_runtime_state_metrics(configuration.metrics_path, "NOT_READY");
-    write_status(configuration.status_path, "NOT_READY");
-    metrics.publish_unready();
-    if (shutdown_requested.load(std::memory_order_relaxed)) {
-      write_status(configuration.status_path, "STOPPED");
-      return 0;
-    }
-    std::this_thread::sleep_for(configuration.lease_renew_interval);
+  if (runtime_metrics) {
+    runtime_metrics->publish_unready();
   }
-  return std::nullopt;
-}
-
-void save_changed_baseline(
-    const PvcBaselineMetadataStore& store,
-    const std::optional<PartitionBaselineMetadata>& baseline,
-    std::optional<PartitionBaselineMetadata>& last_saved_baseline) {
-  if (baseline.has_value() && baseline != last_saved_baseline) {
-    store.save(*baseline);
-    last_saved_baseline = baseline;
+  log_failure(stage, failure);
+  if (metrics_failure) {
+    report_failure("Matching FAILED metrics reporting failed",
+                   [&] { std::rethrow_exception(metrics_failure); });
+  }
+  if (status_failure) {
+    report_failure("Matching FAILED status reporting failed",
+                   [&] { std::rethrow_exception(status_failure); });
   }
 }
 
+// Keep lifecycle control, early publication revocation, observations and failure
+// stage explicit rather than bundling independent dependencies for the metric.
+// NOLINTNEXTLINE(readability-function-size)
 int run_live_partition(
     const RuntimeConfiguration& configuration,
     MatchingPartitionRuntimeDriver& driver,
-    const PartitionReplayCoordinator& coordinator,
-    const PartitionOwnershipPermit& permit,
-    RdkafkaDirectPartitionKafkaConsumer& consumer,
     RdkafkaAtomicCommandPublisher& publisher,
-    KubernetesLeaseOwnershipAdapter* lease_adapter,
-    const PvcBaselineMetadataStore& baseline_store,
-    RuntimeObservationOutput& observations) {
+    RuntimeObservationOutput& observations,
+    const char*& stage) {
   const auto report_terminal_state = [&](std::string_view state) {
     publisher.revoke_runtime_permission();
-    observations.invalidate();
-    write_status(configuration.status_path, state);
-    observations.boundary(state);
+    observations.report_terminal(state, configuration, true, [&] {
+      const auto detail = driver.failure_reason();
+      spdlog::error("{}: partition={} state={}{}{}", stage,
+                    configuration.partition_id, state,
+                    detail.empty() ? "" : " reason=", detail);
+    });
   };
-  if (!driver.start(&baseline_store)) {
+  const bool started = driver.start(shutdown_requested);
+  if (!started && (!shutdown_requested.load(std::memory_order_relaxed) ||
+                   !driver.failure_reason().empty())) {
     report_terminal_state("NOT_READY");
     return kStartupNotReadyExitCode;
   }
-  std::optional<PartitionBaselineMetadata> last_saved_baseline;
-  observations.boundary("RUNNING");
-  write_status(configuration.status_path, "RUNNING");
+  if (started && !shutdown_requested.load(std::memory_order_relaxed)) {
+    stage = "Matching live execution";
+    observations.boundary("RUNNING");
+    write_status(configuration.status_path, "RUNNING");
+  }
   for (;;) {
     observations.check_failure();
     if (shutdown_requested.load(std::memory_order_relaxed)) {
-      // Stop advertising readiness while the old Owner is still draining.
+      stage = "Matching shutdown";
+      publisher.revoke_runtime_permission();
       observations.invalidate();
       write_status(configuration.status_path, "RUNNING");
       observations.boundary("RUNNING");
-      const bool stopped = lease_adapter == nullptr
-                               ? driver.shutdown(configuration.flush_timeout)
-                               : driver.shutdown_for_handover(configuration.flush_timeout);
-      if (const auto baseline = coordinator.baseline_metadata(); stopped) {
-        save_changed_baseline(baseline_store, baseline, last_saved_baseline);
-      }
-      if (!stopped) {
-        report_terminal_state("FAILED");
-        return kRuntimeFailureExitCode;
-      }
-      if (lease_adapter != nullptr &&
-          (!publisher.finish_for_handover() || !consumer.finish_for_handover() ||
-           !lease_adapter->release_after_handover())) {
-        // A failed or uncertain broker result cannot authorize Lease release.
-        // Both clients must be closed before B may acquire the unheld Lease.
+      if (!driver.shutdown(kShutdownTimeout)) {
         report_terminal_state("FAILED");
         return kRuntimeFailureExitCode;
       }
@@ -745,54 +670,49 @@ int run_live_partition(
       write_status(configuration.status_path, "STOPPED");
       return 0;
     }
-    const auto step = driver.run_once();
-    if (step == MatchingPartitionDriverStep::kFailedClosed ||
-        step == MatchingPartitionDriverStep::kOwnershipDenied) {
+    const auto step = driver.run_once(shutdown_requested);
+    if (step == MatchingPartitionDriverStep::kFailedClosed) {
       report_terminal_state("FAILED");
       return kRuntimeFailureExitCode;
     }
-    save_changed_baseline(baseline_store, coordinator.baseline_metadata(),
-                          last_saved_baseline);
-    observations.observe(permit);
+    if (step != MatchingPartitionDriverStep::kStopped &&
+        !shutdown_requested.load(std::memory_order_relaxed)) {
+      observations.observe();
+    }
   }
+}
+
+std::string validated_artifact_identity(const RuntimeConfiguration& configuration,
+                                        const std::string& artifact_json) {
+  const auto decision = MarketReferenceArtifactLoader::load(
+      artifact_json, configuration.trading_day, configuration.profile);
+  if (decision.action != MarketReferenceArtifactAction::kProceed) {
+    throw std::runtime_error("Matching artifact rejected: " + decision.reason);
+  }
+  return configuration.trading_day + ":" + decision.content_sha256;
 }
 
 int run_runtime() {
   const RuntimeConfiguration configuration = load_configuration();
   shutdown_requested.store(false, std::memory_order_relaxed);
   // Publish authoritative terminal state before draining optional diagnostics,
-  // including when driver or ownership initialization throws.
+  // including when driver initialization throws.
   std::optional<MatchingRuntimeTrace> runtime_trace;
   std::optional<MatchingRuntimeTelemetryMetrics> runtime_metrics;
+  const char* stage = "Matching startup";
   try {
     startup::install_shutdown_signals(std::signal, request_shutdown);
     write_runtime_state_metrics(configuration.metrics_path, "STARTING");
     write_status(configuration.status_path, "STARTING");
     const std::string artifact_json = read_file(configuration.artifact_path);
-    const std::string checksum = read_file(configuration.checksum_path);
-    const auto decision = MarketReferenceArtifactLoader::load(
-        artifact_json, checksum, configuration.trading_day, configuration.profile);
-    if (decision.action != MarketReferenceArtifactAction::kProceed) {
-      throw std::runtime_error("Matching artifact rejected: " + decision.reason);
-    }
-
-    const std::string artifact_identity =
-        configuration.trading_day + ":" + trim_text(checksum);
+    const std::string artifact_identity = validated_artifact_identity(configuration, artifact_json);
     const std::string artifact_id = "market-reference-" + configuration.trading_day;
     runtime_trace.emplace(configuration.partition_id,
                           environment_value("MATCHING_OTLP_TRACE_ENDPOINT"));
     runtime_metrics.emplace(configuration.partition_id,
                             environment_value("MATCHING_OTLP_METRICS_ENDPOINT"));
     runtime_metrics->publish_unready();
-    const PartitionOwnershipIdentity ownership_identity{
-        .partition_id = configuration.partition_id,
-        .holder_identity = process_holder_identity(configuration),
-        .trading_session_id = configuration.trading_session_id};
-    const auto ownership = create_runtime_ownership(configuration, ownership_identity);
-    if (const auto terminal_exit =
-            await_partition_ownership(configuration, ownership, *runtime_metrics)) {
-      return *terminal_exit;
-    }
+    const auto owner_id = process_owner_id();
 
     const PinnedMatchingIdentity pinned_identity{
         .artifact_identity = artifact_identity,
@@ -800,45 +720,42 @@ int run_runtime() {
         .routing_algorithm_version = artifact_routing_version(artifact_json),
         .matching_image_digest = configuration.matching_image_digest,
         .command_schema_version = 1,
-        .event_schema_version = 1,
-        .event_identity_version = 1};
+        .event_schema_version = 1};
     auto core = std::make_unique<DeterministicMatchingCore>(
         assigned_instruments(artifact_json, configuration.partition_id),
         configuration.maximum_resting_orders,
         configuration.partition_id, configuration.profile);
-    const DirectKafkaPartitionAssignment assignment{
-        .topic = configuration.commands_topic,
-        .partition = configuration.partition_id,
-        .profile = configuration.profile};
     RdkafkaDirectPartitionKafkaConsumer consumer(
         configuration.brokers,
-        configuration.consumer_group + "-" + std::to_string(configuration.partition_id),
+        "matching-partition-consumer",
         configuration.poll_timeout);
     RdkafkaAtomicCommandPublisher publisher(
-        configuration.brokers, configuration.events_topic, consumer,
-        ownership.permit);
+        configuration.brokers, configuration.events_topic, consumer);
+    const ExecutionTimePolicy execution_time_policy =
+        configuration.enforce_monotonic_execution_time
+            ? ExecutionTimePolicy::kEnforceMonotonic
+            : ExecutionTimePolicy::kAllowClockRegression;
+    std::optional<RdkafkaCommittedEventHistoryReader> strict_event_history_reader;
+    if (execution_time_policy == ExecutionTimePolicy::kEnforceMonotonic) {
+      strict_event_history_reader.emplace(
+          configuration.brokers,
+          configuration.events_topic,
+          configuration.profile,
+          configuration.poll_timeout);
+    }
     PartitionReplayCoordinator coordinator(
-        assignment,
+        {.topic = configuration.commands_topic,
+         .partition = configuration.partition_id,
+         .profile = configuration.profile},
         pinned_identity,
-        ownership.permit,
         std::move(core),
         configuration.input_capacity,
-        configuration.output_capacity,
         configuration.maximum_distinct_commands,
-        configuration.maximum_pending_publications);
-    const PvcBaselineMetadataStore baseline_store(configuration.baseline_path);
-    RuntimeSupervisorOptions supervisor_options;
-    supervisor_options.ownership_poll_interval =
-        configuration.lease_renew_interval;
-    if (ownership.lease_adapter != nullptr) {
-      supervisor_options.ownership_observer = [&ownership] {
-        return ownership.lease_adapter->refresh();
-      };
-    }
+        execution_time_policy);
     // Unwind the business driver before joining the diagnostic writer on failure.
     RuntimeObservationOutput observations(
         configuration,
-        {.ownership = ownership_identity, .artifact_id = artifact_id,
+        {.owner_id = owner_id, .artifact_id = artifact_id,
          .identity = pinned_identity, .coordinator = coordinator}, *runtime_trace,
         *runtime_metrics);
     MatchingPartitionRuntimeDriver driver(
@@ -846,24 +763,22 @@ int run_runtime() {
         coordinator,
         publisher,
         std::make_unique<NativeCpuAffinity>(),
-        std::move(supervisor_options));
+        {},
+        strict_event_history_reader ? &*strict_event_history_reader : nullptr);
     return observations.run_owner([&] {
       runtime_trace->start_recovery();
-      return run_live_partition(configuration, driver, coordinator, *ownership.permit,
-                                consumer, publisher, ownership.lease_adapter.get(),
-                                baseline_store, observations);
-    }, [&] { publisher.revoke_runtime_permission(); });
+      return run_live_partition(configuration, driver, publisher, observations, stage);
+    }, [&] { publisher.revoke_runtime_permission(); }, [&](const std::exception& failure) {
+      // Keep the Driver alive until its first cause has been reported.
+      publisher.revoke_runtime_permission();
+      // Do not sample the Coordinator on an exceptional exit.
+      observations.report_terminal("FAILED", configuration, false, [&] {
+        log_failure(stage, failure, &driver);
+      });
+      return kErrorExitCode;
+    });
   } catch (const std::exception &failure) {
-    report_failure("Matching FAILED metrics reporting failed", [&] {
-      write_runtime_state_metrics(configuration.metrics_path, "FAILED");
-    });
-    report_failure("Matching FAILED status reporting failed", [&] {
-      write_status(configuration.status_path, "FAILED");
-    });
-    if (runtime_metrics) {
-      runtime_metrics->publish_unready();
-    }
-    log_failure("Matching runtime terminated", failure);
+    report_runtime_exception(configuration, runtime_metrics, stage, failure);
     return kErrorExitCode;
   }
 }

@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -55,12 +56,15 @@ bool valid_context(const MatchingCommandContext &context, std::int32_t owned_par
 std::size_t maximum_output_events_for(
     std::size_t book_count, std::size_t maximum_resting_orders_per_instrument) {
   constexpr std::size_t kSidesPerBook = 2;
-  const std::size_t maximum_size = std::numeric_limits<std::size_t>::max();
-  if (maximum_resting_orders_per_instrument > maximum_size / kSidesPerBook) {
-    throw std::invalid_argument("matching output capacity is too large");
+  // Core event indices and match indices are signed 32-bit values.
+  constexpr auto maximum_events =
+      static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
+  if (maximum_resting_orders_per_instrument == 0 ||
+      maximum_resting_orders_per_instrument > (maximum_events - 1) / kSidesPerBook) {
+    throw std::invalid_argument("matching output capacity is invalid or too large");
   }
   const std::size_t events_per_book = maximum_resting_orders_per_instrument * kSidesPerBook;
-  if (book_count > (maximum_size - 1) / events_per_book) {
+  if (book_count > (maximum_events - 1) / events_per_book) {
     throw std::invalid_argument("matching output capacity is too large");
   }
   return (book_count * events_per_book) + 1;
@@ -195,6 +199,12 @@ struct DeterministicMatchingCore::Book {
 
 DeterministicMatchingCore::~DeterministicMatchingCore() = default;
 
+std::int64_t ExecutionClock::default_utc_millis(void* /*unused*/) noexcept {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
 std::optional<CoreUuid> CoreUuid::parse(std::string_view text) {
   if (text.size() != kCanonicalUuidTextLength ||
       text[kUuidFirstHyphenOffset] != '-' ||
@@ -244,13 +254,16 @@ std::optional<CoreInstrument> CoreInstrument::create(
 }
 
 std::optional<MatchingCommandContext> MatchingCommandContext::create(
-    std::string_view artifact_identity_value,
-    std::string_view trading_session_value,
-    std::string_view routing_algorithm_value,
+    ArtifactIdentityView artifact_identity_value,
+    TradingSessionIdView trading_session_value,
+    RoutingAlgorithmVersionView routing_algorithm_value,
     std::int32_t partition_id_value) {
-  const auto artifact = FixedText<96>::create(artifact_identity_value);
-  const auto session = FixedText<64>::create(trading_session_value);
-  const auto algorithm = FixedText<64>::create(routing_algorithm_value);
+  const auto artifact =
+      FixedText<detail::kArtifactIdentityCapacity>::create(artifact_identity_value.value);
+  const auto session =
+      FixedText<detail::kTradingSessionCapacity>::create(trading_session_value.value);
+  const auto algorithm =
+      FixedText<detail::kRoutingAlgorithmCapacity>::create(routing_algorithm_value.value);
   if (!artifact.has_value() || !session.has_value() || !algorithm.has_value() ||
       partition_id_value < 0) {
     return std::nullopt;
@@ -262,29 +275,12 @@ std::optional<MatchingCommandContext> MatchingCommandContext::create(
 }
 
 CoreCommand CoreCommand::new_order(
-    MatchingCommandContext context,
-    CoreUuid command_id,
-    CoreUuid order_id,
-    CoreUuid account_id,
-    CoreInstrument instrument,
-    CoreSide side,
-    ShareQuantity quantity,
-    FixedPrice limit_price,
-    CoreOrderType order_type,
-    CoreTimeInForce time_in_force) {
+    MatchingCommandContext context, CoreNewOrder payload) {
   return {.context = context,
           .type = CoreCommandType::kNewOrder,
-          .command_id = command_id,
+          .command_id = payload.command_id,
           .expected_partition_count = 0,
-          .new_order_payload = {.command_id = command_id,
-                                .order_id = order_id,
-                                .account_id = account_id,
-                                .instrument = instrument,
-                                .side = side,
-                                .quantity = quantity,
-                                .limit_price = limit_price,
-                                .order_type = order_type,
-                                .time_in_force = time_in_force},
+          .new_order_payload = payload,
           .cancel_order_payload = {}};
 }
 
@@ -299,22 +295,13 @@ CoreCommand CoreCommand::open(
 }
 
 CoreCommand CoreCommand::cancel(
-    MatchingCommandContext context,
-    CoreUuid command_id,
-    CoreUuid order_id,
-    CoreUuid account_id,
-    CoreInstrument instrument,
-    CoreSide side) {
+    MatchingCommandContext context, CoreCancelOrder payload) {
   return {.context = context,
           .type = CoreCommandType::kCancelOrder,
-          .command_id = command_id,
+          .command_id = payload.command_id,
           .expected_partition_count = 0,
           .new_order_payload = {},
-          .cancel_order_payload = {.command_id = command_id,
-                                   .order_id = order_id,
-                                   .account_id = account_id,
-                                   .instrument = instrument,
-                                   .side = side}};
+          .cancel_order_payload = payload};
 }
 
 CoreCommand CoreCommand::close(MatchingCommandContext context, CoreUuid command_id) {
@@ -341,28 +328,27 @@ const CoreCancelOrder &CoreCommand::cancel_order() const {
 }
 
 DeterministicMatchingCore::DeterministicMatchingCore(
-    std::vector<CoreInstrument> assigned_instruments,
+    const std::vector<CoreInstrument>& assigned_instruments,
     std::size_t maximum_resting_orders_per_instrument,
     std::int32_t owned_partition)
     : DeterministicMatchingCore(assigned_instruments,
                                 maximum_resting_orders_per_instrument,
                                 owned_partition,
-                                MatchingTopologyProfile::kLocalFiveFourHundred) {}
+                                MatchingTopologyProfile::kFivePartitions) {}
 
+// Explicit clock seam preserves zero-allocation immutability without hiding
+// partition ownership.
+// NOLINTNEXTLINE(readability-function-size)
 DeterministicMatchingCore::DeterministicMatchingCore(
     const std::vector<CoreInstrument>& assigned_instruments,
     std::size_t maximum_resting_orders_per_instrument,
-    std::int32_t owned_partition, MatchingTopologyProfile profile)
+    std::int32_t owned_partition, MatchingTopologyProfile profile,
+    ExecutionClock clock)
     : maximum_resting_orders_per_instrument_(maximum_resting_orders_per_instrument),
       owned_partition_(owned_partition),
-      profile_(profile) {
-  if (assigned_instruments.empty() ||
-      assigned_instruments.size() > matching_topology_limits(profile).maximum_books_per_owner ||
-      maximum_resting_orders_per_instrument == 0 ||
-      (profile == MatchingTopologyProfile::kLocalFiveFourHundred &&
-       maximum_resting_orders_per_instrument >
-           matching_topology_limits(profile).maximum_resting_orders_per_side) ||
-      !valid_matching_partition(profile, owned_partition)) {
+      profile_(profile),
+      clock_(clock) {
+  if (!valid_matching_partition(profile, owned_partition)) {
     throw std::invalid_argument(
         "Matching Core requires a valid owned partition, assigned instruments, and capacity");
   }
@@ -409,7 +395,7 @@ MatchingProcessResult DeterministicMatchingCore::process(const CoreCommand &comm
 
 MatchingProcessResult DeterministicMatchingCore::process_open_barrier(
     const CoreCommand &command) const {
-  return command.expected_partition_count == matching_topology_limits(profile_).partition_count
+  return command.expected_partition_count == matching_partition_count(profile_)
              ? MatchingProcessResult::kApplied
              : MatchingProcessResult::kInvalidCommand;
 }
@@ -514,7 +500,6 @@ DeterministicMatchingCore::FillProgress DeterministicMatchingCore::execute_cross
     const CoreNewOrder& incoming, std::vector<RestingOrder>& opposite_side) {
   FillProgress progress{.remaining = incoming.quantity.value()};
   TakerAveragePrice taker_average;
-  std::int32_t match_index = 0;
   while (progress.remaining > 0 && !opposite_side.empty() &&
          crosses(incoming, opposite_side.front().price)) {
     RestingOrder &maker = opposite_side.front();
@@ -522,7 +507,6 @@ DeterministicMatchingCore::FillProgress DeterministicMatchingCore::execute_cross
     CoreEvent event{};
     event.type = CoreEventType::kTradeExecuted;
     event.output_index = progress.output_index++;
-    event.match_index = match_index++;
     event.source_command_id = incoming.command_id;
     event.maker_order_id = maker.order_id;
     event.maker_account_id = maker.account_id;
@@ -544,6 +528,7 @@ DeterministicMatchingCore::FillProgress DeterministicMatchingCore::execute_cross
     event.maker_average_price = maker.price;
     taker_average.add(event.quantity, event.price, event.taker_cumulative_quantity);
     event.taker_average_price = taker_average.value();
+    event.executed_at_unix_ms = clock_.now_unix_ms();
     events_.push_back(event);
     progress.remaining -= matched;
     const std::int64_t maker_remaining = maker.remaining.value() - matched;

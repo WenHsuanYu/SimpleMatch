@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 #include <chrono>
+#include <cstddef>
 #include <future>
 #include <map>
 #include <memory>
@@ -16,6 +17,17 @@ namespace {
 using namespace std::chrono_literals;
 namespace sdk = opentelemetry::sdk;
 using Samples = std::map<std::string, std::int64_t>;
+constexpr std::size_t kInputCapacity = 8;
+constexpr std::size_t kInputOccupancy = 3;
+constexpr std::size_t kOutputCapacity = 16;
+constexpr std::int64_t kCompletedOffset = 6;
+constexpr std::size_t kPendingInputs = 3;
+constexpr std::size_t kPendingPublications = 2;
+constexpr std::size_t kMaximumPendingPublications = 32;
+constexpr std::int64_t kInitialTimestamp = 1000;
+constexpr std::int64_t kUpdatedTimestamp = 2000;
+constexpr std::int64_t kInitialBootTimestamp = 100;
+constexpr std::int64_t kUpdatedBootTimestamp = 200;
 
 void collect_gauges(const sdk::metrics::MetricData& metric, Samples& samples) {
   for (const auto& point : metric.point_data_attr_) {
@@ -92,17 +104,18 @@ TEST(MatchingRuntimeTelemetryMetricsTest, CapturesSourceFactsWithoutWaitingForFa
       .owner_id = {},
       .artifact_id = {},
       .identity = {},
-      .metrics = {.input_capacity = 8, .input_occupancy = 3, .output_capacity = 16},
+      .metrics = {.input_capacity = kInputCapacity, .input_occupancy = kInputOccupancy,
+                  .output_capacity = kOutputCapacity},
       .replay = {.state = PartitionSessionState::kOpen,
-                 .ownership = {.state = PartitionOwnershipState::kPermitted, .reason = {}},
-                 .highest_contiguous_completed_offset = 6,
+                 .highest_contiguous_completed_offset = kCompletedOffset,
                  .next_commit_offset = {},
-                 .pending_input_count = 3,
-                 .pending_publication_count = 2,
-                 .maximum_pending_publications = 32,
+                 .pending_input_count = kPendingInputs,
+                 .pending_publication_count = kPendingPublications,
+                 .maximum_pending_publications = kMaximumPendingPublications,
                  .reason = {}},
       .runtime_state = "READY",
-      .updated_at_epoch_ms = 1000};
+      .updated_at_epoch_ms = kInitialTimestamp,
+      .updated_at_boottime_ms = kInitialBootTimestamp};
   const auto deadline = std::chrono::steady_clock::now() + 5s;
   while (first_result.wait_for(0s) != std::future_status::ready &&
          std::chrono::steady_clock::now() < deadline) {
@@ -113,7 +126,8 @@ TEST(MatchingRuntimeTelemetryMetricsTest, CapturesSourceFactsWithoutWaitingForFa
   }
   const auto first_state = first_result.wait_for(0s);
   observation.replay.highest_contiguous_completed_offset.reset();
-  observation.updated_at_epoch_ms = 2000;
+  observation.updated_at_epoch_ms = kUpdatedTimestamp;
+  observation.updated_at_boottime_ms = kUpdatedBootTimestamp;
   auto owner = std::async(std::launch::async, [&telemetry, &observation] {
     telemetry.publish(observation);
   });
@@ -123,21 +137,21 @@ TEST(MatchingRuntimeTelemetryMetricsTest, CapturesSourceFactsWithoutWaitingForFa
   ASSERT_EQ(first_state, std::future_status::ready);
   EXPECT_EQ(owner_state, std::future_status::ready);
   const auto initial = first_result.get();
-  EXPECT_EQ(initial.at("simplematch.matching.updated_at_epoch_ms"), 1000);
+  EXPECT_EQ(initial.at("simplematch.matching.updated_at_epoch_ms"), kInitialTimestamp);
   EXPECT_EQ(initial.at("simplematch.matching.runtime_ready"), 1);
-  EXPECT_EQ(initial.at("simplematch.matching.input_ring_occupancy"), 3);
-  EXPECT_EQ(initial.at("simplematch.matching.pending_publications"), 2);
-  EXPECT_EQ(initial.at("simplematch.matching.highest_contiguous_completed_offset"), 6);
+  EXPECT_EQ(initial.at("simplematch.matching.input_ring_occupancy"), kInputOccupancy);
+  EXPECT_EQ(initial.at("simplematch.matching.pending_publications"), kPendingPublications);
+  EXPECT_EQ(initial.at("simplematch.matching.highest_contiguous_completed_offset"), kCompletedOffset);
   ASSERT_EQ(next_result.wait_for(5s), std::future_status::ready);
   const auto updated = next_result.get();
-  EXPECT_EQ(updated.at("simplematch.matching.updated_at_epoch_ms"), 2000);
+  EXPECT_EQ(updated.at("simplematch.matching.updated_at_epoch_ms"), kUpdatedTimestamp);
   EXPECT_EQ(updated.at("simplematch.matching.highest_contiguous_completed_offset"), -1);
   telemetry.publish_unready();
   ASSERT_EQ(terminal_result.wait_for(5s), std::future_status::ready);
   const auto stopped = terminal_result.get();
   // The SDK may retain the last gauge sample. Never restamp old full observations.
   if (stopped.contains("simplematch.matching.updated_at_epoch_ms")) {
-    EXPECT_EQ(stopped.at("simplematch.matching.updated_at_epoch_ms"), 2000);
+    EXPECT_EQ(stopped.at("simplematch.matching.updated_at_epoch_ms"), kUpdatedTimestamp);
   }
   EXPECT_EQ(stopped.at("simplematch.matching.runtime_ready"), 0);
 }
