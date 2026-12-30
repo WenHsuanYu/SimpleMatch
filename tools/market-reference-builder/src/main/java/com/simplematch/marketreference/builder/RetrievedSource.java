@@ -6,15 +6,15 @@ import java.time.Instant;
 import java.util.Objects;
 
 /** Exact bytes and retrieval evidence for one official source document. */
-public final class RetrievedOfficialSource {
-  private final OfficialSourceType sourceType;
+public final class RetrievedSource {
+  private final SourceType sourceType;
   private final URI sourceUrl;
   private final Instant retrievedAt;
   private final byte[] content;
 
   /** Defensively captures required source identity and immutable document bytes. */
-  public RetrievedOfficialSource(
-      OfficialSourceType sourceType, URI sourceUrl, Instant retrievedAt, byte[] content) {
+  public RetrievedSource(
+      SourceType sourceType, URI sourceUrl, Instant retrievedAt, byte[] content) {
     this.sourceType = Objects.requireNonNull(sourceType, "source type is required");
     this.sourceUrl = Objects.requireNonNull(sourceUrl, "source URL is required");
     this.retrievedAt = Objects.requireNonNull(retrievedAt, "source retrieval time is required");
@@ -25,7 +25,7 @@ public final class RetrievedOfficialSource {
   }
 
   /** Returns the required official source classification. */
-  public OfficialSourceType sourceType() {
+  public SourceType sourceType() {
     return sourceType;
   }
 

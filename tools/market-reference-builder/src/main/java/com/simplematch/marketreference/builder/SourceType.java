@@ -3,7 +3,7 @@ package com.simplematch.marketreference.builder;
 import java.net.URI;
 
 /** The authoritative documents required for one offline Taiwan market-reference build. */
-public enum OfficialSourceType {
+public enum SourceType {
   /** TWSE listed-company registry. */
   TWSE_COMPANIES(
       "twse-listed-companies",
@@ -34,7 +34,7 @@ public enum OfficialSourceType {
   private final URI endpoint;
   private final String fixtureFileName;
 
-  OfficialSourceType(String sourceId, String endpoint, String fixtureFileName) {
+  SourceType(String sourceId, String endpoint, String fixtureFileName) {
     this.sourceId = sourceId;
     this.endpoint = URI.create(endpoint);
     this.fixtureFileName = fixtureFileName;

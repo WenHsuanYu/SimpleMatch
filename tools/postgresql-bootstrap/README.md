@@ -6,14 +6,14 @@ publication executors and their implementation-specific tests are retired.
 
 ## Deployment
 
-- Bootstrap: `deploy/k8s/overlays/local/postgresql/bootstrap.sql` creates
+- Bootstrap: `deploy/k8s/components/local-infra/postgresql/bootstrap.sql` creates
   dedicated logins and owned schemas through native SQL in one psql transaction.
   Passwords arrive through the existing Secret-backed environment; no password
   is passed in process arguments or checked into SQL. The Local scripts refuse
   an incorrect database/system identifier and elevated service roles.
 - Migrate: each service Job directly invokes the official Flyway CLI with
-  its restricted migrator, schema and migration location. Each owner has
-  one V1 including Runtime grants. Reentry validates the installed migration;
+  its restricted migrator, schema and migration location. Each owner uses
+  versioned migrations starting from V1 (including Runtime grants). Reentry validates the installed migrations;
   it does not reapply grants. Rebuild only disposable pre-baseline databases.
 - CDC: `publications.sql` creates only the two named insert-only publications
   and restricted SELECT grants. `publication-readiness.sql` and

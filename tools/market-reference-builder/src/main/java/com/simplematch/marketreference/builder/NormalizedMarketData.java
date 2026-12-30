@@ -8,12 +8,12 @@ import java.util.List;
 import java.util.Objects;
 
 /** Pure normalized source data ready for candidate or final artifact construction. */
-public record NormalizedOfficialMarketData(
+public record NormalizedMarketData(
     MarketRules marketRules,
     List<ArtifactInstrument> instruments,
     List<SourceProvenance> sourceProvenance) {
   /** Defensively preserves deterministic instrument and provenance ordering. */
-  public NormalizedOfficialMarketData {
+  public NormalizedMarketData {
     Objects.requireNonNull(marketRules, "market rules are required");
     instruments =
         List.copyOf(

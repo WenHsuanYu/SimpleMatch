@@ -1,6 +1,6 @@
 package com.simplematch.tools.recovery;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 /** Typed access to required CDC fields. */
 final class ReportFields {
@@ -8,8 +8,8 @@ final class ReportFields {
 
   static String text(JsonNode node, String field) {
     final JsonNode value = node.path(field);
-    require(value.isTextual() && !value.textValue().isBlank(), "Missing text: " + field);
-    return value.textValue();
+    require(value.isString() && !value.stringValue().isBlank(), "Missing text: " + field);
+    return value.stringValue();
   }
 
   static long longInteger(JsonNode node, String field) {

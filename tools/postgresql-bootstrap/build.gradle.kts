@@ -7,17 +7,17 @@ plugins {
 
 dependencies {
     testFixturesApi(platform(libs.spring.boot.bom))
-    testFixturesApi(libs.testcontainers.postgresql)
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.jupiter.engine)
-    testRuntimeOnly(libs.junit.platform.launcher)
+    testFixturesApi("org.testcontainers:testcontainers-postgresql")
+    testFixturesApi("org.flywaydb:flyway-core")
+    testFixturesApi("org.springframework:spring-jdbc")
+    testFixturesRuntimeOnly("org.flywaydb:flyway-database-postgresql")
+    testFixturesRuntimeOnly("org.postgresql:postgresql")
+
+    testImplementation(platform(libs.spring.boot.bom))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 sourceSets.testFixtures {
-    resources.srcDir(rootProject.file("deploy/k8s/overlays/local/postgresql"))
-}
-
-// Do not load an authenticated plugin during ordinary builds or CI.
-if (providers.gradleProperty("rewritePreview").orNull == "true") {
-    apply(from = rootProject.file("gradle/openrewrite-preview.gradle.kts"))
+    resources.srcDir(isolated.rootProject.projectDirectory.dir("deploy/k8s/components/local-infra/postgresql"))
 }

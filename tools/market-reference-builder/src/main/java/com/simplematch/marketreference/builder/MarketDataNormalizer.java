@@ -1,8 +1,6 @@
 package com.simplematch.marketreference.builder;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.ArtifactInstrument;
-import com.simplematch.marketreference.InstrumentEligibility;
 import com.simplematch.marketreference.InstrumentRef;
 import com.simplematch.marketreference.SourceProvenance;
 import java.time.LocalDate;
@@ -12,19 +10,19 @@ import java.util.Objects;
 import java.util.TreeSet;
 
 /** Reconciles official source documents into pure Phase 1 instrument facts. */
-public final class OfficialMarketDataNormalizer {
-  private final OfficialCompanySourceParser companyParser;
-  private final OfficialPriceSourceParser priceParser;
-  private final OfficialTradingCalendarParser calendarParser;
-  private final OfficialSourceFreshnessValidator freshnessValidator;
+public final class MarketDataNormalizer {
+  private final CompanySourceParser companyParser;
+  private final PriceSourceParser priceParser;
+  private final TradingCalendarParser calendarParser;
+  private final SourceFreshnessValidator freshnessValidator;
 
   /** Creates a strict normalizer that has no Spring or trading-path dependency. */
-  public OfficialMarketDataNormalizer(ObjectMapper objectMapper) {
-    final var rows = new OfficialJsonRows(objectMapper);
-    this.companyParser = new OfficialCompanySourceParser(rows);
-    this.priceParser = new OfficialPriceSourceParser(rows);
-    this.calendarParser = new OfficialTradingCalendarParser(rows);
-    this.freshnessValidator = new OfficialSourceFreshnessValidator();
+  public MarketDataNormalizer() {
+    final var rows = new JsonRows();
+    this.companyParser = new CompanySourceParser(rows);
+    this.priceParser = new PriceSourceParser(rows);
+    this.calendarParser = new TradingCalendarParser(rows);
+    this.freshnessValidator = new SourceFreshnessValidator();
   }
 
   /**
@@ -34,35 +32,35 @@ public final class OfficialMarketDataNormalizer {
    * @param tradingDay requested Asia/Taipei trading day
    * @return immutable deterministic normalized market data
    */
-  public NormalizedOfficialMarketData normalize(
-      OfficialMarketDataSources sources, LocalDate tradingDay) {
+  public NormalizedMarketData normalize(
+      MarketDataSources sources, LocalDate tradingDay) {
     Objects.requireNonNull(sources, "official source documents are required");
     Objects.requireNonNull(tradingDay, "trading day is required");
-    final ParsedOfficialData parsed = parseSources(sources);
+    final ParsedMarketData parsed = parseSources(sources);
     freshnessValidator.validate(
         tradingDay,
         parsed.calendar(),
-        sources.document(OfficialSourceType.TWSE_DAILY_LIMITS),
-        parsed.twseCompanies(),
-        parsed.tpexCompanies(),
-        parsed.twsePrices(),
-        parsed.tpexPrices());
-    return new NormalizedOfficialMarketData(
+        List.of(parsed.twseCompanies(), parsed.tpexCompanies()),
+        new SourceFreshnessValidator.DailyPriceSources(
+            sources.document(SourceType.TWSE_DAILY_LIMITS),
+            parsed.twsePrices(),
+            parsed.tpexPrices()));
+    return new NormalizedMarketData(
         PhaseOneMarketRules.marketRules(),
         reconcileUniverse(parsed),
         sourceProvenance(sources, parsed, tradingDay));
   }
 
-  private ParsedOfficialData parseSources(OfficialMarketDataSources sources) {
-    return new ParsedOfficialData(
-        companyParser.parseTwse(sources.document(OfficialSourceType.TWSE_COMPANIES)),
-        companyParser.parseTpex(sources.document(OfficialSourceType.TPEX_COMPANIES)),
-        priceParser.parseTwse(sources.document(OfficialSourceType.TWSE_DAILY_LIMITS)),
-        priceParser.parseTpex(sources.document(OfficialSourceType.TPEX_DAILY_LIMITS)),
-        calendarParser.parse(sources.document(OfficialSourceType.TWSE_TRADING_CALENDAR)));
+  private ParsedMarketData parseSources(MarketDataSources sources) {
+    return new ParsedMarketData(
+        companyParser.parseTwse(sources.document(SourceType.TWSE_COMPANIES)),
+        companyParser.parseTpex(sources.document(SourceType.TPEX_COMPANIES)),
+        priceParser.parseTwse(sources.document(SourceType.TWSE_DAILY_LIMITS)),
+        priceParser.parseTpex(sources.document(SourceType.TPEX_DAILY_LIMITS)),
+        calendarParser.parse(sources.document(SourceType.TWSE_TRADING_CALENDAR)));
   }
 
-  private List<ArtifactInstrument> reconcileUniverse(ParsedOfficialData parsed) {
+  private List<ArtifactInstrument> reconcileUniverse(ParsedMarketData parsed) {
     final List<ArtifactInstrument> instruments = new ArrayList<>();
     instruments.addAll(
         reconcileVenue(parsed.twseCompanies(), parsed.twsePrices()));
@@ -72,16 +70,16 @@ public final class OfficialMarketDataNormalizer {
   }
 
   private List<ArtifactInstrument> reconcileVenue(
-      OfficialCompanySourceParser.CompanySource companies,
-      OfficialPriceSourceParser.PriceSource prices) {
+      CompanySourceParser.CompanySource companies,
+      PriceSourceParser.PriceSource prices) {
     return new TreeSet<>(companies.symbols()).stream()
         .map(symbol -> instrument(companies, prices, symbol))
         .toList();
   }
 
   private ArtifactInstrument instrument(
-      OfficialCompanySourceParser.CompanySource companies,
-      OfficialPriceSourceParser.PriceSource prices,
+      CompanySourceParser.CompanySource companies,
+      PriceSourceParser.PriceSource prices,
       String symbol) {
     final InstrumentRef instrument = new InstrumentRef(companies.venueMic(), symbol);
     if (!isRegularBoardCommonStock(symbol)) {
@@ -114,40 +112,38 @@ public final class OfficialMarketDataNormalizer {
   }
 
   private ArtifactInstrument unsupportedInstrument(InstrumentRef instrument, String reason) {
-    return new ArtifactInstrument(
-        instrument, InstrumentEligibility.UNSUPPORTED, reason, null, null, null, null);
+    return ArtifactInstrument.unsupported(instrument, reason);
   }
 
   private ArtifactInstrument eligibleInstrument(InstrumentRef instrument, PriceFacts priceFacts) {
-    return new ArtifactInstrument(
+    return ArtifactInstrument.eligible(
         instrument,
-        InstrumentEligibility.ELIGIBLE,
-        null,
         PhaseOneMarketRules.REGULAR_BOARD_COMMON_STOCK,
-        priceFacts.referencePriceUnits(),
-        priceFacts.lowerPriceLimitUnits(),
-        priceFacts.upperPriceLimitUnits());
+        new ArtifactInstrument.PriceBand(
+            priceFacts.referencePriceUnits(),
+            priceFacts.lowerPriceLimitUnits(),
+            priceFacts.upperPriceLimitUnits()));
   }
 
   private List<SourceProvenance> sourceProvenance(
-      OfficialMarketDataSources sources, ParsedOfficialData parsed, LocalDate tradingDay) {
+      MarketDataSources sources, ParsedMarketData parsed, LocalDate tradingDay) {
     return List.of(
         provenance(
-            sources.document(OfficialSourceType.TWSE_COMPANIES),
+            sources.document(SourceType.TWSE_COMPANIES),
             parsed.twseCompanies().sourceDate()),
         provenance(
-            sources.document(OfficialSourceType.TPEX_COMPANIES),
+            sources.document(SourceType.TPEX_COMPANIES),
             parsed.tpexCompanies().sourceDate()),
         provenance(
-            sources.document(OfficialSourceType.TWSE_DAILY_LIMITS),
+            sources.document(SourceType.TWSE_DAILY_LIMITS),
             tradingDay),
         provenance(
-            sources.document(OfficialSourceType.TPEX_DAILY_LIMITS),
+            sources.document(SourceType.TPEX_DAILY_LIMITS),
             parsed.tpexPrices().uniformDocumentDate()),
-        provenance(sources.document(OfficialSourceType.TWSE_TRADING_CALENDAR), tradingDay));
+        provenance(sources.document(SourceType.TWSE_TRADING_CALENDAR), tradingDay));
   }
 
-  private SourceProvenance provenance(RetrievedOfficialSource source, LocalDate sourceDate) {
+  private SourceProvenance provenance(RetrievedSource source, LocalDate sourceDate) {
     return new SourceProvenance(
         source.sourceType().sourceId(),
         source.sourceUrl().toString(),
@@ -156,10 +152,10 @@ public final class OfficialMarketDataNormalizer {
         source.contentSha256());
   }
 
-  private record ParsedOfficialData(
-      OfficialCompanySourceParser.CompanySource twseCompanies,
-      OfficialCompanySourceParser.CompanySource tpexCompanies,
-      OfficialPriceSourceParser.PriceSource twsePrices,
-      OfficialPriceSourceParser.PriceSource tpexPrices,
-      OfficialTradingCalendar calendar) {}
+  private record ParsedMarketData(
+      CompanySourceParser.CompanySource twseCompanies,
+      CompanySourceParser.CompanySource tpexCompanies,
+      PriceSourceParser.PriceSource twsePrices,
+      PriceSourceParser.PriceSource tpexPrices,
+      TradingCalendar calendar) {}
 }

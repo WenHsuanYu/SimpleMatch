@@ -1,13 +1,13 @@
 plugins {
+    `java-test-fixtures`
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
-    `java-test-fixtures`
 }
 
 dependencies {
     testFixturesApi(platform(libs.spring.boot.bom))
-    testFixturesApi(libs.jackson.databind)
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.jupiter.engine)
-    testRuntimeOnly(libs.junit.platform.launcher)
+    testFixturesApi("tools.jackson.core:jackson-databind")
+
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

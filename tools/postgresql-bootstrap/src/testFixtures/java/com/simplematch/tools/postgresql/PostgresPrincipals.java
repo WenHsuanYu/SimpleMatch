@@ -33,8 +33,8 @@ public final class PostgresPrincipals {
     QUERY_RUNTIME("query_service_runtime", "query_service"),
     QUICKFIX_MIGRATOR("quickfix_gateway_migrator", "quickfix_gateway"),
     QUICKFIX_RUNTIME("quickfix_gateway_runtime", "quickfix_gateway"),
-    UNIFIED_MIGRATOR("unified_market_data_migrator", "unified_market_data"),
-    UNIFIED_RUNTIME("unified_market_data_runtime", "unified_market_data"),
+    MARKET_DATA_MIGRATOR("market_data_migrator", "market_data"),
+    MARKET_DATA_RUNTIME("market_data_runtime", "market_data"),
     RISK_CDC("risk_service_cdc", "risk_service"),
     ACCOUNT_CDC("account_service_cdc", "account_service");
 
@@ -54,6 +54,26 @@ public final class PostgresPrincipals {
     /** Returns the schema corresponding to the principal. */
     public String schema() {
       return schema;
+    }
+
+    /** Returns the application identity independently of its durable PostgreSQL schema. */
+    public String serviceId() {
+      return switch (this) {
+        case PERSISTENCE_MIGRATOR, PERSISTENCE_RUNTIME -> "trade-ledger";
+        case QUERY_MIGRATOR, QUERY_RUNTIME -> "trading-query";
+        case MARKET_DATA_MIGRATOR, MARKET_DATA_RUNTIME -> "market-data-service";
+        default -> schema.replace('_', '-');
+      };
+    }
+
+    /** Resolves an application to its existing schema owner. */
+    public static Principal migratorForService(String service) {
+      for (Principal principal : values()) {
+        if (principal.role.endsWith("_migrator") && principal.serviceId().equals(service)) {
+          return principal;
+        }
+      }
+      throw new IllegalArgumentException("Unknown service: " + service);
     }
 
   }

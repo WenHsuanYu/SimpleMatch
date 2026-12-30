@@ -1,50 +1,45 @@
 package com.simplematch.marketreference.builder;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import tools.jackson.databind.JsonNode;
 
 /** Parses and validates official daily reference-price and price-limit documents. */
-final class OfficialPriceSourceParser {
+final class PriceSourceParser {
   private static final PriceSpec TWSE =
       new PriceSpec(
           "XTAI",
           "LastTradingDay",
-          "Code",
-          "TodayOpeningRefPrice",
-          "TodayLimitDown",
-          "TodayLimitUp",
+          new PriceColumns("Code", "TodayOpeningRefPrice", "TodayLimitDown", "TodayLimitUp"),
           DateContract.PER_INSTRUMENT_LAST_TRADING_DAY,
           "TWSE daily price-limit source");
   private static final PriceSpec TPEX =
       new PriceSpec(
           "ROCO",
           "Date",
-          "SecuritiesCompanyCode",
-          "NextReferencePrice",
-          "NextLimitDown",
-          "NextLimitUp",
+          new PriceColumns(
+              "SecuritiesCompanyCode", "NextReferencePrice", "NextLimitDown", "NextLimitUp"),
           DateContract.UNIFORM_DOCUMENT_DATE,
           "TPEx daily price-limit source");
-  private final OfficialJsonRows rows;
+  private final JsonRows rows;
 
-  OfficialPriceSourceParser(OfficialJsonRows rows) {
+  PriceSourceParser(JsonRows rows) {
     this.rows = rows;
   }
 
-  PriceSource parseTwse(RetrievedOfficialSource source) {
+  PriceSource parseTwse(RetrievedSource source) {
     return parse(source, TWSE);
   }
 
-  PriceSource parseTpex(RetrievedOfficialSource source) {
+  PriceSource parseTpex(RetrievedSource source) {
     return parse(source, TPEX);
   }
 
   private PriceSource parse(
-      RetrievedOfficialSource source, PriceSpec specification) {
+      RetrievedSource source, PriceSpec specification) {
     LocalDate uniformDocumentDate = null;
     final Set<LocalDate> perInstrumentLastTradingDays = new HashSet<>();
     final Map<String, PriceFacts> prices = new HashMap<>();
@@ -53,7 +48,7 @@ final class OfficialPriceSourceParser {
           collectDate(
               uniformDocumentDate, perInstrumentLastTradingDays, row, specification);
       final String symbol =
-          rows.requiredText(row, specification.symbolField(), specification.label());
+          rows.requiredText(row, specification.columns().symbol(), specification.label());
       if (prices.put(symbol, priceFacts(row, specification)) != null) {
         throw new MarketReferenceBuildException(
             specification.label() + " contains a duplicate price instrument");
@@ -68,10 +63,11 @@ final class OfficialPriceSourceParser {
   }
 
   private PriceFacts priceFacts(JsonNode row, PriceSpec specification) {
+    final PriceColumns columns = specification.columns();
     return new PriceFacts(
-        price(row, specification.referenceField(), specification),
-        price(row, specification.lowerLimitField(), specification),
-        price(row, specification.upperLimitField(), specification));
+        price(row, columns.reference(), specification),
+        price(row, columns.lowerLimit(), specification),
+        price(row, columns.upperLimit(), specification));
   }
 
   private long price(JsonNode row, String fieldName, PriceSpec specification) {
@@ -85,7 +81,7 @@ final class OfficialPriceSourceParser {
       JsonNode row,
       PriceSpec specification) {
     final LocalDate rowDate =
-        OfficialDateParser.parse(
+        DateParser.parse(
             rows.requiredText(row, specification.dateField(), specification.label()),
             specification.dateField());
     if (specification.dateContract() == DateContract.PER_INSTRUMENT_LAST_TRADING_DAY) {
@@ -115,13 +111,13 @@ final class OfficialPriceSourceParser {
     return uniformDocumentDate;
   }
 
+  private record PriceColumns(
+      String symbol, String reference, String lowerLimit, String upperLimit) {}
+
   private record PriceSpec(
       String venueMic,
       String dateField,
-      String symbolField,
-      String referenceField,
-      String lowerLimitField,
-      String upperLimitField,
+      PriceColumns columns,
       DateContract dateContract,
       String label) {}
 

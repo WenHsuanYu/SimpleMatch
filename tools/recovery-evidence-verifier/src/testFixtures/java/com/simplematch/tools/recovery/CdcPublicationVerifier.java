@@ -4,7 +4,6 @@ import static com.simplematch.tools.recovery.ReportFields.longInteger;
 import static com.simplematch.tools.recovery.ReportFields.require;
 import static com.simplematch.tools.recovery.ReportFields.text;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -15,6 +14,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import tools.jackson.databind.JsonNode;
 
 /** Checks physical Kafka records against durable outbox facts without exposing sensitive bytes. */
 public final class CdcPublicationVerifier {
@@ -45,7 +45,7 @@ public final class CdcPublicationVerifier {
   public static void verify(JsonNode probe, JsonNode baseline, JsonNode record) {
     validateProbe(probe);
     checkWindow(probe, baseline, record);
-    final String event = probe.path("event_id").textValue();
+    final String event = probe.path("event_id").stringValue(null);
     require(
         Arrays.equals(
             bytes(record, "key_hex"), text(probe, "message_key").getBytes(StandardCharsets.UTF_8)),

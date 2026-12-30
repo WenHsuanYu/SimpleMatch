@@ -7,25 +7,27 @@ import java.util.Objects;
 import java.util.Set;
 
 /** Applies the fail-closed source-date contract before any artifact construction. */
-final class OfficialSourceFreshnessValidator {
+final class SourceFreshnessValidator {
   private static final int MAXIMUM_COMPANY_SOURCE_AGE_DAYS = 7;
 
   void validate(
       LocalDate tradingDay,
-      OfficialTradingCalendar calendar,
-      RetrievedOfficialSource twseDailyLimitsDocument,
-      OfficialCompanySourceParser.CompanySource twseCompanies,
-      OfficialCompanySourceParser.CompanySource tpexCompanies,
-      OfficialPriceSourceParser.PriceSource twsePrices,
-      OfficialPriceSourceParser.PriceSource tpexPrices) {
+      TradingCalendar calendar,
+      List<CompanySourceParser.CompanySource> companySources,
+      DailyPriceSources priceSources) {
     Objects.requireNonNull(tradingDay, "trading day is required");
     requireCalendarCoverage(tradingDay, calendar);
     final LocalDate priorTradingDay = calendar.priorTradingDay(tradingDay);
-    requireTwseLastTradingDays(twsePrices.perInstrumentLastTradingDays(), priorTradingDay);
-    requireDailyPriceDate(tpexPrices.uniformDocumentDate(), priorTradingDay, "TPEx");
-    requireTwseRetrievalDate(twseDailyLimitsDocument, tradingDay);
-    requireFreshCompanySources(tradingDay, List.of(twseCompanies, tpexCompanies));
+    requireTwseLastTradingDays(priceSources.twse().perInstrumentLastTradingDays(), priorTradingDay);
+    requireDailyPriceDate(priceSources.tpex().uniformDocumentDate(), priorTradingDay, "TPEx");
+    requireTwseRetrievalDate(priceSources.twseDocument(), tradingDay);
+    requireFreshCompanySources(tradingDay, companySources);
   }
+
+  record DailyPriceSources(
+      RetrievedSource twseDocument,
+      PriceSourceParser.PriceSource twse,
+      PriceSourceParser.PriceSource tpex) {}
 
   private void requireTwseLastTradingDays(
       Set<LocalDate> lastTradingDays, LocalDate priorTradingDay) {
@@ -38,7 +40,7 @@ final class OfficialSourceFreshnessValidator {
   }
 
   private void requireTwseRetrievalDate(
-      RetrievedOfficialSource twseDailyLimitsDocument, LocalDate tradingDay) {
+      RetrievedSource twseDailyLimitsDocument, LocalDate tradingDay) {
     final LocalDate retrievedDate =
         twseDailyLimitsDocument.retrievedAt().atZone(ZoneId.of("Asia/Taipei")).toLocalDate();
     if (!retrievedDate.equals(tradingDay)) {
@@ -47,7 +49,7 @@ final class OfficialSourceFreshnessValidator {
     }
   }
 
-  private void requireCalendarCoverage(LocalDate tradingDay, OfficialTradingCalendar calendar) {
+  private void requireCalendarCoverage(LocalDate tradingDay, TradingCalendar calendar) {
     if (!calendar.coversYear(tradingDay.getYear())) {
       throw new MarketReferenceBuildException(
           "official trading calendar does not cover trading year");
@@ -66,9 +68,9 @@ final class OfficialSourceFreshnessValidator {
   }
 
   private void requireFreshCompanySources(
-      LocalDate tradingDay, List<OfficialCompanySourceParser.CompanySource> companySources) {
+      LocalDate tradingDay, List<CompanySourceParser.CompanySource> companySources) {
     final LocalDate oldestAllowed = tradingDay.minusDays(MAXIMUM_COMPANY_SOURCE_AGE_DAYS);
-    for (OfficialCompanySourceParser.CompanySource source : companySources) {
+    for (CompanySourceParser.CompanySource source : companySources) {
       if (source.sourceDate().isBefore(oldestAllowed) || source.sourceDate().isAfter(tradingDay)) {
         throw new MarketReferenceBuildException("company source is stale or from the future");
       }

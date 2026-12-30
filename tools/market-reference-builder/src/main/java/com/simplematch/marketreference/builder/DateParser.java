@@ -4,11 +4,11 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 
 /** Parses ISO and official Republic of China calendar dates without locale dependence. */
-final class OfficialDateParser {
+final class DateParser {
   private static final int ROC_YEAR_OFFSET = 1911;
   private static final int ROC_DATE_LENGTH = 7;
 
-  private OfficialDateParser() {}
+  private DateParser() {}
 
   static LocalDate parse(String value, String fieldName) {
     if (value == null || value.isBlank()) {

@@ -1,10 +1,10 @@
 package com.simplematch.tools.recovery;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Selects an exact durable outbox transition from an owned observation and optional baseline. */
 public final class CdcOutboxProbe {
@@ -36,7 +36,7 @@ public final class CdcOutboxProbe {
         request.has("baseline")
             ? "expected exactly one post-baseline row"
             : "expected exactly one row");
-    final ObjectNode probe = candidates.getFirst().deepCopy();
+    final ObjectNode probe = (ObjectNode) candidates.getFirst().deepCopy();
     ReportFields.require(
         type.equals(ReportFields.text(probe, "aggregate_type"))
             && identity.equals(ReportFields.text(probe, "aggregate_id")),
@@ -72,9 +72,9 @@ public final class CdcOutboxProbe {
     final Set<String> ids = new HashSet<>();
     for (JsonNode value : values) {
       ReportFields.require(
-          value.isTextual()
-              && CdcPublicationVerifier.uuid(value.textValue())
-              && ids.add(value.textValue()),
+          value.isString()
+              && CdcPublicationVerifier.uuid(value.stringValue())
+              && ids.add(value.stringValue()),
           "outbox baseline event identities are invalid");
     }
     return Set.copyOf(ids);

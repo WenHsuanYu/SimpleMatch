@@ -2,7 +2,7 @@ package com.simplematch.marketreference.builder;
 
 /** Infrastructure boundary that retrieves an exact official source document. */
 @FunctionalInterface
-public interface OfficialSourceTransport {
+public interface SourceTransport {
   /** Retrieves one required official source document. */
-  RetrievedOfficialSource retrieve(OfficialSourceType sourceType);
+  RetrievedSource retrieve(SourceType sourceType);
 }

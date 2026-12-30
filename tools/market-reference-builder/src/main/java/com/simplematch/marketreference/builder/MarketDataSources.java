@@ -5,16 +5,16 @@ import java.util.Map;
 import java.util.Objects;
 
 /** Complete bounded set of official documents consumed by one offline build. */
-public record OfficialMarketDataSources(
-    Map<OfficialSourceType, RetrievedOfficialSource> documents) {
+public record MarketDataSources(
+    Map<SourceType, RetrievedSource> documents) {
   /** Requires exactly one correctly labelled document for every required official source. */
-  public OfficialMarketDataSources {
+  public MarketDataSources {
     Objects.requireNonNull(documents, "official source documents are required");
-    final Map<OfficialSourceType, RetrievedOfficialSource> copied =
-        new EnumMap<>(OfficialSourceType.class);
+    final Map<SourceType, RetrievedSource> copied =
+        new EnumMap<>(SourceType.class);
     copied.putAll(documents);
-    for (OfficialSourceType sourceType : OfficialSourceType.values()) {
-      final RetrievedOfficialSource source = copied.get(sourceType);
+    for (SourceType sourceType : SourceType.values()) {
+      final RetrievedSource source = copied.get(sourceType);
       if (source == null) {
         throw new MarketReferenceBuildException(
             "missing official source: " + sourceType.sourceId());
@@ -28,7 +28,7 @@ public record OfficialMarketDataSources(
   }
 
   /** Returns the source document for one required source type. */
-  public RetrievedOfficialSource document(OfficialSourceType sourceType) {
+  public RetrievedSource document(SourceType sourceType) {
     return documents.get(Objects.requireNonNull(sourceType, "source type is required"));
   }
 }

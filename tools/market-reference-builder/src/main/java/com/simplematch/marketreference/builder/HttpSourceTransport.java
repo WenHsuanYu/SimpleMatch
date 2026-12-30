@@ -11,20 +11,20 @@ import java.util.Objects;
 /**
  * Fetches exact official JSON bytes through the offline builder's replaceable transport boundary.
  */
-public final class HttpOfficialSourceTransport implements OfficialSourceTransport {
+public final class HttpSourceTransport implements SourceTransport {
   private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
   private final HttpClient httpClient;
   private final Clock clock;
 
   /** Creates an official HTTP transport with an injected client and clock. */
-  public HttpOfficialSourceTransport(HttpClient httpClient, Clock clock) {
+  public HttpSourceTransport(HttpClient httpClient, Clock clock) {
     this.httpClient = Objects.requireNonNull(httpClient, "HTTP client is required");
     this.clock = Objects.requireNonNull(clock, "clock is required");
   }
 
   /** Retrieves one official endpoint once and fails closed for non-success responses. */
   @Override
-  public RetrievedOfficialSource retrieve(OfficialSourceType sourceType) {
+  public RetrievedSource retrieve(SourceType sourceType) {
     Objects.requireNonNull(sourceType, "source type is required");
     final HttpRequest request =
         HttpRequest.newBuilder(sourceType.endpoint())
@@ -39,7 +39,7 @@ public final class HttpOfficialSourceTransport implements OfficialSourceTranspor
         throw new MarketReferenceBuildException(
             "official source request failed with HTTP status " + response.statusCode());
       }
-      return new RetrievedOfficialSource(
+      return new RetrievedSource(
           sourceType, sourceType.endpoint(), clock.instant(), response.body());
     } catch (InterruptedException exception) {
       Thread.currentThread().interrupt();

@@ -6,11 +6,11 @@ import java.util.Objects;
 import java.util.Set;
 
 /** Official calendar coverage used to validate a target trading day and its prior session. */
-final class OfficialTradingCalendar {
+final class TradingCalendar {
   private final Set<LocalDate> dates;
   private final Set<LocalDate> nonTradingDays;
 
-  OfficialTradingCalendar(Set<LocalDate> dates, Set<LocalDate> nonTradingDays) {
+  TradingCalendar(Set<LocalDate> dates, Set<LocalDate> nonTradingDays) {
     this.dates = Set.copyOf(Objects.requireNonNull(dates, "calendar dates are required"));
     this.nonTradingDays =
         Set.copyOf(Objects.requireNonNull(nonTradingDays, "calendar closures are required"));

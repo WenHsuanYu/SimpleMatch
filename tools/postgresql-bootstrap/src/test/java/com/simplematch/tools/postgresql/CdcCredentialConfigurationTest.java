@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
@@ -13,13 +14,14 @@ class CdcCredentialConfigurationTest {
   @Test
   void localConnectUsesTwoDedicatedCdcPrincipalsInsteadOfBootstrapCredentials()
       throws Exception {
-    final String deployment = source("deploy/k8s/debezium-kafka-connect-local.yaml");
+    final String deployment =
+        source("deploy/k8s/components/local-infra/debezium-kafka-connect-local.yaml");
     assertFalse(deployment.contains("simplematch-postgres-secrets"),
         "Critical Local Connect must never inherit the bootstrap DB secret");
     for (var owner : new String[]{"risk_service", "account_service"}) {
       for (var kind : new String[]{"user", "password"}) {
-        final String environment = owner.toUpperCase(java.util.Locale.ROOT)
-            + "_POSTGRES_" + kind.toUpperCase(java.util.Locale.ROOT);
+        final String environment = owner.toUpperCase(Locale.ROOT)
+            + "_POSTGRES_" + kind.toUpperCase(Locale.ROOT);
         final String expression = "(?m)^\\s+- name: " + environment + "\\R"
             + "\\s+valueFrom:\\R\\s+secretKeyRef:\\R"
             + "\\s+name: simplematch-kafka-connect-secrets\\R"
@@ -31,18 +33,17 @@ class CdcCredentialConfigurationTest {
 
   @Test
   void jsonAndKubernetesConnectorsRetainDistinctLoginReferences() throws Exception {
+    final String kustomization = source("deploy/k8s/base/kustomization.yaml");
     for (var owner : new String[]{"risk", "account"}) {
-      final String environmentPrefix = owner.toUpperCase(java.util.Locale.ROOT)
+      final String environmentPrefix = owner.toUpperCase(Locale.ROOT)
           + "_SERVICE_POSTGRES_";
       final String connectorJson = source(
-          "deploy/cdc/" + owner + "-service-outbox-connector.json");
-      final String configMap = source(
-          "deploy/k8s/" + owner + "-service-outbox-connector-configmap.yaml");
+          "deploy/k8s/base/cdc/" + owner + "-service-outbox-connector.json");
+      assertTrue(kustomization.contains(
+          "connector.json=cdc/" + owner + "-service-outbox-connector.json"));
       for (var key : new String[]{"USER", "PASSWORD"}) {
-        assertTrue(connectorJson.contains("\"database." + key.toLowerCase(java.util.Locale.ROOT)
-            + "\": \"" + "$" + "{" + environmentPrefix + key + "}\""));
-        assertTrue(configMap.contains("$" + "{envvarprovider:" + environmentPrefix
-            + key + "}"));
+        assertTrue(connectorJson.contains("\"database." + key.toLowerCase(Locale.ROOT)
+            + "\": \"" + "$" + "{envvarprovider:" + environmentPrefix + key + "}\""));
       }
       assertFalse(connectorJson.contains("$" + "{POSTGRES_USER}"));
       assertFalse(connectorJson.contains("$" + "{POSTGRES_PASSWORD}"));
@@ -52,21 +53,20 @@ class CdcCredentialConfigurationTest {
   @Test
   void riskAndAccountUseOnlyPrecreatedPublicationNamesWithAutocreateDisabled()
       throws Exception {
+    final String kustomization = source("deploy/k8s/base/kustomization.yaml");
     for (var owner : new String[]{"risk", "account"}) {
-      final String connectorJson = source("deploy/cdc/" + owner
+      final String connectorJson = source("deploy/k8s/base/cdc/" + owner
           + "-service-outbox-connector.json");
-      final String kubernetes = source("deploy/k8s/" + owner
-          + "-service-outbox-connector-configmap.yaml");
-      for (var configuration : new String[]{connectorJson, kubernetes}) {
-        assertTrue(configuration.contains("\"publication.autocreate.mode\": \"disabled\""),
-            owner + ": connector must never create its publication");
-        assertTrue(configuration.contains("\"publication.name\": \"dbz_" + owner
-            + "_service_outbox\""), owner + ": original publication identity");
-        assertTrue(configuration.contains("\"slot.name\": \"" + owner
-            + "_service_outbox\""), owner + ": original slot identity");
-        assertTrue(configuration.contains("\"table.include.list\": \"" + owner
-            + "_service.outbox\""), owner + ": exact table boundary");
-      }
+      assertTrue(kustomization.contains(
+          "connector.json=cdc/" + owner + "-service-outbox-connector.json"));
+      assertTrue(connectorJson.contains("\"publication.autocreate.mode\": \"disabled\""),
+          owner + ": connector must never create its publication");
+      assertTrue(connectorJson.contains("\"publication.name\": \"dbz_" + owner
+          + "_service_outbox\""), owner + ": original publication identity");
+      assertTrue(connectorJson.contains("\"slot.name\": \"" + owner
+          + "_service_outbox\""), owner + ": original slot identity");
+      assertTrue(connectorJson.contains("\"table.include.list\": \"" + owner
+          + "_service.outbox\""), owner + ": exact table boundary");
     }
   }
 

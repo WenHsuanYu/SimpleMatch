@@ -1,7 +1,7 @@
 package com.simplematch.marketreference.builder;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.simplematch.marketreference.MarketReferenceValidationException;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -14,10 +14,10 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Builds one immutable Local 5/400 Market Reference artifact per trading day. */
+/** Builds one immutable Market Reference artifact per trading day and selected topology. */
 public final class MarketReferenceBuilderMain {
   private static final Set<String> VALUE_OPTIONS =
-      Set.of("trading-day", "source-dir", "output-root");
+      Set.of("trading-day", "source-dir", "output-root", "partition-count");
 
   private MarketReferenceBuilderMain() {}
 
@@ -35,30 +35,32 @@ public final class MarketReferenceBuilderMain {
   static void run(String[] arguments, Clock clock) {
     final Map<String, String> options = options(arguments);
     final LocalDate day = tradingDay(required(options, "trading-day"));
+    final MatchingTopologyProfile topology = topology(required(options, "partition-count"));
     final Path root = Path.of(required(options, "output-root"));
     if (Files.exists(root.resolve(day.toString()), LinkOption.NOFOLLOW_LINKS)) {
       throw new MarketReferenceBuildException("daily artifact already exists for trading day");
     }
-    final OfficialSourceTransport transport =
+    final SourceTransport transport =
         options.containsKey("source-dir")
-            ? new DirectoryOfficialSourceTransport(Path.of(options.get("source-dir")), clock)
-            : new HttpOfficialSourceTransport(HttpClient.newHttpClient(), clock);
-    final OfficialMarketDataSources sources = retrieveAll(transport);
+            ? new DirectorySourceTransport(Path.of(options.get("source-dir")), clock)
+            : new HttpSourceTransport(HttpClient.newHttpClient(), clock);
+    final MarketDataSources sources = retrieveAll(transport);
     final FinalArtifact artifact =
-        new DailyMarketReferenceWorkflow(new ObjectMapper())
+        new DailyMarketReferenceWorkflow(topology)
             .createFinal(sources, day);
     new DailyArtifactStore().write(root, artifact);
     final var output = System.out;
-    output.println("Wrote immutable daily Local artifact for " + day);
+    output.println("Wrote immutable daily artifact for " + day
+        + " with " + topology.partitionCount() + " partitions");
   }
 
-  private static OfficialMarketDataSources retrieveAll(OfficialSourceTransport transport) {
-    final Map<OfficialSourceType, RetrievedOfficialSource> documents =
-        new EnumMap<>(OfficialSourceType.class);
-    for (OfficialSourceType type : OfficialSourceType.values()) {
+  private static MarketDataSources retrieveAll(SourceTransport transport) {
+    final Map<SourceType, RetrievedSource> documents =
+        new EnumMap<>(SourceType.class);
+    for (SourceType type : SourceType.values()) {
       documents.put(type, transport.retrieve(type));
     }
-    return new OfficialMarketDataSources(documents);
+    return new MarketDataSources(documents);
   }
 
   private static Map<String, String> options(String[] arguments) {
@@ -102,6 +104,14 @@ public final class MarketReferenceBuilderMain {
     }
   }
 
+  private static MatchingTopologyProfile topology(String count) {
+    try {
+      return MatchingTopologyProfile.fromPartitionCount(Integer.parseInt(count));
+    } catch (NumberFormatException invalid) {
+      throw new MarketReferenceBuildException("--partition-count must be 5 or 15", invalid);
+    }
+  }
+
   private static String required(Map<String, String> values, String name) {
     final String value = values.get(name);
     if (value == null || value.isBlank()) {
@@ -113,6 +123,6 @@ public final class MarketReferenceBuilderMain {
   private static MarketReferenceBuildException usage() {
     return new MarketReferenceBuildException(
         "usage: build --trading-day YYYY-MM-DD (--source-dir DIR|--fetch-live)"
-            + " --output-root DIR");
+            + " --partition-count 5|15 --output-root DIR");
   }
 }

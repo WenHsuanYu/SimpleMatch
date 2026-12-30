@@ -5,8 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.List;
@@ -15,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Exercises the publication and outbox APIs used by live CDC tests. */
 class CdcPublicationVerifierTest {
@@ -137,9 +137,9 @@ class CdcPublicationVerifierTest {
     final var scopedBaseline = request.putObject("baseline").put("schema_version", 1)
         .put("schema", "account_service").put("aggregate_type", "account_reservation")
         .put("aggregate_id", "reservation-42");
-    scopedBaseline.putArray("event_ids").add(old.path("event_id").textValue());
+    scopedBaseline.putArray("event_ids").add(old.path("event_id").stringValue(null));
     assertEquals("00000000-0000-0000-0000-000000000042",
-        CdcOutboxProbe.select(request).path("event_id").textValue());
+        CdcOutboxProbe.select(request).path("event_id").stringValue(null));
     rows.add(current.deepCopy().put("event_id", "00000000-0000-0000-0000-000000000043"));
     assertThrows(IllegalArgumentException.class, () -> CdcOutboxProbe.select(request));
     rows.remove(2);

@@ -3,12 +3,13 @@ package com.simplematch.marketreference.builder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.simplematch.marketreference.ArtifactChecksum;
 import com.simplematch.marketreference.ArtifactReleaseState;
-import com.simplematch.marketreference.MarketReferenceArtifactCodec;
+import com.simplematch.marketreference.MarketReferenceArtifactValidator;
+import com.simplematch.marketreference.MarketReferenceValidationException;
+import com.simplematch.marketreference.MatchingTopologyProfile;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -16,19 +17,23 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class SingleDailyArtifactTest {
   private static final Clock FIXTURE_CLOCK =
       Clock.fixed(Instant.parse("2026-08-11T00:30:00Z"), ZoneOffset.UTC);
 
-  @Test
-  void createsOneDeployableLocalArtifactWithoutPredecessorOrHumanApproval(@TempDir Path root)
+  @ParameterizedTest
+  @ValueSource(ints = {5, 15})
+  void createsOneArtifactForSelectedTopology(int count, @TempDir Path root)
       throws IOException {
     final Path sources = Files.createDirectory(root.resolve("sources"));
     copyOfficialSources(sources);
     final Path outputRoot = root.resolve("approved/local");
     final String[] command = {
-      "build", "--trading-day", "2026-08-11", "--source-dir", sources.toString(),
+      "build", "--trading-day", "2026-08-11", "--partition-count", Integer.toString(count),
+      "--source-dir", sources.toString(),
       "--output-root", outputRoot.toString()
     };
 
@@ -37,22 +42,21 @@ class SingleDailyArtifactTest {
     final Path day = outputRoot.resolve("2026-08-11");
     assertThat(outputRoot.resolve(".2026-08-11.staging")).doesNotExist();
     final byte[] bytes = Files.readAllBytes(day.resolve("market_reference.json"));
-    final String calculated = ArtifactChecksum.sha256(bytes);
-    assertThat(Files.readString(day.resolve("market_reference.sha256")).trim())
-        .isEqualTo(calculated);
+    assertThat(new String(bytes, StandardCharsets.UTF_8))
+        .doesNotContain("maximumInstrumentsPerPartition");
     final var artifact =
-        new MarketReferenceArtifactCodec(new ObjectMapper())
-            .readVerified(bytes, calculated, java.time.LocalDate.of(2026, 8, 11));
+        new MarketReferenceArtifactValidator()
+            .verifyStartup(bytes, java.time.LocalDate.of(2026, 8, 11),
+                MatchingTopologyProfile.fromPartitionCount(count)).artifact();
     assertThat(artifact.metadata().releaseState()).isEqualTo(ArtifactReleaseState.FINAL);
-    assertThat(artifact.routingPolicy().partitionCount()).isEqualTo(5);
-    assertThat(artifact.routingPolicy().maximumInstrumentsPerPartition()).isEqualTo(400);
+    assertThat(artifact.routingPolicy().partitionCount()).isEqualTo(count);
     assertThat(artifact.routingPolicy().assignments()).isNotEmpty();
 
     assertThatThrownBy(() -> MarketReferenceBuilderMain.run(command, FIXTURE_CLOCK))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("already exists");
     assertThatThrownBy(() -> MarketReferenceBuilderMain.run(new String[] {
-      "build", "--trading-day", "2026-08-11",
+      "build", "--trading-day", "2026-08-11", "--partition-count", Integer.toString(count),
       "--source-dir", root.resolve("source-not-present").toString(),
       "--output-root", outputRoot.toString()
     }, FIXTURE_CLOCK))
@@ -64,18 +68,24 @@ class SingleDailyArtifactTest {
   @Test
   void refusesAmbiguousSourcesAndUnknownOptions(@TempDir Path root) {
     assertThatThrownBy(() -> MarketReferenceBuilderMain.run(new String[] {
-      "build", "--trading-day", "2026-08-11", "--fetch-live",
+      "build", "--trading-day", "2026-08-11", "--partition-count", "5", "--fetch-live",
       "--source-dir", root.toString(), "--output-root", root.resolve("output").toString()
     }, FIXTURE_CLOCK))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("exactly one");
     assertThatThrownBy(() -> MarketReferenceBuilderMain.run(new String[] {
-      "build", "--trading-day", "2026-08-11", "--source-dir", root.toString(),
+      "build", "--trading-day", "2026-08-11", "--partition-count", "5",
+      "--source-dir", root.toString(),
       "--output-root", root.resolve("output").toString(),
       "--unsupported-option", root.resolve("unknown").toString()
     }, FIXTURE_CLOCK))
         .isInstanceOf(MarketReferenceBuildException.class)
         .hasMessageContaining("unknown option");
+    assertThatThrownBy(() -> MarketReferenceBuilderMain.run(new String[] {
+      "build", "--trading-day", "2026-08-11", "--partition-count", "10",
+      "--source-dir", root.toString(), "--output-root", root.resolve("output").toString()
+    }, FIXTURE_CLOCK))
+        .isInstanceOf(MarketReferenceValidationException.class);
   }
 
   @Test
@@ -88,7 +98,8 @@ class SingleDailyArtifactTest {
     Files.writeString(unfinished.resolve("incomplete"), "an interrupted build");
 
     assertThatThrownBy(() -> MarketReferenceBuilderMain.run(new String[] {
-      "build", "--trading-day", "2026-08-11", "--source-dir", sources.toString(),
+      "build", "--trading-day", "2026-08-11", "--partition-count", "5",
+      "--source-dir", sources.toString(),
       "--output-root", outputRoot.toString()
     }, FIXTURE_CLOCK))
         .isInstanceOf(MarketReferenceBuildException.class);
@@ -98,7 +109,7 @@ class SingleDailyArtifactTest {
   }
 
   private static void copyOfficialSources(Path sourceDirectory) throws IOException {
-    for (OfficialSourceType type : OfficialSourceType.values()) {
+    for (SourceType type : SourceType.values()) {
       try (InputStream source =
           SingleDailyArtifactTest.class.getResourceAsStream(
               "/official-sources/" + type.fixtureFileName())) {

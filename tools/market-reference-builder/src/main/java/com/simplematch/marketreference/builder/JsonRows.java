@@ -1,28 +1,22 @@
 package com.simplematch.marketreference.builder;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.io.IOException;
 import java.util.List;
-import java.util.Objects;
-import java.util.stream.StreamSupport;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Strict primitive JSON access shared by all official-source parsers. */
-final class OfficialJsonRows {
-  private final ObjectMapper objectMapper;
+final class JsonRows {
+  private final JsonMapper objectMapper = new JsonMapper();
 
-  OfficialJsonRows(ObjectMapper objectMapper) {
-    this.objectMapper = Objects.requireNonNull(objectMapper, "object mapper is required");
-  }
-
-  List<JsonNode> array(RetrievedOfficialSource source, String label) {
+  List<JsonNode> array(RetrievedSource source, String label) {
     try {
       final JsonNode root = objectMapper.readTree(source.content());
       if (root == null || !root.isArray() || root.isEmpty()) {
         throw new MarketReferenceBuildException(label + " must be a non-empty JSON array");
       }
-      return StreamSupport.stream(root.spliterator(), false).toList();
-    } catch (IOException exception) {
+      return root.valueStream().toList();
+    } catch (JacksonException exception) {
       throw new MarketReferenceBuildException(label + " must be valid JSON", exception);
     }
   }
@@ -32,14 +26,14 @@ final class OfficialJsonRows {
       throw new MarketReferenceBuildException(label + " contains a non-object row");
     }
     final JsonNode value = row.get(fieldName);
-    if (value == null || !value.isTextual() || value.textValue().isBlank()) {
+    if (value == null || !value.isString() || value.stringValue().isBlank()) {
       throw new MarketReferenceBuildException(label + " is missing textual field: " + fieldName);
     }
-    return value.textValue().trim();
+    return value.stringValue().trim();
   }
 
   String optionalText(JsonNode row, String fieldName) {
     final JsonNode value = row.get(fieldName);
-    return value != null && value.isTextual() ? value.textValue() : "";
+    return value != null && value.isString() ? value.stringValue() : "";
   }
 }
