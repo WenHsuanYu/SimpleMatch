@@ -1,8 +1,8 @@
 package com.simplematch.config.delivery;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -54,56 +54,43 @@ class CriticalDeliveryControllerTest {
   }
 
   @Test
-  void recoveryMustTargetTheSameQuarantinedOffsetBeforeRetryCanCommit() {
-    final RecordingQuarantineStore store = new RecordingQuarantineStore();
-    final CriticalDeliveryController controller = controller(store, 1);
-    final DeliveryRecord failed = record("event-1", "policy", 0, 7);
-
-    assertThat(controller.onFailure(failed, new IllegalStateException("poison")))
-        .isEqualTo(DeliveryDecision.QUARANTINED);
-    assertThatThrownBy(
-            () -> controller.resume(new DeliveryPosition("policy", 0, 8), NOW.toEpochMilli()))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("recovery must target the quarantined offset");
-
-    controller.resume(failed.position(), NOW.toEpochMilli());
-    assertThat(controller.onSuccess(failed)).isEqualTo(DeliveryDecision.COMMIT);
-    assertThat(store.recoveredOffsets).containsExactly(7L);
-  }
-
-  @Test
   void recordsRetryQuarantineAndDuplicateMetricsWithoutChangingDeliveryPolicy() {
     final RecordingQuarantineStore store = new RecordingQuarantineStore();
-    final InMemoryDeliveryMetrics metrics = new InMemoryDeliveryMetrics();
-    final CriticalDeliveryController controller =
-        new CriticalDeliveryController(
-            "risk-cdc-delivery",
-            2,
-            "Correct the policy, then resume the same partition and offset.",
-            Clock.fixed(NOW, ZoneOffset.UTC),
-            store,
-            metrics);
-    final DeliveryRecord record = record("event-1", "policy", 0, 7);
+    final var registry = new SimpleMeterRegistry();
+    try {
+      final CriticalDeliveryController controller =
+          new CriticalDeliveryController(
+              new CriticalDeliveryController.RetryPolicy(
+                  "risk-cdc-delivery",
+                  2,
+                  "Correct the policy, then resume the same partition and offset."),
+              Clock.fixed(NOW, ZoneOffset.UTC),
+              store,
+              registry);
+      final DeliveryRecord record = record("event-1", "policy", 0, 7);
 
-    assertThat(controller.onFailure(record, new IllegalStateException("first")))
-        .isEqualTo(DeliveryDecision.RETRY_IN_PLACE);
-    assertThat(controller.onFailure(record, new IllegalStateException("second")))
-        .isEqualTo(DeliveryDecision.QUARANTINED);
-    controller.recordDuplicate(record);
+      assertThat(controller.onFailure(record, new IllegalStateException("first")))
+          .isEqualTo(DeliveryDecision.RETRY_IN_PLACE);
+      assertThat(controller.onFailure(record, new IllegalStateException("second")))
+          .isEqualTo(DeliveryDecision.QUARANTINED);
+      controller.recordDuplicate(record);
 
-    assertThat(metrics.count(DeliveryMetric.RETRY, "risk-cdc-delivery", record.position()))
-        .isEqualTo(1);
-    assertThat(metrics.count(DeliveryMetric.QUARANTINE, "risk-cdc-delivery", record.position()))
-        .isEqualTo(1);
-    assertThat(metrics.count(DeliveryMetric.DUPLICATE, "risk-cdc-delivery", record.position()))
-        .isEqualTo(1);
+      for (String metric : List.of("retry", "quarantine", "duplicate")) {
+        assertThat(registry.get("simplematch.delivery.events")
+            .tags("metric", metric, "component", "risk-cdc-delivery",
+                "topic", "policy", "partition", "0").counter().count()).isEqualTo(1.0);
+      }
+    } finally {
+      registry.close();
+    }
   }
 
   private CriticalDeliveryController controller(RecordingQuarantineStore store, int attempts) {
     return new CriticalDeliveryController(
-        "risk-cdc-delivery",
-        attempts,
-        "Correct the policy, then resume the same partition and offset.",
+        new CriticalDeliveryController.RetryPolicy(
+            "risk-cdc-delivery",
+            attempts,
+            "Correct the policy, then resume the same partition and offset."),
         Clock.fixed(NOW, ZoneOffset.UTC),
         store);
   }
@@ -115,7 +102,6 @@ class CriticalDeliveryControllerTest {
 
   private static final class RecordingQuarantineStore implements QuarantineStore {
     private final List<QuarantineEvidence> evidence = new ArrayList<>();
-    private final List<Long> recoveredOffsets = new ArrayList<>();
 
     @Override
     public void save(QuarantineEvidence evidence) {
@@ -123,8 +109,7 @@ class CriticalDeliveryControllerTest {
     }
 
     @Override
-    public void markRecovered(DeliveryPosition position, long recoveredAtUnixMs) {
-      recoveredOffsets.add(position.offset());
-    }
+    public void markRecovered(String consumerName, DeliveryPosition position,
+        long recoveredAtUnixMs) {}
   }
 }

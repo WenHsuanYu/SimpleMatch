@@ -1,19 +1,16 @@
 package com.simplematch.contracts.v2;
 
-import com.simplematch.contracts.common.v2.EventMetadata;
-import com.simplematch.contracts.common.v2.SessionState;
-import com.simplematch.contracts.orders.v2.CancelOrderCommand;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
+import com.simplematch.proto.v1.EventMetadata;
+import com.simplematch.proto.v1.SessionState;
+import com.simplematch.proto.v1.risk.CancelOrderCommand;
+import com.simplematch.proto.v1.risk.NewOrderCommand;
 
-/** Validates values before they cross the v2 command-contract seam. */
+/** Validates values before they cross the command-contract seam. */
 public final class V2ContractValidator {
-  /** Validates the common envelope that every v2 command and event carries. */
+  /** Validates the common envelope that every command and event carries. */
   public void validate(EventMetadata metadata) {
     if (metadata == null) {
       throw new DomainValidationException("metadata is required");
-    }
-    if (!"v2".equals(metadata.getSchemaVersion())) {
-      throw new DomainValidationException("schema_version must be v2");
     }
     V2Identifiers.EventId.parse(metadata.getEventId());
     if (metadata.getCreatedAtUnixMs() <= 0) {
@@ -47,7 +44,7 @@ public final class V2ContractValidator {
     V2Identifiers.OrderId.parse(command.getOrderId());
     V2Identifiers.AccountId.parse(command.getAccountId());
     validateInstrument(command.getInstrument().getSymbol(), command.getInstrument().getVenueMic());
-    TradingDay.parse(command.getTradingDay().getIsoDate());
+    TradingDay.parse(command.getTradingDay());
     if (command.getSessionState() == SessionState.SESSION_STATE_UNSPECIFIED) {
       throw new DomainValidationException("session_state is required");
     }

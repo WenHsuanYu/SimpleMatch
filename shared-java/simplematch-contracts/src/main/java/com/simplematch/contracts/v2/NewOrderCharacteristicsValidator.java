@@ -1,22 +1,23 @@
 package com.simplematch.contracts.v2;
 
-import com.simplematch.contracts.common.v2.Currency;
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.SessionState;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
+import com.simplematch.proto.v1.Currency;
+import com.simplematch.proto.v1.OrderType;
+import com.simplematch.proto.v1.SessionState;
+import com.simplematch.proto.v1.Side;
+import com.simplematch.proto.v1.TimeInForce;
+import com.simplematch.proto.v1.risk.NewOrderCommand;
 
-/** Validates the order-specific values that only exist on a v2 new-order command. */
+/** Validates the order-specific values that only exist on a new-order command. */
 final class NewOrderCharacteristicsValidator {
   private NewOrderCharacteristicsValidator() {}
 
   static void validate(NewOrderCommand command) {
     validateSide(command);
-    new ShareQuantity(command.getQuantity().getShares());
+    new ShareQuantity(command.getQuantityShares());
     validatePrice(command);
     validateTif(command);
     validateCurrency(command);
-    TradingDay.parse(command.getTradingDay().getIsoDate());
+    TradingDay.parse(command.getTradingDay());
     validateSessionState(command);
     validateRoutingSnapshot(command);
     validateEstimatedNotional(command);
@@ -30,20 +31,19 @@ final class NewOrderCharacteristicsValidator {
 
   private static void validatePrice(NewOrderCommand command) {
     if (command.getOrderType() == OrderType.ORDER_TYPE_LIMIT) {
-      new TwdPrice(command.getLimitPrice().getUnits());
+      new TwdPrice(command.getLimitPriceUnits());
       return;
     }
     if (command.getOrderType() != OrderType.ORDER_TYPE_MARKET) {
       throw new DomainValidationException("order_type is required");
     }
-    if (command.hasLimitPrice()) {
+    if (command.getLimitPriceUnits() != 0) {
       throw new DomainValidationException("market orders must not carry limit_price");
     }
   }
 
   private static void validateTif(NewOrderCommand command) {
-    if (command.getTif()
-        == com.simplematch.contracts.common.v2.TimeInForce.TIME_IN_FORCE_UNSPECIFIED) {
+    if (command.getTif() == TimeInForce.TIME_IN_FORCE_UNSPECIFIED) {
       throw new DomainValidationException("tif is required");
     }
   }
@@ -67,8 +67,8 @@ final class NewOrderCharacteristicsValidator {
   }
 
   private static void validateEstimatedNotional(NewOrderCommand command) {
-    if (command.hasEstimatedNotional() && command.getEstimatedNotional().getUnits() <= 0) {
-      throw new DomainValidationException("estimated_notional must be positive when present");
+    if (command.getEstimatedNotionalUnits() < 0) {
+      throw new DomainValidationException("estimated_notional_units must not be negative");
     }
   }
 }

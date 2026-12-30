@@ -1,24 +1,29 @@
 package com.simplematch.marketreference;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.json.JsonWriteFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Reads and writes the strict canonical JSON envelope shared by Risk and Matching. */
 public final class MarketReferenceArtifactCodec {
-  private final ObjectMapper objectMapper;
-  private final MarketReferenceArtifactValidator validator;
-
-  /** Creates a strict codec using the supplied JSON implementation. */
-  public MarketReferenceArtifactCodec(ObjectMapper objectMapper) {
-    this.objectMapper = canonicalMapper(objectMapper);
-    this.validator = new MarketReferenceArtifactValidator();
-  }
+  private static final ObjectMapper MAPPER = JsonMapper.builder()
+      .disable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
+      .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+      .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+      .disable(JsonWriteFeature.ESCAPE_FORWARD_SLASHES)
+      .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+      .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+      .enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+      .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+      .build();
+  private final MarketReferenceArtifactValidator validator = new MarketReferenceArtifactValidator();
 
   /**
    * Serializes a semantically valid artifact as canonical compact UTF-8 bytes.
@@ -29,15 +34,15 @@ public final class MarketReferenceArtifactCodec {
   public byte[] write(MarketReferenceArtifact artifact) {
     validator.validate(artifact);
     try {
-      return objectMapper.writeValueAsBytes(ArtifactJson.from(artifact));
-    } catch (JsonProcessingException exception) {
+      return MAPPER.writeValueAsBytes(ArtifactJson.from(artifact));
+    } catch (JacksonException exception) {
       throw new MarketReferenceValidationException(
           "failed to serialize Market Reference Artifact", exception);
     }
   }
 
   /**
-   * Parses and validates a canonical artifact without trusting an external deployment checksum.
+   * Parses and validates a canonical artifact.
    *
    * @param bytes artifact bytes to parse
    * @return validated artifact model
@@ -48,43 +53,27 @@ public final class MarketReferenceArtifactCodec {
     }
     try {
       final MarketReferenceArtifact artifact =
-          objectMapper.readValue(bytes, ArtifactJson.class).toDomain();
+          MAPPER.readValue(bytes, ArtifactJson.class).toDomain();
       validator.validate(artifact);
       return artifact;
-    } catch (IOException exception) {
+    } catch (JacksonException exception) {
       throw new MarketReferenceValidationException(
           "artifact must be valid canonical JSON", exception);
     }
   }
 
   /**
-   * Verifies the external checksum before parsing and validates a final startup artifact.
+   * Parses and validates a final startup artifact.
    *
    * @param bytes exact mounted artifact bytes
-   * @param externalChecksum checksum supplied outside the JSON document
    * @param expectedTradingDay deployment trading day
    * @return validated final artifact
    */
-  public MarketReferenceArtifact readVerified(
-      byte[] bytes, String externalChecksum, LocalDate expectedTradingDay) {
-    ArtifactChecksum.requireCanonical(externalChecksum);
-    if (!ArtifactChecksum.sha256(bytes).equals(externalChecksum)) {
-      throw new MarketReferenceValidationException(
-          "artifact checksum does not match external checksum");
-    }
+  public MarketReferenceArtifact readFinal(byte[] bytes, LocalDate expectedTradingDay) {
     final MarketReferenceArtifact artifact = read(bytes);
     validator.validateFinal(
         artifact, Objects.requireNonNull(expectedTradingDay, "expected trading day is required"));
     return artifact;
-  }
-
-  private static ObjectMapper canonicalMapper(ObjectMapper source) {
-    return Objects.requireNonNull(source, "object mapper is required")
-        .copy()
-        .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
-        .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-        .enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
-        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
   }
 
   private record ArtifactJson(
@@ -230,9 +219,7 @@ public final class MarketReferenceArtifactCodec {
       InstrumentEligibility eligibility,
       String ineligibilityReason,
       String marketRuleId,
-      Long referencePriceUnits,
-      Long lowerPriceLimitUnits,
-      Long upperPriceLimitUnits) {
+      PriceBandJson priceBand) {
     static InstrumentJson from(ArtifactInstrument instrument) {
       return new InstrumentJson(
           instrument.instrument().venueMic(),
@@ -240,9 +227,7 @@ public final class MarketReferenceArtifactCodec {
           instrument.eligibility(),
           instrument.ineligibilityReason(),
           instrument.marketRuleId(),
-          instrument.referencePriceUnits(),
-          instrument.lowerPriceLimitUnits(),
-          instrument.upperPriceLimitUnits());
+          PriceBandJson.from(instrument.priceBand()));
     }
 
     ArtifactInstrument toDomain() {
@@ -251,22 +236,35 @@ public final class MarketReferenceArtifactCodec {
           eligibility,
           ineligibilityReason,
           marketRuleId,
-          referencePriceUnits,
-          lowerPriceLimitUnits,
-          upperPriceLimitUnits);
+          priceBand == null ? null : priceBand.toDomain());
+    }
+  }
+
+  private record PriceBandJson(
+      Long referencePriceUnits, Long lowerPriceLimitUnits, Long upperPriceLimitUnits) {
+    static PriceBandJson from(ArtifactInstrument.PriceBand priceBand) {
+      return priceBand == null
+          ? null
+          : new PriceBandJson(
+              priceBand.referencePriceUnits(),
+              priceBand.lowerPriceLimitUnits(),
+              priceBand.upperPriceLimitUnits());
+    }
+
+    ArtifactInstrument.PriceBand toDomain() {
+      return ArtifactInstrument.PriceBand.ofNullable(
+          referencePriceUnits, lowerPriceLimitUnits, upperPriceLimitUnits);
     }
   }
 
   private record RoutingPolicyJson(
       String algorithmVersion,
       int partitionCount,
-      int maximumInstrumentsPerPartition,
       List<RoutingAssignmentJson> assignments) {
     static RoutingPolicyJson from(RoutingPolicy routingPolicy) {
       return new RoutingPolicyJson(
           routingPolicy.algorithmVersion(),
           routingPolicy.partitionCount(),
-          routingPolicy.maximumInstrumentsPerPartition(),
           routingPolicy.assignments().stream().map(RoutingAssignmentJson::from).toList());
     }
 
@@ -274,7 +272,6 @@ public final class MarketReferenceArtifactCodec {
       return new RoutingPolicy(
           algorithmVersion,
           partitionCount,
-          maximumInstrumentsPerPartition,
           assignments.stream().map(RoutingAssignmentJson::toDomain).toList());
     }
   }

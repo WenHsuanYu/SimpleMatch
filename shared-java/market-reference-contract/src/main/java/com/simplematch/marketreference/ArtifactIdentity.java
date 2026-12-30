@@ -12,7 +12,7 @@ public record ArtifactIdentity(LocalDate tradingDay, String contentSha256) {
   }
 
   /**
-   * Creates the identity corresponding to an externally supplied checksum.
+   * Creates the snapshot identity from its trading day and content digest.
    *
    * @param tradingDay Asia/Taipei trading day
    * @param contentSha256 SHA-256 of exact UTF-8 artifact bytes

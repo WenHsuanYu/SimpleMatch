@@ -4,14 +4,13 @@ import java.util.Objects;
 
 /** Supported immutable Matching fleet dimensions for one trading session. */
 public enum MatchingTopologyProfile {
-  LOCAL_5_400(5, 400);
+  FIVE_PARTITIONS(5),
+  FIFTEEN_PARTITIONS(15);
 
   private final int partitionCount;
-  private final int maximumBooksPerPartition;
 
-  MatchingTopologyProfile(int partitionCount, int maximumBooksPerPartition) {
+  MatchingTopologyProfile(int partitionCount) {
     this.partitionCount = partitionCount;
-    this.maximumBooksPerPartition = maximumBooksPerPartition;
   }
 
   /** Returns the number of Matching owners and journal partitions. */
@@ -19,17 +18,10 @@ public enum MatchingTopologyProfile {
     return partitionCount;
   }
 
-  /** Returns the maximum number of instrument order books per owner. */
-  public int maximumBooksPerPartition() {
-    return maximumBooksPerPartition;
-  }
-
-  /** Resolves the only active Matching fleet dimensions, without a fallback. */
-  public static MatchingTopologyProfile fromRoutingDimensions(
-      int partitionCount, int maximumBooksPerPartition) {
+  /** Resolves a supported Matching partition count, without a fallback. */
+  public static MatchingTopologyProfile fromPartitionCount(int partitionCount) {
     for (MatchingTopologyProfile profile : values()) {
-      if (profile.partitionCount == partitionCount
-          && profile.maximumBooksPerPartition == maximumBooksPerPartition) {
+      if (profile.partitionCount == partitionCount) {
         return profile;
       }
     }
@@ -40,8 +32,7 @@ public enum MatchingTopologyProfile {
   /** Requires an artifact policy to match this explicitly selected profile. */
   public void requireRoutingPolicy(RoutingPolicy policy) {
     Objects.requireNonNull(policy, "routing policy is required");
-    if (policy.partitionCount() != partitionCount
-        || policy.maximumInstrumentsPerPartition() != maximumBooksPerPartition) {
+    if (policy.partitionCount() != partitionCount) {
       throw new MarketReferenceValidationException(
           "artifact routing policy has an incompatible topology for " + name());
     }

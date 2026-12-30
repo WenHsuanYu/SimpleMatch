@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package simplematch.v1.risk;
+
+option java_multiple_files = true;
+option java_package = "com.simplematch.proto.v1.risk";
+
+import "simplematch/v1/common.proto";
+
+enum AdmissionRejectReason {
+  ADMISSION_REJECT_REASON_UNSPECIFIED = 0;
+  ADMISSION_REJECT_REASON_INVALID_COMMAND = 1;
+  ADMISSION_REJECT_REASON_INVALID_INSTRUMENT = 2;
+  ADMISSION_REJECT_REASON_UNSUPPORTED_SESSION = 3;
+  ADMISSION_REJECT_REASON_RISK_LIMIT = 4;
+  ADMISSION_REJECT_REASON_DUPLICATE_COMMAND = 5;
+  ADMISSION_REJECT_REASON_UNAVAILABLE = 6;
+}
+
+enum AdmissionOutcomeStatus {
+  ADMISSION_OUTCOME_STATUS_UNSPECIFIED = 0;
+  ADMISSION_OUTCOME_STATUS_NOT_FOUND = 1;
+  ADMISSION_OUTCOME_STATUS_PENDING = 2;
+  ADMISSION_OUTCOME_STATUS_ACCEPTED = 3;
+  ADMISSION_OUTCOME_STATUS_REJECTED = 4;
+}
+
+message NewOrderCommand {
+  simplematch.v1.EventMetadata metadata = 1;
+  string command_id = 2;
+  string order_id = 3;
+  string account_id = 4;
+  simplematch.v1.VenueInstrument instrument = 5;
+  simplematch.v1.Side side = 6;
+  int64 quantity_shares = 7;
+  int64 limit_price_units = 8;         // TWD fixed-point (1e-4)
+  simplematch.v1.OrderType order_type = 9;
+  simplematch.v1.TimeInForce tif = 10;
+  simplematch.v1.Currency currency = 11;
+  string trading_day = 12;             // ISO-8601 YYYY-MM-DD
+  simplematch.v1.SessionState session_state = 13;
+  string routing_snapshot_id = 14;
+  int64 estimated_notional_units = 15; // TWD fixed-point (1e-4)
+  string sender_comp_id = 16;
+  string target_comp_id = 17;
+  string cl_ord_id = 18;
+}
+
+message CancelOrderCommand {
+  simplematch.v1.EventMetadata metadata = 1;
+  string command_id = 2;
+  string order_id = 3;
+  string account_id = 4;
+  simplematch.v1.VenueInstrument instrument = 5;
+  simplematch.v1.Side side = 6;
+  string trading_day = 7;              // ISO-8601 YYYY-MM-DD
+  simplematch.v1.SessionState session_state = 8;
+  string sender_comp_id = 9;
+  string target_comp_id = 10;
+  string cl_ord_id = 11;
+  string orig_cl_ord_id = 12;
+}
+
+message OrderAdmissionAccepted {
+  simplematch.v1.EventMetadata metadata = 1;
+  string command_id = 2;
+  string order_id = 3;
+  string account_id = 4;
+  simplematch.v1.VenueInstrument instrument = 5;
+  string routing_snapshot_id = 6;
+  int32 routing_partition = 7;
+}
+
+message OrderAdmissionRejected {
+  simplematch.v1.EventMetadata metadata = 1;
+  string command_id = 2;
+  string order_id = 3;
+  string account_id = 4;
+  simplematch.v1.VenueInstrument instrument = 5;
+  AdmissionRejectReason reason = 6;
+  string reason_detail = 7;
+}
+
+message OrderAdmissionResponse {
+  oneof outcome {
+    OrderAdmissionAccepted accepted = 1;
+    OrderAdmissionRejected rejected = 2;
+  }
+}
+
+message GetAdmissionOutcomeRequest {
+  string command_id = 1;
+}
+
+message GetAdmissionOutcomeResponse {
+  string command_id = 1;
+  AdmissionOutcomeStatus status = 2;
+  string order_id = 3;
+  string account_id = 4;
+  string reason_code = 5;
+  string reason_detail = 6;
+}
+
+message CloseTradingSessionRequest {
+  string trading_session_id = 1;
+}
+
+message CloseTradingSessionResponse {}
+
+service OrderAdmissionService {
+  rpc SubmitNewOrder(NewOrderCommand) returns (OrderAdmissionResponse);
+  rpc SubmitCancel(CancelOrderCommand) returns (OrderAdmissionResponse);
+  rpc GetAdmissionOutcome(GetAdmissionOutcomeRequest) returns (GetAdmissionOutcomeResponse);
+}
+
+service TradingSessionOperationsService {
+  rpc CloseTradingSession(CloseTradingSessionRequest) returns (CloseTradingSessionResponse);
+}

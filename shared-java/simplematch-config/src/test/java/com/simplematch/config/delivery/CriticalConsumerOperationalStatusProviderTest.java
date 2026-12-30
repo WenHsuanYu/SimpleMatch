@@ -108,6 +108,7 @@ class CriticalConsumerOperationalStatusProviderTest {
     }
 
     @Override
-    public void markRecovered(DeliveryPosition position, long recoveredAtUnixMs) {}
+    public void markRecovered(String consumerName, DeliveryPosition position,
+        long recoveredAtUnixMs) {}
   }
 }

@@ -1,9 +1,9 @@
 package com.simplematch.contracts.matching.runtime.v1;
 
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.simplematch.proto.v1.matching.MatchingEvent;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 
@@ -19,31 +19,20 @@ public final class FinalMatchingEventEnvelope {
   private final byte[] rawValue;
   private final byte[] payloadSha256;
 
-  private FinalMatchingEventEnvelope(
-      MatchingEvent event, byte[] rawValue, byte[] payloadSha256) {
-    this.event = Objects.requireNonNull(event, "event");
+  private FinalMatchingEventEnvelope(byte[] rawValue) throws InvalidProtocolBufferException {
     this.rawValue = Objects.requireNonNull(rawValue, "rawValue").clone();
-    this.payloadSha256 = Objects.requireNonNull(payloadSha256, "payloadSha256").clone();
-    if (this.payloadSha256.length != 32) {
-      throw new IllegalArgumentException("payloadSha256 must contain exactly 32 bytes");
-    }
-    if (!Arrays.equals(this.payloadSha256, sha256(this.rawValue))) {
-      throw new IllegalArgumentException("payloadSha256 must match the exact raw value bytes");
-    }
+    this.payloadSha256 = sha256(this.rawValue);
+    this.event = MatchingEvent.parseFrom(this.rawValue);
     FinalMatchingEventValidator.validate(this.event);
   }
 
   /** Parses the final event and fingerprints precisely the value bytes received from Kafka. */
   public static FinalMatchingEventEnvelope parse(byte[] rawValue)
       throws InvalidProtocolBufferException {
-    final byte[] owned = Objects.requireNonNull(rawValue, "rawValue").clone();
-    // Retain evidence of the exact bytes before Protobuf parsing can reject them.
-    final byte[] payloadSha256 = sha256(owned);
-    final MatchingEvent event = MatchingEvent.parseFrom(owned);
-    return new FinalMatchingEventEnvelope(event, owned, payloadSha256);
+    return new FinalMatchingEventEnvelope(rawValue);
   }
 
-  /** Returns the stable 32-byte binary event identity for durable storage and transport checks. */
+  /** Returns the stable 20-byte binary event key for durable storage and transport checks. */
   public byte[] eventIdBytes() {
     return event.getEventId().toByteArray();
   }

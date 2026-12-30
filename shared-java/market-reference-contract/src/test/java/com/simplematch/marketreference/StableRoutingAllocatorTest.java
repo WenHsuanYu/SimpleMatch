@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class StableRoutingAllocatorTest {
   private final StableRoutingAllocator allocator = new StableRoutingAllocator();
@@ -34,35 +36,40 @@ class StableRoutingAllocatorTest {
         .containsExactly(new RoutingAssignment(new InstrumentRef("XTAI", "2330"), 0));
   }
 
-  @Test
-  void neverExceedsFiveOwnersOrFourHundredBooksPerOwner() {
+  @ParameterizedTest
+  @CsvSource({"5, 2001, 400", "15, 2251, 150"})
+  void assignsAllInstrumentsBeyondFormerBookLimits(int count, int total, int load) {
     final var instruments =
-        java.util.stream.IntStream.range(0, 2_000)
+        java.util.stream.IntStream.range(0, total)
             .mapToObj(index -> eligible("XTAI", "%04d".formatted(index)))
             .toList();
-    final var result = allocator.allocate(instruments);
-    assertThat(result.partitionCount()).isEqualTo(5);
-    for (int owner = 0; owner < 5; owner++) {
+    final var selected = new StableRoutingAllocator(
+        MatchingTopologyProfile.fromPartitionCount(count));
+    final var result = selected.allocate(instruments);
+    assertThat(result).isEqualTo(selected.allocate(instruments.reversed()));
+    assertThat(result.partitionCount()).isEqualTo(count);
+    assertThat(result.assignments()).hasSize(total);
+    for (int owner = 0; owner < count; owner++) {
       final int partition = owner;
       assertThat(result.assignments()).filteredOn(route -> route.partitionId() == partition)
-          .hasSize(400);
+          .hasSize(owner == 0 ? load + 1 : load);
     }
-    assertThatThrownBy(() -> allocator.allocate(
-        java.util.stream.IntStream.range(0, 2_001)
-            .mapToObj(index -> eligible("XTAI", "%04d".formatted(index)))
-            .toList()))
+  }
+
+  @Test
+  void rejectsUnsupportedPartitionCountAndDuplicateInstruments() {
+    assertThatThrownBy(() -> MatchingTopologyProfile.fromPartitionCount(10))
+        .isInstanceOf(MarketReferenceValidationException.class);
+    final var instrument = eligible("XTAI", "2330");
+    assertThatThrownBy(() -> allocator.allocate(List.of(instrument, instrument)))
         .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("2,000");
+        .hasMessageContaining("duplicate instruments");
   }
 
   private ArtifactInstrument eligible(String venueMic, String symbol) {
-    return new ArtifactInstrument(
+    return ArtifactInstrument.eligible(
         new InstrumentRef(venueMic, symbol),
-        InstrumentEligibility.ELIGIBLE,
-        null,
         "regular-board-common-stock",
-        10_000_000L,
-        9_000_000L,
-        11_000_000L);
+        new ArtifactInstrument.PriceBand(10_000_000L, 9_000_000L, 11_000_000L));
   }
 }

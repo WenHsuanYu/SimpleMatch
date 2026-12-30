@@ -1,17 +1,9 @@
 package com.simplematch.config;
 
-import org.springframework.boot.context.properties.ConfigurationProperties;
-
-/**
- * Independently bindable deployment-environment capability.
- *
- * @param environment logical deployment environment, such as {@code local}, {@code test},
- *     {@code staging}, or {@code production}
- */
-@ConfigurationProperties("simplematch")
+/** Resolved deployment-environment identity derived from the single active Spring profile. */
 public record EnvironmentProperties(String environment) {
-  /** Normalizes an absent or blank deployment environment to local development. */
+  /** Normalizes a blank environment name to {@code local}. */
   public EnvironmentProperties {
-    environment = PlatformPropertyDefaults.string(environment, "local");
+    environment = environment == null || environment.isBlank() ? "local" : environment;
   }
 }

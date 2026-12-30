@@ -1,0 +1,176 @@
+syntax = "proto3";
+
+package simplematch.v1.marketdata;
+
+option java_multiple_files = true;
+option java_package = "com.simplematch.proto.v1.marketdata";
+
+import "simplematch/v1/common.proto";
+
+message PriceLevel {
+  int64 price_units = 1;
+  int64 quantity_shares = 2;
+  int64 order_count = 3;
+}
+
+message MarketDataSnapshot {
+  string event_id = 1;
+  string source_matching_event_id = 2;
+  string trading_session_id = 3;
+  simplematch.v1.VenueInstrument instrument = 4;
+  int64 instrument_sequence = 5;
+  int32 source_partition_id = 6;
+  int64 source_kafka_offset = 7;
+  int64 generated_at_unix_ms = 8;
+  bool is_snapshot = 9;
+  bool has_last_trade = 10;
+  int64 last_trade_price_units = 11;
+  int64 last_trade_quantity_shares = 12;
+  repeated PriceLevel bids = 13;
+  repeated PriceLevel asks = 14;
+  optional int64 total_bid_quantity_shares = 15;
+  optional int64 total_bid_order_count = 16;
+  optional int64 total_ask_quantity_shares = 17;
+  optional int64 total_ask_order_count = 18;
+  optional int64 last_trade_executed_at_unix_ms = 19;
+  optional int64 open_price_units = 20;
+  optional int64 high_price_units = 21;
+  optional int64 low_price_units = 22;
+  int64 cumulative_volume_shares = 23;
+  string cumulative_turnover_units = 24;
+  int64 trade_count = 25;
+  optional int64 reference_price_units = 26;
+  optional int64 lower_price_limit_units = 27;
+  optional int64 upper_price_limit_units = 28;
+  optional int64 previous_close_price_units = 29;
+  optional int64 display_price_units = 30;
+  optional int64 change_price_units = 31;
+  optional string change_percent = 32;
+}
+
+message SubscribeMarketDataRequest {
+  repeated simplematch.v1.VenueInstrument instruments = 1;
+}
+
+enum HistoryCompleteness {
+  HISTORY_COMPLETENESS_UNSPECIFIED = 0;
+  HISTORY_COMPLETENESS_FINALIZED = 1;
+  HISTORY_COMPLETENESS_COMMITTED_PREFIX = 2;
+}
+
+message PublicMarketTrade {
+  bytes trade_id = 1;
+  string trading_day = 2;
+  simplematch.v1.VenueInstrument instrument = 3;
+  int64 executed_at_unix_ms = 4;
+  int64 price_units = 5;
+  int64 quantity_shares = 6;
+  simplematch.v1.Side aggressor_side = 7;
+  int32 source_partition_id = 8;
+  int64 source_kafka_offset = 9;
+}
+
+message TradePageCursor {
+  string trading_day = 1;
+  int64 source_kafka_offset = 2;
+}
+
+message ListTradesRequest {
+  simplematch.v1.VenueInstrument instrument = 1;
+  string from_trading_day = 2;
+  string to_trading_day = 3;
+  optional int64 from_executed_at_unix_ms = 4;
+  optional int64 to_executed_at_unix_ms = 5;
+  int32 page_size = 6;
+  optional TradePageCursor page_cursor = 7;
+}
+
+message ListTradesResponse {
+  repeated PublicMarketTrade trades = 1;
+  optional TradePageCursor next_page_cursor = 2;
+  HistoryCompleteness completeness = 3;
+}
+
+enum CandleInterval {
+  CANDLE_INTERVAL_UNSPECIFIED = 0;
+  CANDLE_INTERVAL_1M = 1;
+  CANDLE_INTERVAL_5M = 2;
+  CANDLE_INTERVAL_15M = 3;
+  CANDLE_INTERVAL_30M = 4;
+  CANDLE_INTERVAL_60M = 5;
+  CANDLE_INTERVAL_1D = 6;
+}
+
+message OhlcvCandle {
+  string trading_day = 1;
+  int64 bucket_start_unix_ms = 2;
+  int64 open_price_units = 3;
+  int64 high_price_units = 4;
+  int64 low_price_units = 5;
+  int64 close_price_units = 6;
+  int64 volume_shares = 7;
+  string turnover_units = 8;
+  int64 trade_count = 9;
+}
+
+message CandlePageCursor {
+  string trading_day = 1;
+  int64 bucket_start_unix_ms = 2;
+}
+
+message ListCandlesRequest {
+  simplematch.v1.VenueInstrument instrument = 1;
+  CandleInterval interval = 2;
+  string from_trading_day = 3;
+  string to_trading_day = 4;
+  optional int64 from_executed_at_unix_ms = 5;
+  optional int64 to_executed_at_unix_ms = 6;
+  int32 page_size = 7;
+  optional CandlePageCursor page_cursor = 8;
+}
+
+message ListCandlesResponse {
+  repeated OhlcvCandle candles = 1;
+  optional CandlePageCursor next_page_cursor = 2;
+  HistoryCompleteness completeness = 3;
+}
+
+message PublicInstrumentReference {
+  string trading_day = 1;
+  simplematch.v1.VenueInstrument instrument = 2;
+  string market_rule_id = 3;
+  int64 reference_price_units = 4;
+  int64 lower_price_limit_units = 5;
+  int64 upper_price_limit_units = 6;
+  optional int64 previous_close_price_units = 7;
+}
+
+message InstrumentPageCursor {
+  string venue_mic = 1;
+  string symbol = 2;
+}
+
+message ListInstrumentsRequest {
+  string trading_day = 1;
+  optional string venue_mic = 2;
+  int32 page_size = 3;
+  optional InstrumentPageCursor page_cursor = 4;
+}
+
+message ListInstrumentsResponse {
+  repeated PublicInstrumentReference instruments = 1;
+  optional InstrumentPageCursor next_page_cursor = 2;
+}
+
+message GetMarketDataSnapshotRequest {
+  simplematch.v1.VenueInstrument instrument = 1;
+}
+
+service MarketDataService {
+  rpc SubscribeMarketDataSnapshots(SubscribeMarketDataRequest)
+      returns (stream MarketDataSnapshot);
+  rpc ListTrades(ListTradesRequest) returns (ListTradesResponse);
+  rpc ListCandles(ListCandlesRequest) returns (ListCandlesResponse);
+  rpc ListInstruments(ListInstrumentsRequest) returns (ListInstrumentsResponse);
+  rpc GetMarketDataSnapshot(GetMarketDataSnapshotRequest) returns (MarketDataSnapshot);
+}

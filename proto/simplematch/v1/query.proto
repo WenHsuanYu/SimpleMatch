@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package simplematch.v1.query;
+
+option java_multiple_files = true;
+option java_package = "com.simplematch.proto.v1.query";
+
+import "simplematch/v1/account.proto";
+import "simplematch/v1/common.proto";
+import "simplematch/v1/marketdata.proto";
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_NEW = 1;
+  ORDER_STATUS_PARTIALLY_FILLED = 2;
+  ORDER_STATUS_FILLED = 3;
+  ORDER_STATUS_CANCELLED = 4;
+  ORDER_STATUS_EXPIRED = 5;
+  ORDER_STATUS_REJECTED = 6;
+}
+
+message GetAccountSummaryRequest {
+  string account_id = 1;
+  string trading_day = 2; // ISO-8601 YYYY-MM-DD
+}
+
+message GetAccountSummaryResponse {
+  string account_id = 1;
+  simplematch.v1.account.AccountCapacitySnapshot capacity = 2;
+}
+
+message GetOrderRequest {
+  string account_id = 1;
+  string order_id = 2;
+}
+
+message OrderView {
+  string order_id = 1;
+  string account_id = 2;
+  simplematch.v1.VenueInstrument instrument = 3;
+  simplematch.v1.Side side = 4;
+  simplematch.v1.OrderType order_type = 5;
+  simplematch.v1.TimeInForce time_in_force = 6;
+  OrderStatus status = 7;
+  int64 order_quantity_shares = 8;
+  int64 cumulative_quantity_shares = 9;
+  int64 leaves_quantity_shares = 10;
+  int64 limit_price_units = 11;
+  int64 average_price_units = 12;
+  int64 updated_at_unix_ms = 13;
+}
+
+message ListExecutionsRequest {
+  string account_id = 1;
+  string trading_day = 2;
+  string order_id = 3; // optional filter
+  int32 page_size = 4;
+  string page_token = 5;
+}
+
+message ExecutionView {
+  string execution_id = 1;
+  string order_id = 2;
+  string account_id = 3;
+  simplematch.v1.VenueInstrument instrument = 4;
+  simplematch.v1.Side side = 5;
+  int64 fill_quantity_shares = 6;
+  int64 fill_price_units = 7;
+  int64 executed_at_unix_ms = 8;
+}
+
+message ListExecutionsResponse {
+  repeated ExecutionView executions = 1;
+  string next_page_token = 2;
+}
+
+message GetMarketSnapshotRequest {
+  simplematch.v1.VenueInstrument instrument = 1;
+}
+
+service TradingQueryService {
+  rpc GetAccountSummary(GetAccountSummaryRequest) returns (GetAccountSummaryResponse);
+  rpc GetOrder(GetOrderRequest) returns (OrderView);
+  rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse);
+  rpc GetMarketSnapshot(GetMarketSnapshotRequest)
+      returns (simplematch.v1.marketdata.MarketDataSnapshot);
+}

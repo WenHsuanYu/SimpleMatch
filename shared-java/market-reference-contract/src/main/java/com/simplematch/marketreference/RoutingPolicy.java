@@ -8,22 +8,13 @@ import java.util.Objects;
 public record RoutingPolicy(
     String algorithmVersion,
     int partitionCount,
-    int maximumInstrumentsPerPartition,
     List<RoutingAssignment> assignments) {
   /** Validates static topology dimensions and canonical assignment ordering. */
   public RoutingPolicy {
     if (algorithmVersion == null || algorithmVersion.isBlank()) {
       throw new MarketReferenceValidationException("routing algorithm version is required");
     }
-    // Historical approved Standard artifacts must remain readable as immutable parent
-    // provenance; current startup independently requires the sole Local topology.
-    if (!(partitionCount == MatchingTopologyProfile.LOCAL_5_400.partitionCount()
-        && maximumInstrumentsPerPartition
-            == MatchingTopologyProfile.LOCAL_5_400.maximumBooksPerPartition())
-        && !(partitionCount == 15 && maximumInstrumentsPerPartition == 150)) {
-      throw new MarketReferenceValidationException(
-          "routing policy has unsupported Matching topology");
-    }
+    MatchingTopologyProfile.fromPartitionCount(partitionCount);
     assignments =
         List.copyOf(
             Objects.requireNonNull(assignments, "routing assignments are required").stream()

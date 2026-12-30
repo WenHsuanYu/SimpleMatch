@@ -2,67 +2,23 @@ package com.simplematch.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-/**
- * Independently bindable Kafka connectivity, topic, and partition capability.
- *
- * @param brokers comma-separated Kafka bootstrap servers
- * @param topics canonical topic names
- * @param partitions desired partition counts for ordered event streams
- */
+/** Independently bindable Kafka connectivity and topic names. */
 @ConfigurationProperties("simplematch.kafka")
-public record KafkaProperties(
-    String brokers, TopicsProperties topics, PartitionsProperties partitions) {
-  /** Normalizes absent Kafka groups and broker settings to local-development defaults. */
+public record KafkaProperties(String brokers, TopicsProperties topics) {
+  /** Applies default broker and topic settings when omitted. */
   public KafkaProperties {
-    brokers = PlatformPropertyDefaults.string(brokers, "localhost:9092");
-    topics = topics == null ? TopicsProperties.defaults() : topics;
-    partitions = partitions == null ? PartitionsProperties.defaults() : partitions;
+    brokers = brokers == null || brokers.isBlank() ? "localhost:9092" : brokers;
+    topics = topics == null ? new TopicsProperties(null, null) : topics;
   }
 
-  static KafkaProperties defaults() {
-    return new KafkaProperties(null, null, null);
-  }
-
-  /**
-   * Defines canonical Kafka topic names used by SimpleMatch event flows.
-   *
-   * @param matchingCommands topic carrying artifact-routed Matching commands
-   * @param matchingEvents topic carrying deterministic Matching events
-   * @param auditEvents topic carrying audit events
-   */
-  public record TopicsProperties(
-      String matchingCommands,
-      String matchingEvents,
-      String auditEvents) {
-    /** Normalizes absent topic names to repository-wide defaults. */
+  /** Kafka topic names for Matching Engine commands and events. */
+  public record TopicsProperties(String matchingCommands, String matchingEvents) {
+    /** Applies default command and event topic names when omitted. */
     public TopicsProperties {
-      matchingCommands = PlatformPropertyDefaults.string(matchingCommands, "matching.commands");
-      matchingEvents = PlatformPropertyDefaults.string(matchingEvents, "matching.events");
-      auditEvents = PlatformPropertyDefaults.string(auditEvents, "audit.events");
-    }
-
-    static TopicsProperties defaults() {
-      return new TopicsProperties(null, null, null);
-    }
-  }
-
-  /**
-   * Defines desired Kafka partition counts for ordered event streams.
-   *
-   * @param matchingCommands partition count for the final Matching command journal
-   * @param matchingEvents partition count for the final Matching event journal
-   */
-  public record PartitionsProperties(
-      Integer matchingCommands,
-      Integer matchingEvents) {
-    /** Normalizes absent partition counts to repository-wide defaults. */
-    public PartitionsProperties {
-      matchingCommands = PlatformPropertyDefaults.integerOrDefault(matchingCommands, 5);
-      matchingEvents = PlatformPropertyDefaults.integerOrDefault(matchingEvents, 5);
-    }
-
-    static PartitionsProperties defaults() {
-      return new PartitionsProperties(null, null);
+      matchingCommands = matchingCommands == null || matchingCommands.isBlank()
+          ? "matching.commands" : matchingCommands;
+      matchingEvents = matchingEvents == null || matchingEvents.isBlank()
+          ? "matching.events" : matchingEvents;
     }
   }
 }

@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+package simplematch.v1.account;
+
+option java_multiple_files = true;
+option java_package = "com.simplematch.proto.v1.account";
+
+import "simplematch/v1/common.proto";
+
+enum ReservationAction {
+  RESERVATION_ACTION_UNSPECIFIED = 0;
+  RESERVATION_ACTION_RESERVE = 1;
+  RESERVATION_ACTION_RELEASE = 2;
+  RESERVATION_ACTION_APPLY_FILL = 3;
+}
+
+enum AccountLifecycleState {
+  ACCOUNT_LIFECYCLE_STATE_UNSPECIFIED = 0;
+  ACCOUNT_LIFECYCLE_STATE_RESERVED = 1;
+  ACCOUNT_LIFECYCLE_STATE_REJECTED = 2;
+  ACCOUNT_LIFECYCLE_STATE_RELEASED = 3;
+  ACCOUNT_LIFECYCLE_STATE_FILLED = 4;
+}
+
+message ReservationCommand {
+  simplematch.v1.EventMetadata metadata = 1;
+  string command_id = 3;
+  string order_id = 4;
+  string account_id = 5;
+  ReservationAction action = 6;
+  simplematch.v1.VenueInstrument instrument = 7;
+  simplematch.v1.Side side = 8;
+  int64 quantity_shares = 9;
+  int64 notional_units = 10;      // TWD fixed-point (1e-4)
+  int64 limit_price_units = 11;   // TWD fixed-point (1e-4)
+  string trading_day = 12;        // ISO-8601 YYYY-MM-DD
+}
+
+// Account-owned daily buy-limit ledger snapshot (canonical NUMERIC(38,4) strings).
+message AccountCapacitySnapshot {
+  string trading_day = 1;
+  optional int64 revision = 2;
+  string approved_notional = 3;
+  string reserved_notional = 4;
+  string utilized_notional = 5;
+  string available_notional = 6;
+}
+
+message AccountLifecycleEvent {
+  simplematch.v1.EventMetadata metadata = 1;
+  string order_id = 3;
+  string account_id = 4;
+  AccountLifecycleState state = 5;
+  int64 reserved_notional_units = 6;
+  int64 reserved_quantity_shares = 7;
+  string reason_code = 8;
+  string reason_detail = 9;
+  // When present, this is a capacity-only update, not a reservation outcome.
+  AccountCapacitySnapshot capacity = 10;
+}
+
+service AccountReservationService {
+  rpc Reserve(ReservationCommand) returns (AccountLifecycleEvent);
+}
+
+message ProvisionAccountLimitRequest {
+  string account_id = 1;
+  string trading_day = 2;               // ISO-8601 YYYY-MM-DD
+  int64 limit_total_notional_units = 3; // TWD fixed-point (1e-4)
+}
+
+message ProvisionAccountLimitResponse {
+  string account_id = 1;
+  AccountCapacitySnapshot capacity = 2;
+}
+
+message ProvisionAccountPositionRequest {
+  string account_id = 1;
+  string symbol = 2;
+  int64 long_quantity_shares = 3;
+}
+
+message ProvisionAccountPositionResponse {
+  string account_id = 1;
+  string symbol = 2;
+  int64 long_quantity_shares = 3;
+  int64 reserved_long_quantity_shares = 4;
+  int64 version = 5;
+}
+
+service AccountProvisioningService {
+  rpc ProvisionLimit(ProvisionAccountLimitRequest) returns (ProvisionAccountLimitResponse);
+  rpc ProvisionPosition(ProvisionAccountPositionRequest) returns (ProvisionAccountPositionResponse);
+}

@@ -51,9 +51,9 @@ public final class CriticalConsumerProgressTracker {
 
   /** Marks one Kafka record pending before parsing, validation, or durable application begins. */
   public void recordPending(int partition, long offset, long recordTimestampUnixMs,
-      long priorNext) {
+      long expectedNextOffset) {
     requirePosition(partition, offset);
-    if (priorNext < 0 || priorNext > offset) {
+    if (expectedNextOffset < 0 || expectedNextOffset > offset) {
       throw new IllegalArgumentException("Invalid durable Matching predecessor");
     }
     final long observedAtUnixMs =
@@ -61,7 +61,7 @@ public final class CriticalConsumerProgressTracker {
     final PendingRecord candidate = new PendingRecord(offset, observedAtUnixMs);
     pendingRecords.compute(
         partition,
-        (ignored, current) -> current == null || current.offset() < priorNext
+        (ignored, current) -> current == null || current.offset() < expectedNextOffset
             ? candidate : earlier(current, candidate));
   }
 
@@ -76,11 +76,6 @@ public final class CriticalConsumerProgressTracker {
   /** Records the exact position of a quarantined critical record. */
   public void recordQuarantined(DeliveryPosition position) {
     quarantinePosition.set(Objects.requireNonNull(position, "position"));
-  }
-
-  /** Clears only the exact quarantine position that an operator resumed. */
-  public void recordRecovered(DeliveryPosition position) {
-    quarantinePosition.compareAndSet(Objects.requireNonNull(position, "position"), null);
   }
 
   private PendingRecord earlier(PendingRecord current, PendingRecord candidate) {

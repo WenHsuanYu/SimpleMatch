@@ -1,2 +1,1 @@
-com.simplematch.config.SimpleMatchConfigurationAutoConfiguration
-com.simplematch.config.SimpleMatchDataSourceAutoConfiguration
+com.simplematch.config.SimpleMatchAutoConfiguration

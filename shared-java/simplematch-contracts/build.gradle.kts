@@ -1,13 +1,12 @@
-import com.google.protobuf.gradle.ProtobufExtension
-import com.google.protobuf.gradle.proto
+import org.gradle.api.plugins.quality.Pmd
 
 plugins {
+    `java-library`
+    `java-test-fixtures`
     id("simplematch.java-conventions")
     id("simplematch.java-quality")
-    `java-library`
+    alias(libs.plugins.protobuf)
 }
-
-apply(plugin = "com.google.protobuf")
 
 java {
     withSourcesJar()
@@ -16,28 +15,16 @@ java {
 sourceSets.named("main") {
     proto {
         srcDir("../../proto")
-        include("common_v2.proto")
-        include("orders_v2.proto")
-        include("matching_v2.proto")
-        include("matching_runtime_v1.proto")
-        include("marketdata_runtime_v1.proto")
-        include("account_v2.proto")
-        include("risk_v2.proto")
-        include("marketdata_service.proto")
     }
 }
 
-configure<ProtobufExtension> {
+protobuf {
     protoc {
-        artifact = libs.protobuf.protoc.get().let {
-            "${it.module.group}:${it.module.name}:${it.versionConstraint.requiredVersion}"
-        }
+        artifact = libs.protobuf.protoc.get().toString()
     }
     plugins {
         create("grpc") {
-            artifact = libs.grpc.protoc.gen.java.get().let {
-                "${it.module.group}:${it.module.name}:${it.versionConstraint.requiredVersion}"
-            }
+            artifact = libs.grpc.protoc.gen.java.get().toString()
         }
     }
     generateProtoTasks {
@@ -51,11 +38,23 @@ configure<ProtobufExtension> {
 
 dependencies {
     api(platform(libs.spring.boot.bom))
-    api(libs.protobuf.java)
-    api(libs.grpc.protobuf)
-    api(libs.grpc.stub)
-    compileOnly(libs.jakarta.annotation.api)
-    testImplementation(libs.junit.jupiter)
-    testRuntimeOnly(libs.junit.jupiter.engine)
-    testRuntimeOnly(libs.junit.platform.launcher)
+    api("com.google.protobuf:protobuf-java")
+    api("io.grpc:grpc-protobuf")
+    api("io.grpc:grpc-stub")
+
+    testFixturesApi(platform(libs.spring.boot.bom))
+    testFixturesApi("io.grpc:grpc-stub")
+
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.named<JavaCompile>("compileJava") {
+    options.compilerArgs.removeAll(
+        listOf("-Xlint:all", "-Xlint:-serial", "-Xlint:-processing")
+    )
+}
+
+tasks.named<Pmd>("pmdMain") {
+    setSource(fileTree("src/main/java"))
 }

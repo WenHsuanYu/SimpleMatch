@@ -3,18 +3,14 @@ package com.simplematch.contracts.v2;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import com.simplematch.contracts.common.v2.Currency;
-import com.simplematch.contracts.common.v2.EventMetadata;
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.SessionState;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
-import com.simplematch.contracts.common.v2.TradingDay;
-import com.simplematch.contracts.common.v2.TwdNotional;
-import com.simplematch.contracts.common.v2.TwdPrice;
-import com.simplematch.contracts.common.v2.VenueInstrument;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
-import com.simplematch.contracts.orders.v2.ShareQuantity;
+import com.simplematch.proto.v1.Currency;
+import com.simplematch.proto.v1.EventMetadata;
+import com.simplematch.proto.v1.OrderType;
+import com.simplematch.proto.v1.SessionState;
+import com.simplematch.proto.v1.Side;
+import com.simplematch.proto.v1.TimeInForce;
+import com.simplematch.proto.v1.VenueInstrument;
+import com.simplematch.proto.v1.risk.NewOrderCommand;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,14 +18,14 @@ import org.junit.jupiter.api.Test;
 class V2ContractValidatorTest {
   private final V2ContractValidator validator = new V2ContractValidator();
 
-  @DisplayName("a complete Taiwan limit order is valid at the v2 command seam")
+  @DisplayName("a complete Taiwan limit order is valid at the command seam")
   @Test
   void acceptsCompleteTaiwanLimitOrder() {
     assertDoesNotThrow(() -> validator.validate(newOrder()));
   }
 
   @DisplayName(
-      "invalid identifiers, timestamps, currency, quantities, and prices fail at the v2 "
+      "invalid identifiers, timestamps, currency, quantities, and prices fail at the "
           + "command seam")
   @Test
   void rejectsInvalidBusinessValues() {
@@ -50,18 +46,10 @@ class V2ContractValidatorTest {
                 newOrder().toBuilder().setCurrency(Currency.CURRENCY_UNSPECIFIED).build()));
     assertThrows(
         DomainValidationException.class,
-        () ->
-            validator.validate(
-                newOrder().toBuilder()
-                    .setQuantity(ShareQuantity.newBuilder().setShares(0).build())
-                    .build()));
+        () -> validator.validate(newOrder().toBuilder().setQuantityShares(0).build()));
     assertThrows(
         DomainValidationException.class,
-        () ->
-            validator.validate(
-                newOrder().toBuilder()
-                    .setLimitPrice(TwdPrice.newBuilder().setUnits(0).build())
-                    .build()));
+        () -> validator.validate(newOrder().toBuilder().setLimitPriceUnits(0).build()));
   }
 
   private static NewOrderCommand newOrder() {
@@ -72,15 +60,15 @@ class V2ContractValidatorTest {
         .setAccountId(uuid())
         .setInstrument(VenueInstrument.newBuilder().setSymbol("2330").setVenueMic("XTAI"))
         .setSide(Side.SIDE_BUY)
-        .setQuantity(ShareQuantity.newBuilder().setShares(1_000))
-        .setLimitPrice(TwdPrice.newBuilder().setUnits(1_234_567))
+        .setQuantityShares(1_000)
+        .setLimitPriceUnits(1_234_567)
         .setOrderType(OrderType.ORDER_TYPE_LIMIT)
         .setTif(TimeInForce.TIME_IN_FORCE_ROD)
         .setCurrency(Currency.CURRENCY_TWD)
-        .setTradingDay(TradingDay.newBuilder().setIsoDate("2026-07-27"))
+        .setTradingDay("2026-07-27")
         .setSessionState(SessionState.SESSION_STATE_CONTINUOUS)
         .setRoutingSnapshotId(uuid())
-        .setEstimatedNotional(TwdNotional.newBuilder().setUnits(1_234_567_000L))
+        .setEstimatedNotionalUnits(1_234_567_000L)
         .setSenderCompId("CLIENT")
         .setTargetCompId("SIMPLEMATCH")
         .setClOrdId("CLIENT-1")
@@ -89,7 +77,6 @@ class V2ContractValidatorTest {
 
   private static EventMetadata.Builder metadata() {
     return EventMetadata.newBuilder()
-        .setSchemaVersion("v2")
         .setEventId(uuid())
         .setCreatedAtUnixMs(1_785_490_400_000L)
         .setSourceService("quickfix-gateway")

@@ -5,7 +5,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 
-/** Calculates and validates the external SHA-256 checksum for artifact bytes. */
+/** Calculates and validates SHA-256 digests for artifact content identity. */
 public final class ArtifactChecksum {
   private ArtifactChecksum() {}
 
@@ -25,7 +25,7 @@ public final class ArtifactChecksum {
   }
 
   /**
-   * Validates that a supplied checksum has the canonical external form.
+   * Validates that a supplied digest has the canonical form.
    *
    * @param checksum checksum to validate
    * @return the validated checksum

@@ -1,6 +1,6 @@
 package com.simplematch.config.delivery;
 
-/** Stable metric names shared by CDC, consumer, and outbox-retention adapters. */
+/** Stable metric names shared by CDC and consumer adapters. */
 public enum DeliveryMetric {
   /** Number of events between the connector source and its published position. */
   CONNECTOR_LAG_EVENTS,
@@ -12,10 +12,8 @@ public enum DeliveryMetric {
   CONSUMER_LAG_EVENTS,
   /** Number of duplicate deliveries recognized by a consumer. */
   DUPLICATE,
-  /** Number of in-place or delayed retry attempts. */
+  /** Number of in-place retry attempts. */
   RETRY,
   /** Number of critical records moved into quarantine. */
-  QUARANTINE,
-  /** Number of non-critical records sent to a dead-letter destination. */
-  DEAD_LETTER
+  QUARANTINE
 }

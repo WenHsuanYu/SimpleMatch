@@ -3,7 +3,6 @@ package com.simplematch.marketreference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -13,38 +12,42 @@ import org.junit.jupiter.api.Test;
 
 class MarketReferenceArtifactCodecTest {
   private final MarketReferenceArtifactCodec codec =
-      new MarketReferenceArtifactCodec(new ObjectMapper());
+      new MarketReferenceArtifactCodec();
 
-  @DisplayName("canonical artifact bytes are deterministic and have an external identity")
+  @DisplayName("canonical artifact bytes are deterministic and round-trip as FINAL")
   @Test
-  void writesDeterministicBytesAndVerifiesExternalChecksumBeforeParsing() {
+  void writesDeterministicBytesAndReadsFinalArtifact() {
     final MarketReferenceArtifact artifact = artifact();
 
     final byte[] first = codec.write(artifact);
     final byte[] second = codec.write(artifact);
-    final String checksum = ArtifactChecksum.sha256(first);
 
     assertThat(first).isEqualTo(second);
-    assertThat(checksum).hasSize(64);
-    assertThat(ArtifactIdentity.of(artifact.metadata().tradingDay(), checksum).value())
-        .isEqualTo("2026-08-11:" + checksum);
-    assertThat(codec.readVerified(first, checksum, LocalDate.of(2026, 8, 11))).isEqualTo(artifact);
+    assertThat(codec.readFinal(first, LocalDate.of(2026, 8, 11))).isEqualTo(artifact);
     assertThat(new String(first, StandardCharsets.UTF_8)).contains("\"metadata\"");
+    assertThat(new String(first, StandardCharsets.UTF_8))
+        .doesNotContain("maximumInstrumentsPerPartition");
   }
 
-  @DisplayName("a mismatched external checksum fails before malformed JSON is parsed")
   @Test
-  void rejectsMismatchedExternalChecksumBeforeParsing() {
-    final byte[] malformed = "not json".getBytes(StandardCharsets.UTF_8);
-
-    assertThatThrownBy(
-            () ->
-                codec.readVerified(
-                    malformed,
-                    "0000000000000000000000000000000000000000000000000000000000000000",
-                    LocalDate.of(2026, 8, 11)))
-        .isInstanceOf(MarketReferenceValidationException.class)
-        .hasMessageContaining("checksum");
+  void rejectsUnknownMissingAndTrailingArtifactData() {
+    final String canonical = new String(codec.write(artifact()), StandardCharsets.UTF_8);
+    for (String invalid : List.of(
+        "{\"unknown\":1," + canonical.substring(1),
+        canonical.replace("\"partitionCount\":5", "\"partitionCount\":5,\"unknown\":1"),
+        canonical.replace("\"partitionCount\":5", "\"partitionCount\":5,\"maximumInstrumentsPerPartition\":1"),
+        canonical.replace("\"partitionCount\":5,", ""),
+        canonical.replace("\"partitionCount\":5", "\"partitionCount\":5.9"),
+        canonical.replace("\"partitionCount\":5", "\"partitionCount\":\"5\""),
+        canonical.replace("\"partitionId\":0", "\"partitionId\":0.9"),
+        canonical.replace("\"partitionId\":0", "\"partitionId\":\"0\""),
+        canonical.replace("\"partitionId\":0", "\"partitionId\":null"),
+        canonical.replace("\"schemaVersion\":1,", ""),
+        canonical + "{}")) {
+      assertThatThrownBy(() -> codec.read(invalid.getBytes(StandardCharsets.UTF_8)))
+          .isInstanceOf(MarketReferenceValidationException.class)
+          .hasMessage("artifact must be valid canonical JSON");
+    }
   }
 
   @DisplayName("one symbol cannot belong to two venues in the same trading-day artifact")
@@ -52,14 +55,7 @@ class MarketReferenceArtifactCodecTest {
   void rejectsTheSameSymbolAcrossVenuesIncludingUnsupportedInstruments() {
     final MarketReferenceArtifact original = artifact();
     final ArtifactInstrument duplicateSymbol =
-        new ArtifactInstrument(
-            new InstrumentRef("ROCO", "2330"),
-            InstrumentEligibility.UNSUPPORTED,
-            "NOT_LISTED_COMMON_STOCK",
-            null,
-            null,
-            null,
-            null);
+        ArtifactInstrument.unsupported(new InstrumentRef("ROCO", "2330"), "NOT_LISTED_COMMON_STOCK");
     final List<ArtifactInstrument> instruments =
         new ArrayList<>(original.marketSnapshot().instruments());
     instruments.add(duplicateSymbol);
@@ -107,26 +103,14 @@ class MarketReferenceArtifactCodecTest {
                         new TickBandDefinition(null, 5_000L))))),
         new MarketSnapshot(
             List.of(
-                new ArtifactInstrument(
+                ArtifactInstrument.eligible(
                     eligible,
-                    InstrumentEligibility.ELIGIBLE,
-                    null,
                     "regular-board-common-stock",
-                    10_000_000L,
-                    9_000_000L,
-                    11_000_000L),
-                new ArtifactInstrument(
-                    unsupported,
-                    InstrumentEligibility.UNSUPPORTED,
-                    "NOT_LISTED_COMMON_STOCK",
-                    null,
-                    null,
-                    null,
-                    null))),
+                    new ArtifactInstrument.PriceBand(10_000_000L, 9_000_000L, 11_000_000L)),
+                ArtifactInstrument.unsupported(unsupported, "NOT_LISTED_COMMON_STOCK"))),
         new RoutingPolicy(
             "stable-least-loaded-v1",
             5,
-            400,
             List.of(new RoutingAssignment(eligible, 0))));
   }
 }

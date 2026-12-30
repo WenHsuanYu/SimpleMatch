@@ -1,18 +1,17 @@
 package com.simplematch.config;
 
-import com.github.f4b6a3.uuid.UuidCreator;
+import com.fasterxml.uuid.Generators;
+import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import java.util.UUID;
 
-/** Shared UUID helpers used across SimpleMatch services. */
+/** Generates RFC 9562 UUIDv7 identifiers for SimpleMatch services. */
 public final class SimpleMatchUuids {
+  private static final TimeBasedEpochGenerator GENERATOR = Generators.timeBasedEpochGenerator();
+
   private SimpleMatchUuids() {}
 
-  /**
-   * Returns a new UUID version 7 value ordered by epoch time.
-   *
-   * @return a newly generated UUID v7
-   */
+  /** Generates a time-ordered UUIDv7 value. */
   public static UUID uuidV7() {
-    return UuidCreator.getTimeOrderedEpoch();
+    return GENERATOR.generate();
   }
 }

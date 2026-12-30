@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package simplematch.v1.matching;
+
+option java_multiple_files = true;
+option java_package = "com.simplematch.proto.v1.matching";
+
+import "simplematch/v1/common.proto";
+
+message CommandHeader {
+  string command_id = 1;
+  string trading_session_id = 2;
+  int32 partition_id = 3;
+  simplematch.v1.ArtifactIdentity artifact_identity = 4;
+  string routing_algorithm_version = 5;
+}
+
+message NewOrder {
+  string order_id = 1;
+  string account_id = 2;
+  simplematch.v1.VenueInstrument instrument = 3;
+  simplematch.v1.Side side = 4;
+  int64 quantity_shares = 5;
+  int64 limit_price_units = 6;
+  simplematch.v1.OrderType order_type = 7;
+  simplematch.v1.TimeInForce time_in_force = 8;
+}
+
+message CancelOrder {
+  string order_id = 1;
+  string account_id = 2;
+  simplematch.v1.VenueInstrument instrument = 3;
+  simplematch.v1.Side side = 4;
+}
+
+message OpenBarrier {
+  int32 expected_partition_count = 1;
+  int32 event_schema_version = 2;
+  string matching_image_digest = 4;
+}
+
+message CloseBarrier {}
+
+message MatchingCommand {
+  CommandHeader header = 1;
+  oneof command {
+    NewOrder new_order = 2;
+    CancelOrder cancel_order = 3;
+    OpenBarrier open_barrier = 4;
+    CloseBarrier close_barrier = 5;
+  }
+}
+
+enum MatchingEventType {
+  MATCHING_EVENT_TYPE_UNSPECIFIED = 0;
+  MATCHING_EVENT_TYPE_ORDER_RESTED = 1;
+  MATCHING_EVENT_TYPE_TRADE_EXECUTED = 2;
+  MATCHING_EVENT_TYPE_ORDER_CANCELLED = 3;
+  MATCHING_EVENT_TYPE_ORDER_EXPIRED = 4;
+}
+
+enum TradeLegState {
+  TRADE_LEG_STATE_UNSPECIFIED = 0;
+  TRADE_LEG_STATE_PARTIALLY_FILLED = 1;
+  TRADE_LEG_STATE_FILLED = 2;
+}
+
+message TradeLeg {
+  string order_id = 1;
+  string account_id = 2;
+  simplematch.v1.Side side = 3;
+  int64 cumulative_quantity_shares = 4;
+  int64 leaves_quantity_shares = 5;
+  int64 average_price_units = 6; // TWD fixed-point (1e-4)
+  TradeLegState resulting_state = 7;
+}
+
+message TradeExecuted {
+  simplematch.v1.VenueInstrument instrument = 2;
+  TradeLeg maker = 3;
+  TradeLeg taker = 4;
+  simplematch.v1.Side aggressor_side = 6;
+  int64 quantity_shares = 7;
+  int64 price_units = 8;
+  optional int64 executed_at_unix_ms = 9;
+}
+
+message OrderRested {
+  string order_id = 1;
+  string account_id = 2;
+  simplematch.v1.VenueInstrument instrument = 3;
+  simplematch.v1.Side side = 4;
+  int64 leaves_quantity_shares = 5;
+  int64 resting_price_units = 6;
+}
+
+message OrderTerminal {
+  string order_id = 1;
+  string account_id = 2;
+  simplematch.v1.VenueInstrument instrument = 3;
+  simplematch.v1.Side side = 4;
+  int64 leaves_quantity_shares = 5;
+  simplematch.v1.CancellationReason reason = 6;
+}
+
+// Deterministic output slot of one MatchingCommand.
+message MatchingEvent {
+  int32 schema_version = 1;
+  bytes event_id = 3;
+  string trading_session_id = 4;
+  int32 partition_id = 5;
+  string source_command_id = 6;
+  int64 source_input_offset = 7;
+  int32 output_index = 8;
+  simplematch.v1.ArtifactIdentity artifact_identity = 9;
+  string routing_algorithm_version = 10;
+  MatchingEventType event_type = 11;
+  oneof event {
+    OrderRested order_rested = 12;
+    TradeExecuted trade_executed = 13;
+    OrderTerminal order_cancelled = 14;
+    OrderTerminal order_expired = 15;
+  }
+}

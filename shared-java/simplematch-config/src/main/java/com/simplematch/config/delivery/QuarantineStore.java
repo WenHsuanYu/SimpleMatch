@@ -12,6 +12,6 @@ public interface QuarantineStore {
     return List.of();
   }
 
-  /** Marks the exact quarantined record recovered after operator investigation. */
-  void markRecovered(DeliveryPosition position, long recoveredAtUnixMs);
+  /** Marks the exact consumer and quarantined record recovered after stopped-runtime repair. */
+  void markRecovered(String consumerName, DeliveryPosition position, long recoveredAtUnixMs);
 }

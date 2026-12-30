@@ -11,16 +11,11 @@ import java.util.Set;
 public final class StableRoutingAllocator {
   /** Preserved runtime algorithm identifier for the deterministic least-loaded assignment. */
   public static final String ALGORITHM_VERSION = "stable-least-loaded-v1";
-  /** Number of fixed Matching owners. */
-  public static final int PARTITION_COUNT = 5;
-  /** Maximum symbols assigned to an owner. */
-  public static final int MAXIMUM_INSTRUMENTS_PER_PARTITION = 400;
-
   private final MatchingTopologyProfile profile;
 
-  /** Creates an allocator for the sole active Local topology. */
+  /** Creates an allocator for the Local topology. */
   public StableRoutingAllocator() {
-    this(MatchingTopologyProfile.LOCAL_5_400);
+    this(MatchingTopologyProfile.FIVE_PARTITIONS);
   }
 
   /** Creates a deterministic allocator for an explicitly selected topology. */
@@ -28,7 +23,7 @@ public final class StableRoutingAllocator {
     this.profile = Objects.requireNonNull(profile, "Matching topology is required");
   }
 
-  /** Allocates today's complete eligible universe with stable sorting and bounded load. */
+  /** Allocates today's complete eligible universe with stable sorting and balanced load. */
   public RoutingPolicy allocate(List<ArtifactInstrument> instruments) {
     Objects.requireNonNull(instruments, "current instruments are required");
     final List<ArtifactInstrument> eligible =
@@ -47,21 +42,10 @@ public final class StableRoutingAllocator {
     return new RoutingPolicy(
         ALGORITHM_VERSION,
         profile.partitionCount(),
-        profile.maximumBooksPerPartition(),
         assignments);
   }
 
   private void validateEligibleUniverse(List<ArtifactInstrument> eligible) {
-    final int capacity = profile.partitionCount() * profile.maximumBooksPerPartition();
-    if (eligible.size() > capacity) {
-      throw new MarketReferenceValidationException(
-          "eligible universe has %,d instruments but %d partitions x %d allows %,d"
-              .formatted(
-                  eligible.size(),
-                  profile.partitionCount(),
-                  profile.maximumBooksPerPartition(),
-                  capacity));
-    }
     final Set<InstrumentRef> identities = new HashSet<>();
     for (ArtifactInstrument instrument : eligible) {
       if (!identities.add(instrument.instrument())) {
