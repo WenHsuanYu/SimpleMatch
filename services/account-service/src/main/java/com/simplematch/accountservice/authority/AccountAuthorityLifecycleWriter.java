@@ -8,8 +8,14 @@ public interface AccountAuthorityLifecycleWriter {
   /** Inserts a new account limit. */
   void insertLimit(AccountLimit limit);
 
+  /** Inserts a new account limit if absent, returning {@code true} when inserted. */
+  boolean insertLimitIfAbsent(AccountLimit limit);
+
   /** Inserts a new account position. */
   void insertPosition(AccountPosition position);
+
+  /** Inserts a new account position if absent, returning {@code true} when inserted. */
+  boolean insertPositionIfAbsent(AccountPosition position);
 
   /** Inserts a new reservation. */
   void insertReservation(AccountReservation reservation);
@@ -23,11 +29,4 @@ public interface AccountAuthorityLifecycleWriter {
   /** Updates a locked reservation with optimistic version checking. */
   void updateReservation(AccountReservation reservation, long expectedVersion);
 
-  /** Records an inbox event if unseen and returns whether processing may continue. */
-  boolean claimInbox(
-      String consumerName,
-      String eventId,
-      String aggregateId,
-      Long aggregateSequence,
-      long receivedAt);
 }

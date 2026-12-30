@@ -22,10 +22,15 @@ public record AccountPosition(
 
   /** Returns an empty position for controlled account administration. */
   public static AccountPosition provisioned(AccountId accountId, String symbol, long now) {
+    return provisioned(accountId, symbol, 0, now);
+  }
+
+  /** Returns a position initialized with non-negative long inventory for administration. */
+  public static AccountPosition provisioned(
+      AccountId accountId, String symbol, long longQuantity, long now) {
     return new AccountPosition(
         new AccountPositionIdentity(accountId, symbol),
-        new AccountPositionInventory(
-            0, 0, 0, 0),
+        new AccountPositionInventory(longQuantity, 0, 0, 0),
         AccountPositionRevision.initial(now));
   }
 

@@ -3,12 +3,14 @@ package com.simplematch.accountservice.store;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simplematch.accountservice.AccountTestConstants;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
 import java.math.BigDecimal;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -18,17 +20,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class AccountServiceFlywayMigrationTest {
-  private static final String ACCOUNT_ID = "0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c13";
+  private static final String ACCOUNT_ID = AccountTestConstants.ACCOUNT_ID;
+  private static JdbcTemplate sharedJdbcTemplate;
 
   @Test
-  void finalMatchingEventTablesRejectPartitionOutsideFiveOwners() {
+  void finalMatchingEventTablesRejectPartitionOutsideSupportedTopologies() {
     final JdbcTemplate jdbcTemplate = migratedDatabase();
     assertThatThrownBy(
             () -> jdbcTemplate.update(
                 """
                 INSERT INTO account_service.matching_event_consumer_progress
                   (consumer_name, partition_id, last_processed_offset, updated_at_unix_ms)
-                VALUES ('account-final-matching-events', 5, 0, 1)
+                VALUES ('account-final-matching-events', 15, 0, 1)
                 """))
         .isInstanceOf(DataIntegrityViolationException.class);
     assertThatThrownBy(
@@ -37,213 +40,225 @@ class AccountServiceFlywayMigrationTest {
                 INSERT INTO account_service.matching_event_consumer_quarantines
                   (consumer_name, topic, partition_id, offset_value, payload_sha256, reason,
                    status, quarantined_at_unix_ms)
-                VALUES ('account-final-matching-events', 'matching.events', 5, 0, ?, 'gap',
+                VALUES ('account-final-matching-events', 'matching.events', 15, 0, ?, 'gap',
                         'QUARANTINED', 1)
                 """, new byte[32]))
         .isInstanceOf(DataIntegrityViolationException.class);
   }
 
-  @DisplayName("account reservation constraints accept a complete current-contract row")
-  @Test
-  void constraintsAllowSupportedReservationSide() {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
+  @Nested
+  @DisplayName("Reservation row constraints")
+  class ReservationConstraints {
+    @DisplayName("account reservation constraints accept a complete current-contract row")
+    @Test
+    void constraintsAllowSupportedReservationSide() {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
 
-    assertThat(insertValidReservation(jdbcTemplate)).isEqualTo(1);
-    assertThat(jdbcTemplate.queryForObject(
-            "SELECT request_id FROM account_service.account_reservations", UUID.class))
-        .isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000011"));
+      assertThat(insertValidReservation(jdbcTemplate)).isEqualTo(1);
+      assertThat(jdbcTemplate.queryForObject(
+              "SELECT request_id FROM account_service.account_reservations", UUID.class))
+          .isEqualTo(UUID.fromString("00000000-0000-0000-0000-000000000011"));
+    }
+
+    @DisplayName("reservation constraints reject one invalid fact at a time")
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "side = 'SIDE_UNSPECIFIED'",
+        "quantity = 0",
+        "venue_mic = 'XXXX'",
+        "symbol = 'lowercase'",
+        "trading_day = NULL",
+        "request_id = 'not-a-uuid'",
+        "limit_price = 0",
+        "reserved_notional = 922337203685477.5808",
+        "limit_price = 922337203685477.5808",
+        "quantity = 2, remaining_quantity = 2, limit_price = 922337203685477.5807",
+        "filled_quantity = 1",
+        "status = 'RESERVATION_STATUS_APPLIED'"
+    })
+    void rejectsInvalidReservationFact(String assignment) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isEqualTo(1);
+
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_reservations SET " + assignment))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @DisplayName("reservation timestamps are nonnegative and cannot move backwards")
+    @ParameterizedTest
+    @ValueSource(strings = {"created_at_unix_ms = -1", "updated_at_unix_ms = 0"})
+    void rejectsInvalidReservationTimestamp(String assignment) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
+
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_reservations SET " + assignment))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @DisplayName("released reservations retain lifecycle timestamps without a separate release time")
+    @Test
+    void releasesWithLifecycleTimestamp() {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
+
+      assertThat(updateOutcome(jdbcTemplate, "RELEASED", "MATCHING_CANCELLED", "")).isOne();
+      assertThat(
+              jdbcTemplate.update(
+                  """
+                  UPDATE account_service.account_reservations SET updated_at_unix_ms = 2
+                  """))
+          .isOne();
+
+      assertThat(jdbcTemplate.queryForObject(
+              "SELECT updated_at_unix_ms FROM account_service.account_reservations", Long.class))
+          .isEqualTo(2L);
+    }
   }
 
-  @DisplayName("reservation constraints reject one invalid fact at a time")
-  @ParameterizedTest
-  @ValueSource(strings = {
-      "side = 'SIDE_UNSPECIFIED'",
-      "quantity = 0",
-      "venue_mic = 'XXXX'",
-      "symbol = 'lowercase'",
-      "trading_day = NULL",
-      "request_id = 'not-a-uuid'",
-      "limit_price = 0",
-      "reserved_notional = 922337203685477.5808",
-      "limit_price = 922337203685477.5808",
-      "quantity = 2, remaining_quantity = 2, limit_price = 922337203685477.5807",
-      "filled_quantity = 1",
-      "status = 'RESERVATION_STATUS_APPLIED'"
-  })
-  void rejectsInvalidReservationFact(String assignment) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isEqualTo(1);
+  @Nested
+  @DisplayName("Aggregate limits and inventory")
+  class AggregatesAndInventory {
+    @DisplayName("account aggregates hold exact sums beyond one reservation while retaining balance")
+    @Test
+    void aggregateRetainsWideRange() {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      final BigDecimal total = new BigDecimal("1844674407370955.1614");
 
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_reservations SET " + assignment))
-        .isInstanceOf(DataIntegrityViolationException.class);
+      jdbcTemplate.update(
+          """
+          INSERT INTO account_service.account_limits (
+            account_id, trading_day, currency, limit_total_notional, available_notional,
+            updated_at_unix_ms) VALUES (?, DATE '2026-07-28', 'TWD', ?, ?, 1)
+          """,
+          UUID.fromString(ACCOUNT_ID),
+          total,
+          total);
+
+      assertThat(jdbcTemplate.queryForObject(
+              "SELECT available_notional FROM account_service.account_limits",
+              BigDecimal.class))
+          .isEqualByComparingTo(total);
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_limits SET reserved_notional = 1"))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @DisplayName("inventory uses signed long whole shares with bounded reservations")
+    @Test
+    void inventoryRetainsWholeShareCapacity() {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      jdbcTemplate.update(
+          """
+          INSERT INTO account_service.account_positions (
+            account_id, symbol, long_qty, updated_at_unix_ms) VALUES (?, 'ABCDEFGHIJKL', ?, 1)
+          """,
+          UUID.fromString(ACCOUNT_ID),
+          Long.MAX_VALUE);
+
+      assertThat(jdbcTemplate.queryForObject(
+              "SELECT long_qty FROM account_service.account_positions", Long.class))
+          .isEqualTo(Long.MAX_VALUE);
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_positions SET reserved_long_qty = -1"))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
   }
 
-  @DisplayName("reservation timestamps are nonnegative and cannot move backwards")
-  @ParameterizedTest
-  @ValueSource(strings = {"created_at_unix_ms = -1", "updated_at_unix_ms = 0"})
-  void rejectsInvalidReservationTimestamp(String assignment) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
+  @Nested
+  @DisplayName("Outcome reason constraints")
+  class OutcomeReasonConstraints {
+    @DisplayName("reservation reasons preserve all legal lifecycle outcome combinations")
+    @ParameterizedTest
+    @CsvSource({
+        "ACCEPTED, '', ''",
+        "APPLIED, '', ''",
+        "REJECTED, A, Detail",
+        "REJECTED, A0_, Detail",
+        "REJECTED, INSUFFICIENT_CASH, Insufficient cash",
+        "RELEASED, '', ''",
+        "RELEASED, CANCELLED, ''",
+        "RELEASED, CANCELLED, Caller detail",
+        "RELEASED, caller code, ' '"
+    })
+    void allowsValidOutcomeReasons(String status, String code, String text) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
 
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_reservations SET " + assignment))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
+      assertThat(updateOutcome(jdbcTemplate, status, code, text)).isOne();
+    }
 
-  @DisplayName("released reservations retain lifecycle timestamps without a separate release time")
-  @Test
-  void releasesWithLifecycleTimestamp() {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
+    @DisplayName("rejected reservation codes must be canonical uppercase ASCII tokens")
+    @ParameterizedTest
+    @ValueSource(strings = {"", "lower"})
+    void rejectsMalformedRejectionCode(String code) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
+      assertThat(updateOutcome(jdbcTemplate, "REJECTED", "REJECTED", "Detail")).isOne();
 
-    assertThat(updateOutcome(jdbcTemplate, "RELEASED", "MATCHING_CANCELLED", "")).isOne();
-    assertThat(
-            jdbcTemplate.update(
-                """
-                UPDATE account_service.account_reservations SET updated_at_unix_ms = 2
-                """))
-        .isOne();
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_reservations SET reason_code = ?", code))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
 
-    assertThat(jdbcTemplate.queryForObject(
-            "SELECT updated_at_unix_ms FROM account_service.account_reservations", Long.class))
-        .isEqualTo(2L);
-  }
+    @DisplayName("SQL rejects empty rejection detail while the application owns blank validation")
+    @Test
+    void rejectsEmptyRejectionText() {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
+      assertThat(updateOutcome(jdbcTemplate, "REJECTED", "REJECTED", "Detail")).isOne();
 
-  @DisplayName("account aggregates hold exact sums beyond one reservation while retaining balance")
-  @Test
-  void aggregateRetainsWideRange() {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    final BigDecimal total = new BigDecimal("1844674407370955.1614");
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_reservations SET reason_text = ''"))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
 
-    jdbcTemplate.update(
-        """
-        INSERT INTO account_service.account_limits (
-          account_id, trading_day, currency, limit_total_notional, available_notional,
-          updated_at_unix_ms) VALUES (?, DATE '2026-07-28', 'TWD', ?, ?, 1)
-        """,
-        UUID.fromString(ACCOUNT_ID),
-        total,
-        total);
+    @DisplayName("active and applied reservations cannot carry reasons")
+    @ParameterizedTest
+    @CsvSource({
+        "ACCEPTED, reason_code", "ACCEPTED, reason_text",
+        "APPLIED, reason_code", "APPLIED, reason_text"
+    })
+    void rejectsActiveOutcomeReason(String status, String column) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
+      assertThat(updateOutcome(jdbcTemplate, status, "", "")).isOne();
 
-    assertThat(jdbcTemplate.queryForObject(
-            "SELECT available_notional FROM account_service.account_limits",
-            BigDecimal.class))
-        .isEqualByComparingTo(total);
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_limits SET reserved_notional = 1"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_reservations SET " + column + " = ' '"))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
 
-  @DisplayName("inventory uses signed long whole shares with bounded reservations")
-  @Test
-  void inventoryRetainsWholeShareCapacity() {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    jdbcTemplate.update(
-        """
-        INSERT INTO account_service.account_positions (
-          account_id, symbol, long_qty, updated_at_unix_ms) VALUES (?, 'ABCDEFGHIJKL', ?, 1)
-        """,
-        UUID.fromString(ACCOUNT_ID),
-        Long.MAX_VALUE);
+    @DisplayName("SQL accepts nonempty detail without duplicating Java Unicode blank rules")
+    @ParameterizedTest
+    @ValueSource(strings = {" ", "\t\n", "\u001c", "\u2003", "\u3000", "\u00a0", "\u2007", "\u202f"})
+    void allowsNonemptyRejectionDetail(String detail) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
 
-    assertThat(jdbcTemplate.queryForObject(
-            "SELECT long_qty FROM account_service.account_positions", Long.class))
-        .isEqualTo(Long.MAX_VALUE);
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_positions SET reserved_long_qty = -1"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
+      assertThat(updateOutcome(jdbcTemplate, "REJECTED", "REJECTED", detail)).isOne();
+    }
 
-  @DisplayName("reservation reasons preserve all legal lifecycle outcome combinations")
-  @ParameterizedTest
-  @CsvSource({
-      "ACCEPTED, '', ''",
-      "APPLIED, '', ''",
-      "REJECTED, A, Detail",
-      "REJECTED, A0_, Detail",
-      "REJECTED, INSUFFICIENT_CASH, Insufficient cash",
-      "RELEASED, '', ''",
-      "RELEASED, CANCELLED, ''",
-      "RELEASED, CANCELLED, Caller detail",
-      "RELEASED, caller code, ' '"
-  })
-  void allowsValidOutcomeReasons(String status, String code, String text) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
+    @DisplayName("all outcome reason columns retain NOT NULL protection")
+    @ParameterizedTest
+    @CsvSource({
+        "ACCEPTED, reason_code", "ACCEPTED, reason_text",
+        "APPLIED, reason_code", "APPLIED, reason_text",
+        "REJECTED, reason_code", "REJECTED, reason_text",
+        "RELEASED, reason_code", "RELEASED, reason_text"
+    })
+    void rejectsNullOutcomeReasons(String status, String column) {
+      final JdbcTemplate jdbcTemplate = migratedDatabase();
+      assertThat(insertValidReservation(jdbcTemplate)).isOne();
+      final String code = status.equals("REJECTED") ? "REJECTED" : "";
+      final String text = status.equals("REJECTED") ? "Detail" : "";
+      assertThat(updateOutcome(jdbcTemplate, status, code, text)).isOne();
 
-    assertThat(updateOutcome(jdbcTemplate, status, code, text)).isOne();
-  }
-
-  @DisplayName("rejected reservation codes must be canonical uppercase ASCII tokens")
-  @ParameterizedTest
-  @ValueSource(strings = {"", "lower"})
-  void rejectsMalformedRejectionCode(String code) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
-    assertThat(updateOutcome(jdbcTemplate, "REJECTED", "REJECTED", "Detail")).isOne();
-
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_reservations SET reason_code = ?", code))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
-
-  @DisplayName("SQL rejects empty rejection detail while the application owns blank validation")
-  @Test
-  void rejectsEmptyRejectionText() {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
-    assertThat(updateOutcome(jdbcTemplate, "REJECTED", "REJECTED", "Detail")).isOne();
-
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_reservations SET reason_text = ''"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
-
-  @DisplayName("active and applied reservations cannot carry reasons")
-  @ParameterizedTest
-  @CsvSource({
-      "ACCEPTED, reason_code", "ACCEPTED, reason_text",
-      "APPLIED, reason_code", "APPLIED, reason_text"
-  })
-  void rejectsActiveOutcomeReason(String status, String column) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
-    assertThat(updateOutcome(jdbcTemplate, status, "", "")).isOne();
-
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_reservations SET " + column + " = ' '"))
-        .isInstanceOf(DataIntegrityViolationException.class);
-  }
-
-  @DisplayName("SQL accepts nonempty detail without duplicating Java Unicode blank rules")
-  @ParameterizedTest
-  @ValueSource(strings = {" ", "\t\n", "\u001c", "\u2003", "\u3000", "\u00a0", "\u2007", "\u202f"})
-  void allowsNonemptyRejectionDetail(String detail) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
-
-    assertThat(updateOutcome(jdbcTemplate, "REJECTED", "REJECTED", detail)).isOne();
-  }
-
-  @DisplayName("all outcome reason columns retain NOT NULL protection")
-  @ParameterizedTest
-  @CsvSource({
-      "ACCEPTED, reason_code", "ACCEPTED, reason_text",
-      "APPLIED, reason_code", "APPLIED, reason_text",
-      "REJECTED, reason_code", "REJECTED, reason_text",
-      "RELEASED, reason_code", "RELEASED, reason_text"
-  })
-  void rejectsNullOutcomeReasons(String status, String column) {
-    final JdbcTemplate jdbcTemplate = migratedDatabase();
-    assertThat(insertValidReservation(jdbcTemplate)).isOne();
-    final String code = status.equals("REJECTED") ? "REJECTED" : "";
-    final String text = status.equals("REJECTED") ? "Detail" : "";
-    assertThat(updateOutcome(jdbcTemplate, status, code, text)).isOne();
-
-    assertThatThrownBy(() -> jdbcTemplate.update(
-            "UPDATE account_service.account_reservations SET " + column + " = NULL"))
-        .isInstanceOf(DataIntegrityViolationException.class);
+      assertThatThrownBy(() -> jdbcTemplate.update(
+              "UPDATE account_service.account_reservations SET " + column + " = NULL"))
+          .isInstanceOf(DataIntegrityViolationException.class);
+    }
   }
 
   private int updateOutcome(JdbcTemplate jdbcTemplate, String status, String code, String text) {
@@ -263,20 +278,27 @@ class AccountServiceFlywayMigrationTest {
   }
 
   private JdbcTemplate migratedDatabase() {
-    final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
-    migrate(jdbcTemplate.getDataSource());
-    return jdbcTemplate;
+    if (sharedJdbcTemplate == null) {
+      sharedJdbcTemplate = new JdbcTemplate(newDataSource());
+      migrate(sharedJdbcTemplate.getDataSource());
+    }
+    sharedJdbcTemplate.update("DELETE FROM account_service.account_reservations");
+    sharedJdbcTemplate.update("DELETE FROM account_service.matching_event_consumer_quarantines");
+    sharedJdbcTemplate.update("DELETE FROM account_service.matching_event_consumer_progress");
+    sharedJdbcTemplate.update("DELETE FROM account_service.account_limits");
+    sharedJdbcTemplate.update("DELETE FROM account_service.account_positions");
+    return sharedJdbcTemplate;
   }
 
   private int insertValidReservation(JdbcTemplate jdbcTemplate) {
     return jdbcTemplate.update(
         """
         INSERT INTO account_service.account_reservations (
-          reservation_id, request_id, order_id, account_id, symbol, venue_mic, trading_day,
+          request_id, order_id, account_id, symbol, venue_mic, trading_day,
           side, quantity, limit_price, reserved_notional, status,
           created_at_unix_ms, updated_at_unix_ms, remaining_quantity, filled_quantity, version
-        ) VALUES ('00000000-0000-0000-0000-000000000012',
-          '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000012', ?,
+        ) VALUES (
+          '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000011', ?,
           '2330', 'XTAI', DATE '2026-07-28', 'SIDE_BUY', 1, 100, 100,
           'RESERVATION_STATUS_ACCEPTED', 1, 1, 1, 0, 0)
         """,

@@ -3,24 +3,20 @@ spring:
     name: account-service
   profiles:
     default: local
-  config:
-    import: ${SIMPLEMATCH_KUBERNETES_CONFIG_IMPORT:optional:kubernetes:}
-  cloud:
-    kubernetes:
-      config:
-        enabled: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        fail-fast: true
-        retry:
-          enabled: false
-        read-type: SINGLE
-        sources:
-          - name: simplematch-platform-config
-          - name: ${spring.application.name}-config
-      secrets:
-        enabled: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        enable-api: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        sources:
-          - name: ${spring.application.name}-secrets
+  datasource:
+    hikari:
+      schema: account_service
+  transaction:
+    default-timeout: 8s
+  flyway:
+    enabled: false
+  grpc:
+    server:
+      port: 50051
+      reflection:
+        enabled: false
+      shutdown:
+        grace-period: 10s
   kafka:
     bootstrap-servers: ${simplematch.kafka.brokers:localhost:9092}
     consumer:
@@ -33,28 +29,43 @@ spring:
         isolation.level: read_committed
     listener:
       ack-mode: manual_immediate
+      observation-enabled: true
 
-simplematch:
-  matching:
-    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:LOCAL_5_400}
-  account-service:
-    final-matching-events:
-      enabled: false
-      topic: matching.events
-      consumer-group: account-final-matching-events
-      maximum-attempts: 3
+server:
+  port: -1
 
 management:
+  server:
+    port: 8080
   otlp:
     metrics:
       export:
         enabled: false
   tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:1.0}
     export:
       enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
   opentelemetry:
     enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  endpoint:
+    health:
+      probes:
+        enabled: true
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        include: health,info,prometheus
+
+simplematch:
+  matching:
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:FIVE_PARTITIONS}
+  account-service:
+    transaction-timeout-seconds: 8
+    lock-query-timeout-seconds: 2
+    trading-day: ${SIMPLEMATCH_TRADING_DAY}
+    final-matching-events:
+      enabled: false
+      topic: matching.events
+      consumer-group: account-final-matching-events
+      maximum-attempts: 3

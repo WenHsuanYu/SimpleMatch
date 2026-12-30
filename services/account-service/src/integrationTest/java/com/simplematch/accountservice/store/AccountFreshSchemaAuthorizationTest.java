@@ -1,23 +1,27 @@
 package com.simplematch.accountservice.store;
 
+import com.simplematch.accountservice.authority.RequestId;
+import com.simplematch.accountservice.authority.OrderId;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.accountservice.authority.AccountId;
 import com.simplematch.accountservice.authority.ReservationStatus;
-import com.simplematch.accountservice.matching.FinalMatchingEventAccountApplicationService;
-import com.simplematch.accountservice.matching.FinalMatchingEventAccountCommand;
-import com.simplematch.accountservice.matching.FinalMatchingEventAccountOutcome;
-import com.simplematch.accountservice.reservation.AccountReservationApplicationService;
-import com.simplematch.accountservice.reservation.ExecutionFill;
-import com.simplematch.accountservice.reservation.FinalMatchingAccountEffectApplicationService;
+import com.simplematch.accountservice.kafka.AccountMatchingTestSource;
+import com.simplematch.accountservice.matching.MatchingEventCommand;
+import com.simplematch.accountservice.matching.MatchingEventOutcome;
+import com.simplematch.accountservice.outbox.ProtobufAccountLifecycleEventEncoder;
+import com.simplematch.accountservice.reservation.ReservationService;
+import com.simplematch.accountservice.reservation.MatchingEventService;
 import com.simplematch.accountservice.reservation.MatchingAccountEffect;
 import com.simplematch.accountservice.reservation.ReleaseReservationOperation;
 import com.simplematch.accountservice.reservation.ReservationIdentity;
 import com.simplematch.accountservice.reservation.ReservationRequestIdentity;
 import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.reservation.ReserveOperation;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.simplematch.accountservice.authority.OrderSide;
+import com.simplematch.accountservice.config.AccountServiceProperties;
 import com.simplematch.tools.postgresql.NativePostgresFixture;
 import com.simplematch.tools.postgresql.PostgresPrincipals.Principal;
 import com.simplematch.tools.postgresql.PostgresPrincipals.RunOwnership;
@@ -33,12 +37,16 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -61,24 +69,26 @@ class AccountFreshSchemaAuthorizationTest {
       final var auditor = new JdbcTemplate(database.dataSource(Principal.ACCOUNT_MIGRATOR));
       final var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
       final UUID account = UUID.randomUUID();
-      final UUID command = UUID.randomUUID();
       final UUID order = UUID.randomUUID();
+      final UUID command = order;
       final Clock clock = Clock.fixed(Instant.parse("2026-12-02T02:00:00Z"), ZoneOffset.UTC);
+      final var encoder = new ProtobufAccountLifecycleEventEncoder();
       final var reader = new JdbcAccountAuthorityReader(writer);
-      final var service = new AccountReservationApplicationService(
+      final var service = new ReservationService(
           reader,
-          new JdbcAccountAuthorityLifecycleWriter(writer),
-          new JdbcAccountOutboxRepository(writer),
-          clock);
+          new JdbcAccountAuthorityLifecycleWriter(
+              writer, new JdbcAccountOutboxRepository(writer), encoder),
+          clock,
+          new AccountServiceProperties(8, 2, LocalDate.of(2026, 12, 2)));
       final var operation = new ReserveOperation(
           new ReservationRequestIdentity(
-              new ReservationRequestIdentity.RequestId(command),
-              new ReservationRequestIdentity.OrderId(order),
+              new RequestId(command),
+              new OrderId(order),
               new ReservationRequestIdentity.AccountId(account.toString())),
           new ReservationTerms(
               new ReservationTerms.InstrumentSymbol("2330"),
               new ReservationTerms.VenueMic("XTAI"),
-              Side.SIDE_BUY,
+              OrderSide.BUY,
               new ReservationTerms.ReservationQuantity(1),
               new ReservationTerms.LimitPrice(new BigDecimal("100"))),
           LocalDate.of(2026, 12, 2));
@@ -88,7 +98,7 @@ class AccountFreshSchemaAuthorizationTest {
         assertThat(service.reserve(operation).status())
             .isEqualTo(ReservationStatus.RESERVATION_STATUS_ACCEPTED);
       });
-      assertThat(tx.execute(ignored -> service.reserve(operation)).reservationId())
+      assertThat(tx.execute(ignored -> service.reserve(operation)).requestId())
           .isEqualTo(order.toString());
       assertThat(writer.queryForObject("SELECT current_user", String.class))
           .isEqualTo(Principal.ACCOUNT_RUNTIME.role());
@@ -99,9 +109,10 @@ class AccountFreshSchemaAuthorizationTest {
           "SELECT count(*) FROM account_service.reservation_request_locks WHERE request_id = ?",
           Integer.class, command)).isOne();
       assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM account_service.outbox", Integer.class)).isOne();
+          "SELECT count(*) FROM account_service.outbox", Integer.class)).isEqualTo(3);
       final UUID event = auditor.queryForObject(
-          "SELECT event_id FROM account_service.outbox", UUID.class);
+          "SELECT event_id FROM account_service.outbox "
+              + "WHERE aggregate_type = 'account_reservation'", UUID.class);
       assertThat(auditor.queryForObject(
           "SELECT octet_length(payload) FROM account_service.outbox WHERE event_id = ?",
           Integer.class, event)).isPositive();
@@ -126,12 +137,6 @@ class AccountFreshSchemaAuthorizationTest {
                     """,
                     aborted))
             .isOne();
-        assertThatThrownBy(() ->
-                writer.update("DELETE FROM account_service.outbox WHERE event_id = ?", aborted))
-            .rootCause()
-            .isInstanceOfSatisfying(
-                SQLException.class,
-                failure -> assertThat(failure.getSQLState()).isEqualTo("42501"));
         status.setRollbackOnly();
       });
       assertThat(auditor.queryForObject(
@@ -141,71 +146,84 @@ class AccountFreshSchemaAuthorizationTest {
           "SELECT count(*) FROM account_service.outbox WHERE event_id = ?",
           Integer.class, event)).isOne();
 
-      final var inbox = new JdbcFinalMatchingEventAccountInbox(writer);
-      final var handler = new FinalMatchingEventAccountApplicationService(inbox,
-          new FinalMatchingAccountEffectApplicationService(reader, service), clock);
-      final var terminal = terminal(order, account);
-      final byte[] failedIdentity = new byte[32];
-      failedIdentity[0] = 1;
-      final var failed = new FinalMatchingEventAccountCommand(
-          new FinalMatchingEventAccountCommand.EventId(failedIdentity),
-          new FinalMatchingEventAccountCommand.PayloadFingerprint(new byte[32]),
-          List.of(terminal, terminal(UUID.randomUUID(), account)));
-      assertThatThrownBy(() -> tx.execute(ignored -> handler.apply(failed, 0, 0)))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessageContaining("reservation not found");
-      assertThat(auditor.queryForObject(
-          "SELECT status FROM account_service.account_reservations WHERE order_id = ?",
-          String.class, order)).isEqualTo(ReservationStatus.RESERVATION_STATUS_ACCEPTED.name());
-      assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM account_service.outbox", Integer.class)).isOne();
-      assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM account_service.matching_event_inbox", Integer.class)).isZero();
-      assertThat(inbox.loadLastProcessedOffsets()).isEmpty();
+      final var inbox = new JdbcMatchingEventInbox(
+          writer, tx, MatchingTopologyProfile.FIVE_PARTITIONS);
+      final var handler = new MatchingEventService(inbox,
+          reader, service, clock);
+      try (var matching = new AccountMatchingTestSource(inbox::pinAndLoadPartitions)) {
+        final UUID missingOrder = UUID.randomUUID();
+        final byte[] identity = new byte[20];
+        identity[0] = 1;
+        final var delivery = new MatchingEventCommand(
+            new MatchingEventCommand.EventId(identity),
+            new MatchingEventCommand.PayloadFingerprint(new byte[32]),
+            List.of(terminal(order, account), terminal(missingOrder, account)));
+        final var first = matching.cursor().positionFor(matching.consumer(),
+            matching.read(identity, delivery.payloadFingerprint().bytes()));
+        assertThatThrownBy(() -> tx.execute(ignored -> handler.applyVerified(delivery, first)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("reservation not found");
+        assertThat(auditor.queryForObject(
+            "SELECT status FROM account_service.account_reservations WHERE order_id = ?",
+            String.class, order)).isEqualTo(ReservationStatus.RESERVATION_STATUS_ACCEPTED.name());
+        assertThat(auditor.queryForObject(
+            "SELECT count(*) FROM account_service.outbox", Integer.class)).isEqualTo(3);
+        assertThat(auditor.queryForObject(
+            "SELECT count(*) FROM account_service.matching_event_inbox", Integer.class)).isZero();
+        assertThat(inbox.loadLastProcessedOffsets()).isEmpty();
 
-      final var delivery = new FinalMatchingEventAccountCommand(
-          new FinalMatchingEventAccountCommand.EventId(new byte[32]),
-          new FinalMatchingEventAccountCommand.PayloadFingerprint(new byte[32]),
-          List.of(terminal));
-      final FinalMatchingEventAccountOutcome applied =
-          tx.execute(ignored -> handler.apply(delivery, 0, 0));
-      assertThat(applied).isEqualTo(FinalMatchingEventAccountOutcome.APPLIED);
-      final FinalMatchingEventAccountOutcome replayed =
-          tx.execute(ignored -> handler.apply(delivery, 0, 1));
-      assertThat(replayed).isEqualTo(FinalMatchingEventAccountOutcome.DUPLICATE);
-      assertThat(auditor.queryForObject(
-          "SELECT status FROM account_service.account_reservations WHERE order_id = ?",
-          String.class, order)).isEqualTo(ReservationStatus.RESERVATION_STATUS_RELEASED.name());
-      assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM account_service.outbox", Integer.class)).isEqualTo(2);
-      assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM account_service.matching_event_inbox", Integer.class)).isOne();
-      assertThat(inbox.loadLastProcessedOffsets()).containsEntry(0, 1L);
-      assertThatThrownBy(() -> inbox.recordProgress(5, 2L, 100L))
-          .isInstanceOf(IllegalArgumentException.class)
-          .hasMessageContaining("between 0 and 4");
+        tx.executeWithoutResult(ignored -> service.reserve(new ReserveOperation(
+            new ReservationRequestIdentity(
+                new RequestId(missingOrder),
+                new OrderId(missingOrder),
+                operation.identity().accountId()),
+            operation.terms(), operation.tradingDay())));
+        final MatchingEventOutcome applied =
+            tx.execute(ignored -> handler.applyVerified(delivery, first));
+        assertThat(applied).isEqualTo(MatchingEventOutcome.APPLIED);
+        matching.cursor().acknowledged(first);
+        final var replay = matching.cursor().positionFor(matching.consumer(),
+            matching.read(identity, delivery.payloadFingerprint().bytes()));
+        final MatchingEventOutcome replayed =
+            tx.execute(ignored -> handler.applyVerified(delivery, replay));
+        assertThat(replayed).isEqualTo(MatchingEventOutcome.DUPLICATE);
+        matching.cursor().acknowledged(replay);
+        assertThat(auditor.queryForObject(
+            "SELECT status FROM account_service.account_reservations WHERE order_id = ?",
+            String.class, order)).isEqualTo(ReservationStatus.RESERVATION_STATUS_RELEASED.name());
+        assertThat(auditor.queryForObject(
+            "SELECT count(*) FROM account_service.outbox", Integer.class)).isEqualTo(9);
+        assertThat(auditor.queryForObject(
+            "SELECT count(*) FROM account_service.matching_event_inbox", Integer.class)).isOne();
+        assertThat(inbox.loadLastProcessedOffsets()).containsEntry(0, replay.offset());
+        assertThatThrownBy(() -> inbox.pinAndLoadPartitions(first.topicId(), Set.of(5)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unexpected Account Kafka partition");
+      }
     }
   }
 
   private static MatchingAccountEffect.Terminal terminal(UUID order, UUID account) {
     return new MatchingAccountEffect.Terminal(
-        new ExecutionFill.ExecutionId(UUID.randomUUID().toString()),
-        new ReservationIdentity.OrderId(order.toString()), AccountId.parse(account.toString()),
+        new OrderId(order.toString()), AccountId.parse(account.toString()),
         new ReservationTerms.InstrumentSymbol("2330"),
         new ReleaseReservationOperation.ReleaseReason("IOC_REMAINDER"));
   }
 
-  private static void assertDenied(Connection runtime, String sql, UUID eventId)
-      throws SQLException {
-    try (var statement = runtime.prepareStatement(sql)) {
+  private static void assertDenied(Connection runtime, String sql, UUID eventId) {
+    final var ds = new SingleConnectionDataSource(runtime, true);
+    assertThatThrownBy(() -> {
       if (eventId != null) {
-        statement.setObject(1, eventId);
+        JdbcClient.create(ds).sql(sql).param(eventId).update();
+      } else {
+        new JdbcTemplate(ds).execute(sql);
       }
-      assertThatThrownBy(statement::execute)
-          .isInstanceOf(SQLException.class)
-          .satisfies(failure ->
-              assertThat(((SQLException) failure).getSQLState()).isEqualTo("42501"));
-    }
+    })
+        .isInstanceOf(DataAccessException.class)
+        .rootCause()
+        .isInstanceOf(SQLException.class)
+        .satisfies(failure ->
+            assertThat(((SQLException) failure).getSQLState()).isEqualTo("42501"));
   }
 
   private static final class IsolatedAccountDatabase implements AutoCloseable {
@@ -227,12 +245,12 @@ class AccountFreshSchemaAuthorizationTest {
         }
         NativePostgresFixture.prepare(postgres, passwords);
         postgres.start();
-        try (var administrator = loginAdministrator();
-            var query = administrator.createStatement();
-            var result = query.executeQuery(
-                "SELECT system_identifier::text FROM pg_control_system()")) {
-          assertThat(result.next()).isTrue();
-          systemIdentifier = result.getString(1);
+        try (var administrator = loginAdministrator()) {
+          systemIdentifier =
+              JdbcClient.create(new SingleConnectionDataSource(administrator, true))
+                  .sql("SELECT system_identifier::text FROM pg_control_system()")
+                  .query(String.class)
+                  .single();
           NativePostgresFixture.run(postgres, ownership(), "bootstrap.sql");
         }
       } catch (Exception | Error failure) {

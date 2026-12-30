@@ -17,19 +17,15 @@ public record AccountLimitLedger(
     BigDecimal availableNotional) {
   /** Enforces non-negative amounts and the account-limit balance equation. */
   public AccountLimitLedger {
-    limitTotalNotional = nonNegative(limitTotalNotional, "limit_total_notional");
-    reservedNotional = nonNegative(reservedNotional, "reserved_notional");
-    utilizedNotional = nonNegative(utilizedNotional, "utilized_notional");
-    availableNotional = nonNegative(availableNotional, "available_notional");
+    limitTotalNotional = AccountAmounts.aggregateAmount(limitTotalNotional, "limit_total_notional");
+    reservedNotional = AccountAmounts.aggregateAmount(reservedNotional, "reserved_notional");
+    utilizedNotional = AccountAmounts.aggregateAmount(utilizedNotional, "utilized_notional");
+    availableNotional = AccountAmounts.aggregateAmount(availableNotional, "available_notional");
     if (availableNotional.compareTo(
             limitTotalNotional.subtract(reservedNotional).subtract(utilizedNotional))
         != 0) {
       throw new IllegalArgumentException(
           "available_notional must equal limit minus reserved and utilized");
     }
-  }
-
-  private static BigDecimal nonNegative(BigDecimal value, String field) {
-    return AccountAmounts.aggregateAmount(value, field);
   }
 }

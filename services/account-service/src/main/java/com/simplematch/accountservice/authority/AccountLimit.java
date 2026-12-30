@@ -24,7 +24,7 @@ public record AccountLimit(
   public static AccountLimit provisioned(
       AccountId accountId, LocalDate tradingDay, BigDecimal limitTotalNotional, long now) {
     return new AccountLimit(
-        new AccountLimitIdentity(accountId, tradingDay, "TWD"),
+        new AccountLimitIdentity(accountId, tradingDay, AccountAmounts.TWD_CURRENCY),
         new AccountLimitLedger(
             limitTotalNotional, BigDecimal.ZERO, BigDecimal.ZERO, limitTotalNotional),
         AccountLimitRevision.initial(now));

@@ -3,7 +3,7 @@ package com.simplematch.accountservice.reservation;
 import com.simplematch.accountservice.authority.AccountReservation;
 import com.simplematch.accountservice.authority.ReservationOwnership;
 import com.simplematch.accountservice.authority.ReservationStatus;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.accountservice.authority.OrderSide;
 import java.math.BigDecimal;
 import java.util.Objects;
 
@@ -45,14 +45,10 @@ public record ReservationRecord(
         reservation.terms(),
         new ReservationResponseState(
             reservation.reservedNotional(),
+            reservation.remainingQuantity(),
             reservation.lifecycle().outcome(),
             new ReservationResponseTiming(
                 reservation.createdAtUnixMs(), reservation.updatedAtUnixMs())));
-  }
-
-  /** Returns the reservation identifier for the response boundary. */
-  public String reservationId() {
-    return identity.reservationId().wireValue();
   }
 
   /** Returns the idempotent request identifier for the response boundary. */
@@ -81,13 +77,18 @@ public record ReservationRecord(
   }
 
   /** Returns the requested order side. */
-  public Side side() {
+  public OrderSide side() {
     return terms.side();
   }
 
   /** Returns the original requested quantity. */
   public long quantity() {
     return terms.quantity().value();
+  }
+
+  /** Returns the shares still remaining in the reservation lifecycle. */
+  public long remainingQuantity() {
+    return state.remainingQuantity();
   }
 
   /** Returns the optional limit price. */

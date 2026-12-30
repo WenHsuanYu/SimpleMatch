@@ -3,13 +3,11 @@ package com.simplematch.accountservice.authority;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.accountservice.authority.ReservationStatus;
 import com.simplematch.accountservice.reservation.ExecutionFill;
 import com.simplematch.accountservice.reservation.ReleaseReservationOperation;
 import com.simplematch.accountservice.reservation.ReservationTerms;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.accountservice.authority.OrderSide;
 import java.math.BigDecimal;
-import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -64,15 +62,13 @@ class ReservationLifecycleTest {
     return new ReservationTerms(
         new ReservationTerms.InstrumentSymbol("2330"),
         new ReservationTerms.VenueMic("XTAI"),
-        Side.SIDE_BUY,
+        OrderSide.BUY,
         new ReservationTerms.ReservationQuantity(10),
         new ReservationTerms.LimitPrice(new BigDecimal("100")));
   }
 
   private ExecutionFill fill(String quantity, String price) {
     return new ExecutionFill(
-        new ExecutionFill.ExecutionId(UUID.randomUUID().toString()),
-        ExecutionFill.AggregateSequence.absent(),
         new ExecutionFill.FillQuantity(Long.parseLong(quantity)),
         new ExecutionFill.FillPrice(new BigDecimal(price)));
   }

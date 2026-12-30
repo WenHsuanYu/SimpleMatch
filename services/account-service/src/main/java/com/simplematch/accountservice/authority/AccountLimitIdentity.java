@@ -15,7 +15,7 @@ public record AccountLimitIdentity(AccountId accountId, LocalDate tradingDay, St
   public AccountLimitIdentity {
     Objects.requireNonNull(accountId, "account_id");
     Objects.requireNonNull(tradingDay, "trading_day");
-    if (!"TWD".equals(currency)) {
+    if (!AccountAmounts.TWD_CURRENCY.equals(currency)) {
       throw new IllegalArgumentException("currency must be TWD");
     }
   }

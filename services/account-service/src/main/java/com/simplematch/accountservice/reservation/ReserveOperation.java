@@ -1,7 +1,7 @@
 package com.simplematch.accountservice.reservation;
 
 import com.simplematch.accountservice.authority.AccountId;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.accountservice.authority.OrderSide;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Objects;
@@ -33,10 +33,7 @@ public record ReserveOperation(
 
   /** Returns the Account reservation identity represented by this reserve command. */
   public ReservationIdentity reservationIdentity() {
-    return new ReservationIdentity(
-        new ReservationIdentity.RequestId(requestId()),
-        new ReservationIdentity.ReservationId(orderId()),
-        new ReservationIdentity.OrderId(orderId()));
+    return new ReservationIdentity(identity.requestId(), identity.orderId());
   }
 
   /** Returns the wire-compatible order identifier. */
@@ -65,7 +62,7 @@ public record ReserveOperation(
   }
 
   /** Returns the order side. */
-  public Side side() {
+  public OrderSide side() {
     return terms.side();
   }
 

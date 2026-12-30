@@ -5,7 +5,10 @@ import java.math.RoundingMode;
 
 /** Exact TWD amount validation for reservation contracts and wider account aggregates. */
 public final class AccountAmounts {
-  private static final int TWD_SCALE = 4;
+  /** Shared currency code for Phase 1 TWD accounts. */
+  public static final String TWD_CURRENCY = "TWD";
+  /** Shared decimal scale for TWD fixed-point monetary values. */
+  public static final int TWD_SCALE = 4;
   private static final int AGGREGATE_PRECISION = 38;
   private static final BigDecimal MAX_RESERVATION_AMOUNT =
       BigDecimal.valueOf(Long.MAX_VALUE, TWD_SCALE);
@@ -54,5 +57,35 @@ public final class AccountAmounts {
       throw new IllegalArgumentException(field + " exceeds aggregate range");
     }
     return normalized;
+  }
+
+  /**
+   * Requires a strictly positive reservation amount within signed-long fixed-point bounds.
+   *
+   * @param value amount in TWD
+   * @param field field name used in validation failures
+   * @return exact positive amount normalized to four decimal places
+   */
+  public static BigDecimal positiveReservationAmount(BigDecimal value, String field) {
+    final BigDecimal normalized = reservationAmount(value, field);
+    if (normalized.signum() <= 0) {
+      throw new IllegalArgumentException(field + " must be positive");
+    }
+    return normalized;
+  }
+
+  /**
+   * Encodes an exact TWD amount into signed-long fixed-point wire units.
+   *
+   * @param value exact TWD amount
+   * @return fixed-point units scaled by {@link #TWD_SCALE}
+   */
+  public static long toFixedUnits(BigDecimal value) {
+    try {
+      return value.movePointRight(TWD_SCALE).longValueExact();
+    } catch (ArithmeticException invalid) {
+      throw new IllegalStateException(
+          "reservation notional is outside the v2 fixed-point range", invalid);
+    }
   }
 }

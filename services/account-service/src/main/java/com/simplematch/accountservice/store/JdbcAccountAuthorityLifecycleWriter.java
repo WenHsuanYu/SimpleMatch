@@ -1,38 +1,57 @@
 package com.simplematch.accountservice.store;
 
 import com.simplematch.accountservice.authority.AccountAuthorityLifecycleWriter;
+import com.simplematch.accountservice.authority.AccountLifecycleEventEncoder;
 import com.simplematch.accountservice.authority.AccountLimit;
+import com.simplematch.accountservice.authority.AccountOutboxRepository;
 import com.simplematch.accountservice.authority.AccountPosition;
 import com.simplematch.accountservice.authority.AccountReservation;
-import com.simplematch.accountservice.reservation.AccountReservationInvariantException;
+import com.simplematch.accountservice.reservation.ReservationInvariantException;
 import java.util.UUID;
-import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /** JDBC adapter that persists account-authority lifecycle and idempotency state. */
 @Repository
 public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLifecycleWriter {
-  private final AccountAuthorityJdbcSupport jdbc;
+  private final JdbcAuthoritySupport jdbc;
+  private final AccountOutboxRepository outbox;
+  private final AccountLifecycleEventEncoder eventEncoder;
+
+  /** Creates the lifecycle writer with the Spring-configured JDBC support bean. */
+  @Autowired
+  JdbcAccountAuthorityLifecycleWriter(
+      JdbcAuthoritySupport jdbc,
+      AccountOutboxRepository outbox,
+      AccountLifecycleEventEncoder eventEncoder) {
+    this.jdbc = jdbc;
+    this.outbox = outbox;
+    this.eventEncoder = eventEncoder;
+  }
 
   /** Creates the lifecycle writer with the service's transaction-participating JDBC template. */
-  public JdbcAccountAuthorityLifecycleWriter(JdbcTemplate jdbcTemplate) {
-    jdbc = new AccountAuthorityJdbcSupport(jdbcTemplate);
+  public JdbcAccountAuthorityLifecycleWriter(
+      JdbcTemplate jdbcTemplate,
+      AccountOutboxRepository outbox,
+      AccountLifecycleEventEncoder eventEncoder) {
+    this(new JdbcAuthoritySupport(jdbcTemplate), outbox, eventEncoder);
   }
 
   @Override
   public void claimReservationRequest(String requestId, long claimedAtUnixMs) {
+    final UUID requestUuid = UUID.fromString(requestId);
     jdbc.update(
         "INSERT INTO account_service.reservation_request_locks "
             + "(request_id, created_at_unix_ms) VALUES (?, ?) "
             + "ON CONFLICT (request_id) DO NOTHING",
-        UUID.fromString(requestId),
+        requestUuid,
         claimedAtUnixMs);
     jdbc.queryForUpdate(
         "SELECT request_id FROM account_service.reservation_request_locks "
             + "WHERE request_id = ? FOR UPDATE",
         (rows, row) -> rows.getString("request_id"),
-        UUID.fromString(requestId));
+        requestUuid);
   }
 
   @Override
@@ -53,6 +72,34 @@ public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLife
         limit.availableNotional(),
         limit.version(),
         limit.updatedAtUnixMs());
+    outbox.insert(eventEncoder.encodeCapacity(limit));
+  }
+
+  @Override
+  public boolean insertLimitIfAbsent(AccountLimit limit) {
+    final int inserted =
+        jdbc.update(
+            """
+                        INSERT INTO account_service.account_limits (
+                          account_id, trading_day, currency, limit_total_notional,
+                          reserved_notional, utilized_notional, available_notional, version, updated_at_unix_ms)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (account_id, trading_day) DO NOTHING
+            """,
+            limit.accountIdentity().value(),
+            limit.tradingDay(),
+            limit.currency(),
+            limit.limitTotalNotional(),
+            limit.reservedNotional(),
+            limit.utilizedNotional(),
+            limit.availableNotional(),
+            limit.version(),
+            limit.updatedAtUnixMs());
+    if (inserted == 1) {
+      outbox.insert(eventEncoder.encodeCapacity(limit));
+      return true;
+    }
+    return false;
   }
 
   @Override
@@ -75,23 +122,43 @@ public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLife
   }
 
   @Override
+  public boolean insertPositionIfAbsent(AccountPosition position) {
+    return jdbc.update(
+            """
+                        INSERT INTO account_service.account_positions (
+                          account_id, symbol, long_qty, short_qty, reserved_long_qty, reserved_short_qty,
+                          version, updated_at_unix_ms)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (account_id, symbol) DO NOTHING
+            """,
+            position.accountIdentity().value(),
+            position.symbol(),
+            position.longQuantity(),
+            position.shortQuantity(),
+            position.reservedLongQuantity(),
+            position.reservedShortQuantity(),
+            position.version(),
+            position.updatedAtUnixMs())
+        == 1;
+  }
+
+  @Override
   public void insertReservation(AccountReservation reservation) {
     jdbc.update(
         """
                         INSERT INTO account_service.account_reservations (
-                          reservation_id, request_id, order_id, account_id, trading_day, symbol, venue_mic, side, quantity, limit_price,
+                          request_id, order_id, account_id, trading_day, symbol, venue_mic, side, quantity, limit_price,
                           reserved_notional, status, reason_code, reason_text, created_at_unix_ms, updated_at_unix_ms,
                           remaining_quantity, filled_quantity, version)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        reservation.identity().reservationId().value(),
         reservation.identity().requestId().value(),
         reservation.identity().orderId().value(),
         reservation.accountIdentity().value(),
         reservation.tradingDay(),
         reservation.symbol(),
         reservation.venueMic(),
-        reservation.side().name(),
+        reservation.side().wireName(),
         reservation.quantity(),
         reservation.limitPrice(),
         reservation.reservedNotional(),
@@ -103,15 +170,20 @@ public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLife
         reservation.remainingQuantity(),
         reservation.filledQuantity(),
         reservation.version());
+    outbox.insert(
+        eventEncoder.encodeReservation(
+            reservation, reservation.reasonCode(), reservation.updatedAtUnixMs()));
   }
 
   @Override
   public void updateLimit(AccountLimit limit, long expectedVersion) {
     updateExactlyOne(
-        "UPDATE account_service.account_limits SET reserved_notional = ?, utilized_notional = ?, "
+        "UPDATE account_service.account_limits SET limit_total_notional = ?, "
+            + "reserved_notional = ?, utilized_notional = ?, "
             + "available_notional = ?, version = ?, updated_at_unix_ms = ? "
             + "WHERE account_id = ? "
             + "AND trading_day = ? AND version = ?",
+        limit.limitTotalNotional(),
         limit.reservedNotional(),
         limit.utilizedNotional(),
         limit.availableNotional(),
@@ -120,6 +192,7 @@ public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLife
         limit.accountIdentity().value(),
         limit.tradingDay(),
         expectedVersion);
+    outbox.insert(eventEncoder.encodeCapacity(limit));
   }
 
   @Override
@@ -145,7 +218,7 @@ public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLife
         "UPDATE account_service.account_reservations "
             + "SET remaining_quantity = ?, filled_quantity = ?, reserved_notional = ?, status = ?, "
             + "reason_code = ?, reason_text = ?, version = ?, updated_at_unix_ms = ? "
-            + "WHERE reservation_id = ? AND version = ?",
+            + "WHERE request_id = ? AND version = ?",
         reservation.remainingQuantity(),
         reservation.filledQuantity(),
         reservation.reservedNotional(),
@@ -154,38 +227,16 @@ public class JdbcAccountAuthorityLifecycleWriter implements AccountAuthorityLife
         reservation.reasonText(),
         reservation.version(),
         reservation.updatedAtUnixMs(),
-        reservation.identity().reservationId().value(),
+        reservation.identity().requestId().value(),
         expectedVersion);
-  }
-
-  @Override
-  public boolean claimInbox(
-      String consumerName,
-      String eventId,
-      String aggregateId,
-      Long aggregateSequence,
-      long receivedAt) {
-    final String insert =
-        "INSERT INTO account_service.inbox "
-            + "(consumer_name, event_id, aggregate_id, aggregate_sequence, "
-            + "received_at_unix_ms) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
-    try {
-      return jdbc.update(
-              insert,
-              consumerName,
-              UUID.fromString(eventId),
-              aggregateId,
-              aggregateSequence,
-              receivedAt)
-          == 1;
-    } catch (DuplicateKeyException duplicate) {
-      return false;
-    }
+    outbox.insert(
+        eventEncoder.encodeReservation(
+            reservation, reservation.reasonCode(), reservation.updatedAtUnixMs()));
   }
 
   private void updateExactlyOne(String sql, Object... arguments) {
     if (jdbc.update(sql, arguments) != 1) {
-      throw new AccountReservationInvariantException(
+      throw new ReservationInvariantException(
           "account authority optimistic version conflict");
     }
   }

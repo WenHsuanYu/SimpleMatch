@@ -1,13 +1,13 @@
 package com.simplematch.accountservice.reservation;
 
+import com.simplematch.accountservice.authority.RequestId;
+import com.simplematch.accountservice.authority.OrderId;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.simplematch.accountservice.authority.AccountId;
 import com.simplematch.accountservice.authority.AccountReservation;
 import com.simplematch.accountservice.authority.ReservationOutcome;
-import com.simplematch.accountservice.authority.ReservationOwnership;
 import com.simplematch.accountservice.authority.ReservationStatus;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.accountservice.authority.OrderSide;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import org.junit.jupiter.api.DisplayName;
@@ -21,18 +21,18 @@ class ReservationRecordTest {
   void projectsAuthoritativeReservation() {
     final AccountReservation authoritative =
         AccountReservation.accepted(
-            new ReservationIdentity(
-                new ReservationIdentity.RequestId("00000000-0000-0000-0000-000000000011"),
-                new ReservationIdentity.ReservationId("00000000-0000-0000-0000-000000000012"),
-                new ReservationIdentity.OrderId("00000000-0000-0000-0000-000000000013")),
-            new ReservationOwnership(AccountId.parse(ACCOUNT_ID)),
-            new ReservationTerms(
-                new ReservationTerms.InstrumentSymbol("2330"),
-                new ReservationTerms.VenueMic("XTAI"),
-                Side.SIDE_BUY,
-                new ReservationTerms.ReservationQuantity(10),
-                new ReservationTerms.LimitPrice(new BigDecimal("100"))),
-            LocalDate.of(2026, 7, 28),
+            new ReserveOperation(
+                new ReservationRequestIdentity(
+                    new RequestId("00000000-0000-0000-0000-000000000011"),
+                    new OrderId("00000000-0000-0000-0000-000000000011"),
+                    new ReservationRequestIdentity.AccountId(ACCOUNT_ID)),
+                new ReservationTerms(
+                    new ReservationTerms.InstrumentSymbol("2330"),
+                    new ReservationTerms.VenueMic("XTAI"),
+                    OrderSide.BUY,
+                    new ReservationTerms.ReservationQuantity(10),
+                    new ReservationTerms.LimitPrice(new BigDecimal("100"))),
+                LocalDate.of(2026, 7, 28)),
             new BigDecimal("1000"),
             100L);
 
@@ -45,12 +45,12 @@ class ReservationRecordTest {
     assertThat(response.state().timing().createdAtUnixMs()).isEqualTo(100L);
     assertThat(response.state().timing().updatedAtUnixMs()).isEqualTo(100L);
     assertThat(response.requestId()).isEqualTo("00000000-0000-0000-0000-000000000011");
-    assertThat(response.reservationId()).isEqualTo("00000000-0000-0000-0000-000000000012");
-    assertThat(response.orderId()).isEqualTo("00000000-0000-0000-0000-000000000013");
+    assertThat(response.orderId()).isEqualTo("00000000-0000-0000-0000-000000000011");
     assertThat(response.accountId()).isEqualTo(ACCOUNT_ID);
     assertThat(response.symbol()).isEqualTo("2330");
-    assertThat(response.side()).isEqualTo(Side.SIDE_BUY);
+    assertThat(response.side()).isEqualTo(OrderSide.BUY);
     assertThat(response.quantity()).isEqualTo(10L);
+    assertThat(response.remainingQuantity()).isEqualTo(10L);
     assertThat(response.limitPrice()).isEqualByComparingTo("100");
     assertThat(response.reservedNotional()).isEqualByComparingTo("1000");
     assertThat(response.status()).isEqualTo(ReservationStatus.RESERVATION_STATUS_ACCEPTED);

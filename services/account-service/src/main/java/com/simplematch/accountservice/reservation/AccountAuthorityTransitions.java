@@ -2,30 +2,43 @@ package com.simplematch.accountservice.reservation;
 
 import com.simplematch.accountservice.authority.AccountAuthorityLifecycleWriter;
 import com.simplematch.accountservice.authority.AccountAuthorityReader;
+import com.simplematch.accountservice.authority.AccountId;
 import com.simplematch.accountservice.authority.AccountLimit;
 import com.simplematch.accountservice.authority.AccountLimitLedger;
 import com.simplematch.accountservice.authority.AccountPosition;
 import com.simplematch.accountservice.authority.AccountPositionInventory;
 import com.simplematch.accountservice.authority.AccountReservation;
-import com.simplematch.accountservice.authority.ReservationStatus;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.accountservice.authority.OrderSide;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /** Applies authoritative balance changes within the reservation transaction. */
 final class AccountAuthorityTransitions {
-  private AccountAuthorityTransitions() {}
+  private final AccountAuthorityReader authorityReader;
+  private final AccountAuthorityLifecycleWriter authorityWriter;
 
-  static boolean reserve(
+  AccountAuthorityTransitions(
       AccountAuthorityReader authorityReader,
-      AccountAuthorityLifecycleWriter authorityWriter,
-      ReserveOperation operation,
-      LocalDate tradingDay,
-      BigDecimal notional,
-      long now) {
-    if (operation.side() == Side.SIDE_BUY) {
+      AccountAuthorityLifecycleWriter authorityWriter) {
+    this.authorityReader = authorityReader;
+    this.authorityWriter = authorityWriter;
+  }
+
+  boolean reserve(ReserveOperation operation, BigDecimal notional, long now) {
+    if (authorityReader.hasUnresolvedCrossDayReservations(
+        operation.accountIdentity(), operation.tradingDay())) {
+      throw new ReservationInvariantException(
+          "unresolved prior-day reservation prevents trading-day reservation");
+    }
+    if (authorityReader.hasNewerDayReservation(
+        operation.accountIdentity(), operation.tradingDay())) {
+      throw new ReservationInvariantException(
+          "stale prior trading-day reservation refused after newer trading-day activity");
+    }
+    if (operation.side() == OrderSide.BUY) {
       final AccountLimit limit =
-          authorityReader.findLimitForUpdate(operation.accountIdentity(), tradingDay).orElse(null);
+          resolveOrInitializeLimitForUpdate(
+              operation.accountIdentity(), operation.tradingDay(), now);
       if (limit == null || limit.availableNotional().compareTo(notional) < 0) {
         return false;
       }
@@ -60,26 +73,25 @@ final class AccountAuthorityTransitions {
     return true;
   }
 
-  static void releaseCancelledAuthority(
-      AccountAuthorityReader authorityReader,
-      AccountAuthorityLifecycleWriter authorityWriter,
-      AccountReservation reservation,
-      long now) {
-    if (reservation.side() == Side.SIDE_BUY) {
+  void releaseCancelledAuthority(AccountReservation reservation, long now) {
+    if (reservation.side() == OrderSide.BUY) {
       final AccountLimit limit =
           authorityReader
               .findLimitForUpdate(reservation.accountIdentity(), reservation.tradingDay())
               .orElseThrow(
                   () ->
-                      new AccountReservationInvariantException("account limit is not provisioned"));
+                      new ReservationInvariantException("account limit is not provisioned"));
+      final BigDecimal nextReserved =
+          limit.reservedNotional().subtract(reservation.reservedNotional());
+      if (nextReserved.signum() < 0) {
+        throw new ReservationInvariantException(
+            "account limit reserved notional would become negative on release");
+      }
       final AccountLimit changed =
           limit.withLedger(
               new AccountLimitLedger(
                   limit.limitTotalNotional(),
-                  limit
-                      .reservedNotional()
-                      .subtract(reservation.reservedNotional())
-                      .max(BigDecimal.ZERO),
+                  nextReserved,
                   limit.utilizedNotional(),
                   limit.availableNotional().add(reservation.reservedNotional())),
               limit.revision().next(now));
@@ -90,9 +102,12 @@ final class AccountAuthorityTransitions {
         authorityReader
             .findPositionForUpdate(reservation.accountIdentity(), reservation.symbol())
             .orElseThrow(
-                () -> new AccountReservationInvariantException("position is not provisioned"));
-    final long released =
-        Math.min(position.reservedLongQuantity(), reservation.remainingQuantity());
+                () -> new ReservationInvariantException("position is not provisioned"));
+    final long released = reservation.remainingQuantity();
+    if (position.reservedLongQuantity() < released) {
+      throw new ReservationInvariantException(
+          "position reserved long quantity is insufficient for release");
+    }
     final AccountPosition changed =
         position.withInventory(
             new AccountPositionInventory(
@@ -104,25 +119,25 @@ final class AccountAuthorityTransitions {
     authorityWriter.updatePosition(changed, position.version());
   }
 
-  static void applyFilledAuthority(
-      AccountAuthorityReader authorityReader,
-      AccountAuthorityLifecycleWriter authorityWriter,
-      AccountReservation reservation,
-      ExecutionFill fill,
-      BigDecimal releasedNotional,
-      long now) {
-    if (reservation.side() == Side.SIDE_BUY) {
+  void applyFilledAuthority(
+      AccountReservation reservation, ExecutionFill fill, BigDecimal releasedNotional, long now) {
+    if (reservation.side() == OrderSide.BUY) {
       final AccountLimit limit =
           authorityReader
               .findLimitForUpdate(reservation.accountIdentity(), reservation.tradingDay())
               .orElseThrow(
                   () ->
-                      new AccountReservationInvariantException("account limit is not provisioned"));
+                      new ReservationInvariantException("account limit is not provisioned"));
+      final BigDecimal nextReserved = limit.reservedNotional().subtract(releasedNotional);
+      if (nextReserved.signum() < 0) {
+        throw new ReservationInvariantException(
+            "account limit reserved notional would become negative on fill");
+      }
       final AccountLimit changed =
           limit.withLedger(
               new AccountLimitLedger(
                   limit.limitTotalNotional(),
-                  limit.reservedNotional().subtract(releasedNotional).max(BigDecimal.ZERO),
+                  nextReserved,
                   limit.utilizedNotional().add(fill.notional()),
                   limit.availableNotional().add(releasedNotional).subtract(fill.notional())),
               limit.revision().next(now));
@@ -131,7 +146,7 @@ final class AccountAuthorityTransitions {
           authorityReader
               .findPositionForUpdate(reservation.accountIdentity(), reservation.symbol())
               .orElseThrow(
-                  () -> new AccountReservationInvariantException("position is not provisioned"));
+                  () -> new ReservationInvariantException("position is not provisioned"));
       final AccountPosition changedPosition =
           position.withInventory(
               new AccountPositionInventory(
@@ -147,8 +162,12 @@ final class AccountAuthorityTransitions {
         authorityReader
             .findPositionForUpdate(reservation.accountIdentity(), reservation.symbol())
             .orElseThrow(
-                () -> new AccountReservationInvariantException("position is not provisioned"));
-    final long released = Math.min(position.reservedLongQuantity(), fill.quantity().value());
+                () -> new ReservationInvariantException("position is not provisioned"));
+    final long released = fill.quantity().value();
+    if (position.reservedLongQuantity() < released || position.longQuantity() < released) {
+      throw new ReservationInvariantException(
+          "position quantity is insufficient for fill");
+    }
     final AccountPosition changed =
         position.withInventory(
             new AccountPositionInventory(
@@ -160,17 +179,34 @@ final class AccountAuthorityTransitions {
     authorityWriter.updatePosition(changed, position.version());
   }
 
-  static void validateFill(
-      AccountReservation reservation, ReservationIdentity identity, ExecutionFill fill) {
-    if (!reservation.requestId().equals(identity.requestId().wireValue())
-        || !reservation.orderId().equals(identity.orderId().wireValue())) {
-      throw new IllegalArgumentException("reservation identity does not match fill");
+  /**
+   * Locks today's limit row or initializes it once from the latest strictly prior approved limit
+   * (never from prior available notional, future dates, or a synthetic default).
+   */
+  private AccountLimit resolveOrInitializeLimitForUpdate(
+      AccountId accountId, LocalDate tradingDay, long now) {
+    final AccountLimit current =
+        authorityReader.findLimitForUpdate(accountId, tradingDay).orElse(null);
+    if (current != null) {
+      return current;
     }
-    if (reservation.status() != ReservationStatus.RESERVATION_STATUS_ACCEPTED) {
-      throw new IllegalArgumentException("reservation is not active");
+    final AccountLimit prior =
+        authorityReader.findLatestPriorLimit(accountId, tradingDay).orElse(null);
+    if (prior == null) {
+      return null;
     }
-    if (fill.quantity().value() > reservation.remainingQuantity()) {
-      throw new IllegalArgumentException("fill quantity exceeds remaining reservation quantity");
+    if (authorityReader.hasReservedPositionQuantity(accountId)) {
+      throw new ReservationInvariantException(
+          "lingering reserved position quantity prevents new trading-day limit initialization");
     }
+    final AccountLimit created =
+        AccountLimit.provisioned(accountId, tradingDay, prior.limitTotalNotional(), now);
+    authorityWriter.insertLimitIfAbsent(created);
+    return authorityReader
+        .findLimitForUpdate(accountId, tradingDay)
+        .orElseThrow(
+            () ->
+                new ReservationInvariantException(
+                    "initialized daily account limit disappeared before locking"));
   }
 }

@@ -3,7 +3,7 @@ package com.simplematch.accountservice.store;
 import com.simplematch.accountservice.authority.AccountLifecycleOutbox;
 import com.simplematch.accountservice.authority.AccountOutboxRepository;
 import java.sql.Timestamp;
-import lombok.NonNull;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class JdbcAccountOutboxRepository implements AccountOutboxRepository {
-  @NonNull private final JdbcTemplate jdbcTemplate;
+  private final JdbcTemplate jdbcTemplate;
 
   @Override
   public void insert(AccountLifecycleOutbox event) {
@@ -33,6 +33,6 @@ public class JdbcAccountOutboxRepository implements AccountOutboxRepository {
         event.aggregateReference().aggregateType(),
         event.aggregateReference().aggregateId(),
         event.createdAtUnixMs(),
-        Timestamp.from(java.time.Instant.ofEpochMilli(event.createdAtUnixMs())));
+        Timestamp.from(Instant.ofEpochMilli(event.createdAtUnixMs())));
   }
 }

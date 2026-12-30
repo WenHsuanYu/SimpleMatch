@@ -94,9 +94,12 @@ public record ReservationLifecycle(
     if (terms.limitPrice().value() == null) {
       return BigDecimal.ZERO;
     }
-    return allocation
-        .reservedNotional()
-        .min(terms.limitPrice().value().multiply(BigDecimal.valueOf(fill.quantity().value())));
+    final BigDecimal requested =
+        terms.limitPrice().value().multiply(BigDecimal.valueOf(fill.quantity().value()));
+    if (requested.compareTo(allocation.reservedNotional()) > 0) {
+      throw new IllegalStateException("fill release exceeds reserved notional");
+    }
+    return requested;
   }
 
   /**

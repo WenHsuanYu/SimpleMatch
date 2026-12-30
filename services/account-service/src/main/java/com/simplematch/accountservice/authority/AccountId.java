@@ -12,13 +12,18 @@ public record AccountId(UUID value) {
 
   /** Parses the canonical UUID representation used at service boundaries. */
   public static AccountId parse(String raw) {
+    return new AccountId(parseUuid(raw, "account_id"));
+  }
+
+  /** Parses a required canonical UUID string for Account boundary identities. */
+  public static UUID parseUuid(String raw, String fieldName) {
     if (raw == null || raw.isBlank()) {
-      throw new IllegalArgumentException("account_id is required");
+      throw new IllegalArgumentException(fieldName + " is required");
     }
     try {
-      return new AccountId(UUID.fromString(raw));
+      return UUID.fromString(raw);
     } catch (IllegalArgumentException invalid) {
-      throw new IllegalArgumentException("account_id must be a UUID", invalid);
+      throw new IllegalArgumentException(fieldName + " must be a UUID", invalid);
     }
   }
 

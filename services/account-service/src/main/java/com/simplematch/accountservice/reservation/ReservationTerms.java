@@ -1,7 +1,7 @@
 package com.simplematch.accountservice.reservation;
 
 import com.simplematch.accountservice.authority.AccountAmounts;
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.accountservice.authority.OrderSide;
 import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Objects;
@@ -21,7 +21,7 @@ import java.util.Objects;
 public record ReservationTerms(
     InstrumentSymbol symbol,
     VenueMic venueMic,
-    Side side,
+    OrderSide side,
     ReservationQuantity quantity,
     LimitPrice limitPrice) {
   /** Requires valid reservation terms. */
@@ -31,7 +31,7 @@ public record ReservationTerms(
     Objects.requireNonNull(side, "side");
     Objects.requireNonNull(quantity, "quantity");
     Objects.requireNonNull(limitPrice, "limitPrice");
-    if (side != Side.SIDE_BUY && side != Side.SIDE_SELL) {
+    if (side != OrderSide.BUY && side != OrderSide.SELL) {
       throw new IllegalArgumentException("side must be specified");
     }
     if (limitPrice.isPresent()) {
@@ -90,8 +90,7 @@ public record ReservationTerms(
     /** Requires a positive value when a price is present. */
     public LimitPrice {
       if (value != null) {
-        value = requirePositive(value, "limit_price");
-        value = AccountAmounts.reservationAmount(value, "limit_price");
+        value = AccountAmounts.positiveReservationAmount(value, "limit_price");
       }
     }
 
@@ -104,13 +103,6 @@ public record ReservationTerms(
     public boolean isPresent() {
       return value != null;
     }
-  }
-
-  private static BigDecimal requirePositive(BigDecimal value, String fieldName) {
-    if (value == null || value.signum() <= 0) {
-      throw new IllegalArgumentException(fieldName + " must be positive");
-    }
-    return value;
   }
 
   private static boolean sameDecimal(BigDecimal left, BigDecimal right) {

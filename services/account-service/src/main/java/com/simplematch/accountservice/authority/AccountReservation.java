@@ -5,7 +5,6 @@ import com.simplematch.accountservice.reservation.ReleaseReservationOperation;
 import com.simplematch.accountservice.reservation.ReservationIdentity;
 import com.simplematch.accountservice.reservation.ReservationTerms;
 import com.simplematch.accountservice.reservation.ReserveOperation;
-import com.simplematch.contracts.common.v2.Side;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Objects;
@@ -37,41 +36,31 @@ public record AccountReservation(
 
   /** Creates an accepted reservation with all requested authority held. */
   public static AccountReservation accepted(
-      ReservationIdentity identity,
-      ReservationOwnership ownership,
-      ReservationTerms terms,
-      LocalDate tradingDay,
-      BigDecimal reservedNotional,
-      long now) {
+      ReserveOperation operation, BigDecimal reservedNotional, long now) {
+    Objects.requireNonNull(operation, "operation");
     return new AccountReservation(
-        identity,
-        ownership,
-        terms,
-        tradingDay,
-        ReservationLifecycle.accepted(terms, reservedNotional, now));
+        operation.reservationIdentity(),
+        new ReservationOwnership(operation.accountIdentity()),
+        operation.terms(),
+        operation.tradingDay(),
+        ReservationLifecycle.accepted(operation.terms(), reservedNotional, now));
   }
 
   /** Creates a rejected reservation without changing account balances. */
   public static AccountReservation rejected(
-      ReservationIdentity identity,
-      ReservationOwnership ownership,
-      ReservationTerms terms,
-      LocalDate tradingDay,
-      String reasonCode,
-      String reasonText,
-      long now) {
+      ReserveOperation operation, RejectionReason reason, long now) {
+    Objects.requireNonNull(operation, "operation");
+    Objects.requireNonNull(reason, "reason");
     return new AccountReservation(
-        identity,
-        ownership,
-        terms,
-        tradingDay,
-        ReservationLifecycle.rejected(terms, reasonCode, reasonText, now));
+        operation.reservationIdentity(),
+        new ReservationOwnership(operation.accountIdentity()),
+        operation.terms(),
+        operation.tradingDay(),
+        ReservationLifecycle.rejected(operation.terms(), reason.code(), reason.text(), now));
   }
 
-  /** Returns the reservation identifier for persistence and external responses. */
-  public String reservationId() {
-    return identity.reservationId().wireValue();
-  }
+  /** Machine-readable code and human-readable detail for a rejected reservation. */
+  public record RejectionReason(String code, String text) {}
 
   /** Returns the idempotent request identifier. */
   public String requestId() {
@@ -104,7 +93,7 @@ public record AccountReservation(
   }
 
   /** Returns the requested order side. */
-  public Side side() {
+  public OrderSide side() {
     return terms.side();
   }
 
