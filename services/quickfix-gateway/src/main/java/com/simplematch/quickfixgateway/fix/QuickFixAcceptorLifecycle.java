@@ -1,9 +1,12 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.quickfixgateway.config.QuickFixGatewayRuntime;
+import com.simplematch.quickfixgateway.config.GatewayRuntime;
+import com.simplematch.quickfixgateway.wal.FixSessionIdentity;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Iterator;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.jspecify.annotations.NonNull;
@@ -23,9 +26,10 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
   private static final Logger LOGGER = LoggerFactory.getLogger(QuickFixAcceptorLifecycle.class);
 
   private final QuickFixApplicationAdapter application;
-  private final QuickFixGatewayRuntime runtime;
+  private final GatewayRuntime runtime;
   private final QuickFixAcceptorFactory acceptorFactory;
   private final Properties variables;
+  private final Runnable beforeStart;
 
   private final AtomicBoolean running = new AtomicBoolean();
   private SocketAcceptor acceptor;
@@ -33,33 +37,67 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
   /** Creates an acceptor lifecycle using JDBC-backed QuickFIX state and runtime paths. */
   public QuickFixAcceptorLifecycle(
       QuickFixApplicationAdapter application,
-      QuickFixGatewayRuntime runtime,
+      GatewayRuntime runtime,
       QuickFixAcceptorFactory acceptorFactory) {
-    this(application, runtime, acceptorFactory, new Properties());
+    this(builder(application, runtime, acceptorFactory));
   }
 
-  /**
-   * Creates a lifecycle with secret variables for the explicitly configured FIX TLS stores.
-   *
-   * @param application authenticated FIX callback adapter
-   * @param runtime runtime paths and process identity
-   * @param acceptorFactory JDBC-backed acceptor factory
-   * @param variables whitelisted TLS password variables resolved in the configuration
-   */
-  public QuickFixAcceptorLifecycle(
-      QuickFixApplicationAdapter application,
-      QuickFixGatewayRuntime runtime,
-      QuickFixAcceptorFactory acceptorFactory,
-      Properties variables) {
-    this.application = application;
-    this.runtime = runtime;
-    this.acceptorFactory = acceptorFactory;
+  private QuickFixAcceptorLifecycle(Builder builder) {
+    this.application = builder.application;
+    this.runtime = builder.runtime;
+    this.acceptorFactory = builder.acceptorFactory;
     this.variables = new Properties();
-    this.variables.putAll(variables);
+    this.variables.putAll(builder.variables);
+    this.beforeStart = builder.beforeStart;
+  }
+
+  /** Starts a builder with the required callback adapter, runtime paths, and acceptor factory. */
+  public static Builder builder(
+      QuickFixApplicationAdapter application,
+      GatewayRuntime runtime,
+      QuickFixAcceptorFactory acceptorFactory) {
+    return new Builder(application, runtime, acceptorFactory);
+  }
+
+  /** Configures optional TLS password variables and pre-start hooks. */
+  public static final class Builder {
+    private final QuickFixApplicationAdapter application;
+    private final GatewayRuntime runtime;
+    private final QuickFixAcceptorFactory acceptorFactory;
+    private Properties variables = new Properties();
+    private Runnable beforeStart = () -> {};
+
+    private Builder(
+        QuickFixApplicationAdapter application,
+        GatewayRuntime runtime,
+        QuickFixAcceptorFactory acceptorFactory) {
+      this.application = application;
+      this.runtime = Objects.requireNonNull(runtime, "runtime");
+      this.acceptorFactory = Objects.requireNonNull(acceptorFactory, "acceptorFactory");
+    }
+
+    /** Supplies whitelisted TLS password variables resolved in QuickFIX/J configuration. */
+    public Builder variables(Properties variables) {
+      final Properties copy = new Properties();
+      copy.putAll(Objects.requireNonNull(variables, "variables"));
+      this.variables = copy;
+      return this;
+    }
+
+    /** Registers a hook executed after config validation and before opening the FIX socket. */
+    public Builder beforeStart(Runnable beforeStart) {
+      this.beforeStart = Objects.requireNonNull(beforeStart, "beforeStart");
+      return this;
+    }
+
+    /** Creates the configured QuickFIX/J acceptor lifecycle. */
+    public QuickFixAcceptorLifecycle build() {
+      return new QuickFixAcceptorLifecycle(this);
+    }
   }
 
   @Override
-  public void start() {
+  public synchronized void start() {
     if (running.get()) {
       return;
     }
@@ -68,21 +106,31 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
       final SessionSettings settings = new SessionSettings(inputStream, variables);
       validateSessionIdentities(settings);
       validateSecureTransport(settings);
+      beforeStart.run();
       if (LOGGER.isInfoEnabled()) {
         LOGGER.info("Gateway starts the FIX acceptor. config={}", runtime.quickfixConfigPath());
       }
 
-      acceptor = acceptorFactory.create(application, settings);
-      acceptor.start();
+      final SocketAcceptor created = acceptorFactory.create(application, settings);
+      acceptor = created;
+      try {
+        created.start();
+      } catch (Exception startFailure) {
+        acceptor = null;
+        try {
+          created.stop();
+        } catch (RuntimeException stopFailure) {
+          startFailure.addSuppressed(stopFailure);
+        }
+        throw startFailure;
+      }
       running.set(true);
       if (LOGGER.isInfoEnabled()) {
         LOGGER.info(
-            "Gateway started the FIX acceptor. env={} owner_id={} quickfix_cfg={} wal={}"
-                + " store=jdbc",
+            "Gateway started the FIX acceptor. env={} owner_id={} quickfix_cfg={} store=jdbc",
             runtime.env(),
             runtime.ownerId(),
-            runtime.quickfixConfigPath(),
-            runtime.walPath());
+            runtime.quickfixConfigPath());
       }
     } catch (Exception e) {
       throw new IllegalStateException("Gateway could not start the QuickFIX/J acceptor", e);
@@ -117,7 +165,7 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
   private static void requireTlsStore(SessionSettings settings, SessionID session, String name)
       throws ConfigError {
     final String value = requireTlsSetting(settings, session, name);
-    final var path = java.nio.file.Path.of(value);
+    final Path path = Path.of(value);
     if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
       throw new IllegalArgumentException("FIX " + name + " must name a readable regular file");
     }
@@ -136,47 +184,27 @@ public final class QuickFixAcceptorLifecycle implements SmartLifecycle {
   private static void validateSessionIdentities(SessionSettings settings) {
     final Iterator<SessionID> sessions = settings.sectionIterator();
     while (sessions.hasNext()) {
-      final SessionID session = sessions.next();
-      // Capacities belong to the Gateway-owned QuickFIX/J component columns, not FIX limits.
-      validateRequiredComponent(session.getBeginString(), "BeginString", 8);
-      validateRequiredComponent(session.getSenderCompID(), "SenderCompID", 64);
-      validateRequiredComponent(session.getTargetCompID(), "TargetCompID", 64);
-      validateComponent(session.getSenderSubID(), "SenderSubID", 64);
-      validateComponent(session.getSenderLocationID(), "SenderLocationID", 64);
-      validateComponent(session.getTargetSubID(), "TargetSubID", 64);
-      validateComponent(session.getTargetLocationID(), "TargetLocationID", 64);
-      validateComponent(session.getSessionQualifier(), "SessionQualifier", 64);
-    }
-  }
-
-  private static void validateRequiredComponent(String value, String name, int capacity) {
-    if (value.isEmpty()) {
-      throw new IllegalArgumentException(name + " must not be empty");
-    }
-    validateComponent(value, name, capacity);
-  }
-
-  private static void validateComponent(String value, String name, int capacity) {
-    if (value.codePointCount(0, value.length()) > capacity) {
-      throw new IllegalArgumentException(
-          name + " must contain at most " + capacity + " characters");
+      FixSessionIdentity.requireAcceptorSession(sessions.next());
     }
   }
 
   @Override
-  public void stop() {
+  public synchronized void stop() {
     if (!running.get()) {
       return;
     }
 
-    if (acceptor != null) {
-      try {
-        acceptor.stop();
-      } finally {
-        acceptor = null;
+    try {
+      if (acceptor != null) {
+        try {
+          acceptor.stop();
+        } finally {
+          acceptor = null;
+        }
       }
+    } finally {
+      running.set(false);
     }
-    running.set(false);
     if (LOGGER.isInfoEnabled()) {
       LOGGER.info("Gateway stopped the FIX acceptor. owner_id={}", runtime.ownerId());
     }

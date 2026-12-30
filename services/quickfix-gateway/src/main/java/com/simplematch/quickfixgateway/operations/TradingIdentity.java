@@ -9,27 +9,41 @@ package com.simplematch.quickfixgateway.operations;
  */
 public record TradingIdentity(
     String tradingSessionId,
-    String artifactId,
-    String artifactContentSha256,
-    int commandSchemaVersion,
-    int eventSchemaVersion,
+    ArtifactDescriptor artifact,
+    SchemaVersions schemas,
     String matchingAlgorithmVersion,
     String matchingImageIdentity) {
   /** Validates the identity fields reported by an infrastructure adapter. */
   public TradingIdentity {
     tradingSessionId =
         OperationalStatusValidation.requiredText(tradingSessionId, "tradingSessionId");
-    artifactId = OperationalStatusValidation.requiredText(artifactId, "artifactId");
-    artifactContentSha256 =
-        OperationalStatusValidation.requiredText(artifactContentSha256, "artifactContentSha256");
-    commandSchemaVersion =
-        OperationalStatusValidation.positive(commandSchemaVersion, "commandSchemaVersion");
-    eventSchemaVersion =
-        OperationalStatusValidation.positive(eventSchemaVersion, "eventSchemaVersion");
+    artifact = OperationalStatusValidation.required(artifact, "artifact");
+    schemas = OperationalStatusValidation.required(schemas, "schemas");
     matchingAlgorithmVersion =
         OperationalStatusValidation.requiredText(
             matchingAlgorithmVersion, "matchingAlgorithmVersion");
     matchingImageIdentity =
         OperationalStatusValidation.requiredText(matchingImageIdentity, "matchingImageIdentity");
+  }
+
+  /** Identifies the approved market-reference artifact and its SHA-256 content digest. */
+  public record ArtifactDescriptor(String id, String contentSha256) {
+    /** Validates nonblank artifact identity and digest. */
+    public ArtifactDescriptor {
+      id = OperationalStatusValidation.requiredText(id, "artifact.id");
+      contentSha256 =
+          OperationalStatusValidation.requiredText(contentSha256, "artifact.contentSha256");
+    }
+  }
+
+  /** Pairs the command and event wire schema versions agreed on for a trading session. */
+  public record SchemaVersions(int commandSchemaVersion, int eventSchemaVersion) {
+    /** Validates positive command and event schema versions. */
+    public SchemaVersions {
+      commandSchemaVersion =
+          OperationalStatusValidation.positive(commandSchemaVersion, "commandSchemaVersion");
+      eventSchemaVersion =
+          OperationalStatusValidation.positive(eventSchemaVersion, "eventSchemaVersion");
+    }
   }
 }

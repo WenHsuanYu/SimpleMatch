@@ -1,35 +1,29 @@
 package com.simplematch.quickfixgateway.wal;
 
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
+import com.simplematch.quickfixgateway.domain.OrderSide;
+import com.simplematch.quickfixgateway.domain.OrderType;
+import com.simplematch.quickfixgateway.domain.TimeInForce;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Represents one semantic, gateway-local durable inbound FIX command. */
 public record WalRecord(
     WalMetadata metadata,
     FixSessionIdentity session,
     WalOrderReference orderReference,
-    WalCommand command,
-    RawFixMessage rawFixMessage) {
+    WalCommand command) {
   /** Requires all semantic WAL components. */
   public WalRecord {
     Objects.requireNonNull(metadata, "metadata");
     Objects.requireNonNull(session, "session");
     Objects.requireNonNull(orderReference, "orderReference");
     Objects.requireNonNull(command, "command");
-    Objects.requireNonNull(rawFixMessage, "rawFixMessage");
     if (command instanceof WalCommand.NewOrder && !orderReference.origClOrdId().isEmpty()) {
       throw new IllegalArgumentException("new order must not have orig_cl_ord_id");
     }
     if (command instanceof WalCommand.Cancel && orderReference.origClOrdId().isEmpty()) {
       throw new IllegalArgumentException("cancel must have orig_cl_ord_id");
     }
-  }
-
-  /** Returns the persisted schema version. */
-  public String schemaVersion() {
-    return metadata.schemaVersion();
   }
 
   /** Returns the durable record identity. */
@@ -47,11 +41,6 @@ public record WalRecord(
     return metadata.sourceService();
   }
 
-  /** Returns the original FIX text retained by the WAL. */
-  public String rawFix() {
-    return rawFixMessage.value();
-  }
-
   /** Returns the FIX sender CompID. */
   public String senderCompId() {
     return session.senderCompId();
@@ -60,11 +49,6 @@ public record WalRecord(
   /** Returns the FIX target CompID. */
   public String targetCompId() {
     return session.targetCompId();
-  }
-
-  /** Returns the FIX message type represented by the command variant. */
-  public String messageType() {
-    return command.messageType();
   }
 
   /** Returns the durable FIX-facing order identity. */
@@ -87,12 +71,9 @@ public record WalRecord(
     return orderReference.accountId();
   }
 
-  /** Returns new-order terms, or fails when this record is a cancellation. */
-  public WalOrderTerms newOrderTerms() {
-    if (command instanceof WalCommand.NewOrder newOrder) {
-      return newOrder.terms();
-    }
-    throw new IllegalStateException("cancellation has no order terms");
+  /** Returns the original order broker/branch code from FIX Tag 50. */
+  public String brokerCode() {
+    return orderReference.brokerCode();
   }
 
   /** Returns the instrument symbol carried by this command. */
@@ -103,10 +84,10 @@ public record WalRecord(
     };
   }
 
-  /** Returns the side carried by this command. */
-  public Side side() {
+  /** Returns the side carried by this command, if present. */
+  public Optional<OrderSide> side() {
     return switch (command) {
-      case WalCommand.NewOrder newOrder -> newOrder.terms().side();
+      case WalCommand.NewOrder newOrder -> Optional.of(newOrder.terms().side());
       case WalCommand.Cancel cancel -> cancel.side();
     };
   }
@@ -121,30 +102,17 @@ public record WalRecord(
     return command instanceof WalCommand.NewOrder newOrder ? newOrder.terms().price() : "";
   }
 
-  /** Returns the new-order type or the cancellation placeholder. */
-  public OrderType orderType() {
+  /** Returns the new-order type, or empty for a cancellation. */
+  public Optional<OrderType> orderType() {
     return command instanceof WalCommand.NewOrder newOrder
-        ? newOrder.terms().orderType()
-        : OrderType.ORDER_TYPE_UNSPECIFIED;
+        ? Optional.of(newOrder.terms().orderType())
+        : Optional.empty();
   }
 
-  /** Returns the new-order time-in-force or the cancellation placeholder. */
-  public TimeInForce tif() {
+  /** Returns the new-order time-in-force, or empty for a cancellation. */
+  public Optional<TimeInForce> tif() {
     return command instanceof WalCommand.NewOrder newOrder
-        ? newOrder.terms().tif()
-        : TimeInForce.TIME_IN_FORCE_UNSPECIFIED;
-  }
-
-  /** Returns the local command classification. */
-  public WalCommand.Type commandType() {
-    return command.commandType();
-  }
-
-  /** Returns whether two records describe the same client intent and normalized command content. */
-  public boolean hasSameBusinessIntent(WalRecord other) {
-    Objects.requireNonNull(other, "other");
-    return session.equals(other.session)
-        && orderReference.equals(other.orderReference)
-        && command.equals(other.command);
+        ? Optional.of(newOrder.terms().tif())
+        : Optional.empty();
   }
 }

@@ -4,5 +4,5 @@ package com.simplematch.quickfixgateway.risk;
 @FunctionalInterface
 public interface RiskReconciliationClient {
   /** Returns Risk's authoritative admission snapshot for the supplied command identity. */
-  RiskReconciliationResult lookup(String commandId);
+  RiskReconciliationResult lookupOutcome(String commandId);
 }

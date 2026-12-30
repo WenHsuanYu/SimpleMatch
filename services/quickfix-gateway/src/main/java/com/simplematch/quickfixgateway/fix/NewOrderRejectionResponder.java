@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.fix;
 
+import com.simplematch.config.SimpleMatchUuids;
 import quickfix.FieldNotFound;
 import quickfix.Message;
 import quickfix.SessionID;
@@ -8,15 +9,12 @@ import quickfix.SessionID;
 final class NewOrderRejectionResponder {
   private final FixSessionMessageSender fixSessionMessageSender;
   private final FixMessageMapper fixMessageMapper;
-  private final CommandIdGenerator commandIdGenerator;
 
   NewOrderRejectionResponder(
       FixSessionMessageSender fixSessionMessageSender,
-      FixMessageMapper fixMessageMapper,
-      CommandIdGenerator commandIdGenerator) {
+      FixMessageMapper fixMessageMapper) {
     this.fixSessionMessageSender = fixSessionMessageSender;
     this.fixMessageMapper = fixMessageMapper;
-    this.commandIdGenerator = commandIdGenerator;
   }
 
   /**
@@ -29,15 +27,13 @@ final class NewOrderRejectionResponder {
    */
   void reject(NewOrderPreparationFailure failure, Message message, SessionID sessionId)
       throws FieldNotFound {
-    fixSessionMessageSender.send(
-        sessionId,
-        fixMessageMapper.buildRejectedInboundOrder(
-            message,
-            new FixExecutionIdentity(
-                new FixExecutionIdentity.ExecutionId("RJ-" + commandIdGenerator.nextCommandId()),
-                failure.occurredAt()),
-            failure.validationFailure().reasonCode()
-                + ": "
-                + failure.validationFailure().reasonText()));
+    fixSessionMessageSender.send(sessionId, fixMessageMapper.buildRejectedInboundOrder(
+        message,
+        new FixExecutionIdentity(
+            new FixExecutionIdentity.ExecutionId("RJ-" + SimpleMatchUuids.uuidV7()),
+            failure.occurredAt()),
+        failure.validationFailure().reasonCode()
+            + ": "
+            + failure.validationFailure().reasonText()));
   }
 }

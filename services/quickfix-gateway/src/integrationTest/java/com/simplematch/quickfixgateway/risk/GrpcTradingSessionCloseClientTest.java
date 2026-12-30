@@ -3,9 +3,9 @@ package com.simplematch.quickfixgateway.risk;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.contracts.risk.v2.CloseTradingSessionRequest;
-import com.simplematch.contracts.risk.v2.CloseTradingSessionResponse;
-import com.simplematch.contracts.risk.v2.TradingSessionOperationsServiceGrpc;
+import com.simplematch.proto.v1.risk.CloseTradingSessionRequest;
+import com.simplematch.proto.v1.risk.CloseTradingSessionResponse;
+import com.simplematch.proto.v1.risk.TradingSessionOperationsServiceGrpc;
 import com.simplematch.quickfixgateway.operations.RetryableTradingSessionCloseException;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;

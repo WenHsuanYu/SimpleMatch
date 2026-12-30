@@ -1,9 +1,9 @@
 package com.simplematch.quickfixgateway.risk;
 
-import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeRequest;
-import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeResponse;
-import com.simplematch.contracts.risk.v2.OrderAdmissionServiceGrpc;
-import io.grpc.ManagedChannel;
+import com.simplematch.proto.v1.risk.GetAdmissionOutcomeRequest;
+import com.simplematch.proto.v1.risk.GetAdmissionOutcomeResponse;
+import com.simplematch.proto.v1.risk.OrderAdmissionServiceGrpc;
+import io.grpc.Channel;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -13,13 +13,13 @@ public final class GrpcRiskReconciliationClient implements RiskReconciliationCli
   private final long deadlineMillis;
 
   /** Creates a reconciliation client whose lookup uses the supplied channel and deadline. */
-  public GrpcRiskReconciliationClient(ManagedChannel managedChannel, long deadlineMillis) {
-    this.blockingStub = OrderAdmissionServiceGrpc.newBlockingStub(managedChannel);
+  public GrpcRiskReconciliationClient(Channel channel, long deadlineMillis) {
+    this.blockingStub = OrderAdmissionServiceGrpc.newBlockingStub(channel);
     this.deadlineMillis = deadlineMillis;
   }
 
   @Override
-  public RiskReconciliationResult lookup(String commandId) {
+  public RiskReconciliationResult lookupOutcome(String commandId) {
     if (commandId == null || commandId.isBlank()) {
       throw new IllegalArgumentException("command_id must not be blank");
     }

@@ -2,7 +2,7 @@ package com.simplematch.quickfixgateway.fix;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.quickfixgateway.domain.OrderSide;
 import com.simplematch.quickfixgateway.test.FixMessageSnapshot;
 import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
@@ -33,7 +33,7 @@ class FixMessageMapperGoldenTest {
                     new FixOrderSnapshot.OrderId("O-C1"),
                     new FixOrderSnapshot.ClientOrderId("C1"),
                     new FixOrderSnapshot.Symbol("AAPL"),
-                    Side.SIDE_BUY,
+                    OrderSide.BUY,
                     new FixOrderSnapshot.Quantity("10")),
                 new FixExecutionIdentity(
                     new FixExecutionIdentity.ExecutionId("E1"), FIXED_TIME)),

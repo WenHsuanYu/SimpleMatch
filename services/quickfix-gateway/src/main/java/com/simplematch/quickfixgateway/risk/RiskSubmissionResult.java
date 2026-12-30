@@ -10,12 +10,6 @@ public record RiskSubmissionResult(
     Objects.requireNonNull(outcome, "outcome");
   }
 
-  /** Creates a terminal result from the legacy accepted/rejected response flag. */
-  public RiskSubmissionResult(
-      String orderId, boolean accepted, String reasonCode, String reasonText) {
-    this(orderId, accepted ? Outcome.ACCEPTED : Outcome.REJECTED, reasonCode, reasonText);
-  }
-
   /** Creates an unresolved result when transport failure hides the authoritative Risk decision. */
   public static RiskSubmissionResult unknown(
       String orderId, String reasonCode, String reasonText) {

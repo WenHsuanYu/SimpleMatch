@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.config;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.Objects;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -37,18 +38,22 @@ public record GatewayLiveObservationProperties(
           String matchingTemplate,
       @DefaultValue("http://account-service:8080/internal/critical-consumer-status")
           String account,
-      @DefaultValue("http://persistence:8080/internal/critical-consumer-status")
-          String persistence) {
+      @DefaultValue("http://trade-ledger:8080/internal/critical-consumer-status")
+          String tradeLedger) {
     /** Requires every endpoint and the fixed-partition Matching URL template. */
     public Endpoints {
       risk = required(risk, "risk");
       matchingTemplate = required(matchingTemplate, "matchingTemplate");
       account = required(account, "account");
-      persistence = required(persistence, "persistence");
+      tradeLedger = required(tradeLedger, "tradeLedger");
       if (!matchingTemplate.contains("%d")) {
         throw new IllegalArgumentException(
             "matchingTemplate must contain a decimal partition placeholder");
       }
+      requireHttpScheme(risk, "risk");
+      requireHttpScheme(matchingTemplate.replace("%d", "0"), "matchingTemplate");
+      requireHttpScheme(account, "account");
+      requireHttpScheme(tradeLedger, "tradeLedger");
     }
   }
 
@@ -57,5 +62,13 @@ public record GatewayLiveObservationProperties(
       throw new IllegalArgumentException(name + " must not be blank");
     }
     return value;
+  }
+
+  private static void requireHttpScheme(String value, String name) {
+    final URI uri = URI.create(value);
+    final String scheme = uri.getScheme();
+    if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+      throw new IllegalArgumentException(name + " must use http or https scheme");
+    }
   }
 }

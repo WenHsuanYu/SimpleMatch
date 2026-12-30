@@ -21,17 +21,17 @@ class FixWireLogObserverTest {
   void observesResentExecutionReportBeforeApplicationDispatch() throws Exception {
     final RecordingLogFactory delegate = new RecordingLogFactory();
     final FixWireLogObserver observer = new FixWireLogObserver(delegate);
-    final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
+    final Log log = observer.create(new SessionID("FIX.4.4", "T123401", "XTAI"));
 
     log.onIncoming(
         fixMessage(
-            "8=FIX.4.4", "35=8", "34=7", "49=SIMPLEMATCH", "56=CLIENT",
+            "8=FIX.4.4", "35=8", "34=7", "49=XTAI", "56=T123401",
             "11=C-1", "17=EXEC-1", "37=ORDER-1", "150=0", "39=0"));
     observer.discardIncoming();
     final String retransmission =
         fixMessage(
             "8=FIX.4.4", "35=8", "34=7", "43=Y", "122=20260826-12:00:00.000",
-            "49=SIMPLEMATCH", "56=CLIENT", "11=C-1", "17=EXEC-1", "37=ORDER-1", "150=0", "39=0");
+            "49=XTAI", "56=T123401", "11=C-1", "17=EXEC-1", "37=ORDER-1", "150=0", "39=0");
     log.onIncoming(retransmission);
 
     final String observed =
@@ -47,7 +47,7 @@ class FixWireLogObserverTest {
   void observesOnlyTheHeartbeatForTheRequestedRecoveryProbe() throws Exception {
     final FixWireLogObserver observer =
         new FixWireLogObserver(new RecordingLogFactory());
-    final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
+    final Log log = observer.create(new SessionID("FIX.4.4", "T123401", "XTAI"));
     log.onIncoming("35=0\u0001112=unrelated\u0001");
     log.onIncoming("35=1\u0001112=recovery-order\u0001");
     log.onIncoming("35=0\u0001112=recovery-order\u0001");
@@ -60,7 +60,7 @@ class FixWireLogObserverTest {
   void doesNotTreatRejectedRetryFollowedByHeartbeatAsRecovery() {
     final FixWireLogObserver observer =
         new FixWireLogObserver(new RecordingLogFactory());
-    final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
+    final Log log = observer.create(new SessionID("FIX.4.4", "T123401", "XTAI"));
     log.onIncoming("35=3\u000145=8\u0001");
     log.onIncoming("35=0\u0001112=recovery-order\u0001");
 
@@ -72,7 +72,7 @@ class FixWireLogObserverTest {
   @Test
   void observesTheExactOutgoingResendRange() throws Exception {
     final FixWireLogObserver observer = new FixWireLogObserver(new RecordingLogFactory());
-    final Log log = observer.create(new SessionID("FIX.4.4", "CLIENT", "SIMPLEMATCH"));
+    final Log log = observer.create(new SessionID("FIX.4.4", "T123401", "XTAI"));
     log.onOutgoing(fixMessage("35=2", "7=6", "16=7"));
     log.onOutgoing(fixMessage("35=2", "7=7", "16=7"));
 

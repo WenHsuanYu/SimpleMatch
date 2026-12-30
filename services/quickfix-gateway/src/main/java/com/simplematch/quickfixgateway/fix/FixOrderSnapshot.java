@@ -1,6 +1,6 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.quickfixgateway.domain.OrderSide;
 import com.simplematch.quickfixgateway.wal.WalRecord;
 import java.math.BigDecimal;
 import java.util.Objects;
@@ -19,7 +19,7 @@ import java.util.Objects;
  * @param quantity the canonical decimal order quantity
  */
 public record FixOrderSnapshot(
-    OrderId orderId, ClientOrderId clientOrderId, Symbol symbol, Side side, Quantity quantity) {
+    OrderId orderId, ClientOrderId clientOrderId, Symbol symbol, OrderSide side, Quantity quantity) {
   /** Requires a complete FIX report context. */
   public FixOrderSnapshot {
     Objects.requireNonNull(orderId, "orderId");
@@ -36,7 +36,8 @@ public record FixOrderSnapshot(
         new OrderId(record.orderId()),
         new ClientOrderId(record.clOrdId()),
         new Symbol(record.symbol()),
-        record.side(),
+        record.side().orElseThrow(
+            () -> new IllegalArgumentException("FIX order snapshot requires side")),
         new Quantity(record.quantity()));
   }
 

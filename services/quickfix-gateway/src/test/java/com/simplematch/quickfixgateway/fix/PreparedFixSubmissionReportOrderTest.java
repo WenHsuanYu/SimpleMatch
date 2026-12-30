@@ -3,8 +3,8 @@ package com.simplematch.quickfixgateway.fix;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.simplematch.config.SimpleMatchUuids;
 import java.util.List;
-import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import quickfix.field.ClOrdID;
 import quickfix.field.ExecID;
@@ -18,7 +18,7 @@ import quickfix.fix44.ExecutionReport;
 class PreparedFixSubmissionReportOrderTest {
   @Test
   void collectsEveryRealIocReplyWithinOneWaveAndRejectsWrongTerminalOutcome() throws Exception {
-    final var account = UUID.randomUUID();
+    final var account = SimpleMatchUuids.uuidV7();
     final var first = new PreparedFixSubmission.IocOrder("first", account, "2330", 1000, 10000);
     final var second = new PreparedFixSubmission.IocOrder("second", account, "2317", 1000, 10000);
     final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
@@ -40,7 +40,7 @@ class PreparedFixSubmissionReportOrderTest {
   @Test
   void rejectsInitialIocDenialWithoutAwaitingSecondReport() throws Exception {
     final var order = new PreparedFixSubmission.IocOrder(
-        "first", UUID.randomUUID(), "2330", 1000, 10000);
+        "first", SimpleMatchUuids.uuidV7(), "2330", 1000, 10000);
     final var client = new PreparedFixSubmission.PreparedInitiatorApplication();
     client.fromApp(iocReport("first", "rejected", '8', 1), null);
 

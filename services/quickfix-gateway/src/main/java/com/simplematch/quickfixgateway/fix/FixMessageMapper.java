@@ -42,12 +42,7 @@ public final class FixMessageMapper {
 
   /** Renders a cancel rejection from the explicit FIX correlation fields. */
   public OrderCancelReject buildOrderCancelReject(
-      String orderId,
-      String cancelClientOrderId,
-      String originalClientOrderId,
-      char ordStatus,
-      String text) {
-    return cancelRejectMapper.buildOrderCancelReject(
-        orderId, cancelClientOrderId, originalClientOrderId, ordStatus, text);
+      FixCancelOrderReference reference, char ordStatus, String text) {
+    return cancelRejectMapper.buildOrderCancelReject(reference, ordStatus, text);
   }
 }

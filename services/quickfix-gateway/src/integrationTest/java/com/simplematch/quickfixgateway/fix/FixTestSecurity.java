@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.fix;
 
+import com.simplematch.quickfixgateway.wal.DurableIntentStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,20 +22,27 @@ final class FixTestSecurity {
 
   private FixTestSecurity() {}
 
-  static FixSessionAccess access(String accountId, OrderSessionRegistry registry) {
+  static FixSessionAccess access(String accountId, DurableIntentStore store) {
+    return access(Set.of(accountId), store);
+  }
+
+  static FixSessionAccess access(Set<String> accounts, DurableIntentStore store) {
     return new FixSessionAccess(
         List.of(
             new FixCounterparty(
-                new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT").toString(),
+                new SessionID("FIX.4.4", "XTAI", "T123401").toString(),
                 "test-trader",
                 "test-password",
-                Set.of(accountId)),
+                "firm"),
             new FixCounterparty(
-                new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT1").toString(),
+                new SessionID("FIX.4.4", "XTAI", "T123402").toString(),
                 "test-trader",
                 "test-password",
-                Set.of(accountId))),
-        registry);
+                "firm")),
+        List.of(new FixClient("firm", Set.of("1234", "5678"), accounts),
+            new FixClient("other-firm", Set.of("9999"),
+                Set.of("0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c15"))),
+        store);
   }
 
   static Logon logon() {

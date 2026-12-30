@@ -1,6 +1,6 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.quickfixgateway.domain.OrderSide;
 import quickfix.SessionID;
 
 /**
@@ -9,13 +9,13 @@ import quickfix.SessionID;
  * @param sessionId FIX session identifier that owns the order.
  * @param accountId Account that submitted the order.
  * @param order Existing gateway-local FIX order snapshot.
- * @param lifecycle Immutable status and cancel-correlation snapshot.
+ * @param currentOrdStatus Current FIX order status.
  */
 public record OrderSessionState(
     SessionID sessionId,
     String accountId,
     FixOrderSnapshot order,
-    OrderSessionLifecycle lifecycle) {
+    char currentOrdStatus) {
 
   /** Returns the durable order identity retained in the FIX order snapshot. */
   public String orderId() {
@@ -33,7 +33,7 @@ public record OrderSessionState(
   }
 
   /** Returns the FIX order side retained in the FIX order snapshot. */
-  public Side side() {
+  public OrderSide side() {
     return order.side();
   }
 
@@ -42,16 +42,8 @@ public record OrderSessionState(
     return order.quantity().value();
   }
 
-  /** Returns this state with the supplied immutable lifecycle snapshot. */
-  OrderSessionState withLifecycle(OrderSessionLifecycle updatedLifecycle) {
-    return new OrderSessionState(sessionId, accountId, order, updatedLifecycle);
+  /** Returns this state with the supplied current FIX order status. */
+  OrderSessionState withCurrentOrdStatus(char updatedOrdStatus) {
+    return new OrderSessionState(sessionId, accountId, order, updatedOrdStatus);
   }
-
-  /**
-   * Captures the client identifiers that correlate an outstanding cancel request.
-   *
-   * @param cancelClOrdId Client order identifier assigned to the cancel request.
-   * @param origClOrdId Client order identifier of the order being cancelled.
-   */
-  public record CancelRequestState(String cancelClOrdId, String origClOrdId) {}
 }

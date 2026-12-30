@@ -9,11 +9,12 @@ import java.util.Optional;
 import java.util.stream.IntStream;
 
 /** Creates complete, internally consistent Phase 1 operational status observations for tests. */
-final class TradingSystemStatusFixtures {
+public final class TradingSystemStatusFixtures {
   private TradingSystemStatusFixtures() {}
 
-  static TradingSystemObservation readyObservation(Instant observedAt) {
-    return readyObservation(observedAt, MatchingTopologyProfile.LOCAL_5_400);
+  /** Creates the complete Local ready observation for a public admission seam. */
+  public static TradingSystemObservation readyObservation(Instant observedAt) {
+    return readyObservation(observedAt, MatchingTopologyProfile.FIVE_PARTITIONS);
   }
 
   static TradingSystemObservation readyObservation(
@@ -25,14 +26,11 @@ final class TradingSystemStatusFixtures {
             .mapToObj(
                 partitionId ->
                     new MatchingPartitionStatus(
-                        partitionId,
-                        "matching-" + partitionId,
+                        new MatchingPartitionStatus.OwnerRef(
+                            partitionId, "matching-" + partitionId),
                         OperationalComponentState.READY,
                         identity,
-                        true,
-                        true,
-                        500,
-                        500,
+                        new MatchingPartitionStatus.Progress(true, 500, 500, Optional.empty()),
                         observedAt,
                         "READY"))
             .toList();
@@ -47,11 +45,11 @@ final class TradingSystemStatusFixtures {
         consumers,
         new KafkaStatus(
             OperationalComponentState.READY,
-            partitionCount,
-            partitionCount,
+            new KafkaStatus.TopicTopology(
+                partitionCount, partitionCount, "command-topic-id", "events-topic-id"),
             false,
             observedAt,
-            "READY", "command-topic-id", "events-topic-id"));
+            "READY"));
   }
 
   static TradingSystemObservation withMatchingState(
@@ -62,14 +60,14 @@ final class TradingSystemStatusFixtures {
     partitions.set(
         partitionId,
         new MatchingPartitionStatus(
-            current.partitionId(),
-            current.ownerId(),
+            current.owner(),
             state,
             current.identity(),
-            current.ownershipPermit(),
-            current.recoveryComplete(),
-            current.committedOffset(),
-            current.endOffset(),
+            new MatchingPartitionStatus.Progress(
+                current.progress().recoveryComplete(),
+                current.progress().committedOffset(),
+                current.progress().endOffset(),
+                Optional.empty()),
             current.observedAt(),
             "TEST_OVERRIDE"));
     return copyWithMatching(source, partitions);
@@ -83,14 +81,14 @@ final class TradingSystemStatusFixtures {
     partitions.set(
         partitionId,
         new MatchingPartitionStatus(
-            current.partitionId(),
-            current.ownerId(),
+            current.owner(),
             current.state(),
             identity,
-            current.ownershipPermit(),
-            current.recoveryComplete(),
-            current.committedOffset(),
-            current.endOffset(),
+            new MatchingPartitionStatus.Progress(
+                current.progress().recoveryComplete(),
+                current.progress().committedOffset(),
+                current.progress().endOffset(),
+                Optional.empty()),
             current.observedAt(),
             "TEST_OVERRIDE"));
     return copyWithMatching(source, partitions);
@@ -138,21 +136,17 @@ final class TradingSystemStatusFixtures {
         source.criticalConsumers(),
         new KafkaStatus(
             kafka.state(),
-            kafka.commandPartitionCount(),
-            kafka.eventPartitionCount(),
+            kafka.topology(),
             true,
             kafka.observedAt(),
-            "EVENT_ID_PAYLOAD_CONFLICT",
-            kafka.commandTopicId(), kafka.eventTopicId()));
+            "EVENT_ID_PAYLOAD_CONFLICT"));
   }
 
   static TradingIdentity identity() {
     return new TradingIdentity(
         "2026-08-11-XTAI",
-        "market-reference-2026-08-11",
-        "e4a1bdc9",
-        1,
-        1,
+        new TradingIdentity.ArtifactDescriptor("market-reference-2026-08-11", "e4a1bdc9"),
+        new TradingIdentity.SchemaVersions(1, 1),
         "lmax-matching-v1",
         "sha256:matching-image-20260811");
   }
@@ -160,10 +154,8 @@ final class TradingSystemStatusFixtures {
   static TradingIdentity differentArtifactIdentity() {
     return new TradingIdentity(
         "2026-08-11-XTAI",
-        "market-reference-2026-08-11-revised",
-        "c0ffee12",
-        1,
-        1,
+        new TradingIdentity.ArtifactDescriptor("market-reference-2026-08-11-revised", "c0ffee12"),
+        new TradingIdentity.SchemaVersions(1, 1),
         "lmax-matching-v1",
         "sha256:matching-image-20260811");
   }

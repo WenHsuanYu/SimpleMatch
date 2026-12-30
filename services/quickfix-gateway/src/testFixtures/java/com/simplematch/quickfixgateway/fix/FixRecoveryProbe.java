@@ -24,14 +24,22 @@ final class FixRecoveryProbe {
 
   synchronized void onLogon() {
     logonCount++;
+    notifyAll();
   }
 
   synchronized void onLogout() {
     logoutCount++;
+    notifyAll();
   }
 
-  void recover(SessionID session, NewOrderSingle order, FixReceipt initial,
-      FixReceipt completed, FixWireLogObserver observer, Duration budget) throws Exception {
+  record RetainedOrder(NewOrderSingle order, FixReceipt initial, FixReceipt completed) {}
+
+  void recover(
+      SessionID session, RetainedOrder retained, FixWireLogObserver observer, Duration budget)
+      throws Exception {
+    final NewOrderSingle order = retained.order();
+    final FixReceipt initial = retained.initial();
+    final FixReceipt completed = retained.completed();
     final long deadline = System.nanoTime() + budget.toNanos();
     assertThat(completed.clOrdId()).isEqualTo(initial.clOrdId());
     assertThat(completed.orderId()).isEqualTo(initial.orderId());
@@ -78,14 +86,18 @@ final class FixRecoveryProbe {
     return logonCount >= 2 && logoutCount > 0;
   }
 
-  private void awaitReconnect(SessionID session, long deadline) throws Exception {
-    do {
+  private synchronized void awaitReconnect(SessionID session, long deadline) throws Exception {
+    while (true) {
       remainingSeconds(deadline);
       final var active = Session.lookupSession(session);
       if (reconnected() && active != null && active.isLoggedOn()) {
         return;
       }
-      Thread.sleep(20);
-    } while (true);
+      final long remainingMillis = (deadline - System.nanoTime()) / 1_000_000L;
+      if (remainingMillis <= 0L) {
+        remainingSeconds(deadline);
+      }
+      wait(Math.min(remainingMillis, 50L));
+    }
   }
 }

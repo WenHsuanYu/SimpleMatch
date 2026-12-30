@@ -29,17 +29,11 @@ final class WalValidation {
     return requiredText(value, "order_id", MAX_ORDER_ID_LENGTH);
   }
 
-  static String nonBlankText(String value, String fieldName) {
-    if (value == null || value.isBlank()) {
-      throw new IllegalArgumentException(fieldName + " must not be blank");
-    }
-    return value;
-  }
-
   static String optionalText(String value, String fieldName) {
     final String normalized = Objects.requireNonNullElse(value, "");
     if (normalized.length() > MAX_TEXT_LENGTH) {
-      throw new IllegalArgumentException(fieldName + " must contain at most 64 characters");
+      throw new IllegalArgumentException(
+          fieldName + " must contain at most " + MAX_TEXT_LENGTH + " characters");
     }
     return normalized;
   }

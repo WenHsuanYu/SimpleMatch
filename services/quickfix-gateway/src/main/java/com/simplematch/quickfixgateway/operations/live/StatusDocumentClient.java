@@ -1,6 +1,6 @@
 package com.simplematch.quickfixgateway.operations.live;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 
 /** Bounded internal HTTP JSON reader used by the live observation adapter. */
 @FunctionalInterface

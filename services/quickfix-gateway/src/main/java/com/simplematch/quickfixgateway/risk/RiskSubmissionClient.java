@@ -1,13 +1,12 @@
 package com.simplematch.quickfixgateway.risk;
 
-import com.simplematch.contracts.orders.v2.CancelOrderCommand;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
+import com.simplematch.quickfixgateway.wal.WalRecord;
 
-/** Admits typed v2 Gateway commands through risk-service. */
+/** Admits durable Gateway commands through risk-service. */
 public interface RiskSubmissionClient {
-  /** Submits a typed new-order command to Risk admission. */
-  RiskSubmissionResult submitNewOrder(NewOrderCommand command);
+  /** Submits a durable new-order record to Risk admission. */
+  RiskSubmissionResult submitNewOrder(WalRecord command);
 
-  /** Submits a typed cancellation command to Risk admission. */
-  RiskSubmissionResult submitCancel(CancelOrderCommand command);
+  /** Submits a durable cancellation record targeting the original canonical order ID. */
+  RiskSubmissionResult submitCancel(WalRecord command, String targetOrderId);
 }

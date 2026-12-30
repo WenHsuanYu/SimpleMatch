@@ -1,12 +1,17 @@
 package com.simplematch.quickfixgateway.operations;
 
-import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
+import com.simplematch.quickfixgateway.fix.AdmissionGate;
+import com.simplematch.quickfixgateway.wal.DurableIntentReplayService;
+import com.simplematch.quickfixgateway.wal.DurableIntentStore;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,56 +30,44 @@ public final class GatewayOperationalController {
   private static final Logger LOGGER = LoggerFactory.getLogger(GatewayOperationalController.class);
   private static final int MAX_LOGGED_PROTECTION_REASONS = 32;
   private final Object stateLock = new Object();
-  private final GatewayAdmissionGate admissionGate;
+  private final AdmissionGate admissionGate;
   private final TradingSystemStatusEvaluator statusEvaluator;
-  private final GatewayOperationalState operationalState;
+  private final OperationalState operationalState;
   private final GatewayAdmissionAutomation automation;
-  private final GatewayOperationAuditRecorder auditRecorder;
+  private final OperationAuditRecorder auditRecorder;
   private final Clock clock;
   private final Duration riskIdentityMaxAge;
+  private final DurableIntentReplayService recovery;
+  private final AtomicBoolean opening = new AtomicBoolean();
 
   /** Creates the single-process Gateway operational authority. */
   public GatewayOperationalController(
-      GatewayAdmissionGate admissionGate,
+      GatewayAdmissionAutomation automation,
       TradingSystemStatusEvaluator statusEvaluator,
-      GatewayOperationalPolicy policy,
-      GatewayOperationAuditStore auditStore,
-      TradingSessionClosePort tradingSessionClosePort,
-      Clock clock) {
-    this(admissionGate, statusEvaluator, policy, auditStore, tradingSessionClosePort, clock,
-        Optional.empty());
-  }
-
-  private GatewayOperationalController(
-      GatewayAdmissionGate admissionGate,
-      TradingSystemStatusEvaluator statusEvaluator,
-      GatewayOperationalPolicy policy,
-      GatewayOperationAuditStore auditStore,
-      TradingSessionClosePort tradingSessionClosePort,
-      Clock clock,
-      Optional<GatewayBacklogPolicy> backlogPolicy) {
-    this.admissionGate = admissionGate;
-    this.statusEvaluator = statusEvaluator;
-    this.operationalState = new GatewayOperationalState(
-        statusEvaluator.expectedPartitionCount(), policy.staleStatusAfter(), backlogPolicy);
-    this.auditRecorder = new GatewayOperationAuditRecorder(auditStore);
-    this.automation =
-        new GatewayAdmissionAutomation(
-            admissionGate, policy, auditRecorder, tradingSessionClosePort);
-    this.clock = clock;
-    this.riskIdentityMaxAge = policy.staleStatusAfter();
+      OperationAuditStore auditStore,
+      DurableIntentReplayService recovery) {
+    this.automation = Objects.requireNonNull(automation, "automation");
+    this.admissionGate = automation.admissionGate();
+    this.statusEvaluator = Objects.requireNonNull(statusEvaluator, "statusEvaluator");
+    final OperationalPolicy policy = automation.policy();
+    this.operationalState = new OperationalState(
+        statusEvaluator.expectedPartitionCount(), policy.admission().staleStatusAfter(),
+        policy.localBacklogProtection() ? Optional.of(GatewayBacklogPolicy.local())
+            : Optional.empty());
+    this.auditRecorder = new OperationAuditRecorder(auditStore);
+    this.clock = automation.clock();
+    this.riskIdentityMaxAge = policy.admission().staleStatusAfter();
+    this.recovery = Objects.requireNonNull(recovery);
   }
 
   /** Creates the Local controller with bounded progress-aware admission. */
   public static GatewayOperationalController local(
-      GatewayAdmissionGate admissionGate,
+      GatewayAdmissionAutomation automation,
       TradingSystemStatusEvaluator statusEvaluator,
-      GatewayOperationalPolicy policy,
-      GatewayOperationAuditStore auditStore,
-      TradingSessionClosePort tradingSessionClosePort,
-      Clock clock) {
-    return new GatewayOperationalController(admissionGate, statusEvaluator, policy,
-        auditStore, tradingSessionClosePort, clock, Optional.of(GatewayBacklogPolicy.local()));
+      OperationAuditStore auditStore,
+      DurableIntentReplayService recovery) {
+    return new GatewayOperationalController(
+        automation.withLocalBacklogProtection(), statusEvaluator, auditStore, recovery);
   }
 
   /** Rejects schedules outside the component-supported Local observation envelope. */
@@ -102,61 +95,108 @@ public final class GatewayOperationalController {
    * @return the domain readiness decision produced from this fresh observation
    */
   public TradingSystemStatus report(TradingSystemObservation observation) {
-    return withProtectionLog(protection -> {
+    final var captured = captureWithLock(protection -> {
       final Instant now = protection.now;
       protection.preservePrevious();
       final TradingSystemStatus status = operationalState.report(
           observation, statusEvaluator, now,
-          protection.before == GatewayAdmissionGate.State.OPEN);
+          protection.before == AdmissionGate.State.OPEN);
+      final GatewayAdmissionAutomation.PendingSideEffects effects;
       try {
-        automation.apply(status, now);
+        effects = automation.apply(status, now);
       } finally {
         protection.capture(status, observation);
       }
-      return status;
+      return new Decision<>(status, effects);
     });
+    try {
+      runOutsideLock(captured.result().effects());
+      return captured.result().value();
+    } finally {
+      captured.capture().emit();
+    }
   }
 
   /** Fails closed immediately when the required complete live collection is unavailable. */
   public TradingSystemStatus reportCollectionFailure() {
-    return withProtectionLog(protection -> {
+    return reportCollectionFailure("LIVE_COLLECTION_UNAVAILABLE");
+  }
+
+  /** Fails closed immediately with a classified internal reason code recorded in audit. */
+  public TradingSystemStatus reportCollectionFailure(String reasonCode) {
+    final String auditReason =
+        reasonCode == null || reasonCode.isBlank() ? "LIVE_COLLECTION_UNAVAILABLE" : reasonCode;
+    final var captured = captureWithLock(protection -> {
       final Instant now = protection.now;
       protection.preservePrevious();
       operationalState.invalidateCollection();
       final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
+      final GatewayAdmissionAutomation.PendingSideEffects effects;
       try {
-        automation.apply(status, now);
+        if (admissionGate.state() == AdmissionGate.State.CLOSED) {
+          effects = GatewayAdmissionAutomation.PendingSideEffects.NONE;
+        } else {
+          final boolean changed = admissionGate.state()
+              != AdmissionGate.State.MARKET_INTERRUPTED;
+          admissionGate.interruptMarket();
+          effects = changed
+              ? new GatewayAdmissionAutomation.PendingSideEffects(
+                  new GatewayAdmissionAutomation.AutomaticAudit(
+                      GatewayOperation.INTERRUPT_MARKET,
+                      auditReason,
+                      admissionGate.state(),
+                      status,
+                      now),
+                  null)
+              : GatewayAdmissionAutomation.PendingSideEffects.NONE;
+        }
       } finally {
         protection.capture(status, null);
       }
-      return status;
+      return new Decision<>(status, effects);
     });
+    try {
+      runOutsideLock(captured.result().effects());
+      return captured.result().value();
+    } finally {
+      captured.capture().emit();
+    }
   }
 
   /** Interrupts on confirmed durable quarantine even when other observations have failed. */
   public void interruptForDurableQuarantine(CriticalConsumer component) {
-    withProtectionLog(protection -> {
+    final var captured = captureWithLock(protection -> {
       Objects.requireNonNull(component, "component");
       final Instant now = protection.now;
       protection.preservePrevious();
       operationalState.markDurableQuarantine(component, now);
-      final GatewayAdmissionGate.State previous = protection.before;
-      if (previous == GatewayAdmissionGate.State.CLOSED) {
-        return null;
+      final AdmissionGate.State previous = protection.before;
+      if (previous == AdmissionGate.State.CLOSED) {
+        return GatewayAdmissionAutomation.PendingSideEffects.NONE;
       }
       admissionGate.interruptMarket();
-      if (previous != GatewayAdmissionGate.State.MARKET_INTERRUPTED) {
+      if (previous != AdmissionGate.State.MARKET_INTERRUPTED) {
         final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
         try {
-          auditRecorder.recordAutomatic(
-              GatewayOperation.INTERRUPT_MARKET, status.reasons().getFirst(),
-              admissionGate.state(), status, now);
+          return new GatewayAdmissionAutomation.PendingSideEffects(
+              new GatewayAdmissionAutomation.AutomaticAudit(
+                  GatewayOperation.INTERRUPT_MARKET,
+                  status.reasons().getFirst(),
+                  admissionGate.state(),
+                  status,
+                  now),
+              null);
         } finally {
           protection.capture(status, null);
         }
       }
-      return null;
+      return GatewayAdmissionAutomation.PendingSideEffects.NONE;
     });
+    try {
+      runOutsideLock(captured.result());
+    } finally {
+      captured.capture().emit();
+    }
   }
 
   /** Records a fresh Risk-owned close target without granting new-order admission. */
@@ -174,29 +214,32 @@ public final class GatewayOperationalController {
   }
 
   /**
-   * Reassesses the latest observation for staleness, session close, and pending close retry.
+   * Reassesses the latest observation for staleness and retries any pending explicit close request.
    *
    * @return the current domain readiness decision after automatic protection is applied
    */
   public TradingSystemStatus monitor() {
-    return withProtectionLog(protection -> {
+    final var decision = withProtectionLog(protection -> {
       final Instant now = protection.now;
       final TradingSystemStatus status = currentStatus(now);
+      final GatewayAdmissionAutomation.PendingSideEffects effects;
       try {
-        automation.monitor(status, now);
+        effects = automation.monitor(status, now);
       } finally {
         protection.capture(status, null);
       }
-      return status;
+      return new Decision<>(status, effects);
     });
+    runOutsideLock(decision.effects());
+    return decision.value();
   }
 
   /** Returns the current readiness status without creating side effects or an audit record. */
-  public GatewayOperationResult status() {
+  public OperationResult status() {
     synchronized (stateLock) {
       final Instant now = clock.instant();
       final TradingSystemStatus status = currentStatus(now);
-      return new GatewayOperationResult(
+      return new OperationResult(
           GatewayOperation.STATUS, true, admissionGate.state(), "STATUS", status, now);
     }
   }
@@ -209,107 +252,308 @@ public final class GatewayOperationalController {
   }
 
   /** Attempts an explicit operator open after the configured number of fresh ready checks. */
-  public GatewayOperationResult open(String actor, String reason) {
-    return withProtectionLog(protection -> {
-      final GatewayOperationalCommand command =
-          new GatewayOperationalCommand(GatewayOperation.OPEN, actor, reason);
-      final Instant now = protection.now;
-      final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
-      final var current = currentStatus(now);
-      try {
-        automation.apply(current, now);
-      } finally {
-        protection.capture(current, null);
+  public OperationResult open(String actor, String reason) {
+    final var command = new OperationalCommand(GatewayOperation.OPEN, actor, reason);
+    if (!opening.compareAndSet(false, true)) {
+      return publishOpen(command, null);
+    }
+    try {
+      final var decision = withProtectionLog(protection -> {
+        final var assessment = assessOpen(protection);
+        final var snapshot = admissionGate.snapshot();
+        if (!eligible(snapshot, assessment.status())) {
+          return new Decision<AdmissionGate.GateState>(null, assessment.effects());
+        }
+        // Cancel admission remains permitted during an ordinary pause, but not while
+        // reconciling a closed snapshot for a requested transition back to OPEN.
+        if (snapshot.state() == AdmissionGate.State.NEW_ORDERS_PAUSED) {
+          admissionGate.interruptMarket();
+        }
+        return new Decision<>(admissionGate.snapshot(), assessment.effects());
+      });
+      runOutsideLock(decision.effects());
+      final var expected = decision.value();
+      // Reconciliation may call Risk. Neither an authority lock nor a transaction spans it.
+      final List<DurableIntentStore.Entry> candidates =
+          expected == null ? List.of() : recovery.prepareOpen();
+      final var result = publishOpen(command, expected);
+      if (result.accepted()) {
+        recovery.resumeAfterOpen(candidates, admissionGate);
       }
-      final boolean accepted =
-          status.isOpenEligible()
-              && operationalState.consecutiveOpenEligibleChecks()
-                  >= automation.requiredConsecutiveOpenEligibleChecks()
-              && admissionGate.open();
-      if (accepted) {
-        operationalState.pinOpenedSource();
+      return result;
+    } catch (RuntimeException failure) {
+      synchronized (stateLock) {
+        operationalState.invalidateCollection();
+        admissionGate.interruptMarket();
       }
-      final String outcomeReason =
-          accepted
-              ? "OPENED"
-              : GatewayOpenRejections.reason(
-                  admissionGate.state(),
-                  status,
-                  operationalState.consecutiveOpenEligibleChecks(),
-                  automation.requiredConsecutiveOpenEligibleChecks());
-      auditRecorder.record(command, accepted, admissionGate.state(), status, now);
-      return new GatewayOperationResult(
-          GatewayOperation.OPEN, accepted, admissionGate.state(), outcomeReason, status, now);
+      throw failure;
+    } finally {
+      opening.set(false);
+    }
+  }
+
+  private OpenAssessment assessOpen(ProtectionCapture protection) {
+    final var current = currentStatus(protection.now);
+    final GatewayAdmissionAutomation.PendingSideEffects effects;
+    try {
+      effects = automation.apply(current, protection.now);
+    } finally {
+      protection.capture(current, null);
+    }
+    return new OpenAssessment(operationalState.current(statusEvaluator, protection.now), effects);
+  }
+
+  private boolean eligible(AdmissionGate.GateState expected, TradingSystemStatus status) {
+    return expected != null && admissionGate.canOpen(expected)
+        && status.isOpenEligible()
+        && operationalState.consecutiveOpenEligibleChecks()
+            >= automation.requiredConsecutiveOpenEligibleChecks();
+  }
+
+  private OperationResult publishOpen(
+      OperationalCommand command, AdmissionGate.GateState expected) {
+    final var preCheck = withProtectionLog(protection -> {
+      final var assessment = assessOpen(protection);
+      if (!eligible(expected, assessment.status())) {
+        return new OpenStep(
+            prepareRejection(assessment.status(), protection.now),
+            false,
+            admissionGate.state(),
+            assessment.status(),
+            protection.now,
+            assessment.effects());
+      }
+      return new OpenStep(
+          null, true, expected.state(), assessment.status(), protection.now, assessment.effects());
     });
+    runOutsideLock(preCheck.effects());
+    if (preCheck.rejection() != null) {
+      auditRecorder.record(
+          command,
+          new OperationAudit.Decision(
+              OperationOutcome.REJECTED, preCheck.gateState(), preCheck.status().readiness()),
+          preCheck.now());
+      return preCheck.rejection();
+    }
+    // This durable approval records the closed epoch, never a completed OPEN.
+    auditRecorder.record(
+        command,
+        new OperationAudit.Decision(
+            OperationOutcome.ACCEPTED, preCheck.gateState(), preCheck.status().readiness()),
+        preCheck.now());
+
+    final var publication = withProtectionLog(protection -> {
+      // A synchronous database write can outlive readiness freshness.
+      // Reassess with a fresh clock and compare the reconciled epoch before publication.
+      final var assessment = assessOpen(protection);
+      if (eligible(expected, assessment.status()) && admissionGate.open(expected)) {
+        operationalState.pinOpenedSource();
+        return new OpenStep(
+            null,
+            true,
+            AdmissionGate.State.OPEN,
+            assessment.status(),
+            protection.now,
+            assessment.effects());
+      }
+      return new OpenStep(
+          prepareRejection(assessment.status(), protection.now),
+          false,
+          admissionGate.state(),
+          assessment.status(),
+          protection.now,
+          assessment.effects());
+    });
+    runOutsideLock(publication.effects());
+    if (publication.rejection() != null) {
+      auditRecorder.record(
+          command,
+          new OperationAudit.Decision(
+              OperationOutcome.REJECTED, publication.gateState(), publication.status().readiness()),
+          publication.now());
+      return publication.rejection();
+    }
+    // Record the transition only after its actual publication. Failure interrupts
+    // admission through the caller's catch and prevents recovery resubmission.
+    auditRecorder.record(
+        command,
+        new OperationAudit.Decision(
+            OperationOutcome.ACCEPTED,
+            AdmissionGate.State.OPEN,
+            publication.status().readiness()),
+        publication.now());
+    return new OperationResult(
+        GatewayOperation.OPEN,
+        true,
+        publication.gateState(),
+        "OPENED",
+        publication.status(),
+        publication.now());
+  }
+
+  private OperationResult prepareRejection(TradingSystemStatus status, Instant now) {
+    final var state = admissionGate.state();
+    final String rejection = GatewayOpenRejections.reason(
+        state, status, operationalState.consecutiveOpenEligibleChecks(),
+        automation.requiredConsecutiveOpenEligibleChecks());
+    return new OperationResult(
+        GatewayOperation.OPEN, false, state, rejection, status, now);
   }
 
   /** Pauses only new orders while retaining cancellation admission in an active session. */
-  public GatewayOperationResult pauseNewOrders(String actor, String reason) {
-    synchronized (stateLock) {
-      final GatewayOperationalCommand command =
-          new GatewayOperationalCommand(GatewayOperation.PAUSE_NEW_ORDERS, actor, reason);
+  public OperationResult pauseNewOrders(String actor, String reason) {
+    final OperationalCommand command =
+        new OperationalCommand(GatewayOperation.PAUSE_NEW_ORDERS, actor, reason);
+    final OperationResult result = withStateLock(() -> {
       final Instant now = clock.instant();
-      final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
-      final GatewayAdmissionGate.State before = admissionGate.state();
-      if (!automation.closeIfDue(status, now)) {
+      final TradingSystemStatus status = currentStatus(now);
+      if (admissionGate.state() != AdmissionGate.State.CLOSED) {
         admissionGate.pauseNewOrders(command.reason());
       }
-      final boolean accepted =
-          admissionGate.state() == GatewayAdmissionGate.State.NEW_ORDERS_PAUSED;
-      auditRecorder.record(command, accepted, admissionGate.state(), status, now);
-      return new GatewayOperationResult(
+      final AdmissionGate.State state = admissionGate.state();
+      final boolean accepted = state == AdmissionGate.State.NEW_ORDERS_PAUSED;
+      return new OperationResult(
           GatewayOperation.PAUSE_NEW_ORDERS,
           accepted,
-          admissionGate.state(),
-          accepted ? "NEW_ORDERS_PAUSED" : before.name(),
+          state,
+          accepted ? "NEW_ORDERS_PAUSED" : state.name(),
           status,
           now);
-    }
+    });
+    auditRecorder.record(
+        command,
+        new OperationAudit.Decision(
+            result.accepted() ? OperationOutcome.ACCEPTED : OperationOutcome.REJECTED,
+            result.gateState(),
+            result.tradingSystemStatus().readiness()),
+        result.occurredAt());
+    return result;
   }
 
   /**
    * Interrupts new-order and cancellation admission because an operator has found an integrity
    * risk.
    */
-  public GatewayOperationResult interruptMarket(String actor, String reason) {
-    synchronized (stateLock) {
-      final GatewayOperationalCommand command =
-          new GatewayOperationalCommand(GatewayOperation.INTERRUPT_MARKET, actor, reason);
+  public OperationResult interruptMarket(String actor, String reason) {
+    final OperationalCommand command =
+        new OperationalCommand(GatewayOperation.INTERRUPT_MARKET, actor, reason);
+    final OperationResult result = withStateLock(() -> {
       final Instant now = clock.instant();
-      final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
-      if (!automation.closeIfDue(status, now)) {
+      final TradingSystemStatus status = currentStatus(now);
+      if (admissionGate.state() != AdmissionGate.State.CLOSED) {
         admissionGate.interruptMarket();
       }
-      final boolean accepted =
-          admissionGate.state() == GatewayAdmissionGate.State.MARKET_INTERRUPTED;
-      auditRecorder.record(command, accepted, admissionGate.state(), status, now);
-      return new GatewayOperationResult(
+      final AdmissionGate.State state = admissionGate.state();
+      final boolean accepted = state == AdmissionGate.State.MARKET_INTERRUPTED;
+      return new OperationResult(
           GatewayOperation.INTERRUPT_MARKET,
           accepted,
-          admissionGate.state(),
-          accepted ? "MARKET_INTERRUPTED" : admissionGate.state().name(),
+          state,
+          accepted ? "MARKET_INTERRUPTED" : state.name(),
           status,
           now);
-    }
+    });
+    auditRecorder.record(
+        command,
+        new OperationAudit.Decision(
+            result.accepted() ? OperationOutcome.ACCEPTED : OperationOutcome.REJECTED,
+            result.gateState(),
+            result.tradingSystemStatus().readiness()),
+        result.occurredAt());
+    return result;
   }
 
   /** Closes admission and starts the idempotent Risk-owned trading-session close workflow. */
-  public GatewayOperationResult closeDay(String actor, String reason) {
-    synchronized (stateLock) {
-      final GatewayOperationalCommand command =
-          new GatewayOperationalCommand(GatewayOperation.CLOSE_DAY, actor, reason);
+  public OperationResult closeDay(String actor, String reason) {
+    final OperationalCommand command =
+        new OperationalCommand(GatewayOperation.CLOSE_DAY, actor, reason);
+    final var decision = withStateLock(() -> {
       final Instant now = clock.instant();
-      final TradingSystemStatus status = operationalState.current(statusEvaluator, now);
-      automation.closeDay(status, now);
-      auditRecorder.record(command, true, admissionGate.state(), status, now);
-      return new GatewayOperationResult(
-          GatewayOperation.CLOSE_DAY, true, admissionGate.state(), "MARKET_CLOSED", status, now);
+      final TradingSystemStatus status = currentStatus(now);
+      final GatewayAdmissionAutomation.PendingSideEffects close =
+          automation.closeDay(status, now);
+      final AdmissionGate.State state = admissionGate.state();
+      return new Decision<>(
+          new OperationResult(
+              GatewayOperation.CLOSE_DAY, true, state, "MARKET_CLOSED", status, now),
+          close);
+    });
+    runOutsideLock(decision.effects());
+    final OperationResult result = decision.value();
+    auditRecorder.record(
+        command,
+        new OperationAudit.Decision(
+            OperationOutcome.ACCEPTED,
+            result.gateState(),
+            result.tradingSystemStatus().readiness()),
+        result.occurredAt());
+    return result;
+  }
+
+  private <T> T withStateLock(Supplier<T> action) {
+    synchronized (stateLock) {
+      return action.get();
     }
   }
 
+  private void runOutsideLock(GatewayAdmissionAutomation.PendingSideEffects effects) {
+    if (effects == null) {
+      return;
+    }
+    final var audit = effects.automaticAudit();
+    if (audit != null) {
+      auditRecorder.recordAutomatic(audit);
+    }
+    final var attempt = effects.closeAttempt();
+    if (attempt != null) {
+      final RuntimeException failure = executeCloseAttempt(attempt);
+      synchronized (stateLock) {
+        automation.finishCloseAttempt(attempt, failure);
+      }
+    }
+  }
+
+  private RuntimeException executeCloseAttempt(
+      TradingSessionCloseCoordinator.CloseAttempt attempt) {
+    final List<DurableIntentStore.Entry> unresolved;
+    try {
+      unresolved = recovery.reconcileBeforeClose();
+    } catch (RuntimeException failure) {
+      return failure;
+    }
+    if (!unresolved.isEmpty()) {
+      return new RetryableTradingSessionCloseException(
+          "Unresolved durable FIX intents remain before closing trading session: "
+              + unresolved.size(),
+          null);
+    }
+    return automation.executeRemoteClose(attempt);
+  }
+
+  private record Decision<T>(T value, GatewayAdmissionAutomation.PendingSideEffects effects) {}
+
+  private record OpenAssessment(
+      TradingSystemStatus status, GatewayAdmissionAutomation.PendingSideEffects effects) {}
+
+  private record OpenStep(
+      OperationResult rejection,
+      boolean eligible,
+      AdmissionGate.State gateState,
+      TradingSystemStatus status,
+      Instant now,
+      GatewayAdmissionAutomation.PendingSideEffects effects) {}
+
   private TradingSystemStatus currentStatus(Instant now) {
     return operationalState.current(
-        statusEvaluator, now, admissionGate.state() == GatewayAdmissionGate.State.OPEN);
+        statusEvaluator, now, admissionGate.state() == AdmissionGate.State.OPEN);
+  }
+
+  /** Capture the decision under the authority lock; diagnostic sinks run outside it. */
+  private <T> Captured<T> captureWithLock(Function<ProtectionCapture, T> operation) {
+    synchronized (stateLock) {
+      final ProtectionCapture capture = new ProtectionCapture(clock.instant(), admissionGate.state());
+      return new Captured<>(operation.apply(capture), capture);
+    }
   }
 
   /** Capture the decision under the authority lock; diagnostic sinks run outside it. */
@@ -327,14 +571,16 @@ public final class GatewayOperationalController {
     }
   }
 
+  private record Captured<T>(T result, ProtectionCapture capture) {}
+
   private final class ProtectionCapture {
     private final Instant now;
-    private final GatewayAdmissionGate.State before;
+    private final AdmissionGate.State before;
     private boolean previousPreserved;
     private GatewayProtectionEvidence previous;
     private ProtectionTransition transition;
 
-    private ProtectionCapture(Instant now, GatewayAdmissionGate.State before) {
+    private ProtectionCapture(Instant now, AdmissionGate.State before) {
       this.now = now;
       this.before = before;
     }
@@ -342,8 +588,8 @@ public final class GatewayOperationalController {
     private void preservePrevious() {
       previousPreserved = true;
       try {
-        if (LOGGER.isWarnEnabled() && before != GatewayAdmissionGate.State.CLOSED
-            && before != GatewayAdmissionGate.State.MARKET_INTERRUPTED) {
+        if (LOGGER.isWarnEnabled() && before != AdmissionGate.State.CLOSED
+            && before != AdmissionGate.State.MARKET_INTERRUPTED) {
           previous = operationalState.protectionEvidence(now);
         }
       } catch (RuntimeException diagnosticFailure) {
@@ -354,8 +600,8 @@ public final class GatewayOperationalController {
     private void capture(TradingSystemStatus status, TradingSystemObservation reported) {
       try {
         final var after = admissionGate.state();
-        if (before != after && (after == GatewayAdmissionGate.State.NEW_ORDERS_PAUSED
-            || after == GatewayAdmissionGate.State.MARKET_INTERRUPTED) && LOGGER.isWarnEnabled()) {
+        if (before != after && (after == AdmissionGate.State.NEW_ORDERS_PAUSED
+            || after == AdmissionGate.State.MARKET_INTERRUPTED) && LOGGER.isWarnEnabled()) {
           // A late report may have caught up after an expired prior decision. Preserve both.
           final var prior = previousPreserved ? previous : operationalState.protectionEvidence(now);
           transition = new ProtectionTransition(before, after, status, prior,
@@ -386,7 +632,7 @@ public final class GatewayOperationalController {
     }
   }
 
-  private record ProtectionTransition(GatewayAdmissionGate.State before,
-      GatewayAdmissionGate.State after, TradingSystemStatus status,
+  private record ProtectionTransition(AdmissionGate.State before,
+      AdmissionGate.State after, TradingSystemStatus status,
       GatewayProtectionEvidence previous, GatewayProtectionEvidence reported) {}
 }

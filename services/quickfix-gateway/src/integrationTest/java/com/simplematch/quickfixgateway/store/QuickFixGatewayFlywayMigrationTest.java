@@ -16,11 +16,11 @@ import quickfix.SessionID;
 
 /** Verifies a clean Gateway database receives its durable final-event and QuickFIX/J schema. */
 class QuickFixGatewayFlywayMigrationTest {
+  private static JdbcTemplate sharedJdbcTemplate;
+
   @Test
   void preservesCompleteFixIdentities() {
-    final DriverManagerDataSource dataSource = newDataSource();
-    final JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
-    migrate(dataSource);
+    final JdbcTemplate jdbcTemplate = migratedDatabase();
 
     final String sessionId = new SessionID(
         "FIX.4.4", "S".repeat(64), "U".repeat(64), "L".repeat(64),
@@ -33,13 +33,13 @@ class QuickFixGatewayFlywayMigrationTest {
     jdbcTemplate.update(
         """
         INSERT INTO quickfix_gateway.fix_delivery_intents (
-          delivery_id, event_id, recipient_order_id, delivery_index, source_partition,
+          event_id, recipient_order_id, delivery_index, source_partition,
           source_offset, session_id, order_id, client_order_id, symbol, side, order_quantity,
           exec_id, exec_type, ord_status, last_quantity, last_price_units, cumulative_quantity,
           leaves_quantity, average_price_units, text, status, created_at_unix_ms
-        ) VALUES (?, ?, gen_random_uuid(), 0, 0, 1, ?, ?, ?, '2330', 1, 100,
+        ) VALUES (?, gen_random_uuid(), 0, 0, 1, ?, ?, ?, '2330', 1, 100,
           'E1', '0', '0', 0, 0, 0, 100, 0, '', 'PENDING', 10)
-        """, new byte[32], new byte[32], sessionId, orderId, clientOrderId);
+        """, new byte[20], sessionId, orderId, clientOrderId);
 
     assertThat(jdbcTemplate.queryForObject(
         "SELECT session_id FROM quickfix_gateway.fix_delivery_intents", String.class))
@@ -58,8 +58,7 @@ class QuickFixGatewayFlywayMigrationTest {
   @ParameterizedTest
   @ValueSource(strings = {"event_log", "messages_log"})
   void logRowsAcceptIdsBeyondIntegerRange(String tableName) {
-    final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
-    migrate(jdbcTemplate.getDataSource());
+    final JdbcTemplate jdbcTemplate = migratedDatabase();
 
     final String sqlPrefix = "INSERT INTO quickfix_gateway.";
     final String sqlSuffix =
@@ -77,20 +76,19 @@ class QuickFixGatewayFlywayMigrationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"status = 'SENT'", "sent_at_unix_ms = 11", "order_quantity = 0",
-      "source_partition = 5", "status = 'SENT', sent_at_unix_ms = -1"})
+      "source_partition = 15", "status = 'SENT', sent_at_unix_ms = -1"})
   void deliveryRejectsContradictorySendFacts(String change) {
-    final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
-    migrate(jdbcTemplate.getDataSource());
+    final JdbcTemplate jdbcTemplate = migratedDatabase();
     jdbcTemplate.update(
         """
         INSERT INTO quickfix_gateway.fix_delivery_intents (
-          delivery_id, event_id, recipient_order_id, delivery_index, source_partition,
+          event_id, recipient_order_id, delivery_index, source_partition,
           source_offset, session_id, order_id, client_order_id, symbol, side, order_quantity,
           exec_id, exec_type, ord_status, last_quantity, last_price_units, cumulative_quantity,
           leaves_quantity, average_price_units, text, status, created_at_unix_ms
-        ) VALUES (?, ?, gen_random_uuid(), 0, 0, 1, 'FIX.4.4:SIMPLEMATCH->CLIENT', 'O-C1', 'C1',
+        ) VALUES (?, gen_random_uuid(), 0, 0, 1, 'FIX.4.4:SIMPLEMATCH->CLIENT', 'O-C1', 'C1',
           '2330', 1, 100, 'E1', '0', '0', 0, 0, 0, 100, 0, '', 'PENDING', 10)
-        """, new byte[32], new byte[32]);
+        """, new byte[20]);
     assertThatThrownBy(
             () -> jdbcTemplate.update("UPDATE quickfix_gateway.fix_delivery_intents SET " + change))
         .isInstanceOf(DataIntegrityViolationException.class);
@@ -101,11 +99,10 @@ class QuickFixGatewayFlywayMigrationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"quarantined_at_unix_ms = -1", "status = 'RECOVERED'",
-      "partition_id = 5", "recovered_at_unix_ms = 11",
+      "partition_id = 15", "recovered_at_unix_ms = 11",
       "status = 'RECOVERED', recovered_at_unix_ms = -1"})
   void quarantineRejectsInvalidLifecycleTimes(String change) {
-    final JdbcTemplate jdbcTemplate = new JdbcTemplate(newDataSource());
-    migrate(jdbcTemplate.getDataSource());
+    final JdbcTemplate jdbcTemplate = migratedDatabase();
     jdbcTemplate.update(
         """
         INSERT INTO quickfix_gateway.matching_consumer_quarantines (
@@ -120,6 +117,19 @@ class QuickFixGatewayFlywayMigrationTest {
     jdbcTemplate.update(
         "UPDATE quickfix_gateway.matching_consumer_quarantines SET status = 'RECOVERED',"
             + " recovered_at_unix_ms = 9");
+  }
+
+  private JdbcTemplate migratedDatabase() {
+    if (sharedJdbcTemplate == null) {
+      final DriverManagerDataSource dataSource = newDataSource();
+      migrate(dataSource);
+      sharedJdbcTemplate = new JdbcTemplate(dataSource);
+    }
+    sharedJdbcTemplate.update("DELETE FROM quickfix_gateway.fix_delivery_intents");
+    sharedJdbcTemplate.update("DELETE FROM quickfix_gateway.matching_consumer_quarantines");
+    sharedJdbcTemplate.update("DELETE FROM quickfix_gateway.event_log");
+    sharedJdbcTemplate.update("DELETE FROM quickfix_gateway.messages_log");
+    return sharedJdbcTemplate;
   }
 
   private DriverManagerDataSource newDataSource() {

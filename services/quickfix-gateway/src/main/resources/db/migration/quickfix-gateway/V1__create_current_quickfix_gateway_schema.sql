@@ -7,14 +7,13 @@ CREATE TABLE quickfix_gateway.matching_event_inbox
     received_at_unix_ms BIGINT      NOT NULL,
     PRIMARY KEY (consumer_name, event_id),
     CONSTRAINT ck_qfg_inbox_consumer_name CHECK (LENGTH(TRIM(consumer_name)) > 0),
-    CONSTRAINT ck_qfg_inbox_event_id CHECK (OCTET_LENGTH(event_id) = 32),
+    CONSTRAINT ck_qfg_inbox_event_id CHECK (OCTET_LENGTH(event_id) = 20),
     CONSTRAINT ck_qfg_inbox_payload_sha256 CHECK (OCTET_LENGTH(payload_sha256) = 32),
     CONSTRAINT ck_qfg_inbox_received_at CHECK (received_at_unix_ms >= 0)
 );
 
 CREATE TABLE quickfix_gateway.fix_delivery_intents
 (
-    delivery_id             BYTEA        PRIMARY KEY,
     event_id                BYTEA        NOT NULL,
     recipient_order_id      UUID         NOT NULL,
     delivery_index          SMALLINT     NOT NULL,
@@ -35,14 +34,14 @@ CREATE TABLE quickfix_gateway.fix_delivery_intents
     leaves_quantity         BIGINT       NOT NULL,
     average_price_units     BIGINT       NOT NULL,
     text                    VARCHAR(128) NOT NULL,
+    transact_time_unix_ms   BIGINT,
     status                  VARCHAR(7)   NOT NULL,
     created_at_unix_ms      BIGINT       NOT NULL,
     sent_at_unix_ms         BIGINT,
-    UNIQUE (event_id, recipient_order_id),
-    CONSTRAINT ck_qfg_delivery_id CHECK (OCTET_LENGTH(delivery_id) = 32),
-    CONSTRAINT ck_qfg_delivery_event_id CHECK (OCTET_LENGTH(event_id) = 32),
+    PRIMARY KEY (event_id, recipient_order_id),
+    CONSTRAINT ck_qfg_delivery_event_id CHECK (OCTET_LENGTH(event_id) = 20),
     CONSTRAINT ck_qfg_delivery_index CHECK (delivery_index >= 0 AND delivery_index <= 1),
-    CONSTRAINT ck_qfg_delivery_partition CHECK (source_partition BETWEEN 0 AND 4),
+    CONSTRAINT ck_qfg_delivery_partition CHECK (source_partition BETWEEN 0 AND 14),
     CONSTRAINT ck_qfg_delivery_offset CHECK (source_offset >= 0),
     CONSTRAINT ck_qfg_delivery_session CHECK (LENGTH(TRIM(session_id)) > 0),
     CONSTRAINT ck_qfg_delivery_identity CHECK (
@@ -66,7 +65,11 @@ CREATE TABLE quickfix_gateway.fix_delivery_intents
         OR (status = 'SENT' AND sent_at_unix_ms IS NOT NULL)
     ),
     CONSTRAINT ck_qfg_delivery_created_at CHECK (created_at_unix_ms >= 0),
-    CONSTRAINT ck_qfg_delivery_sent_at CHECK (sent_at_unix_ms IS NULL OR sent_at_unix_ms >= 0)
+    CONSTRAINT ck_qfg_delivery_sent_at CHECK (sent_at_unix_ms IS NULL OR sent_at_unix_ms >= 0),
+    CONSTRAINT ck_qfg_delivery_transact_time CHECK (
+        (exec_type = 'F' AND transact_time_unix_ms IS NOT NULL AND transact_time_unix_ms >= 0)
+        OR (exec_type <> 'F' AND transact_time_unix_ms IS NULL)
+    )
 );
 
 CREATE INDEX idx_qfg_delivery_pending
@@ -81,7 +84,7 @@ CREATE TABLE quickfix_gateway.matching_consumer_progress
     source_topic_id       VARCHAR(36),
     last_event_id         BYTEA,
     PRIMARY KEY (consumer_name, partition_id),
-    CONSTRAINT ck_qfg_progress_partition CHECK (partition_id BETWEEN 0 AND 4),
+    CONSTRAINT ck_qfg_progress_partition CHECK (partition_id BETWEEN 0 AND 14),
     CONSTRAINT ck_qfg_progress_offset
         CHECK (last_processed_offset >= 0
             OR (last_processed_offset = -1 AND source_topic_id IS NOT NULL)),
@@ -92,7 +95,7 @@ CREATE TABLE quickfix_gateway.matching_consumer_progress
         CHECK ((source_topic_id IS NULL OR last_processed_offset = -1)
             AND last_event_id IS NULL
             OR (source_topic_id IS NOT NULL AND last_processed_offset >= 0
-                AND last_event_id IS NOT NULL AND OCTET_LENGTH(last_event_id) = 32))
+                AND last_event_id IS NOT NULL AND OCTET_LENGTH(last_event_id) = 20))
 );
 
 CREATE TABLE quickfix_gateway.matching_consumer_quarantines
@@ -108,9 +111,9 @@ CREATE TABLE quickfix_gateway.matching_consumer_quarantines
     quarantined_at_unix_ms BIGINT       NOT NULL,
     recovered_at_unix_ms   BIGINT,
     PRIMARY KEY (consumer_name, topic, partition_id, offset_value),
-    CONSTRAINT ck_qfg_quarantine_partition CHECK (partition_id BETWEEN 0 AND 4),
+    CONSTRAINT ck_qfg_quarantine_partition CHECK (partition_id BETWEEN 0 AND 14),
     CONSTRAINT ck_qfg_quarantine_offset CHECK (offset_value >= 0),
-    CONSTRAINT ck_qfg_quarantine_event_id CHECK (event_id IS NULL OR OCTET_LENGTH(event_id) = 32),
+    CONSTRAINT ck_qfg_quarantine_event_id CHECK (event_id IS NULL OR OCTET_LENGTH(event_id) = 20),
     CONSTRAINT ck_qfg_quarantine_payload_hash CHECK (OCTET_LENGTH(payload_sha256) = 32),
     CONSTRAINT ck_qfg_quarantine_status CHECK (status = 'QUARANTINED' OR status = 'RECOVERED'),
     CONSTRAINT ck_qfg_quarantine_timestamps CHECK (
@@ -235,16 +238,89 @@ CREATE TABLE quickfix_gateway.gateway_operation_audit
 CREATE INDEX idx_qfg_operation_audit_recorded_at
     ON quickfix_gateway.gateway_operation_audit (recorded_at_unix_ms, audit_id);
 
+CREATE TABLE quickfix_gateway.fix_command_intents
+(
+    command_id         UUID PRIMARY KEY,
+    intent_sequence    BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,
+    trading_day        DATE        NOT NULL,
+    sender_comp_id     VARCHAR(7)  NOT NULL,
+    target_comp_id     VARCHAR(4)  NOT NULL,
+    session_id         TEXT        NOT NULL,
+    cl_ord_id          VARCHAR(64) NOT NULL,
+    orig_cl_ord_id     VARCHAR(64) NOT NULL,
+    fix_order_id       VARCHAR(66) NOT NULL,
+    canonical_order_id UUID        NOT NULL,
+    venue_mic          VARCHAR(4)  NOT NULL,
+    account_id         UUID        NOT NULL,
+    broker_code        VARCHAR(4)  NOT NULL CHECK (broker_code ~ '^[A-Z0-9]{4}$'),
+    symbol             TEXT        NOT NULL,
+    side               TEXT        NOT NULL,
+    quantity           TEXT        NOT NULL,
+    price              TEXT        NOT NULL,
+    order_type         TEXT        NOT NULL,
+    tif                TEXT        NOT NULL,
+    created_at         BIGINT      NOT NULL CHECK (created_at >= 0),
+    state              TEXT        NOT NULL CHECK (state IN ('UNKNOWN','PENDING','ACCEPTED','REJECTED')),
+    reason_code        TEXT        NOT NULL,
+    reason_text        TEXT        NOT NULL,
+    UNIQUE (sender_comp_id, target_comp_id, trading_day, cl_ord_id)
+);
+
+CREATE TABLE quickfix_gateway.fix_clients
+(
+    client_id          TEXT        PRIMARY KEY,
+    status             VARCHAR(16) NOT NULL,
+    updated_at_unix_ms BIGINT      NOT NULL CHECK (updated_at_unix_ms >= 0),
+    CONSTRAINT ck_qfg_fix_clients_id CHECK (LENGTH(TRIM(client_id)) > 0),
+    CONSTRAINT ck_qfg_fix_clients_status CHECK (status IN ('ACTIVE', 'DISABLED'))
+);
+
+CREATE TABLE quickfix_gateway.fix_client_brokers
+(
+    broker_code VARCHAR(4) PRIMARY KEY,
+    client_id   TEXT       NOT NULL REFERENCES quickfix_gateway.fix_clients (client_id) ON DELETE CASCADE,
+    CONSTRAINT ck_qfg_fix_client_brokers_code CHECK (broker_code ~ '^[A-Z0-9]{4}$')
+);
+
+CREATE TABLE quickfix_gateway.fix_client_accounts
+(
+    account_id UUID PRIMARY KEY,
+    client_id  TEXT NOT NULL REFERENCES quickfix_gateway.fix_clients (client_id) ON DELETE CASCADE
+);
+
+CREATE TABLE quickfix_gateway.fix_counterparties
+(
+    session_id         TEXT    PRIMARY KEY,
+    client_id          TEXT    NOT NULL REFERENCES quickfix_gateway.fix_clients (client_id) ON DELETE CASCADE,
+    username           TEXT    NOT NULL,
+    password_salt      BYTEA   NOT NULL,
+    password_hash      BYTEA   NOT NULL,
+    enabled            BOOLEAN NOT NULL,
+    updated_at_unix_ms BIGINT  NOT NULL CHECK (updated_at_unix_ms >= 0),
+    CONSTRAINT ck_qfg_fix_counterparties_session CHECK (LENGTH(TRIM(session_id)) > 0),
+    CONSTRAINT ck_qfg_fix_counterparties_username CHECK (LENGTH(TRIM(username)) > 0),
+    CONSTRAINT ck_qfg_fix_counterparties_salt CHECK (OCTET_LENGTH(password_salt) = 16),
+    CONSTRAINT ck_qfg_fix_counterparties_hash CHECK (OCTET_LENGTH(password_hash) = 32)
+);
+
 REVOKE ALL ON ALL TABLES IN SCHEMA quickfix_gateway FROM PUBLIC, quickfix_gateway_runtime;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA quickfix_gateway FROM PUBLIC, quickfix_gateway_runtime;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA quickfix_gateway FROM PUBLIC, quickfix_gateway_runtime;
 GRANT SELECT, INSERT ON quickfix_gateway.matching_event_inbox TO quickfix_gateway_runtime;
+GRANT SELECT, INSERT ON quickfix_gateway.fix_command_intents TO quickfix_gateway_runtime;
+GRANT UPDATE (state, reason_code, reason_text) ON quickfix_gateway.fix_command_intents
+    TO quickfix_gateway_runtime;
 GRANT SELECT, INSERT, UPDATE ON quickfix_gateway.fix_delivery_intents,
     quickfix_gateway.matching_consumer_progress,
     quickfix_gateway.matching_consumer_quarantines TO quickfix_gateway_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON quickfix_gateway.sessions,
-    quickfix_gateway.messages TO quickfix_gateway_runtime;
+    quickfix_gateway.messages,
+    quickfix_gateway.fix_clients,
+    quickfix_gateway.fix_client_brokers,
+    quickfix_gateway.fix_client_accounts,
+    quickfix_gateway.fix_counterparties TO quickfix_gateway_runtime;
 GRANT INSERT ON quickfix_gateway.gateway_operation_audit, quickfix_gateway.event_log,
     quickfix_gateway.messages_log TO quickfix_gateway_runtime;
 GRANT USAGE ON SEQUENCE quickfix_gateway.event_log_sequence,
-    quickfix_gateway.messages_log_sequence TO quickfix_gateway_runtime;
+    quickfix_gateway.messages_log_sequence,
+    quickfix_gateway.fix_command_intents_intent_sequence_seq TO quickfix_gateway_runtime;

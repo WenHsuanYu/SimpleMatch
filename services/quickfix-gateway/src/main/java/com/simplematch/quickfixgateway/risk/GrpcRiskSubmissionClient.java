@@ -1,39 +1,56 @@
 package com.simplematch.quickfixgateway.risk;
 
-import com.simplematch.contracts.orders.v2.CancelOrderCommand;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
-import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
-import com.simplematch.contracts.risk.v2.OrderAdmissionServiceGrpc;
-import io.grpc.ManagedChannel;
+import com.simplematch.contracts.v2.VenueMic;
+import com.simplematch.proto.v1.risk.CancelOrderCommand;
+import com.simplematch.proto.v1.risk.NewOrderCommand;
+import com.simplematch.proto.v1.risk.OrderAdmissionResponse;
+import com.simplematch.proto.v1.risk.OrderAdmissionServiceGrpc;
+import com.simplematch.quickfixgateway.wal.WalRecord;
+import io.grpc.Channel;
+import java.time.LocalDate;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
-/** Submits typed Gateway commands through Risk's production v2 durable-admission contract. */
+/** Submits durable Gateway commands through Risk's production v2 durable-admission contract. */
 public final class GrpcRiskSubmissionClient implements RiskSubmissionClient {
+  /** Stable gRPC service name used when configuring channel retry policy for Risk admission. */
+  public static final String ADMISSION_SERVICE_NAME = OrderAdmissionServiceGrpc.SERVICE_NAME;
+
   private final OrderAdmissionServiceGrpc.OrderAdmissionServiceBlockingStub blockingStub;
   private final long deadlineMillis;
+  private final RiskCommandMapper commandMapper;
 
-  /** Creates a v2 admission client for an existing managed channel. */
-  public GrpcRiskSubmissionClient(ManagedChannel managedChannel, long deadlineMillis) {
-    blockingStub = OrderAdmissionServiceGrpc.newBlockingStub(managedChannel);
+  /** Creates a v2 admission client for the shared Risk channel and ingress venue identity. */
+  public GrpcRiskSubmissionClient(
+      Channel channel,
+      long deadlineMillis,
+      VenueMic ingressVenue,
+      LocalDate tradingDay) {
+    blockingStub = OrderAdmissionServiceGrpc.newBlockingStub(channel);
     this.deadlineMillis = deadlineMillis;
+    this.commandMapper = new RiskCommandMapper(
+        Objects.requireNonNull(ingressVenue, "ingressVenue"),
+        Objects.requireNonNull(tradingDay, "tradingDay"));
   }
 
   @Override
-  public RiskSubmissionResult submitNewOrder(NewOrderCommand command) {
+  public RiskSubmissionResult submitNewOrder(WalRecord command) {
+    final NewOrderCommand mapped = commandMapper.toNewOrder(command);
     final OrderAdmissionResponse response =
         blockingStub
             .withDeadlineAfter(deadlineMillis, TimeUnit.MILLISECONDS)
-            .submitNewOrder(command);
-    return toResult(response, command.getOrderId());
+            .submitNewOrder(mapped);
+    return toResult(response, mapped.getOrderId());
   }
 
   @Override
-  public RiskSubmissionResult submitCancel(CancelOrderCommand command) {
+  public RiskSubmissionResult submitCancel(WalRecord command, String targetOrderId) {
+    final CancelOrderCommand mapped = commandMapper.toCancelOrder(command, targetOrderId);
     final OrderAdmissionResponse response =
         blockingStub
             .withDeadlineAfter(deadlineMillis, TimeUnit.MILLISECONDS)
-            .submitCancel(command);
-    return toResult(response, command.getOrderId());
+            .submitCancel(mapped);
+    return toResult(response, mapped.getOrderId());
   }
 
   private RiskSubmissionResult toResult(OrderAdmissionResponse response, String orderId) {

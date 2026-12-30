@@ -4,35 +4,28 @@ import com.simplematch.contracts.v2.DomainValidationException;
 import com.simplematch.quickfixgateway.wal.WalRecord;
 import java.util.Objects;
 
-/** Maps durable Gateway commands to v2 and submits them through the Risk transport seam. */
+/** Submits durable Gateway commands through the transport-neutral Risk admission seam. */
 public final class RiskCommandSubmitter {
-  private final RiskCommandMapper commandMapper;
   private final RiskSubmissionClient submissionClient;
 
-  /** Creates the direct durable-WAL to v2 Risk submission boundary. */
-  public RiskCommandSubmitter(
-      RiskCommandMapper commandMapper, RiskSubmissionClient submissionClient) {
-    this.commandMapper = Objects.requireNonNull(commandMapper, "commandMapper");
+  /** Creates the durable-WAL Risk submission boundary. */
+  public RiskCommandSubmitter(RiskSubmissionClient submissionClient) {
     this.submissionClient = Objects.requireNonNull(submissionClient, "submissionClient");
   }
 
-  /** Maps and submits one durable new order. */
+  /** Submits one durable new order. */
   public RiskSubmissionResult submitNewOrder(WalRecord record) {
     try {
-      final RiskSubmissionResult result =
-          submissionClient.submitNewOrder(commandMapper.toNewOrder(record));
-      return clientFacing(record, result);
+      return clientFacing(record, submissionClient.submitNewOrder(record));
     } catch (DomainValidationException invalid) {
       return invalidCommand(record, invalid);
     }
   }
 
-  /** Maps and submits one durable cancellation. */
-  public RiskSubmissionResult submitCancel(WalRecord record) {
+  /** Submits one durable cancellation targeting the original canonical order ID. */
+  public RiskSubmissionResult submitCancel(WalRecord record, String targetOrderId) {
     try {
-      final RiskSubmissionResult result =
-          submissionClient.submitCancel(commandMapper.toCancelOrder(record));
-      return clientFacing(record, result);
+      return clientFacing(record, submissionClient.submitCancel(record, targetOrderId));
     } catch (DomainValidationException invalid) {
       return invalidCommand(record, invalid);
     }

@@ -20,13 +20,14 @@ final class TradingSystemComponentAssessment {
   void assessKafka(KafkaStatus status, TradingSystemAssessment assessment) {
     assessComponentState("KAFKA", status.state(), assessment);
     assessFreshness("KAFKA", status.observedAt(), assessment);
-    if (status.commandPartitionCount() != thresholds.expectedPartitionCount()) {
+    final var topology = status.topology();
+    if (topology.commandPartitionCount() != thresholds.expectedPartitionCount()) {
       assessment.interrupt("KAFKA_COMMAND_TOPIC_TOPOLOGY_MISMATCH");
     }
-    if (status.eventPartitionCount() != thresholds.expectedPartitionCount()) {
+    if (topology.eventPartitionCount() != thresholds.expectedPartitionCount()) {
       assessment.interrupt("KAFKA_EVENT_TOPIC_TOPOLOGY_MISMATCH");
     }
-    if (status.commandTopicId() == null || status.eventTopicId() == null) {
+    if (topology.commandTopicId() == null || topology.eventTopicId() == null) {
       assessment.pause("KAFKA_TOPIC_GENERATION_UNVERIFIED");
     }
     if (status.sameEventIdDifferentPayload()) {

@@ -17,11 +17,6 @@ public final class FixSessionOwnership {
     return existingOwner == null || existingOwner.equals(ownerId);
   }
 
-  /** Returns whether the supplied owner currently owns the session. */
-  public boolean isOwnedBy(SessionID sessionId, String ownerId) {
-    return ownerId.equals(owners.get(sessionId));
-  }
-
   /** Releases a session only when the caller still owns it. */
   public void release(SessionID sessionId, String ownerId) {
     owners.remove(sessionId, ownerId);

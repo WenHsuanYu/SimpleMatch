@@ -1,13 +1,13 @@
 package com.simplematch.quickfixgateway.wal;
 
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
+import com.simplematch.quickfixgateway.domain.OrderSide;
+import com.simplematch.quickfixgateway.domain.OrderType;
+import com.simplematch.quickfixgateway.domain.TimeInForce;
 
 /** Gateway-local order terms required by a new-order WAL command. */
 public record WalOrderTerms(
     String symbol,
-    Side side,
+    OrderSide side,
     String quantity,
     String price,
     OrderType orderType,
@@ -15,30 +15,19 @@ public record WalOrderTerms(
   /** Requires a normalized, locally complete new-order payload. */
   public WalOrderTerms {
     symbol = WalValidation.requiredText(symbol, "symbol");
-    if (side == null || side == Side.SIDE_UNSPECIFIED) {
+    if (side == null) {
       throw new IllegalArgumentException("side must be specified");
     }
     quantity = WalValidation.positiveDecimal(quantity, "quantity");
-    orderType = requireOrderType(orderType);
-    price = WalValidation.optionalPositiveDecimal(price, "price");
-    if (orderType == OrderType.ORDER_TYPE_LIMIT && price.isBlank()) {
-      throw new IllegalArgumentException("price is required for a limit order");
-    }
-    tif = requireTimeInForce(tif);
-  }
-
-  private static OrderType requireOrderType(OrderType value) {
-    if (value == null
-        || (value != OrderType.ORDER_TYPE_LIMIT && value != OrderType.ORDER_TYPE_MARKET)) {
+    if (orderType == null) {
       throw new IllegalArgumentException("order_type must be limit or market");
     }
-    return value;
-  }
-
-  private static TimeInForce requireTimeInForce(TimeInForce value) {
-    if (value == null || value == TimeInForce.TIME_IN_FORCE_UNSPECIFIED) {
+    price = WalValidation.optionalPositiveDecimal(price, "price");
+    if (orderType == OrderType.LIMIT && price.isBlank()) {
+      throw new IllegalArgumentException("price is required for a limit order");
+    }
+    if (tif == null) {
       throw new IllegalArgumentException("tif must be specified");
     }
-    return value;
   }
 }

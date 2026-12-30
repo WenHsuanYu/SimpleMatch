@@ -1,6 +1,5 @@
 package com.simplematch.quickfixgateway.fix;
 
-import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import quickfix.Application;
@@ -22,23 +21,6 @@ public final class QuickFixApplicationAdapter implements Application {
   private final FixSessionOwnership sessionOwnership;
   private final String ownerId;
   private final FixSessionAccess sessionAccess;
-
-  /** Creates a deny-by-default adapter without provisioned counterparties. */
-  public QuickFixApplicationAdapter(InboundFixMessageHandler inboundFixMessageHandler) {
-    this(inboundFixMessageHandler, new FixSessionOwnership(), "quickfix-gateway-test");
-  }
-
-  /** Creates a deny-by-default adapter with explicit process-local session ownership. */
-  public QuickFixApplicationAdapter(
-      InboundFixMessageHandler inboundFixMessageHandler,
-      FixSessionOwnership sessionOwnership,
-      String ownerId) {
-    this(
-        inboundFixMessageHandler,
-        sessionOwnership,
-        ownerId,
-        new FixSessionAccess(List.of(), new OrderSessionRegistry()));
-  }
 
   /**
    * Creates an adapter with explicit process ownership and authenticated counterparty policy.

@@ -11,7 +11,9 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Owns the disposable Gateway database and its authenticated test principals. */
@@ -35,13 +37,13 @@ public final class QuickFixGatewayTestDatabase implements AutoCloseable {
       }
       NativePostgresFixture.prepare(postgres, passwords);
       postgres.start();
-      try (var admin = administrator(); var statement = admin.createStatement();
-          var result = statement.executeQuery(
-              "SELECT system_identifier::text FROM pg_control_system()")) {
-        if (!result.next()) {
-          throw new IllegalStateException("Missing run-owned PostgreSQL identity");
-        }
-        ownership = new RunOwnership(runId, database, result.getString(1));
+      try (var admin = administrator()) {
+        final String systemId =
+            JdbcClient.create(new SingleConnectionDataSource(admin, true))
+                .sql("SELECT system_identifier::text FROM pg_control_system()")
+                .query(String.class)
+                .single();
+        ownership = new RunOwnership(runId, database, systemId);
         NativePostgresFixture.run(postgres, ownership, "bootstrap.sql");
       }
     } catch (Exception | Error failure) {

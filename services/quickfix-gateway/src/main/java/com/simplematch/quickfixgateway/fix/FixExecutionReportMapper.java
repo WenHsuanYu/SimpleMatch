@@ -1,6 +1,5 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.contracts.common.v2.Side;
 import quickfix.field.AvgPx;
 import quickfix.field.ClOrdID;
 import quickfix.field.CumQty;
@@ -60,9 +59,8 @@ final class FixExecutionReportMapper {
     if (!order.symbol().isBlank()) {
       report.setString(Symbol.FIELD, order.symbol());
     }
-    if (order.side() != Side.SIDE_UNSPECIFIED) {
-      report.setChar(quickfix.field.Side.FIELD, FixWireValues.mapOrderSide(order.side()));
-    }
+    order.side()
+        .ifPresent(side -> report.setChar(quickfix.field.Side.FIELD, FixWireValues.mapOrderSide(side)));
     if (!order.quantity().isBlank()) {
       report.setString(OrderQty.FIELD, order.quantity());
     }

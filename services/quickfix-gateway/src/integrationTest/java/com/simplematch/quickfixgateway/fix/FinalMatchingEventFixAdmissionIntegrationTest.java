@@ -3,43 +3,55 @@ package com.simplematch.quickfixgateway.fix;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.protobuf.ByteString;
+import com.simplematch.config.delivery.KafkaMatchingReadCursor;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.VenueInstrument;
-import com.simplematch.contracts.matching.runtime.v1.ArtifactIdentity;
 import com.simplematch.contracts.matching.runtime.v1.FinalMatchingEventEnvelope;
-import com.simplematch.contracts.matching.runtime.v1.MatchingEvent;
-import com.simplematch.contracts.matching.runtime.v1.MatchingEventIdentityV1;
-import com.simplematch.contracts.matching.runtime.v1.MatchingEventType;
-import com.simplematch.contracts.matching.runtime.v1.OrderRested;
-import com.simplematch.contracts.orders.v2.CancelOrderCommand;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
-import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryApplicationService;
-import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryHandler;
-import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryOutcome;
-import com.simplematch.quickfixgateway.matching.FinalMatchingEventFixDeliveryPlanner;
-import com.simplematch.quickfixgateway.risk.RiskOrderIdentityDeriver;
+import com.simplematch.contracts.matching.runtime.v1.MatchingEventKey;
+import com.simplematch.contracts.v2.VenueMic;
+import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.simplematch.proto.v1.ArtifactIdentity;
+import com.simplematch.proto.v1.Side;
+import com.simplematch.proto.v1.VenueInstrument;
+import com.simplematch.proto.v1.matching.MatchingEvent;
+import com.simplematch.proto.v1.matching.MatchingEventType;
+import com.simplematch.proto.v1.matching.OrderRested;
+import com.simplematch.quickfixgateway.kafka.ProtobufMatchingEventDecoder;
+import com.simplematch.quickfixgateway.matching.MatchingEventDeliveryService;
+import com.simplematch.quickfixgateway.matching.MatchingEventDeliveryHandler;
+import com.simplematch.quickfixgateway.matching.DeliveryOutcome;
+import com.simplematch.quickfixgateway.matching.FixDeliveryPlanner;
 import com.simplematch.quickfixgateway.risk.RiskSubmissionClient;
 import com.simplematch.quickfixgateway.risk.RiskSubmissionResult;
-import com.simplematch.quickfixgateway.store.JdbcFinalFixDeliveryStore;
-import com.simplematch.quickfixgateway.wal.WalAppender;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
+import com.simplematch.quickfixgateway.store.JdbcFixDeliveryStore;
+import com.simplematch.quickfixgateway.wal.DurableIntentStore;
+import com.simplematch.quickfixgateway.wal.WalRecord;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.kafka.test.EmbeddedKafkaBroker;
+import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import quickfix.Message;
 import quickfix.SessionID;
@@ -54,6 +66,7 @@ import quickfix.field.TransactTime;
 import quickfix.fix44.NewOrderSingle;
 
 /** Verifies accepted FIX orders remain addressable by final Matching Event order identity. */
+@EmbeddedKafka(partitions = 5)
 class FinalMatchingEventFixAdmissionIntegrationTest {
   private static final Clock CLOCK =
       Clock.fixed(Instant.parse("2026-08-28T00:00:00Z"), ZoneOffset.UTC);
@@ -61,11 +74,11 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
   private static final String ACCOUNT_ID = "0198a001-0000-7000-8000-0000000000aa";
   private static final String CLIENT_ORDER_ID = "FINAL-1";
   private static final SessionID SESSION_ID =
-      new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT");
+      new SessionID("FIX.4.4", "XTAI", "T123401");
   private static final ArtifactIdentity ARTIFACT =
       ArtifactIdentity.newBuilder()
           .setTradingDay(TRADING_DAY.toString())
-          .setContentSha256("7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943")
+          .setContentSha256("559b20a59b27576d983eb1b45737f9714c9a3b21f44c2bfb119cf0190f12a2e2")
           .build();
   private static final String TRADING_SESSION_ID = "2026-08-27-regular";
   private static final int PARTITION_ID = 0;
@@ -73,12 +86,10 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
       UUID.fromString("0198a001-0000-7000-8000-000000000001");
   private static final int OUTPUT_INDEX = 0;
 
-  @TempDir Path tempDir;
-
   private DriverManagerDataSource dataSource;
-  private JdbcFinalFixDeliveryStore store;
+  private JdbcFixDeliveryStore store;
   private TransactionTemplate transactions;
-  private WalAppender walAppender;
+  private DurableIntentStore walAppender;
 
   @BeforeEach
   void setUp() {
@@ -90,10 +101,13 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
         .locations("classpath:db/migration/quickfix-gateway")
         .load()
         .migrate();
-    store = new JdbcFinalFixDeliveryStore(new JdbcTemplate(dataSource));
+    dataSource = PostgresTestDatabase.runtime(dataSource);
     transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+    store = new JdbcFixDeliveryStore(
+        new JdbcTemplate(dataSource), transactions, MatchingTopologyProfile.FIVE_PARTITIONS);
     walAppender =
-        new WalAppender(tempDir.resolve("wal").resolve("inbound.wal"), StandardCharsets.UTF_8);
+        new DurableIntentStore(new JdbcTemplate(dataSource), transactions, TRADING_DAY,
+            VenueMic.XTAI);
   }
 
   @AfterEach
@@ -104,35 +118,58 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
   }
 
   @Test
-  void acceptedRiskOrderIdentityResolvesTheOwningFixSessionForFinalEvents() throws Exception {
-    final RiskOrderIdentityDeriver orderIdentityDeriver =
-        new RiskOrderIdentityDeriver(TRADING_DAY);
-    final OrderSessionRegistry registry = new OrderSessionRegistry(orderIdentityDeriver);
-    final CapturingAcceptedRiskClient risk = new CapturingAcceptedRiskClient();
+  void acceptedRiskOrderIdentityResolvesTheOwningFixSessionForFinalEvents(
+      EmbeddedKafkaBroker broker) throws Exception {
+    final OrderSessionRegistry registry = new OrderSessionRegistry();
+    final CapturingAcceptedRiskClient risk = new CapturingAcceptedRiskClient(
+        new JdbcTemplate(dataSource));
     final List<Message> admissionMessages = new ArrayList<>();
     final InboundFixMessageHandler inbound =
-        QuickFixIngressTestFixture.compose(
-            walAppender,
-            risk,
-            (sessionId, message) -> admissionMessages.add(message),
-            registry,
-            new FixMessageMapper(),
-            CLOCK,
-            orderIdentityDeriver);
+        QuickFixIngressTestFixture.composer(
+                walAppender,
+                risk,
+                (sessionId, message) -> admissionMessages.add(message))
+            .registry(registry)
+            .clock(CLOCK)
+            .build();
 
     inbound.handle(newOrder(), SESSION_ID);
 
     assertThat(risk.acceptedOrderId).isNotNull();
     assertThat(admissionMessages).hasSize(1);
 
-    final FinalMatchingEventFixDeliveryHandler finalEvents =
-        new FinalMatchingEventFixDeliveryApplicationService(
-            store, new FinalMatchingEventFixDeliveryPlanner(registry), CLOCK);
+    final MatchingEventDeliveryHandler finalEvents =
+        new MatchingEventDeliveryService(
+            store, new FixDeliveryPlanner(registry), CLOCK);
     final FinalMatchingEventEnvelope rested = restedEnvelope(risk.acceptedOrderId);
-    final FinalMatchingEventFixDeliveryOutcome outcome =
-        transactions.execute(ignored -> finalEvents.persist(rested, 0, 0L));
+    final String topic = "matching.events." + UUID.randomUUID();
+    broker.addTopics(new NewTopic(topic, 5, (short) 1));
+    final var properties = Map.<String, Object>of(
+        "bootstrap.servers", broker.getBrokersAsString());
+    final var cursor =
+        new KafkaMatchingReadCursor(
+            properties,
+            new KafkaMatchingReadCursor.SourceTopic(topic, 5),
+            store::pinAndLoadPartitions);
+    final DeliveryOutcome outcome;
+    try (var consumer = new KafkaConsumer<>(Map.of(
+        "bootstrap.servers", broker.getBrokersAsString(), "enable.auto.commit", false,
+        "isolation.level", "read_committed", "auto.offset.reset", "none"),
+        new ByteArrayDeserializer(), new ByteArrayDeserializer());
+        var producer = new KafkaProducer<>(properties,
+            new ByteArraySerializer(), new ByteArraySerializer())) {
+      consumer.assign(List.of(new TopicPartition(topic, 0)));
+      cursor.onPartitionsAssigned(consumer, consumer.assignment());
+      producer.send(new ProducerRecord<>(topic, 0, rested.eventIdBytes(), rested.rawValue()))
+          .get(10, TimeUnit.SECONDS);
+      final var record = KafkaTestUtils.getSingleRecord(consumer, topic, Duration.ofSeconds(15));
+      final var position = cursor.positionFor(consumer, record);
+      final var received =
+          ProtobufMatchingEventDecoder.fromEnvelope(FinalMatchingEventEnvelope.parse(record.value()));
+      outcome = transactions.execute(ignored -> finalEvents.persistEvent(received, position));
+    }
 
-    assertThat(outcome).isEqualTo(FinalMatchingEventFixDeliveryOutcome.APPLIED);
+    assertThat(outcome).isEqualTo(DeliveryOutcome.APPLIED);
     assertThat(store.findPending(10))
         .singleElement()
         .satisfies(
@@ -147,6 +184,7 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
 
   private NewOrderSingle newOrder() {
     final NewOrderSingle order = new NewOrderSingle();
+    order.getHeader().setString(50, "1234");
     order.setString(ClOrdID.FIELD, CLIENT_ORDER_ID);
     order.setString(Symbol.FIELD, "2330");
     order.setChar(quickfix.field.Side.FIELD, '1');
@@ -163,11 +201,9 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
     return FinalMatchingEventEnvelope.parse(
         MatchingEvent.newBuilder()
             .setSchemaVersion(1)
-            .setIdentityVersion(1)
             .setEventId(
                 ByteString.copyFrom(
-                    MatchingEventIdentityV1.eventId(
-                        TRADING_SESSION_ID, PARTITION_ID, SOURCE_COMMAND_ID, OUTPUT_INDEX)))
+                    MatchingEventKey.encode(SOURCE_COMMAND_ID, OUTPUT_INDEX)))
             .setTradingSessionId(TRADING_SESSION_ID)
             .setPartitionId(PARTITION_ID)
             .setSourceCommandId(SOURCE_COMMAND_ID.toString())
@@ -190,17 +226,32 @@ class FinalMatchingEventFixAdmissionIntegrationTest {
   }
 
   private static final class CapturingAcceptedRiskClient implements RiskSubmissionClient {
+    private final JdbcTemplate jdbc;
     private String acceptedOrderId;
 
-    @Override
-    public RiskSubmissionResult submitNewOrder(NewOrderCommand command) {
-      acceptedOrderId = command.getOrderId();
-      return new RiskSubmissionResult(acceptedOrderId, true, "", "");
+    private CapturingAcceptedRiskClient(JdbcTemplate jdbc) {
+      this.jdbc = jdbc;
     }
 
     @Override
-    public RiskSubmissionResult submitCancel(CancelOrderCommand command) {
-      return new RiskSubmissionResult(command.getOrderId(), true, "", "");
+    public RiskSubmissionResult submitNewOrder(WalRecord command) {
+      final String canonicalOrderId = command.recordId();
+      assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+          .isActualTransactionActive()).isFalse();
+      assertThat(jdbc.queryForObject(
+          """
+          SELECT state FROM quickfix_gateway.fix_command_intents
+          WHERE command_id = ? AND canonical_order_id = ?
+          """, String.class, UUID.fromString(command.recordId()),
+          UUID.fromString(canonicalOrderId))).isEqualTo("UNKNOWN");
+      acceptedOrderId = canonicalOrderId;
+      return new RiskSubmissionResult(acceptedOrderId, RiskSubmissionResult.Outcome.ACCEPTED, "", "");
+    }
+
+    @Override
+    public RiskSubmissionResult submitCancel(WalRecord command, String targetOrderId) {
+      return new RiskSubmissionResult(
+          targetOrderId, RiskSubmissionResult.Outcome.ACCEPTED, "", "");
     }
   }
 }

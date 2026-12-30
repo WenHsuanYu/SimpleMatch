@@ -1,31 +1,26 @@
 spring:
-  task:
-    scheduling:
-      pool:
-        size: 2
   application:
     name: quickfix-gateway
   profiles:
     default: local
-  config:
-    import: ${SIMPLEMATCH_KUBERNETES_CONFIG_IMPORT:optional:kubernetes:}
-  cloud:
-    kubernetes:
-      config:
-        enabled: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        fail-fast: true
-        retry:
-          enabled: false
-        read-type: SINGLE
-        sources:
-          - name: simplematch-platform-config
-          - name: ${spring.application.name}-config
-      secrets:
-        enabled: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        read-type: SINGLE
-        enable-api: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        sources:
-          - name: ${spring.application.name}-secrets
+  task:
+    scheduling:
+      pool:
+        size: 3
+  grpc:
+    client:
+      channel:
+        risk:
+          target: dns:///risk-service:50052
+          ssl:
+            enabled: false
+          default:
+            deadline: ${SIMPLEMATCH_QUICKFIX_GATEWAY_RISK_DEADLINE:1500ms}
+  datasource:
+    hikari:
+      schema: quickfix_gateway
+  flyway:
+    enabled: false
   kafka:
     bootstrap-servers: ${simplematch.kafka.brokers:localhost:9092}
     producer:
@@ -44,13 +39,23 @@ spring:
         isolation.level: read_committed
     listener:
       ack-mode: manual_immediate
+      observation-enabled: true
+    template:
+      observation-enabled: true
+
+server:
+  port: -1
 
 management:
+  server:
+    port: 8080
   otlp:
     metrics:
       export:
         enabled: false
   tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:0.1}
     export:
       enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
   opentelemetry:
@@ -59,7 +64,6 @@ management:
     health:
       probes:
         enabled: true
-        add-additional-paths: true
       group:
         liveness:
           include: livenessState
@@ -72,32 +76,41 @@ management:
       enabled: true
   endpoints:
     web:
-      base-path: /
       exposure:
-        include: health,info,metrics,prometheus
-      path-mapping:
-        health: healthz
-        metrics: metrics
+        include: health,info,prometheus
 
 simplematch:
   environment: local
   matching:
-    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:LOCAL_5_400}
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:FIVE_PARTITIONS}
   quickfix-gateway:
     data-plane-enabled: true
     replay-enabled: true
+    wal:
+      transaction-timeout: 3s
+    risk-client:
+      deadline-millis: 1500
+      shutdown-grace-period: 5s
+      retry:
+        max-attempts: 2.0
+        initial-backoff: 50ms
+        max-backoff: 50ms
+        backoff-multiplier: 1.0
+        retryable-status-codes:
+          - UNAVAILABLE
     operations:
-      required-consecutive-open-eligible-checks: 3
-      stale-status-after: 5s
-      warning-oldest-event-after: 30s
-      pause-oldest-event-after: 120s
-      session-zone: Asia/Taipei
-      session-close-time: "13:30"
-      automatic-close-enabled: true
-      monitor-interval-millis: 1000
-      monitor-enabled: true
-      http-enabled: false
-      operator-token: ${SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_OPERATOR_TOKEN:}
+      admission:
+        required-consecutive-open-eligible-checks: 3
+        stale-status-after: 5s
+        warning-oldest-event-after: 30s
+        pause-oldest-event-after: 120s
+      monitor:
+        enabled: true
+        interval-millis: 1000
+      http:
+        enabled: false
+        read-token: ${SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_HTTP_READ_TOKEN:}
+        control-token: ${SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_HTTP_CONTROL_TOKEN:}
     live-observation:
       enabled: false
       request-timeout: 1s
@@ -107,6 +120,7 @@ simplematch:
       enabled: false
       topic: matching.events
       consumer-group: quickfix-final-matching-events
-      maximum-attempts: 3
-      delivery-batch-size: 100
-      delivery-retry-delay-millis: 1000
+      delivery:
+        maximum-attempts: 3
+        batch-size: 100
+        retry-delay-millis: 1000

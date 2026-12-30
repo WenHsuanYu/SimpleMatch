@@ -1,5 +1,6 @@
 package com.simplematch.quickfixgateway.operations.live;
 
+import com.simplematch.quickfixgateway.operations.KafkaStatus;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
@@ -9,34 +10,32 @@ import java.util.Objects;
  * Matching offsets are acknowledged command-group positions, not native commit candidates.
  */
 public record KafkaAdmissionSnapshot(
-    int commandPartitionCount,
-    int eventPartitionCount,
-    Map<Integer, Long> commandEndOffsets,
-    Map<Integer, Long> matchingCommittedOffsets,
-    Instant observedAt,
-    String commandTopicId,
-    String eventsTopicId,
-    Instant startedAt) {
-  /** Defensively owns all topology and progress maps. */
+    KafkaStatus.TopicTopology topology,
+    Offsets offsets,
+    Instant startedAt,
+    Instant observedAt) {
+  /** Validates topic generation identities, offsets, and monotonic observation timestamps. */
   public KafkaAdmissionSnapshot {
-    if (commandPartitionCount <= 0 || eventPartitionCount <= 0) {
-      throw new IllegalArgumentException("Kafka partition counts must be positive");
+    Objects.requireNonNull(topology, "topology");
+    if (topology.commandTopicId() == null || topology.eventTopicId() == null) {
+      throw new IllegalArgumentException(
+          "Kafka admission snapshot requires verified command and event topic generations");
     }
-    commandEndOffsets = Map.copyOf(commandEndOffsets);
-    matchingCommittedOffsets = Map.copyOf(matchingCommittedOffsets);
-    Objects.requireNonNull(observedAt, "observedAt");
-    commandTopicId = requiredTopicId(commandTopicId, "commandTopicId");
-    eventsTopicId = requiredTopicId(eventsTopicId, "eventsTopicId");
+    Objects.requireNonNull(offsets, "offsets");
     Objects.requireNonNull(startedAt, "startedAt");
+    Objects.requireNonNull(observedAt, "observedAt");
     if (observedAt.isBefore(startedAt)) {
       throw new IllegalArgumentException("Kafka observation completed before it started");
     }
   }
 
-  private static String requiredTopicId(String topicId, String name) {
-    if (topicId == null || topicId.isBlank()) {
-      throw new IllegalArgumentException(name + " must identify a Kafka topic generation");
+  /** Immutable command-end and committed Matching consumer-group offsets per partition. */
+  public record Offsets(
+      Map<Integer, Long> commandEndOffsets, Map<Integer, Long> matchingCommittedOffsets) {
+    /** Defensively copies both offset maps. */
+    public Offsets {
+      commandEndOffsets = Map.copyOf(commandEndOffsets);
+      matchingCommittedOffsets = Map.copyOf(matchingCommittedOffsets);
     }
-    return topicId;
   }
 }

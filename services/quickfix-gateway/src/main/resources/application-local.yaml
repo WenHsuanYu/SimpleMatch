@@ -1,5 +1,11 @@
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+
 simplematch:
   environment: local
   quickfix-gateway:
     operations:
-      stale-status-after: 8s
+      admission:
+        stale-status-after: 8s

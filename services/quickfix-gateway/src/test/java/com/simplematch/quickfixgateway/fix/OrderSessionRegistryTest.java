@@ -1,14 +1,11 @@
 package com.simplematch.quickfixgateway.fix;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
-import com.simplematch.quickfixgateway.risk.RiskOrderIdentityDeriver;
+import com.simplematch.quickfixgateway.domain.OrderSide;
+import com.simplematch.quickfixgateway.domain.OrderType;
+import com.simplematch.quickfixgateway.domain.TimeInForce;
 import com.simplematch.quickfixgateway.wal.FixSessionIdentity;
-import com.simplematch.quickfixgateway.wal.RawFixMessage;
 import com.simplematch.quickfixgateway.wal.WalCommand;
 import com.simplematch.quickfixgateway.wal.WalMetadata;
 import com.simplematch.quickfixgateway.wal.WalOrderReference;
@@ -19,22 +16,23 @@ import quickfix.SessionID;
 
 class OrderSessionRegistryTest {
   private static final SessionID SESSION_ID =
-      new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT1");
+      new SessionID("FIX.4.4", "XTAI", "T123402");
+  private static final String CANONICAL_ORDER_ID = "c3029615-1f89-35b0-9e97-a3e8876eff6a";
 
   @Test
   void acceptedOrderStateComposesTheExistingFixOrderSnapshot() {
     final OrderSessionRegistry registry = new OrderSessionRegistry();
 
-    registry.registerAcceptedOrder(SESSION_ID, newOrderRecord(), 'A');
+    registry.registerAcceptedOrder(CANONICAL_ORDER_ID, SESSION_ID, newOrderRecord(), 'A');
 
-    final OrderSessionState state = registry.find("O-C1").orElseThrow();
+    final OrderSessionState state = registry.find(CANONICAL_ORDER_ID).orElseThrow();
     assertThat(state.order())
         .isEqualTo(
             new FixOrderSnapshot(
                 new FixOrderSnapshot.OrderId("O-C1"),
                 new FixOrderSnapshot.ClientOrderId("C1"),
                 new FixOrderSnapshot.Symbol("AAPL"),
-                Side.SIDE_BUY,
+                OrderSide.BUY,
                 new FixOrderSnapshot.Quantity("10")));
     assertThat(state.orderId()).isEqualTo("O-C1");
     assertThat(state.clOrdId()).isEqualTo("C1");
@@ -43,71 +41,31 @@ class OrderSessionRegistryTest {
   }
 
   @Test
-  void cancelRegistrationRetainsOrderSnapshotAccountAndCorrelation() {
-    final OrderSessionRegistry registry = new OrderSessionRegistry();
-    registry.registerAcceptedOrder(SESSION_ID, newOrderRecord(), 'A');
-
-    registry.registerCancelRequest(SESSION_ID, cancelRecordWithoutAccount());
-
-    final OrderSessionState state = registry.find("O-C1").orElseThrow();
-    assertThat(state.accountId()).isEqualTo("ACC-1");
-    assertThat(state.order().clientOrderId().value()).isEqualTo("C1");
-    assertThat(state.lifecycle().currentOrdStatus()).isEqualTo('A');
-    assertThat(state.lifecycle().lastCancelRequest())
-        .isEqualTo(new OrderSessionState.CancelRequestState("CXL-1", "C1"));
-  }
-
-  @Test
-  void cancelRegistrationRequiresAnAcceptedOrderOwnedByTheSession() {
-    final OrderSessionRegistry registry = new OrderSessionRegistry();
-
-    assertThatThrownBy(
-            () ->
-                registry.registerCancelRequest(
-                    new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT2"),
-                    cancelRecordWithoutAccount()))
-        .isInstanceOf(IllegalStateException.class)
-        .hasMessage("cancel request requires session-owned accepted order");
-
-    assertThat(registry.find("O-C1")).isEmpty();
-  }
-
-  @Test
   void sessionScopedCanonicalLookupDoesNotReturnAnotherSessionsOrder() {
     final OrderSessionRegistry registry = new OrderSessionRegistry();
     final WalRecord accepted = newOrderRecord();
-    registry.registerAcceptedOrder(SESSION_ID, accepted, 'A');
-    final String canonicalOrderId = new RiskOrderIdentityDeriver().derive(accepted);
-    final SessionID otherSession = new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT2");
+    registry.registerAcceptedOrder(CANONICAL_ORDER_ID, SESSION_ID, accepted, 'A');
+    final SessionID otherSession = new SessionID("FIX.4.4", "XTAI", "T123403");
 
-    assertThat(registry.find(SESSION_ID, canonicalOrderId)).isPresent();
-    assertThat(registry.findAdmittedOrder(SESSION_ID, canonicalOrderId)).contains(accepted);
-    assertThat(registry.find(otherSession, canonicalOrderId)).isEmpty();
-    assertThat(registry.findAdmittedOrder(otherSession, canonicalOrderId)).isEmpty();
+    assertThat(registry.find(SESSION_ID, CANONICAL_ORDER_ID)).hasValueSatisfying(
+        state -> assertThat(state.accountId()).isEqualTo(accepted.accountId()));
+    assertThat(registry.find(otherSession, CANONICAL_ORDER_ID)).isEmpty();
+    assertThat(registry.find("O-C1")).isEmpty();
   }
 
   private WalRecord newOrderRecord() {
     return new WalRecord(
-        new WalMetadata(WalMetadata.CURRENT_SCHEMA_VERSION, "cmd-1", 1L, "quickfix-gateway"),
-        new FixSessionIdentity("CLIENT1", "SIMPLEMATCH", "FIX.4.4:SIMPLEMATCH->CLIENT1"),
-        new WalOrderReference("O-C1", "C1", "", "ACC-1"),
+        new WalMetadata("cmd-1", 1L, "quickfix-gateway"),
+        new FixSessionIdentity("T123402", "XTAI", "FIX.4.4:XTAI->T123402"),
+        new WalOrderReference("O-C1", "C1", "", "ACC-1", "1234"),
         new WalCommand.NewOrder(
             new WalOrderTerms(
                 "AAPL",
-                Side.SIDE_BUY,
+                OrderSide.BUY,
                 "10",
                 "100",
-                OrderType.ORDER_TYPE_LIMIT,
-                TimeInForce.TIME_IN_FORCE_ROD)),
-        new RawFixMessage("raw"));
+                OrderType.LIMIT,
+                TimeInForce.ROD)));
   }
 
-  private WalRecord cancelRecordWithoutAccount() {
-    return new WalRecord(
-        new WalMetadata(WalMetadata.CURRENT_SCHEMA_VERSION, "cmd-2", 2L, "quickfix-gateway"),
-        new FixSessionIdentity("CLIENT1", "SIMPLEMATCH", "FIX.4.4:SIMPLEMATCH->CLIENT1"),
-        new WalOrderReference("O-C1", "CXL-1", "C1", ""),
-        new WalCommand.Cancel(),
-        new RawFixMessage("raw-cancel"));
-  }
 }

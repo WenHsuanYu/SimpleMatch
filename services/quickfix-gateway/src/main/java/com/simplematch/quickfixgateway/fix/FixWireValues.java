@@ -1,6 +1,6 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.contracts.common.v2.Side;
+import com.simplematch.quickfixgateway.domain.OrderSide;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -14,11 +14,10 @@ final class FixWireValues {
 
   private FixWireValues() {}
 
-  static char mapOrderSide(Side side) {
+  static char mapOrderSide(OrderSide side) {
     return switch (side) {
-      case SIDE_SELL -> '2';
-      case SIDE_BUY, SIDE_UNSPECIFIED -> '1';
-      default -> '1';
+      case BUY -> '1';
+      case SELL -> '2';
     };
   }
 

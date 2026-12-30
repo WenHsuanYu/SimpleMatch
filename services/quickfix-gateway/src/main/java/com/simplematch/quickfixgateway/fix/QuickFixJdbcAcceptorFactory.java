@@ -41,4 +41,5 @@ public final class QuickFixJdbcAcceptorFactory implements QuickFixAcceptorFactor
         new CredentialRedactingFixLogFactory(logFactory),
         messageFactory);
   }
+
 }

@@ -67,20 +67,20 @@ protected by golden-message tests.
 ## 持久化與驗證契約
 
 Gateway 先強制持久化 normalized FIX WAL
-與 UNKNOWN recovery sidecar，再向 Risk 提交；transport uncertainty
+與 PostgreSQL `fix_command_intents`（狀態 `UNKNOWN`/`PENDING`/`ACCEPTED`/`REJECTED`），再向 Risk 提交；transport uncertainty
 不能被改寫成 business rejection。對同一 FIX `SessionID`，不同
 owner 不能接管處理；最終 Matching Events 透過 durable FIX delivery
 ledger 做重送與冪等回報。same-owner restart 不等於 standby failover。
 
-Gateway live collector 使用 `LOCAL_5_400` 的五個 Matching owner；
+Gateway live collector 使用選定 topology 的完整 Matching owner 集合（Local 五個，Staging/Production 十五個）；
 部署驗證須證明 fail-closed readiness 與手動 `open`。
 Fresh `quickfix_gateway` schema 由獨立 migrator 安裝；整合驗證非 owner Runtime
 的 JDBC Store/Log、交付 ledger、交易回滾及 commit-before-ACK。
-Live ingestion 綁定完整五 partition 的 Kafka topic instance，以 verified
+Live ingestion 綁定選定 topology 的完整 Kafka topic instance，以 verified
 read-committed cursor 證明可見位置及 durable predecessor；不允許 raw
 history 接管已綁定的 checkpoint。
 QuickFIX/J 中斷於 message 持久化與 sender sequence 更新之間時，
 重試需要 `messages.UPDATE`；其他 inbox、audit 與 log 權限維持原政策。
 部署驗收須驗證 restricted principal wiring 與 live FIX session restart。
 權威來源：`services/quickfix-gateway/src/main/`、
-`services/quickfix-gateway/README.md`、ADR-0018/0019。
+`services/quickfix-gateway/README.md`、ADR-0018/0019/0022。

@@ -16,7 +16,7 @@ class TradingSystemStatusEvaluatorTest {
   private static final Instant NOW = Instant.parse("2026-08-11T01:00:00Z");
   private final TradingSystemStatusEvaluator evaluator =
       new TradingSystemStatusEvaluator(
-          MatchingTopologyProfile.LOCAL_5_400,
+          MatchingTopologyProfile.FIVE_PARTITIONS,
           Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120));
 
   @ParameterizedTest
@@ -74,31 +74,39 @@ class TradingSystemStatusEvaluatorTest {
   @Test
   void matchingStallDeadlineUsesKafkaSampleStartRatherThanCollectionCompletion() {
     final var localEvaluator = new TradingSystemStatusEvaluator(
-        MatchingTopologyProfile.LOCAL_5_400, Duration.ofSeconds(8),
+        MatchingTopologyProfile.FIVE_PARTITIONS, Duration.ofSeconds(8),
         Duration.ofSeconds(30), Duration.ofMinutes(2));
     final var matching = new MatchingSourceProgressHistory(5, Duration.ofSeconds(8));
     final var critical = new CriticalConsumerProgressHistory(5, Duration.ofSeconds(8));
     final var policy = GatewayBacklogPolicy.local();
     final var first = sampledBacklog(NOW, NOW.plusSeconds(3));
     matching.observe(first, NOW.plusSeconds(3));
-    critical.observe(first.kafkaStatus().eventTopicId(), first.criticalConsumers(),
+    critical.observe(first.kafkaStatus().topology().eventTopicId(), first.criticalConsumers(),
         NOW.plusSeconds(3));
     final Instant secondCompleted = NOW.plusSeconds(7);
     final var second = sampledBacklog(NOW.plusSeconds(4), secondCompleted);
     matching.observe(second, secondCompleted);
-    critical.observe(second.kafkaStatus().eventTopicId(), second.criticalConsumers(),
+    critical.observe(second.kafkaStatus().topology().eventTopicId(), second.criticalConsumers(),
         secondCompleted);
 
     assertThat(matching.snapshot(secondCompleted).partitions().getFirst()
-        .firstObservedBacklogAt()).contains(NOW);
+        .backlog().firstObservedAt()).contains(NOW);
     assertThat(localEvaluator.evaluate(second, secondCompleted).readiness())
         .isEqualTo(TradingReadiness.PAUSE_REQUIRED);
-    assertThat(localEvaluator.evaluateWhileOpen(second, secondCompleted,
-        matching.snapshot(secondCompleted), critical.snapshot(secondCompleted), policy)
+    assertThat(localEvaluator.evaluateWhileOpen(
+        second,
+        secondCompleted,
+        new TradingSystemStatusEvaluator.OpenProgressEvidence(
+            matching.snapshot(secondCompleted), critical.snapshot(secondCompleted)),
+        policy)
         .readiness()).isEqualTo(TradingReadiness.OPEN_ELIGIBLE);
     final Instant deadline = NOW.plusSeconds(8);
-    final var expired = localEvaluator.evaluateWhileOpen(second, deadline,
-        matching.snapshot(deadline), critical.snapshot(deadline), policy);
+    final var expired = localEvaluator.evaluateWhileOpen(
+        second,
+        deadline,
+        new TradingSystemStatusEvaluator.OpenProgressEvidence(
+            matching.snapshot(deadline), critical.snapshot(deadline)),
+        policy);
     assertThat(expired.readiness()).isEqualTo(TradingReadiness.PAUSE_REQUIRED);
     assertThat(expired.reasons()).containsExactly("MATCHING_PARTITION_0_BACKLOG_STALLED");
   }
@@ -109,15 +117,21 @@ class TradingSystemStatusEvaluatorTest {
         new MatchingNativeCapacity.Ring(1024, 0, 0),
         new MatchingNativeCapacity.Ring(1048576, 0, 0), 0, 0, 819201);
     final var partitions = ready.matchingFleet().partitions().stream()
-        .map(partition -> new MatchingPartitionStatus(partition.partitionId(), partition.ownerId(),
-            partition.state(), partition.identity(), partition.ownershipPermit(),
-            partition.recoveryComplete(), 500, partition.partitionId() == 0 ? 505 : 500,
-            completedAt, partition.reason(), Optional.of(capacity))).toList();
+        .map(partition -> new MatchingPartitionStatus(
+            partition.owner(),
+            partition.state(),
+            partition.identity(),
+            new MatchingPartitionStatus.Progress(
+                partition.progress().recoveryComplete(),
+                500,
+                partition.owner().partitionId() == 0 ? 505 : 500,
+                Optional.of(capacity)),
+            completedAt,
+            partition.reason())).toList();
     final var kafka = ready.kafkaStatus();
     return new TradingSystemObservation(ready.riskStatus(),
         new MatchingFleetStatus(partitions, completedAt), ready.criticalConsumers(),
-        new KafkaStatus(kafka.state(), kafka.commandPartitionCount(), kafka.eventPartitionCount(),
-            false, startedAt, kafka.reason(), kafka.commandTopicId(), kafka.eventTopicId()));
+        new KafkaStatus(kafka.state(), kafka.topology(), false, startedAt, kafka.reason()));
   }
 
   @Test

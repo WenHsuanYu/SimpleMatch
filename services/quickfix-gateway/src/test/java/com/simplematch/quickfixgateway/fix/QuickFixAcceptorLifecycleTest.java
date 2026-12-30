@@ -4,20 +4,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
-import com.simplematch.quickfixgateway.config.QuickFixGatewayRuntime;
+import com.simplematch.quickfixgateway.config.GatewayRuntime;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.slf4j.LoggerFactory;
 import quickfix.SessionSettings;
 import quickfix.SocketAcceptor;
 
@@ -29,44 +33,57 @@ class QuickFixAcceptorLifecycleTest {
   void startedAcceptorKeepsTheOriginalStructuredLogFieldsAndArgumentPositions() throws Exception {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     final QuickFixAcceptorLifecycle lifecycle = lifecycle(settings(""), loaded);
-    final Logger logger = (Logger) LoggerFactory.getLogger(QuickFixAcceptorLifecycle.class);
-    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    final Logger logger = (Logger) LogManager.getLogger(QuickFixAcceptorLifecycle.class);
+    final List<LogEvent> events = new CopyOnWriteArrayList<>();
+    final AbstractAppender appender =
+        new AbstractAppender("test-capture", null, null, false, Property.EMPTY_ARRAY) {
+          @Override
+          public void append(LogEvent event) {
+            events.add(event.toImmutable());
+          }
+        };
     appender.start();
+    final Level previousLevel = logger.getLevel();
+    Configurator.setLevel(logger.getName(), Level.ALL);
     logger.addAppender(appender);
     try {
       lifecycle.start();
 
-      final ILoggingEvent starting =
-          appender.list.stream()
+      final LogEvent starting =
+          events.stream()
               .filter(
                   event ->
-                      event.getArgumentArray() != null
-                          && event.getArgumentArray().length == 1
-                          && event.getArgumentArray()[0] instanceof Path)
+                      event.getMessage().getParameters() != null
+                          && event.getMessage().getParameters().length == 1
+                          && event.getMessage().getParameters()[0] instanceof Path)
               .findFirst()
               .orElseThrow();
-      final ILoggingEvent started =
-          appender.list.stream()
+      final LogEvent started =
+          events.stream()
               .filter(
                   event ->
-                      event.getMessage()
-                          .contains("env={} owner_id={} quickfix_cfg={} wal={} store=jdbc"))
+                      event.getMessage().getFormattedMessage()
+                          .contains("env=test owner_id=gateway-test quickfix_cfg="))
               .findFirst()
               .orElseThrow();
       assertThat(starting.getLevel()).isEqualTo(Level.INFO);
       assertThat(started.getLevel()).isEqualTo(Level.INFO);
-      assertThat(started.getMessage())
-          .contains("env={} owner_id={} quickfix_cfg={} wal={} store=jdbc");
-      assertThat(started.getArgumentArray()).hasSize(4);
-      assertThat(started.getArgumentArray()[0]).isEqualTo("test");
-      assertThat(started.getArgumentArray()[1]).isEqualTo("gateway-test");
-      assertThat(started.getArgumentArray()[2]).isInstanceOf(Path.class);
-      assertThat(started.getArgumentArray()[2]).isEqualTo(starting.getArgumentArray()[0]);
-      assertThat(Files.isRegularFile((Path) started.getArgumentArray()[2])).isTrue();
-      assertThat(started.getArgumentArray()[3]).isEqualTo(directory.resolve("wal"));
+      assertThat(started.getMessage().getFormattedMessage())
+          .contains(
+              "env=test owner_id=gateway-test quickfix_cfg="
+                  + starting.getMessage().getParameters()[0]
+                  + " store=jdbc");
+      assertThat(started.getMessage().getParameters()).hasSize(3);
+      assertThat(started.getMessage().getParameters()[0]).isEqualTo("test");
+      assertThat(started.getMessage().getParameters()[1]).isEqualTo("gateway-test");
+      assertThat(started.getMessage().getParameters()[2]).isInstanceOf(Path.class);
+      assertThat(started.getMessage().getParameters()[2])
+          .isEqualTo(starting.getMessage().getParameters()[0]);
+      assertThat(Files.isRegularFile((Path) started.getMessage().getParameters()[2])).isTrue();
     } finally {
       lifecycle.stop();
-      logger.detachAppender(appender);
+      logger.removeAppender(appender);
+      Configurator.setLevel(logger.getName(), previousLevel);
       appender.stop();
     }
   }
@@ -128,115 +145,27 @@ class QuickFixAcceptorLifecycleTest {
   }
 
   @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "SenderCompID",
-        "SenderSubID",
-        "SenderLocationID",
-        "TargetCompID",
-        "TargetSubID",
-        "TargetLocationID",
-        "SessionQualifier"
-      })
-  void acceptsEachComponentAtItsDatabaseCapacity(String component) throws Exception {
+  @ValueSource(strings = {
+      "BeginString=FIX.4.2", "SenderCompID=ROCO", "TargetCompID=T1234",
+      "TargetCompID=T123401X", "TargetCompID=t123401", "TargetCompID=O123401",
+      "SenderSubID=1234", "SenderLocationID=LOCAL", "TargetSubID=1234",
+      "TargetLocationID=LOCAL", "SessionQualifier=PRIMARY"
+  })
+  void invalidConnectionIdentityFailsBeforeAcceptorCreation(String override) throws Exception {
+    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
+    assertThatThrownBy(lifecycle(settings(override), loaded)::start)
+        .hasRootCauseMessage("Invalid seven-character FIX connection identity");
+    assertThat(loaded.get()).isNull();
+  }
+
+  @Test
+  void otcConnectionIdentityUsesItsAssignedExchangeCode() throws Exception {
     final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
     final QuickFixAcceptorLifecycle lifecycle =
-        lifecycle(settings(component + "=" + "S".repeat(64)), loaded);
-
+        lifecycle(settings("SenderCompID=ROCO\nTargetCompID=O001A01"), loaded);
     lifecycle.start();
-
-    assertThat(lifecycle.isRunning()).isTrue();
-    assertThat(loaded.get().getString(loaded.get().sectionIterator().next(), component))
-        .hasSize(64);
-    lifecycle.stop();
-  }
-
-  @ParameterizedTest
-  @ValueSource(
-      strings = {
-        "SenderCompID",
-        "SenderSubID",
-        "SenderLocationID",
-        "TargetCompID",
-        "TargetSubID",
-        "TargetLocationID",
-        "SessionQualifier"
-      })
-  void rejectsEachOversizedComponentBeforeCreatingAcceptor(String component) throws Exception {
-    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
-    final QuickFixAcceptorLifecycle lifecycle =
-        lifecycle(settings(component + "=" + "S".repeat(65)), loaded);
-
-    assertThatThrownBy(lifecycle::start)
-        .hasRootCauseInstanceOf(IllegalArgumentException.class)
-        .hasRootCauseMessage(component + " must contain at most 64 characters");
-    assertThat(loaded.get()).isNull();
-    assertThat(lifecycle.isRunning()).isFalse();
-  }
-
-  @Test
-  void beginStringUsesItsEightCharacterDatabaseCapacity() throws Exception {
-    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
-    final QuickFixAcceptorLifecycle valid = lifecycle(settings("BeginString=FIX.4.40"), loaded);
-    valid.start();
-    assertThat(valid.isRunning()).isTrue();
-    valid.stop();
-
-    final QuickFixAcceptorLifecycle invalid = lifecycle(settings("BeginString=FIX.4.400"), loaded);
-    assertThatThrownBy(invalid::start)
-        .hasRootCauseMessage("BeginString must contain at most 8 characters");
-  }
-
-  @Test
-  void validatesAllSessionsIncludingInheritedDefaultComponents() throws Exception {
-    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
-    final String config =
-        """
-        [DEFAULT]
-        BeginString=FIX.4.4
-        SenderCompID=SIMPLEMATCH
-        TargetCompID=CLIENT
-        SenderLocationID=%s
-        [SESSION]
-        TargetCompID=CLIENT-A
-        SenderLocationID=LOCAL
-        [SESSION]
-        TargetCompID=CLIENT-B
-        """
-            .formatted("L".repeat(65));
-
-    assertThatThrownBy(lifecycle(config, loaded)::start)
-        .hasRootCauseMessage("SenderLocationID must contain at most 64 characters");
-    assertThat(loaded.get()).isNull();
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"BeginString", "SenderCompID", "TargetCompID"})
-  void requiredIdentityComponentsCannotBeEmpty(String component) throws Exception {
-    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
-    assertThatThrownBy(lifecycle(settings(component + "="), loaded)::start)
-        .hasRootCauseMessage(component + " must not be empty");
-    assertThat(loaded.get()).isNull();
-  }
-
-  @Test
-  void acceptsCompleteConfiguredIdentityLongerThan256Characters() throws Exception {
-    final AtomicReference<SessionSettings> loaded = new AtomicReference<>();
-    final String component = "S".repeat(64);
-    final String overrides =
-        """
-        SenderCompID=%1$s
-        SenderSubID=%1$s
-        SenderLocationID=%1$s
-        TargetCompID=%1$s
-        TargetSubID=%1$s
-        TargetLocationID=%1$s
-        SessionQualifier=%1$s
-        """
-            .formatted(component);
-    final QuickFixAcceptorLifecycle lifecycle = lifecycle(settings(overrides), loaded);
-    lifecycle.start();
-    assertThat(loaded.get().sectionIterator().next().toString().length()).isGreaterThan(256);
+    assertThat(loaded.get().sectionIterator().next().toString())
+        .isEqualTo("FIX.4.4:ROCO->O001A01");
     lifecycle.stop();
   }
 
@@ -254,8 +183,8 @@ class QuickFixAcceptorLifecycleTest {
       String config, AtomicReference<SessionSettings> loaded) throws Exception {
     final Path configPath = Files.createTempFile(directory, "quickfix-", ".cfg");
     Files.writeString(configPath, config);
-    final QuickFixGatewayRuntime runtime =
-        new QuickFixGatewayRuntime("test", configPath, directory.resolve("wal"), "gateway-test");
+    final GatewayRuntime runtime =
+        new GatewayRuntime("test", configPath, "gateway-test");
     return new QuickFixAcceptorLifecycle(
         null,
         runtime,
@@ -272,8 +201,8 @@ class QuickFixAcceptorLifecycleTest {
         """
         [DEFAULT]
         BeginString=FIX.4.4
-        SenderCompID=SIMPLEMATCH
-        TargetCompID=CLIENT
+        SenderCompID=XTAI
+        TargetCompID=T123401
             LogMessageWhenSessionNotFound=N
         SocketUseSSL=Y
         NeedClientAuth=Y

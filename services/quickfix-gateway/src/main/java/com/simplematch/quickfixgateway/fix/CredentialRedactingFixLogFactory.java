@@ -1,8 +1,12 @@
 package com.simplematch.quickfixgateway.fix;
 
+import java.io.Closeable;
+import java.io.IOException;
 import quickfix.Log;
 import quickfix.LogFactory;
 import quickfix.SessionID;
+import quickfix.field.Password;
+import quickfix.field.Username;
 
 /**
  * Protects all QuickFIX log channels, including malformed messages logged before authentication.
@@ -25,7 +29,14 @@ public final class CredentialRedactingFixLogFactory implements LogFactory {
     return new RedactingLog(delegate.create(sessionId));
   }
 
-  private record RedactingLog(Log delegate) implements Log {
+  private record RedactingLog(Log delegate) implements Log, Closeable {
+    @Override
+    public void close() throws IOException {
+      if (delegate instanceof Closeable closeable) {
+        closeable.close();
+      }
+    }
+
     @Override
     public void clear() {
       delegate.clear();
@@ -56,9 +67,15 @@ public final class CredentialRedactingFixLogFactory implements LogFactory {
       delegate.onWarnEvent(redact(message));
     }
 
+    private static final String USERNAME_PREFIX = Username.FIELD + "=";
+    private static final String PASSWORD_PREFIX = Password.FIELD + "=";
+
     private static String redact(String message) {
+      if (message == null) {
+        return null;
+      }
       // Drop the whole entry: malformed FIX and exception text may not retain field delimiters.
-      return message.contains("553=") || message.contains("554=")
+      return message.contains(USERNAME_PREFIX) || message.contains(PASSWORD_PREFIX)
           ? "[FIX credential-bearing message redacted]"
           : message;
     }

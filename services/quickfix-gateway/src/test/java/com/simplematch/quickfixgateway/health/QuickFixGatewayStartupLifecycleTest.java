@@ -11,10 +11,10 @@ class QuickFixGatewayStartupLifecycleTest {
   @DisplayName("startup recovery marks the gateway ready after recovery completes")
   @Test
   void startupRecoveryMarksGatewayReadyAfterRecoveryCompletes() {
-    final QuickFixGatewayStartupState startupState = new QuickFixGatewayStartupState();
+    final GatewayStartupState startupState = new GatewayStartupState();
     final AtomicBoolean recoveryInvoked = new AtomicBoolean(false);
-    final QuickFixGatewayStartupLifecycle lifecycle =
-        new QuickFixGatewayStartupLifecycle(
+    final GatewayStartupLifecycle lifecycle =
+        new GatewayStartupLifecycle(
             "quickfix-gateway-0",
             () -> {
               recoveryInvoked.set(true);
@@ -25,7 +25,7 @@ class QuickFixGatewayStartupLifecycleTest {
     lifecycle.start();
 
     assertThat(recoveryInvoked).isTrue();
-    assertThat(startupState.phase()).isEqualTo(QuickFixGatewayStartupState.Phase.READY);
+    assertThat(startupState.phase()).isEqualTo(GatewayStartupState.Phase.READY);
     assertThat(startupState.replayedWalRecords()).isEqualTo(2);
     assertThat(lifecycle.isRunning()).isTrue();
   }
@@ -33,9 +33,9 @@ class QuickFixGatewayStartupLifecycleTest {
   @DisplayName("startup recovery marks the gateway failed when recovery throws")
   @Test
   void startupRecoveryMarksGatewayFailedWhenRecoveryThrows() {
-    final QuickFixGatewayStartupState startupState = new QuickFixGatewayStartupState();
-    final QuickFixGatewayStartupLifecycle lifecycle =
-        new QuickFixGatewayStartupLifecycle(
+    final GatewayStartupState startupState = new GatewayStartupState();
+    final GatewayStartupLifecycle lifecycle =
+        new GatewayStartupLifecycle(
             "quickfix-gateway-0",
             () -> {
               throw new IllegalStateException("boom");
@@ -46,7 +46,7 @@ class QuickFixGatewayStartupLifecycleTest {
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("startup WAL recovery failed");
 
-    assertThat(startupState.phase()).isEqualTo(QuickFixGatewayStartupState.Phase.FAILED);
+    assertThat(startupState.phase()).isEqualTo(GatewayStartupState.Phase.FAILED);
     assertThat(startupState.failureMessage()).contains("boom");
   }
 }

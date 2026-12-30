@@ -1,6 +1,7 @@
 package com.simplematch.quickfixgateway.operations.live;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
+import com.simplematch.quickfixgateway.operations.KafkaStatus;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -12,6 +13,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.ListOffsetsOptions;
 import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo;
 import org.apache.kafka.clients.admin.OffsetSpec;
@@ -33,49 +35,53 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
 
   /** Creates the bounded Kafka control-plane adapter. */
   public AdminKafkaAdmissionClient(
-      Admin admin,
-      String commandsTopic,
-      String eventsTopic,
-      Duration timeout,
-      Clock clock,
-      MatchingTopologyProfile profile) {
+      Admin admin, ExpectedTopics topics, Duration timeout, Clock clock) {
     this.admin = Objects.requireNonNull(admin, "admin");
-    this.profile = Objects.requireNonNull(profile, "profile");
-    this.commandsTopic = required(commandsTopic, "commandsTopic");
-    this.eventsTopic = required(eventsTopic, "eventsTopic");
+    Objects.requireNonNull(topics, "topics");
+    this.profile = topics.profile();
+    this.commandsTopic = topics.commandsTopic();
+    this.eventsTopic = topics.eventsTopic();
     this.timeout = Objects.requireNonNull(timeout, "timeout");
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
+  /** Immutable expected Kafka command/event topics and Matching topology profile. */
+  public record ExpectedTopics(
+      String commandsTopic, String eventsTopic, MatchingTopologyProfile profile) {
+    /** Rejects blank topic names or missing topology profile. */
+    public ExpectedTopics {
+      commandsTopic = required(commandsTopic, "commandsTopic");
+      eventsTopic = required(eventsTopic, "eventsTopic");
+      Objects.requireNonNull(profile, "profile");
+    }
+  }
+
   @Override
-  public KafkaAdmissionSnapshot observe() {
+  public KafkaAdmissionSnapshot observeBacklog() {
     final long deadlineNanos = System.nanoTime() + timeout.toNanos();
     final KafkaAdmissionSnapshot initial = observeOnce(deadlineNanos);
     if (!hasCrossedOffsets(initial)) {
       return initial;
     }
     final KafkaAdmissionSnapshot rechecked = observeOnce(deadlineNanos);
-    if (!initial.commandTopicId().equals(rechecked.commandTopicId())
-        || !initial.eventsTopicId().equals(rechecked.eventsTopicId())) {
+    if (!initial.topology().commandTopicId().equals(rechecked.topology().commandTopicId())
+        || !initial.topology().eventTopicId().equals(rechecked.topology().eventTopicId())) {
       throw new IllegalStateException("Kafka topic generation changed during offset recheck");
     }
-    if (initial.commandPartitionCount() != rechecked.commandPartitionCount()
-        || initial.eventPartitionCount() != rechecked.eventPartitionCount()) {
+    if (initial.topology().commandPartitionCount() != rechecked.topology().commandPartitionCount()
+        || initial.topology().eventPartitionCount() != rechecked.topology().eventPartitionCount()) {
       throw new IllegalStateException("Kafka topic topology changed during offset recheck");
     }
     // The recheck is part of the same non-atomic sampling operation. Its earliest
     // source boundary is the first request, not the start of its last retry.
     return new KafkaAdmissionSnapshot(
-        rechecked.commandPartitionCount(), rechecked.eventPartitionCount(),
-        rechecked.commandEndOffsets(), rechecked.matchingCommittedOffsets(),
-        rechecked.observedAt(), rechecked.commandTopicId(), rechecked.eventsTopicId(),
-        initial.startedAt());
+        rechecked.topology(), rechecked.offsets(), initial.startedAt(), rechecked.observedAt());
   }
 
   private static boolean hasCrossedOffsets(KafkaAdmissionSnapshot snapshot) {
-    return snapshot.matchingCommittedOffsets().entrySet().stream()
+    return snapshot.offsets().matchingCommittedOffsets().entrySet().stream()
         .anyMatch(group -> group.getValue()
-            > snapshot.commandEndOffsets().getOrDefault(group.getKey(), -1L));
+            > snapshot.offsets().commandEndOffsets().getOrDefault(group.getKey(), -1L));
   }
 
   private KafkaAdmissionSnapshot observeOnce(long deadlineNanos) {
@@ -94,13 +100,14 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
       final KafkaFuture<Map<TopicPartition, ListOffsetsResultInfo>> endOffsetsPending =
           admin.listOffsets(endOffsetRequest, new ListOffsetsOptions(IsolationLevel.READ_COMMITTED))
               .all();
-      final Map<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> matchingPending =
-          matchingCommitsPending();
+      final var matchingPending = admin.listConsumerGroupOffsets("matching-partition-consumer",
+          new ListConsumerGroupOffsetsOptions().requireStable(true))
+          .partitionsToOffsetAndMetadata();
       final Map<TopicPartition, ListOffsetsResultInfo> endOffsets =
           await(endOffsetsPending, deadlineNanos);
       final Map<Integer, Long> commandEnds = endOffsets(commandsTopic, commands, endOffsets);
       final Map<Integer, Long> committedNext =
-          matchingCommittedOffsets(matchingPending, deadlineNanos);
+          committedOffsets(await(matchingPending, deadlineNanos));
       // Admin end and group commits are not atomic. Reject a topic recreated between the
       // two descriptions even when the positions happen to be numerically identical.
       final Map<String, TopicDescription> after =
@@ -119,55 +126,20 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
         throw new IllegalStateException("Kafka topic topology changed during offset sample");
       }
       return new KafkaAdmissionSnapshot(
-          commands.partitions().size(),
-          events.partitions().size(),
-          commandEnds,
-          committedNext,
-          clock.instant(),
-          requiredTopicId(commands),
-          requiredTopicId(events),
-          startedAt);
+          new KafkaStatus.TopicTopology(
+              commands.partitions().size(),
+              events.partitions().size(),
+              requiredTopicId(commands),
+              requiredTopicId(events)),
+          new KafkaAdmissionSnapshot.Offsets(commandEnds, committedNext),
+          startedAt,
+          clock.instant());
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Kafka admission observation was interrupted", failure);
     } catch (ExecutionException | TimeoutException failure) {
       throw new IllegalStateException("Kafka admission observation is unavailable", failure);
     }
-  }
-
-  private Map<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>>
-      matchingCommitsPending() {
-    final Map<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> pending =
-        new HashMap<>();
-    for (int partition = 0; partition < profile.partitionCount(); partition++) {
-      pending.put(
-          partition,
-          admin.listConsumerGroupOffsets("matching-partition-consumer-" + partition)
-              .partitionsToOffsetAndMetadata());
-    }
-    return pending;
-  }
-
-  private Map<Integer, Long> matchingCommittedOffsets(
-      Map<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> pending,
-      long deadlineNanos)
-      throws InterruptedException, ExecutionException, TimeoutException {
-    final Map<Integer, Long> normalized = new HashMap<>();
-    for (Map.Entry<Integer, KafkaFuture<Map<TopicPartition, OffsetAndMetadata>>> group
-        : pending.entrySet()) {
-      final int partition = group.getKey();
-      final Map<Integer, Long> offsets = committedOffsets(
-          await(group.getValue(), deadlineNanos), commandsTopic);
-      if (offsets.keySet().stream().anyMatch(observedPartition -> observedPartition != partition)) {
-        throw new IllegalStateException(
-            "Matching consumer group committed an unexpected partition. expected=" + partition);
-      }
-      final Long offset = offsets.get(partition);
-      if (offset != null) {
-        normalized.put(partition, offset);
-      }
-    }
-    return Map.copyOf(normalized);
   }
 
   private static <T> T await(KafkaFuture<T> future, long deadlineNanos)
@@ -203,12 +175,16 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
   }
 
   private Map<Integer, Long> committedOffsets(
-      Map<TopicPartition, OffsetAndMetadata> offsets, String requiredTopic) {
+      Map<TopicPartition, OffsetAndMetadata> offsets) {
     final Map<Integer, Long> normalized = new HashMap<>();
     offsets.forEach(
         (partition, offset) -> {
-          if (!partition.topic().equals(requiredTopic)) {
-            return;
+          if (!partition.topic().equals(commandsTopic)) {
+            throw new IllegalStateException("Matching group committed an unexpected topic: "
+                + partition);
+          }
+          if (offset == null) {
+            throw new IllegalStateException("Matching committed offset is missing: " + partition);
           }
           if (offset.offset() < 0) {
             throw new IllegalStateException("Kafka committed offset is negative: " + partition);
@@ -216,6 +192,9 @@ public final class AdminKafkaAdmissionClient implements KafkaAdmissionClient {
           requireProfilePartition(partition.partition());
           normalized.put(partition.partition(), offset.offset());
         });
+    if (normalized.size() != profile.partitionCount()) {
+      throw new IllegalStateException("Matching committed partition set is incomplete");
+    }
     return Map.copyOf(normalized);
   }
 

@@ -144,7 +144,7 @@ class KafkaMatchingReadCursorTest {
           .hasCauseInstanceOf(IllegalStateException.class);
       final var record = new ConsumerRecord<>(partitions.getFirst().topic(), 0, 0L,
           new byte[0], new byte[0]);
-      assertThat(cursor.positionFor(replacement, record).priorNext()).isZero();
+      assertThat(cursor.positionFor(replacement, record).expectedNextOffset()).isZero();
       assertThatThrownBy(() -> cursor.positionFor(former, record))
           .isInstanceOf(IllegalStateException.class);
     }
@@ -171,7 +171,7 @@ class KafkaMatchingReadCursorTest {
           new byte[0], new byte[0]);
       assertThatThrownBy(() -> cursor.positionFor(other, record))
           .isInstanceOf(IllegalStateException.class);
-      assertThat(cursor.positionFor(owner, record).priorNext()).isZero();
+      assertThat(cursor.positionFor(owner, record).expectedNextOffset()).isZero();
       cursor.invalidate(other);
       assertThat(cursor.verifiedProgress()).isPresent();
       cursor.invalidate(owner);
@@ -204,8 +204,10 @@ class KafkaMatchingReadCursorTest {
 
   private static KafkaMatchingReadCursor cursor(EmbeddedKafkaBroker broker,
       List<TopicPartition> assigned, KafkaMatchingReadCursor.CheckpointAccess checkpoints) {
-    return new KafkaMatchingReadCursor(Map.of("bootstrap.servers", broker.getBrokersAsString()),
-        assigned.getFirst().topic(), 5, checkpoints);
+    return new KafkaMatchingReadCursor(
+        Map.of("bootstrap.servers", broker.getBrokersAsString()),
+        new KafkaMatchingReadCursor.SourceTopic(assigned.getFirst().topic(), 5),
+        checkpoints);
   }
 
   private static KafkaConsumer<byte[], byte[]> consumer(EmbeddedKafkaBroker broker,

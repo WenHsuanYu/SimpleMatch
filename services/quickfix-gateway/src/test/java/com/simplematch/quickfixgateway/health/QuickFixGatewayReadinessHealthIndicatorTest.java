@@ -10,9 +10,9 @@ class QuickFixGatewayReadinessHealthIndicatorTest {
   @DisplayName("readiness stays out of service until startup recovery completes")
   @Test
   void readinessStaysOutOfServiceUntilStartupRecoveryCompletes() {
-    final QuickFixGatewayStartupState startupState = new QuickFixGatewayStartupState();
-    final QuickFixGatewayReadinessHealthIndicator healthIndicator =
-        new QuickFixGatewayReadinessHealthIndicator(startupState, false, () -> false);
+    final GatewayStartupState startupState = new GatewayStartupState();
+    final GatewayReadinessHealthIndicator healthIndicator =
+        new GatewayReadinessHealthIndicator(startupState, false, () -> false);
 
     assertThat(healthIndicator.health().getStatus()).isEqualTo(Status.OUT_OF_SERVICE);
     assertThat(healthIndicator.health().getDetails()).containsEntry("phase", "STARTING");
@@ -21,11 +21,11 @@ class QuickFixGatewayReadinessHealthIndicatorTest {
   @DisplayName("readiness requires the QuickFIX acceptor when the acceptor is enabled")
   @Test
   void readinessRequiresQuickFixAcceptorWhenEnabled() {
-    final QuickFixGatewayStartupState startupState = new QuickFixGatewayStartupState();
+    final GatewayStartupState startupState = new GatewayStartupState();
     startupState.markRecovering();
     startupState.markReady(0);
-    final QuickFixGatewayReadinessHealthIndicator healthIndicator =
-        new QuickFixGatewayReadinessHealthIndicator(startupState, true, () -> false);
+    final GatewayReadinessHealthIndicator healthIndicator =
+        new GatewayReadinessHealthIndicator(startupState, true, () -> false);
 
     assertThat(healthIndicator.health().getStatus()).isEqualTo(Status.DOWN);
     assertThat(healthIndicator.health().getDetails()).containsEntry("acceptorRunning", false);
@@ -34,11 +34,11 @@ class QuickFixGatewayReadinessHealthIndicatorTest {
   @DisplayName("readiness becomes up once recovery is complete and the acceptor is running")
   @Test
   void readinessBecomesUpWhenRecoveryIsCompleteAndAcceptorIsRunning() {
-    final QuickFixGatewayStartupState startupState = new QuickFixGatewayStartupState();
+    final GatewayStartupState startupState = new GatewayStartupState();
     startupState.markRecovering();
     startupState.markReady(3);
-    final QuickFixGatewayReadinessHealthIndicator healthIndicator =
-        new QuickFixGatewayReadinessHealthIndicator(startupState, true, () -> true);
+    final GatewayReadinessHealthIndicator healthIndicator =
+        new GatewayReadinessHealthIndicator(startupState, true, () -> true);
 
     assertThat(healthIndicator.health().getStatus()).isEqualTo(Status.UP);
     assertThat(healthIndicator.health().getDetails()).containsEntry("phase", "READY");

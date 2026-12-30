@@ -1,10 +1,13 @@
 package com.simplematch.quickfixgateway.fix;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
+import java.io.Closeable;
 import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -36,6 +39,18 @@ class CredentialRedactingFixLogFactoryTest {
     wrapper.clear();
     verify(destination).onIncoming("8=FIX.4.4\u000135=D\u000111=AUTH-ORDER\u0001");
     verify(destination).clear();
+    verifyNoMoreInteractions(destination);
+  }
+
+  @Test
+  void preservesNativeCloseableLogOwnership() throws Exception {
+    final Log destination = mock(Log.class, withSettings().extraInterfaces(Closeable.class));
+    final Log wrapper = log(destination);
+
+    assertThat(wrapper).isInstanceOf(Closeable.class);
+    ((Closeable) wrapper).close();
+
+    verify((Closeable) destination).close();
     verifyNoMoreInteractions(destination);
   }
 

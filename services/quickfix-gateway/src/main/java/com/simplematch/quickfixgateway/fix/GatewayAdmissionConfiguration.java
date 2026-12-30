@@ -1,13 +1,14 @@
 package com.simplematch.quickfixgateway.fix;
 
+import com.simplematch.quickfixgateway.wal.DurableIntentStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /** Exposes the gateway admission state shared by the new and cancel FIX paths. */
-@Configuration
+@Configuration(proxyBeanMethods = false)
 public class GatewayAdmissionConfiguration {
   @Bean
-  GatewayAdmissionGate gatewayAdmissionGate() {
-    return new GatewayAdmissionGate();
+  AdmissionGate gatewayAdmissionGate(DurableIntentStore store) {
+    return new AdmissionGate(store::isAvailable);
   }
 }

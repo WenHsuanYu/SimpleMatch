@@ -53,7 +53,10 @@ class KafkaCommittedVisibleBacklogReaderTest {
       final String topicId = admin.describeTopics(List.of(topic)).allTopicNames()
           .get(10, TimeUnit.SECONDS).get(topic).topicId().toString();
       final var reader = new KafkaCommittedVisibleBacklogReader(
-          admin, bootstrap, topic, 5, Duration.ofSeconds(10));
+          admin,
+          bootstrap,
+          new KafkaCommittedVisibleBacklogReader.TopicTarget(topic, 5),
+          Duration.ofSeconds(10));
 
       final var ends = reader.visibleEnds(Map.of(
           CriticalConsumer.ACCOUNT, status(topicId, Map.of(0, 0L)),
@@ -90,7 +93,10 @@ class KafkaCommittedVisibleBacklogReaderTest {
       final String topicId = admin.describeTopics(List.of(topic)).allTopicNames()
           .get(10, TimeUnit.SECONDS).get(topic).topicId().toString();
       final var reader = new KafkaCommittedVisibleBacklogReader(
-          delayedAdmin, bootstrap, topic, 5, Duration.ofSeconds(15));
+          delayedAdmin,
+          bootstrap,
+          new KafkaCommittedVisibleBacklogReader.TopicTarget(topic, 5),
+          Duration.ofSeconds(15));
       final var first = CompletableFuture.supplyAsync(
           () -> reader.visibleEnds(allConsumers(topicId)));
       try {
@@ -112,7 +118,10 @@ class KafkaCommittedVisibleBacklogReaderTest {
     final Map<String, Object> bootstrap = Map.of("bootstrap.servers", broker.getBrokersAsString());
     try (var admin = Admin.create(bootstrap)) {
       final var reader = new KafkaCommittedVisibleBacklogReader(
-          admin, bootstrap, topic, 5, Duration.ofSeconds(5));
+          admin,
+          bootstrap,
+          new KafkaCommittedVisibleBacklogReader.TopicTarget(topic, 5),
+          Duration.ofSeconds(5));
       assertThatThrownBy(() -> reader.visibleEnds(Map.of(
           CriticalConsumer.ACCOUNT, status("different-topic-id", Map.of(0, 0L)),
           CriticalConsumer.PERSISTENCE, status("different-topic-id", Map.of(0, 0L)),
@@ -132,7 +141,10 @@ class KafkaCommittedVisibleBacklogReaderTest {
       final String topicId = admin.describeTopics(List.of(topic)).allTopicNames()
           .get(10, TimeUnit.SECONDS).get(topic).topicId().toString();
       final var reader = new KafkaCommittedVisibleBacklogReader(
-          admin, bootstrap, topic, 5, Duration.ofSeconds(5));
+          admin,
+          bootstrap,
+          new KafkaCommittedVisibleBacklogReader.TopicTarget(topic, 5),
+          Duration.ofSeconds(5));
       assertThatThrownBy(() -> reader.visibleEnds(allConsumers(topicId)))
           .isInstanceOf(IllegalStateException.class).hasMessageContaining("delete-only");
     }
@@ -154,7 +166,10 @@ class KafkaCommittedVisibleBacklogReaderTest {
       final String topicId = admin.describeTopics(List.of(topic)).allTopicNames()
           .get(10, TimeUnit.SECONDS).get(topic).topicId().toString();
       final var reader = new KafkaCommittedVisibleBacklogReader(
-          admin, bootstrap, topic, 5, Duration.ofSeconds(5));
+          admin,
+          bootstrap,
+          new KafkaCommittedVisibleBacklogReader.TopicTarget(topic, 5),
+          Duration.ofSeconds(5));
       assertThatThrownBy(() -> reader.visibleEnds(allConsumers(topicId)))
           .isInstanceOf(IllegalStateException.class).hasMessageContaining("truncated prefix");
     }

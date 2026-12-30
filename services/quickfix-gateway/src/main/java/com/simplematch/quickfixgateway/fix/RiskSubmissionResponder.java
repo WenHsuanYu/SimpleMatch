@@ -1,10 +1,10 @@
 package com.simplematch.quickfixgateway.fix;
 
 import com.simplematch.quickfixgateway.risk.RiskCommandSubmitter;
-import com.simplematch.quickfixgateway.risk.RiskSubmissionFailure;
 import com.simplematch.quickfixgateway.risk.RiskSubmissionResult;
+import com.simplematch.quickfixgateway.wal.DurableIntentStore;
 import com.simplematch.quickfixgateway.wal.WalRecord;
-import com.simplematch.quickfixgateway.wal.WalRecoveryJournal;
+import com.simplematch.quickfixgateway.wal.WalRecoveryState;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,72 +25,96 @@ final class RiskSubmissionResponder {
       RiskCommandSubmitter riskCommandSubmitter,
       FixSessionMessageSender fixSessionMessageSender,
       FixMessageMapper fixMessageMapper,
-      WalRecoveryJournal recoveryJournal) {
+      DurableIntentStore intentStore) {
     this.riskCommandSubmitter = riskCommandSubmitter;
     this.fixSessionMessageSender = fixSessionMessageSender;
     this.fixMessageMapper = fixMessageMapper;
-    this.recoveryStateRecorder = new RiskRecoveryStateRecorder(recoveryJournal);
+    this.recoveryStateRecorder = new RiskRecoveryStateRecorder(intentStore);
   }
 
-  RiskSubmissionResult submitNewOrder(SessionID sessionId, WalRecord walRecord, Instant now) {
+  RiskSubmissionResult submitNewOrder(
+      SessionID sessionId, WalRecord walRecord, Runnable onDefinitiveRejection) {
+    final Instant now = Instant.ofEpochMilli(walRecord.createdAtUnixMs());
+    final RiskSubmissionResult submission;
     try {
-      final RiskSubmissionResult submission = riskCommandSubmitter.submitNewOrder(walRecord);
-      recoveryStateRecorder.record(walRecord, submission);
-      if (submission.rejected()) {
-        fixSessionMessageSender.send(
-            sessionId,
-            fixMessageMapper.buildRejected(
-                FixOrderSnapshot.from(walRecord),
-                new FixExecutionIdentity(
-                    new FixExecutionIdentity.ExecutionId("RJ-" + walRecord.recordId()), now),
-                businessOutcomeText(submission)));
-      } else if (submission.unknown()) {
-        logUnknownOutcome("submit", walRecord, submission, null);
-        sendUnknownNewOrder(sessionId, walRecord, now);
-      }
-      return submission;
+      submission = riskCommandSubmitter.submitNewOrder(walRecord);
     } catch (RuntimeException error) {
       return unknownNewOrder(sessionId, walRecord, now, error);
     }
+    recoveryStateRecorder.record(walRecord, submission);
+    if (submission.rejected()) {
+      onDefinitiveRejection.run();
+      sendNewOrderRejection(sessionId, walRecord, businessOutcomeText(submission));
+    } else if (submission.unknown()) {
+      logUnknownOutcome("submit", walRecord, submission, null);
+      sendUnknownNewOrder(sessionId, walRecord, now);
+    }
+    return submission;
   }
 
-  RiskSubmissionResult submitCancelOrder(SessionID sessionId, WalRecord walRecord, char ordStatus) {
+  RiskSubmissionResult submitCancelOrder(
+      SessionID sessionId, WalRecord walRecord, String targetOrderId, char ordStatus) {
+    final RiskSubmissionResult submission;
     try {
-      final RiskSubmissionResult submission = riskCommandSubmitter.submitCancel(walRecord);
-      recoveryStateRecorder.record(walRecord, submission);
-      if (submission.rejected()) {
-        sendCancelRejection(sessionId, walRecord, ordStatus, businessOutcomeText(submission));
-      } else if (submission.unknown()) {
-        logUnknownOutcome("cancel", walRecord, submission, null);
-      }
-      return submission;
+      submission = riskCommandSubmitter.submitCancel(walRecord, targetOrderId);
     } catch (RuntimeException error) {
       return unknownCancelOrder(walRecord, error);
     }
+    recoveryStateRecorder.record(walRecord, submission);
+    if (submission.rejected()) {
+      sendCancelRejection(sessionId, walRecord, ordStatus, businessOutcomeText(submission));
+    } else if (submission.unknown()) {
+      logUnknownOutcome("cancel", walRecord, submission, null);
+    }
+    return submission;
+  }
+
+  void repeatNewOrder(SessionID sessionId, DurableIntentStore.Entry entry) {
+    if (entry.state() == WalRecoveryState.REJECTED) {
+      sendNewOrderRejection(sessionId, entry.record(),
+          businessOutcomeText(entry.reasonCode(), entry.reasonText()));
+    }
+  }
+
+  void repeatCancelOrder(SessionID sessionId, DurableIntentStore.Entry entry, char ordStatus) {
+    if (entry.state() == WalRecoveryState.REJECTED) {
+      sendCancelRejection(sessionId, entry.record(), ordStatus,
+          businessOutcomeText(entry.reasonCode(), entry.reasonText()));
+    }
+  }
+
+  private void sendNewOrderRejection(SessionID sessionId, WalRecord record, String text) {
+    fixSessionMessageSender.send(sessionId, fixMessageMapper.buildRejected(
+        FixOrderSnapshot.from(record),
+        new FixExecutionIdentity(
+            new FixExecutionIdentity.ExecutionId("RJ-" + record.recordId()),
+            Instant.ofEpochMilli(record.createdAtUnixMs())),
+        text));
   }
 
   void rejectInbound(
       FixInboundValidationFailure failure,
       SessionID sessionId,
-      String orderId,
-      String cancelClOrdId,
-      String origClOrdId) {
+      FixCancelOrderReference reference) {
+    rejectInbound(failure, sessionId, reference, '8');
+  }
+
+  void rejectInbound(
+      FixInboundValidationFailure failure,
+      SessionID sessionId,
+      FixCancelOrderReference reference,
+      char ordStatus) {
     fixSessionMessageSender.send(
         sessionId,
         fixMessageMapper.buildOrderCancelReject(
-            orderId,
-            cancelClOrdId,
-            origClOrdId,
-            '8',
-            failure.reasonCode() + ": " + failure.reasonText()));
+            reference, ordStatus, failure.reasonCode() + ": " + failure.reasonText()));
   }
 
   private RiskSubmissionResult unknownNewOrder(
       SessionID sessionId, WalRecord walRecord, Instant now, RuntimeException error) {
-    final RiskSubmissionFailure failure = failure(error, "submit", "risk-service submit failed");
     final RiskSubmissionResult unknown =
         RiskSubmissionResult.unknown(
-            walRecord.orderId(), failure.reasonCode(), failure.reasonText());
+            walRecord.orderId(), "RISK_UNAVAILABLE", "risk-service submit failed");
     recoveryStateRecorder.record(walRecord, unknown);
     logUnknownOutcome("submit", walRecord, unknown, error);
     sendUnknownNewOrder(sessionId, walRecord, now);
@@ -98,23 +122,20 @@ final class RiskSubmissionResponder {
   }
 
   private RiskSubmissionResult unknownCancelOrder(WalRecord walRecord, RuntimeException error) {
-    final RiskSubmissionFailure failure = failure(error, "cancel", "risk-service cancel failed");
     final RiskSubmissionResult unknown =
         RiskSubmissionResult.unknown(
-            walRecord.orderId(), failure.reasonCode(), failure.reasonText());
+            walRecord.orderId(), "RISK_UNAVAILABLE", "risk-service cancel failed");
     recoveryStateRecorder.record(walRecord, unknown);
     logUnknownOutcome("cancel", walRecord, unknown, error);
     return unknown;
   }
 
   private void sendUnknownNewOrder(SessionID sessionId, WalRecord walRecord, Instant now) {
-    fixSessionMessageSender.send(
-        sessionId,
-        fixMessageMapper.buildPendingNew(
-            FixOrderSnapshot.from(walRecord),
-            new FixExecutionIdentity(
-                new FixExecutionIdentity.ExecutionId("UN-" + walRecord.recordId()), now),
-            UNKNOWN_OUTCOME_CLIENT_TEXT));
+    fixSessionMessageSender.send(sessionId, fixMessageMapper.buildPendingNew(
+        FixOrderSnapshot.from(walRecord),
+        new FixExecutionIdentity(
+            new FixExecutionIdentity.ExecutionId("UN-" + walRecord.recordId()), now),
+        UNKNOWN_OUTCOME_CLIENT_TEXT));
   }
 
   private void sendCancelRejection(
@@ -122,7 +143,7 @@ final class RiskSubmissionResponder {
     fixSessionMessageSender.send(
         sessionId,
         fixMessageMapper.buildOrderCancelReject(
-            walRecord.orderId(), walRecord.clOrdId(), walRecord.origClOrdId(), ordStatus, text));
+            FixCancelOrderReference.from(walRecord), ordStatus, text));
   }
 
   private void logUnknownOutcome(
@@ -155,18 +176,11 @@ final class RiskSubmissionResponder {
     }
   }
 
-  private RiskSubmissionFailure failure(
-      RuntimeException error, String operation, String fallbackReasonText) {
-    if (error instanceof RiskSubmissionFailure failure) {
-      return failure;
-    }
-    return RiskSubmissionFailure.unavailable(
-        operation, 1, new IllegalStateException(fallbackReasonText, error));
+  private String businessOutcomeText(RiskSubmissionResult submission) {
+    return businessOutcomeText(submission.reasonCode(), submission.reasonText());
   }
 
-  private String businessOutcomeText(RiskSubmissionResult submission) {
-    final String reasonCode = submission.reasonCode();
-    final String reasonText = submission.reasonText();
+  private String businessOutcomeText(String reasonCode, String reasonText) {
     if (reasonCode == null || reasonCode.isBlank()) {
       return reasonText;
     }

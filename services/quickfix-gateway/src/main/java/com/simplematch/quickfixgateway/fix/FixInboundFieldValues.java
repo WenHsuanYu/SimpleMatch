@@ -1,8 +1,9 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
+import com.simplematch.quickfixgateway.domain.OrderSide;
+import com.simplematch.quickfixgateway.domain.OrderType;
+import com.simplematch.quickfixgateway.domain.TimeInForce;
+import java.util.Optional;
 import quickfix.FieldMap;
 import quickfix.FieldNotFound;
 
@@ -10,33 +11,33 @@ import quickfix.FieldNotFound;
 final class FixInboundFieldValues {
   private FixInboundFieldValues() {}
 
-  static Side mapSide(char value) {
+  static Optional<OrderSide> parseSide(char value) {
     return switch (value) {
-      case '1' -> Side.SIDE_BUY;
-      case '2' -> Side.SIDE_SELL;
-      default -> Side.SIDE_UNSPECIFIED;
+      case '1' -> Optional.of(OrderSide.BUY);
+      case '2' -> Optional.of(OrderSide.SELL);
+      default -> Optional.empty();
     };
   }
 
-  static OrderType mapOrderType(Character value) {
+  static Optional<OrderType> parseOrderType(Character value) {
     if (value == null) {
-      return OrderType.ORDER_TYPE_UNSPECIFIED;
+      return Optional.empty();
     }
     return switch (value) {
-      case '1' -> OrderType.ORDER_TYPE_MARKET;
-      case '2' -> OrderType.ORDER_TYPE_LIMIT;
-      default -> OrderType.ORDER_TYPE_UNSPECIFIED;
+      case '1' -> Optional.of(OrderType.MARKET);
+      case '2' -> Optional.of(OrderType.LIMIT);
+      default -> Optional.empty();
     };
   }
 
-  static TimeInForce mapTimeInForce(Character value) {
+  static Optional<TimeInForce> parseTimeInForce(Character value) {
     if (value == null || value == '0') {
-      return TimeInForce.TIME_IN_FORCE_ROD;
+      return Optional.of(TimeInForce.ROD);
     }
     return switch (value) {
-      case '3' -> TimeInForce.TIME_IN_FORCE_IOC;
-      case '4' -> TimeInForce.TIME_IN_FORCE_FOK;
-      default -> TimeInForce.TIME_IN_FORCE_UNSPECIFIED;
+      case '3' -> Optional.of(TimeInForce.IOC);
+      case '4' -> Optional.of(TimeInForce.FOK);
+      default -> Optional.empty();
     };
   }
 

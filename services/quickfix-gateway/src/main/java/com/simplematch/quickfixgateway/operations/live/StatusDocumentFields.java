@@ -1,9 +1,9 @@
 package com.simplematch.quickfixgateway.operations.live;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 
 /** Strict typed reads shared by the internal status document decoders. */
 final class StatusDocumentFields {
@@ -15,11 +15,18 @@ final class StatusDocumentFields {
     value.properties()
         .forEach(
             entry -> {
-              if (!entry.getValue().canConvertToLong()) {
+              if (!entry.getValue().isIntegralNumber() || !entry.getValue().canConvertToLong()) {
                 throw new IllegalStateException(
                     field + " cannot convert to a signed 64-bit integer");
               }
-              result.put(Integer.parseInt(entry.getKey()), entry.getValue().longValue());
+              final int key;
+              try {
+                key = Integer.parseInt(entry.getKey());
+              } catch (NumberFormatException invalid) {
+                throw new IllegalStateException(
+                    field + " contains a non-integer key: " + entry.getKey(), invalid);
+              }
+              result.put(key, entry.getValue().longValue());
             });
     return Map.copyOf(result);
   }
@@ -34,10 +41,10 @@ final class StatusDocumentFields {
 
   static String requiredText(JsonNode root, String field) {
     final JsonNode value = root.get(field);
-    if (value == null || !value.isTextual() || value.textValue().isBlank()) {
+    if (value == null || !value.isString() || value.stringValue().isBlank()) {
       throw new IllegalStateException("Status field must be a nonblank JSON string: " + field);
     }
-    return value.textValue();
+    return value.stringValue();
   }
 
   static boolean requiredBoolean(JsonNode root, String field) {
@@ -50,7 +57,7 @@ final class StatusDocumentFields {
 
   static int requiredInt(JsonNode root, String field) {
     final JsonNode value = root.get(field);
-    if (value == null || !value.canConvertToInt()) {
+    if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) {
       throw new IllegalStateException(
           "Status field must convert to a signed 32-bit integer: " + field);
     }
@@ -59,7 +66,7 @@ final class StatusDocumentFields {
 
   static long requiredLong(JsonNode root, String field) {
     final JsonNode value = root.get(field);
-    if (value == null || !value.canConvertToLong()) {
+    if (value == null || !value.isIntegralNumber() || !value.canConvertToLong()) {
       throw new IllegalStateException(
           "Status field must convert to a signed 64-bit integer: " + field);
     }

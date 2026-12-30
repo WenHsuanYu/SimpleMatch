@@ -2,6 +2,7 @@ package com.simplematch.quickfixgateway.operations.live;
 
 import com.simplematch.config.delivery.CriticalConsumerOperationalStatus;
 import com.simplematch.quickfixgateway.operations.CriticalConsumer;
+import com.simplematch.quickfixgateway.operations.ObservationCollectionFailureException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -22,26 +23,37 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.Uuid;
 import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
-/** Independently traverses committed-visible event history from durable service cursors. */
-public final class KafkaCommittedVisibleBacklogReader {
+/**
+ * Independently traverses committed-visible event history from durable service cursors using a
+ * persistent read-only {@link KafkaConsumer} isolated behind a single-thread monitor.
+ */
+public final class KafkaCommittedVisibleBacklogReader implements AutoCloseable {
+  private static final Logger LOGGER =
+      LoggerFactory.getLogger(KafkaCommittedVisibleBacklogReader.class);
+  private final Object consumerLock = new Object();
   private final Admin admin;
   private final Map<String, Object> consumerProperties;
   private final String topic;
   private final List<TopicPartition> partitions;
   private final Duration timeout;
   private final AtomicBoolean scanning = new AtomicBoolean();
+  private KafkaConsumer<byte[], byte[]> persistentConsumer;
+  private String pinnedTopicId;
 
   /** Creates a bounded, read-only Kafka observer without a consumer group or source commits. */
-  public KafkaCommittedVisibleBacklogReader(Admin admin, Map<String, Object> consumerProperties,
-      String topic, int partitionCount, Duration timeout) {
+  public KafkaCommittedVisibleBacklogReader(
+      Admin admin,
+      Map<String, Object> consumerProperties,
+      TopicTarget target,
+      Duration timeout) {
     this.admin = Objects.requireNonNull(admin, "admin");
-    if (topic == null || topic.isBlank() || partitionCount <= 0) {
-      throw new IllegalArgumentException("Matching event topic and partition count are required");
-    }
-    this.topic = topic;
-    this.partitions = new ArrayList<>(partitionCount);
-    for (int partition = 0; partition < partitionCount; partition++) {
+    Objects.requireNonNull(target, "target");
+    this.topic = target.topic();
+    this.partitions = new ArrayList<>(target.partitionCount());
+    for (int partition = 0; partition < target.partitionCount(); partition++) {
       partitions.add(new TopicPartition(topic, partition));
     }
     this.timeout = Objects.requireNonNull(timeout, "timeout");
@@ -58,6 +70,17 @@ public final class KafkaCommittedVisibleBacklogReader {
     this.consumerProperties = Map.copyOf(properties);
   }
 
+  /** Names the Kafka event topic and expected fixed partition count to scan. */
+  public record TopicTarget(String topic, int partitionCount) {
+    /** Rejects blank topic names or nonpositive partition counts. */
+    public TopicTarget {
+      if (topic == null || topic.isBlank() || partitionCount <= 0) {
+        throw new IllegalArgumentException(
+            "Matching event topic and partition count are required");
+      }
+    }
+  }
+
   /** Returns the next visible business position, not the physical end or group commit. */
   public Map<CriticalConsumer, Map<Integer, Long>> visibleEnds(
       Map<CriticalConsumer, CriticalConsumerOperationalStatus> statuses) {
@@ -65,7 +88,9 @@ public final class KafkaCommittedVisibleBacklogReader {
       throw new IllegalStateException("Matching committed-visible scan already running");
     }
     try {
-      return scan(statuses);
+      synchronized (consumerLock) {
+        return scan(statuses);
+      }
     } finally {
       scanning.set(false);
     }
@@ -76,11 +101,8 @@ public final class KafkaCommittedVisibleBacklogReader {
     final long deadline = System.nanoTime() + timeout.toNanos();
     final String topicId = requireTopic(deadline);
     final var nexts = checkedDurableNext(statuses, topicId);
-    final var consumer = new KafkaConsumer<byte[], byte[]>(consumerProperties,
-        new ByteArrayDeserializer(), new ByteArrayDeserializer());
-    final Map<CriticalConsumer, Map<Integer, Long>> result;
+    final KafkaConsumer<byte[], byte[]> consumer = consumerForTopic(topicId);
     try {
-      consumer.assign(partitions);
       requireRetainedPrefix(consumer, deadline);
       final var ends = consumer.endOffsets(partitions, remaining(deadline));
       final EnumMap<CriticalConsumer, Map<Integer, Long>> visible =
@@ -109,21 +131,68 @@ public final class KafkaCommittedVisibleBacklogReader {
         }
       }
       if (!topicId.equals(requireTopic(deadline))) {
-        throw new IllegalStateException("Matching source topic identity changed during scan");
+        resetConsumer(closeBudget(deadline));
+        throw new ObservationCollectionFailureException(
+            "DAILY_RESET_INCOMPLETE", "Matching source topic identity changed during scan");
       }
       requireRetainedPrefix(consumer, deadline);
       visible.replaceAll((component, values) -> Map.copyOf(values));
-      result = Map.copyOf(visible);
+      return Map.copyOf(visible);
+    } catch (RuntimeException | Error failure) {
+      resetConsumer(closeBudget(deadline), failure);
+      throw failure;
+    }
+  }
+
+  private KafkaConsumer<byte[], byte[]> consumerForTopic(String topicId) {
+    if (persistentConsumer != null && topicId.equals(pinnedTopicId)) {
+      return persistentConsumer;
+    }
+    resetConsumer(timeout);
+    final var consumer = new KafkaConsumer<byte[], byte[]>(consumerProperties,
+        new ByteArrayDeserializer(), new ByteArrayDeserializer());
+    try {
+      consumer.assign(partitions);
     } catch (RuntimeException | Error failure) {
       try {
-        consumer.close(CloseOptions.timeout(closeBudget(deadline)));
+        consumer.close(CloseOptions.timeout(timeout));
       } catch (RuntimeException closeFailure) {
         failure.addSuppressed(closeFailure);
       }
       throw failure;
     }
-    consumer.close(CloseOptions.timeout(closeBudget(deadline)));
-    return result;
+    persistentConsumer = consumer;
+    pinnedTopicId = topicId;
+    return consumer;
+  }
+
+  private void resetConsumer(Duration closeTimeout) {
+    resetConsumer(closeTimeout, null);
+  }
+
+  private void resetConsumer(Duration closeTimeout, Throwable cause) {
+    final KafkaConsumer<byte[], byte[]> existing = persistentConsumer;
+    persistentConsumer = null;
+    pinnedTopicId = null;
+    if (existing == null) {
+      return;
+    }
+    try {
+      existing.close(CloseOptions.timeout(closeTimeout));
+    } catch (RuntimeException closeFailure) {
+      if (cause != null) {
+        cause.addSuppressed(closeFailure);
+      } else {
+        LOGGER.warn("Failed to close persistent visible-backlog Kafka consumer", closeFailure);
+      }
+    }
+  }
+
+  @Override
+  public void close() {
+    synchronized (consumerLock) {
+      resetConsumer(timeout);
+    }
   }
 
   private static Duration closeBudget(long deadline) {
@@ -133,7 +202,12 @@ public final class KafkaCommittedVisibleBacklogReader {
   private void requireRetainedPrefix(KafkaConsumer<byte[], byte[]> consumer, long deadline) {
     final var beginnings = consumer.beginningOffsets(partitions, remaining(deadline));
     if (partitions.stream().anyMatch(p -> !Long.valueOf(0).equals(beginnings.get(p)))) {
-      throw new IllegalStateException("Matching visible history has a truncated prefix");
+      LOGGER.error(
+          "Daily session reset incomplete or Kafka prefix truncated: topic={} beginnings={}",
+          topic,
+          beginnings);
+      throw new ObservationCollectionFailureException(
+          "KAFKA_PREFIX_TRUNCATED", "Matching visible history has a truncated prefix");
     }
   }
 
@@ -147,7 +221,8 @@ public final class KafkaCommittedVisibleBacklogReader {
     for (CriticalConsumer component : CriticalConsumer.values()) {
       final var status = Objects.requireNonNull(statuses.get(component), "critical status");
       if (!topicId.equals(status.sourceTopicId())) {
-        throw new IllegalStateException("Critical consumer source topic identity mismatch");
+        throw new ObservationCollectionFailureException(
+            "DAILY_RESET_INCOMPLETE", "Critical consumer source topic identity mismatch");
       }
       final Map<Integer, Long> next = new HashMap<>();
       if (status.committedOffsets().keySet().stream()

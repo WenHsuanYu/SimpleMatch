@@ -1,8 +1,10 @@
 package com.simplematch.quickfixgateway.fix;
 
-import com.simplematch.quickfixgateway.wal.WalRecord;
+import com.simplematch.quickfixgateway.wal.FixCommandIntent;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Objects;
+import java.util.function.Predicate;
 import quickfix.FieldNotFound;
 import quickfix.Message;
 import quickfix.SessionID;
@@ -10,12 +12,12 @@ import quickfix.field.ClOrdID;
 
 /** Validates and normalizes one inbound FIX NewOrderSingle before it can become durable. */
 final class NewOrderCommandPreparer {
-  private final CommandIdGenerator commandIdGenerator;
   private final Clock clock;
+  private final Predicate<Message> staleResendDetector;
 
-  NewOrderCommandPreparer(CommandIdGenerator commandIdGenerator, Clock clock) {
-    this.commandIdGenerator = commandIdGenerator;
-    this.clock = clock;
+  NewOrderCommandPreparer(Clock clock, Predicate<Message> staleResendDetector) {
+    this.clock = Objects.requireNonNull(clock, "clock");
+    this.staleResendDetector = Objects.requireNonNull(staleResendDetector, "staleResendDetector");
   }
 
   /**
@@ -35,10 +37,12 @@ final class NewOrderCommandPreparer {
       if (!identity.valid()) {
         throw new NewOrderPreparationFailure(identity.failure(), now);
       }
-      final WalRecord walRecord =
-          FixInboundCommandFactory.newOrder(
-              message, identity, commandIdGenerator.nextCommandId(), now);
-      return new PreparedNewOrder(walRecord, now);
+      if (staleResendDetector.test(message)) {
+        throw new NewOrderPreparationFailure(
+            DailyFixSessionBoundary.STALE_PRIOR_SESSION_RESEND, now);
+      }
+      final FixCommandIntent intent = FixInboundCommandFactory.newOrder(message, identity);
+      return new PreparedNewOrder(intent, now);
     } catch (NewOrderPreparationFailure failure) {
       throw failure;
     } catch (FieldNotFound | IllegalArgumentException failure) {

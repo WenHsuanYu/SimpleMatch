@@ -1,19 +1,21 @@
 package com.simplematch.quickfixgateway.operations;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.simplematch.marketreference.MatchingTopologyProfile;
-import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
+import com.simplematch.quickfixgateway.fix.AdmissionGate;
 import com.simplematch.quickfixgateway.operations.live.AdminKafkaAdmissionClient;
 import com.simplematch.quickfixgateway.operations.live.KafkaAdmissionSnapshot;
+import com.simplematch.quickfixgateway.wal.DurableIntentReplayService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -56,18 +58,24 @@ class AdminKafkaVisibilityIntegrationTest {
         admin.createTopics(List.of(new NewTopic("matching.commands", 5, (short) 1),
             new NewTopic("matching.events", 5, (short) 1)))
             .all().get(30, TimeUnit.SECONDS);
-        for (int partition = 0; partition < 5; partition++) {
-          admin.alterConsumerGroupOffsets("matching-partition-consumer-" + partition,
-              Map.of(new TopicPartition(first.topic(), partition), new OffsetAndMetadata(0)))
-              .all().get(30, TimeUnit.SECONDS);
-        }
         final var admissionClient = new AdminKafkaAdmissionClient(
-            admin, first.topic(), "matching.events", Duration.ofSeconds(5),
-            Clock.systemUTC(), MatchingTopologyProfile.LOCAL_5_400);
-        final KafkaAdmissionSnapshot initial = admissionClient.observe();
-        assertThat(initial.matchingCommittedOffsets()).hasSize(5)
+            admin,
+            new AdminKafkaAdmissionClient.ExpectedTopics(
+                first.topic(), "matching.events", MatchingTopologyProfile.FIVE_PARTITIONS),
+            Duration.ofSeconds(5),
+            Clock.systemUTC());
+        assertThatThrownBy(admissionClient::observeBacklog)
+            .isInstanceOf(IllegalStateException.class);
+        final Map<TopicPartition, OffsetAndMetadata> fresh = new HashMap<>();
+        for (int partition = 0; partition < 5; partition++) {
+          fresh.put(new TopicPartition(first.topic(), partition), new OffsetAndMetadata(0));
+        }
+        admin.alterConsumerGroupOffsets("matching-partition-consumer", fresh)
+            .all().get(30, TimeUnit.SECONDS);
+        final KafkaAdmissionSnapshot initial = admissionClient.observeBacklog();
+        assertThat(initial.offsets().matchingCommittedOffsets()).hasSize(5)
             .allSatisfy((partition, offset) -> assertThat(offset).isZero());
-        assertThat(initial.commandEndOffsets()).hasSize(5)
+        assertThat(initial.offsets().commandEndOffsets()).hasSize(5)
             .allSatisfy((partition, offset) -> assertThat(offset).isZero());
         try (var producer = producer(bootstrap)) {
           producer.initTransactions();
@@ -78,14 +86,16 @@ class AdminKafkaVisibilityIntegrationTest {
           final long uncommittedEnd = end(admin, first, IsolationLevel.READ_UNCOMMITTED);
           assertThat(uncommittedEnd).isEqualTo(1L);
           assertThat(end(admin, first, IsolationLevel.READ_COMMITTED)).isZero();
-          final var admission = admissionClient.observe();
-          assertThat(admission.commandEndOffsets()).containsEntry(0, 0L);
-          assertThat(admission.commandTopicId()).isNotBlank();
-          assertThat(admission.eventsTopicId()).isNotBlank();
-          assertThat(admission.commandTopicId()).isEqualTo(initial.commandTopicId());
-          assertThat(admission.eventsTopicId()).isEqualTo(initial.eventsTopicId());
-          assertThat(admission.matchingCommittedOffsets())
-              .isEqualTo(initial.matchingCommittedOffsets());
+          final var admission = admissionClient.observeBacklog();
+          assertThat(admission.offsets().commandEndOffsets()).containsEntry(0, 0L);
+          assertThat(admission.topology().commandTopicId()).isNotBlank();
+          assertThat(admission.topology().eventTopicId()).isNotBlank();
+          assertThat(admission.topology().commandTopicId())
+              .isEqualTo(initial.topology().commandTopicId());
+          assertThat(admission.topology().eventTopicId())
+              .isEqualTo(initial.topology().eventTopicId());
+          assertThat(admission.offsets().matchingCommittedOffsets())
+              .isEqualTo(initial.offsets().matchingCommittedOffsets());
           assertLocalAdmissionStaysOpen(initial, admission);
 
           producer.abortTransaction();
@@ -116,14 +126,20 @@ class AdminKafkaVisibilityIntegrationTest {
       KafkaAdmissionSnapshot admission) {
     // Broker identities and positions are real; other qualification facts are synthetic.
     final Clock clock = mock(Clock.class);
-    final var gate = new GatewayAdmissionGate();
-    final List<GatewayOperationAudit> audits = new ArrayList<>();
-    final var controller = GatewayOperationalController.local(gate,
-        new TradingSystemStatusEvaluator(MatchingTopologyProfile.LOCAL_5_400,
+    final var gate = new AdmissionGate();
+    final List<OperationAudit> audits = new ArrayList<>();
+    final var controller = GatewayOperationalController.local(
+        new GatewayAdmissionAutomation(
+            gate,
+            new OperationalPolicy(
+                new OperationalPolicy.AdmissionThresholds(
+                    3, Duration.ofSeconds(8), Duration.ofSeconds(30), Duration.ofMinutes(2))),
+            ignored -> {},
+            clock),
+        new TradingSystemStatusEvaluator(MatchingTopologyProfile.FIVE_PARTITIONS,
             Duration.ofSeconds(8), Duration.ofSeconds(30), Duration.ofMinutes(2)),
-        new GatewayOperationalPolicy(3, Duration.ofSeconds(8), Duration.ofSeconds(30),
-            Duration.ofMinutes(2), ZoneOffset.UTC, LocalTime.NOON, false),
-        audits::add, ignored -> {}, clock);
+        audits::add,
+        org.mockito.Mockito.mock(DurableIntentReplayService.class));
     for (int before = 3; before > 0; before--) {
       final Instant at = admission.startedAt().minusSeconds(before);
       when(clock.instant()).thenReturn(at);
@@ -132,8 +148,9 @@ class AdminKafkaVisibilityIntegrationTest {
     assertThat(controller.open("operator", "verified visibility baseline").accepted()).isTrue();
     when(clock.instant()).thenReturn(admission.observedAt());
     controller.report(observation(admission, admission.observedAt(), admission.startedAt()));
-    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.OPEN);
-    assertThat(audits).noneMatch(audit -> audit.operation() == GatewayOperation.PAUSE_NEW_ORDERS);
+    assertThat(gate.state()).isEqualTo(AdmissionGate.State.OPEN);
+    assertThat(audits)
+        .noneMatch(audit -> audit.command().operation() == GatewayOperation.PAUSE_NEW_ORDERS);
   }
 
   private static TradingSystemObservation observation(KafkaAdmissionSnapshot source,
@@ -143,16 +160,20 @@ class AdminKafkaVisibilityIntegrationTest {
         new MatchingNativeCapacity.Ring(1024, 0, 0),
         new MatchingNativeCapacity.Ring(1048576, 0, 0), 0, 0, 819201);
     final var partitions = ready.matchingFleet().partitions().stream()
-        .map(partition -> new MatchingPartitionStatus(partition.partitionId(),
-            partition.ownerId(), partition.state(), partition.identity(), true, true,
-            source.matchingCommittedOffsets().get(partition.partitionId()),
-            source.commandEndOffsets().get(partition.partitionId()),
-            now, "READY", Optional.of(capacity))).toList();
+        .map(partition -> new MatchingPartitionStatus(
+            partition.owner(),
+            partition.state(),
+            partition.identity(),
+            new MatchingPartitionStatus.Progress(
+                true,
+                source.offsets().matchingCommittedOffsets().get(partition.owner().partitionId()),
+                source.offsets().commandEndOffsets().get(partition.owner().partitionId()),
+                Optional.of(capacity)),
+            now,
+            "READY")).toList();
     return new TradingSystemObservation(ready.riskStatus(),
         new MatchingFleetStatus(partitions, now), ready.criticalConsumers(), new KafkaStatus(
-            OperationalComponentState.READY, source.commandPartitionCount(),
-            source.eventPartitionCount(), false, kafkaStartedAt, "READY",
-            source.commandTopicId(), source.eventsTopicId()));
+            OperationalComponentState.READY, source.topology(), false, kafkaStartedAt, "READY"));
   }
 
   private static long end(Admin admin, TopicPartition topic, IsolationLevel isolation)

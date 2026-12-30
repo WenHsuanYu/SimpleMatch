@@ -46,14 +46,21 @@ public final class TradingSystemStatusEvaluator {
     return assessComponents(observation, now, true).toStatus();
   }
 
-  TradingSystemStatus evaluateWhileOpen(TradingSystemObservation observation, Instant now,
-      MatchingSourceProgressHistory.Snapshot progress,
-      CriticalConsumerProgressHistory.Snapshot criticalProgress, GatewayBacklogPolicy policy) {
+  TradingSystemStatus evaluateWhileOpen(
+      TradingSystemObservation observation,
+      Instant now,
+      OpenProgressEvidence progress,
+      GatewayBacklogPolicy policy) {
     final TradingSystemAssessment assessment = assessComponents(observation, now, false);
-    policy.assess(progress, assessment);
-    policy.assessCriticalConsumers(criticalProgress, assessment);
+    policy.assess(progress.matching(), assessment);
+    policy.assessCriticalConsumers(progress.critical(), assessment);
     return assessment.toStatus();
   }
+
+  /** Pairs source-comparable Matching and critical-consumer progress snapshots for OPEN checks. */
+  record OpenProgressEvidence(
+      MatchingSourceProgressHistory.Snapshot matching,
+      CriticalConsumerProgressHistory.Snapshot critical) {}
 
   private TradingSystemAssessment assessComponents(
       TradingSystemObservation observation, Instant now, boolean requireCaughtUp) {

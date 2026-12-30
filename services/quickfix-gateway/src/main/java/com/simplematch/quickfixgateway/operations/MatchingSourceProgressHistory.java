@@ -52,7 +52,7 @@ final class MatchingSourceProgressHistory {
     }
     final KafkaStatus kafka = observation.kafkaStatus();
     final TopicGeneration topics =
-        new TopicGeneration(kafka.commandTopicId(), kafka.eventTopicId());
+        new TopicGeneration(kafka.topology().commandTopicId(), kafka.topology().eventTopicId());
     final SourceIdentity currentSource =
         new SourceIdentity(topics, observation.riskStatus().identity());
     if (openedSource != null && !openedSource.equals(currentSource)) {
@@ -89,55 +89,60 @@ final class MatchingSourceProgressHistory {
     }
     final Map<Integer, Partition> updated = new HashMap<>();
     for (MatchingPartitionStatus partition : observation.matchingFleet().partitions()) {
+      final int partitionId = partition.owner().partitionId();
       final Partition previousKafka = sameKafkaTopic
-          ? previousAccepted.partitions().get(partition.partitionId()) : null;
+          ? previousAccepted.partitions().get(partitionId) : null;
       if (previousKafka != null && !consistentKafkaProgress(previousKafka, partition, kafka)) {
         invalidate();
         return;
       }
       // Topic or Risk generation changes cannot reauthorize an older Owner incarnation.
       final Partition previousOwner = previousAccepted == null ? null
-          : previousAccepted.partitions().get(partition.partitionId());
+          : previousAccepted.partitions().get(partitionId);
       if (previousOwner != null && !consistentOwnerProgress(previousOwner, partition)) {
         invalidate();
         return;
       }
       if (previousOwner != null
-          && (kafka.observedAt().isBefore(previousOwner.kafkaObservedAt())
-              || (changedTopics && !kafka.observedAt().isAfter(previousOwner.kafkaObservedAt()))
+          && (kafka.observedAt().isBefore(previousOwner.observedAt().kafka())
+              || (changedTopics && !kafka.observedAt().isAfter(previousOwner.observedAt().kafka()))
               || (recovering
-                  && (!kafka.observedAt().isAfter(previousOwner.kafkaObservedAt())
-                      || !partition.observedAt().isAfter(previousOwner.ownerObservedAt()))))) {
+                  && (!kafka.observedAt().isAfter(previousOwner.observedAt().kafka())
+                      || !partition.observedAt().isAfter(previousOwner.observedAt().owner()))))) {
         invalidate();
         return;
       }
-      Partition previous = sameSource ? latest.get(partition.partitionId()) : null;
-      if (previous != null && !previous.ownerId().equals(partition.ownerId())) {
+      Partition previous = sameSource ? latest.get(partitionId) : null;
+      if (previous != null && !previous.owner().ownerId().equals(partition.owner().ownerId())) {
         // A replaced owner has a different progress epoch, even at identical offsets.
         previous = null;
       }
       if (previous != null && sameObservation(previous, partition, kafka)) {
-        updated.put(partition.partitionId(), previous);
+        updated.put(partitionId, previous);
         continue;
       }
-      final long gap = partition.endOffset() - partition.committedOffset();
+      final var progress = partition.progress();
+      final long gap = progress.endOffset() - progress.committedOffset();
       final Optional<Instant> firstBacklogAt = gap == 0 ? Optional.empty()
-          : previous != null && previous.committedVisibleEnd() > previous.committedNext()
-              ? previous.firstObservedBacklogAt() : Optional.of(kafka.observedAt());
+          : previous != null
+              && previous.offsets().committedVisibleEnd() > previous.offsets().committedNext()
+              ? previous.backlog().firstObservedAt() : Optional.of(kafka.observedAt());
       final Optional<Instant> lastAdvance = previous != null
-          && partition.committedOffset() > previous.committedNext()
+          && progress.committedOffset() > previous.offsets().committedNext()
               ? Optional.of(kafka.observedAt())
-              : previous != null ? previous.lastDurableAdvanceAt() : Optional.empty();
+              : previous != null ? previous.backlog().lastDurableAdvanceAt() : Optional.empty();
       final long maximumGap = previous == null ? gap
-          : Math.max(previous.maximumObservedOffsetGap(), gap);
-      updated.put(partition.partitionId(), new Partition(
-          partition.partitionId(), partition.ownerId(), partition.committedOffset(),
-          partition.endOffset(), firstBacklogAt, lastAdvance, maximumGap,
-          kafka.observedAt(), partition.observedAt(), partition.nativeCapacity()));
+          : Math.max(previous.backlog().maximumObservedOffsetGap(), gap);
+      updated.put(partitionId, new Partition(
+          partition.owner(),
+          new Partition.Offsets(progress.committedOffset(), progress.endOffset()),
+          new Partition.BacklogWindow(firstBacklogAt, lastAdvance, maximumGap),
+          new Partition.ObservedTimes(kafka.observedAt(), partition.observedAt()),
+          progress.nativeCapacity()));
     }
     latest = Map.copyOf(updated);
     acceptedSnapshot = new Snapshot(true, latest.values().stream()
-        .sorted(Comparator.comparingInt(Partition::partitionId)).toList());
+        .sorted(Comparator.comparingInt(p -> p.owner().partitionId())).toList());
     // A failed collection discards the diagnostic window, not the last proven Kafka boundary.
     lastAccepted = new ComparisonBaseline(currentSource, latest,
         observation.riskStatus().observedAt(), observation.matchingFleet().observedAt());
@@ -153,8 +158,8 @@ final class MatchingSourceProgressHistory {
         && fresh(lastAccepted.riskObservedAt(), now)
         && fresh(lastAccepted.fleetObservedAt(), now)
         && latest.values().stream().allMatch(partition ->
-            fresh(partition.kafkaObservedAt(), now)
-                && fresh(partition.ownerObservedAt(), now));
+            fresh(partition.observedAt().kafka(), now)
+                && fresh(partition.observedAt().owner(), now));
   }
 
   void invalidate() {
@@ -179,12 +184,13 @@ final class MatchingSourceProgressHistory {
     final KafkaStatus kafka = observation.kafkaStatus();
     final RiskStatus risk = observation.riskStatus();
     final MatchingFleetStatus fleet = observation.matchingFleet();
+    final var topology = kafka.topology();
     if (risk.state() != OperationalComponentState.READY
         || kafka.state() != OperationalComponentState.READY
         || kafka.sameEventIdDifferentPayload()
-        || kafka.commandTopicId() == null || kafka.eventTopicId() == null
-        || kafka.commandPartitionCount() != partitionCount
-        || kafka.eventPartitionCount() != partitionCount
+        || topology.commandTopicId() == null || topology.eventTopicId() == null
+        || topology.commandPartitionCount() != partitionCount
+        || topology.eventPartitionCount() != partitionCount
         || fleet.partitions().size() != partitionCount
         || !fresh(risk.observedAt(), now)
         || !fresh(kafka.observedAt(), now)
@@ -194,14 +200,15 @@ final class MatchingSourceProgressHistory {
     final Set<Integer> partitions = new HashSet<>();
     final Set<String> owners = new HashSet<>();
     for (MatchingPartitionStatus partition : fleet.partitions()) {
-      if (partition.partitionId() >= partitionCount
-          || !partitions.add(partition.partitionId())
-          || !owners.add(partition.ownerId())
+      final var progress = partition.progress();
+      if (partition.owner().partitionId() >= partitionCount
+          || !partitions.add(partition.owner().partitionId())
+          || !owners.add(partition.owner().ownerId())
           || partition.state() != OperationalComponentState.READY
-          || !partition.ownershipPermit() || !partition.recoveryComplete()
+          || !progress.recoveryComplete()
           || !partition.identity().equals(risk.identity())
           || !fresh(partition.observedAt(), now)
-          || partition.committedOffset() > partition.endOffset()) {
+          || progress.committedOffset() > progress.endOffset()) {
         return false;
       }
     }
@@ -215,23 +222,24 @@ final class MatchingSourceProgressHistory {
 
   private static boolean consistentKafkaProgress(
       Partition previous, MatchingPartitionStatus current, KafkaStatus kafka) {
-    return !(current.committedOffset() < previous.committedNext()
-        || current.endOffset() < previous.committedVisibleEnd()
-        || kafka.observedAt().isBefore(previous.kafkaObservedAt())
-        || (kafka.observedAt().equals(previous.kafkaObservedAt())
-            && (current.committedOffset() != previous.committedNext()
-                || current.endOffset() != previous.committedVisibleEnd())));
+    final var progress = current.progress();
+    return !(progress.committedOffset() < previous.offsets().committedNext()
+        || progress.endOffset() < previous.offsets().committedVisibleEnd()
+        || kafka.observedAt().isBefore(previous.observedAt().kafka())
+        || (kafka.observedAt().equals(previous.observedAt().kafka())
+            && (progress.committedOffset() != previous.offsets().committedNext()
+                || progress.endOffset() != previous.offsets().committedVisibleEnd())));
   }
 
   private static boolean consistentOwnerProgress(
       Partition previous, MatchingPartitionStatus current) {
-    return !((!previous.ownerId().equals(current.ownerId())
-            && !current.observedAt().isAfter(previous.ownerObservedAt()))
-        || (previous.ownerId().equals(current.ownerId())
-            && (current.observedAt().isBefore(previous.ownerObservedAt())
+    return !((!previous.owner().ownerId().equals(current.owner().ownerId())
+            && !current.observedAt().isAfter(previous.observedAt().owner()))
+        || (previous.owner().ownerId().equals(current.owner().ownerId())
+            && (current.observedAt().isBefore(previous.observedAt().owner())
                 || !consistentNativeCapacity(previous, current)
-                || (current.observedAt().equals(previous.ownerObservedAt())
-                    && !current.nativeCapacity().equals(previous.nativeCapacity())))));
+                || (current.observedAt().equals(previous.observedAt().owner())
+                    && !current.progress().nativeCapacity().equals(previous.nativeCapacity())))));
   }
 
   private static boolean consistentNativeCapacity(
@@ -239,11 +247,11 @@ final class MatchingSourceProgressHistory {
     if (previous.nativeCapacity().isEmpty()) {
       return true;
     }
-    if (current.nativeCapacity().isEmpty()) {
+    if (current.progress().nativeCapacity().isEmpty()) {
       return false;
     }
     final MatchingNativeCapacity before = previous.nativeCapacity().orElseThrow();
-    final MatchingNativeCapacity after = current.nativeCapacity().orElseThrow();
+    final MatchingNativeCapacity after = current.progress().nativeCapacity().orElseThrow();
     return before.inputRing().capacity() == after.inputRing().capacity()
         && before.outputRing().capacity() == after.outputRing().capacity()
         && before.pendingPublicationsCapacity() == after.pendingPublicationsCapacity()
@@ -255,19 +263,30 @@ final class MatchingSourceProgressHistory {
 
   private static boolean sameObservation(
       Partition previous, MatchingPartitionStatus current, KafkaStatus kafka) {
-    return kafka.observedAt().equals(previous.kafkaObservedAt())
-        && current.observedAt().equals(previous.ownerObservedAt())
-        && current.committedOffset() == previous.committedNext()
-        && current.endOffset() == previous.committedVisibleEnd()
-        && current.nativeCapacity().equals(previous.nativeCapacity());
+    final var progress = current.progress();
+    return kafka.observedAt().equals(previous.observedAt().kafka())
+        && current.observedAt().equals(previous.observedAt().owner())
+        && progress.committedOffset() == previous.offsets().committedNext()
+        && progress.endOffset() == previous.offsets().committedVisibleEnd()
+        && progress.nativeCapacity().equals(previous.nativeCapacity());
   }
 
   /** One source-comparable partition record; timestamps conservatively use sample start. */
   record Partition(
-      int partitionId, String ownerId, long committedNext, long committedVisibleEnd,
-      Optional<Instant> firstObservedBacklogAt, Optional<Instant> lastDurableAdvanceAt,
-      long maximumObservedOffsetGap, Instant kafkaObservedAt, Instant ownerObservedAt,
-      Optional<MatchingNativeCapacity> nativeCapacity) {}
+      MatchingPartitionStatus.OwnerRef owner,
+      Offsets offsets,
+      BacklogWindow backlog,
+      ObservedTimes observedAt,
+      Optional<MatchingNativeCapacity> nativeCapacity) {
+    record Offsets(long committedNext, long committedVisibleEnd) {}
+
+    record BacklogWindow(
+        Optional<Instant> firstObservedAt,
+        Optional<Instant> lastDurableAdvanceAt,
+        long maximumObservedOffsetGap) {}
+
+    record ObservedTimes(Instant kafka, Instant owner) {}
+  }
 
   record Snapshot(boolean trusted, List<Partition> partitions) {
     Snapshot {

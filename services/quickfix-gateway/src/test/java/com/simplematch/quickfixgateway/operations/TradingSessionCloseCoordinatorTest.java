@@ -18,9 +18,9 @@ class TradingSessionCloseCoordinatorTest {
         new TradingSessionCloseCoordinator(closePort);
     final TradingSystemStatus status = status("2026-08-11-XTAI");
 
-    coordinator.request(status, NOW);
-    coordinator.request(status, NOW.plusSeconds(1));
-    coordinator.request(status, NOW.plusSeconds(2));
+    request(coordinator, status, NOW);
+    request(coordinator, status, NOW.plusSeconds(1));
+    request(coordinator, status, NOW.plusSeconds(2));
 
     assertThat(closePort.attempts()).isEqualTo(2);
     assertThat(closePort.sessionIds()).containsExactly("2026-08-11-XTAI");
@@ -32,8 +32,8 @@ class TradingSessionCloseCoordinatorTest {
     final TradingSessionCloseCoordinator coordinator =
         new TradingSessionCloseCoordinator(closePort);
 
-    coordinator.request(status("2026-08-11-XTAI"), NOW);
-    coordinator.request(status("2026-08-12-XTAI"), NOW.plusSeconds(2));
+    request(coordinator, status("2026-08-11-XTAI"), NOW);
+    request(coordinator, status("2026-08-12-XTAI"), NOW.plusSeconds(2));
 
     assertThat(closePort.sessionIds()).containsExactly("2026-08-11-XTAI");
   }
@@ -46,7 +46,7 @@ class TradingSessionCloseCoordinatorTest {
     final TradingSystemStatus status = status("2026-08-11-XTAI");
 
     for (int attempt = 0; attempt < 8; attempt++) {
-      coordinator.request(status, NOW.plusSeconds(attempt * 2L));
+      request(coordinator, status, NOW.plusSeconds(attempt * 2L));
     }
 
     assertThat(closePort.attempts()).isEqualTo(5);
@@ -59,20 +59,26 @@ class TradingSessionCloseCoordinatorTest {
         new TradingSessionCloseCoordinator(closePort);
     final TradingSystemStatus status = status("2026-08-11-XTAI");
 
-    coordinator.request(status, NOW);
-    coordinator.request(status, NOW.plusSeconds(30));
+    request(coordinator, status, NOW);
+    request(coordinator, status, NOW.plusSeconds(30));
 
     assertThat(closePort.attempts()).isEqualTo(1);
+  }
+
+  private static void request(
+      TradingSessionCloseCoordinator coordinator, TradingSystemStatus status, Instant now) {
+    final var attempt = coordinator.claimAttempt(status, now);
+    if (attempt != null) {
+      coordinator.finishAttempt(attempt, coordinator.executeRemote(attempt));
+    }
   }
 
   private static TradingSystemStatus status(String tradingSessionId) {
     final TradingIdentity identity =
         new TradingIdentity(
             tradingSessionId,
-            "market-reference-2026-08-11",
-            "e4a1bdc9",
-            1,
-            1,
+            new TradingIdentity.ArtifactDescriptor("market-reference-2026-08-11", "e4a1bdc9"),
+            new TradingIdentity.SchemaVersions(1, 1),
             "lmax-matching-v1",
             "sha256:matching-image-20260811");
     return new TradingSystemStatus(

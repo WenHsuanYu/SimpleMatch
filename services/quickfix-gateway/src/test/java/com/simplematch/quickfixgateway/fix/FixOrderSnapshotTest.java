@@ -2,8 +2,8 @@ package com.simplematch.quickfixgateway.fix;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.contracts.common.v2.Side;
-import java.util.UUID;
+import com.simplematch.config.SimpleMatchUuids;
+import com.simplematch.quickfixgateway.domain.OrderSide;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,12 +16,12 @@ class FixOrderSnapshotTest {
   void durableRecipientRejectsAbsentFractionalOrOutOfRangeShares(String quantity) {
     final FixOrderSnapshot order = new FixOrderSnapshot(
         new FixOrderSnapshot.OrderId("O-C1"), new FixOrderSnapshot.ClientOrderId("C1"),
-        new FixOrderSnapshot.Symbol("2330"), Side.SIDE_BUY,
+        new FixOrderSnapshot.Symbol("2330"), OrderSide.BUY,
         new FixOrderSnapshot.Quantity(quantity));
     assertThatThrownBy(() ->
-            new FinalFixDeliveryRecipient(
-                UUID.randomUUID(),
-                new SessionID("FIX.4.4", "SIMPLEMATCH", "CLIENT"),
+            new FixDeliveryRecipient(
+                SimpleMatchUuids.uuidV7(),
+                new SessionID("FIX.4.4", "XTAI", "T123401"),
                 order))
         .isInstanceOf(IllegalArgumentException.class);
   }
@@ -43,7 +43,7 @@ class FixOrderSnapshotTest {
                     null,
                     new FixOrderSnapshot.ClientOrderId("C1"),
                     new FixOrderSnapshot.Symbol("AAPL"),
-                    Side.SIDE_BUY,
+                    OrderSide.BUY,
                     new FixOrderSnapshot.Quantity("10")))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("orderId");

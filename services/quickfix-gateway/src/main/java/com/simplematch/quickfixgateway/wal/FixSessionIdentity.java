@@ -15,6 +15,10 @@ public record FixSessionIdentity(
       throw new IllegalArgumentException("session_id must not be blank");
     }
     final SessionID parsed = new SessionID(authenticatedSessionId);
+    requireAcceptorSession(parsed);
+    if (!parsed.toString().equals(authenticatedSessionId)) {
+      throw new IllegalArgumentException("Noncanonical FIX session identity");
+    }
     if (!targetCompId.equals(parsed.getSenderCompID())
         || !senderCompId.equals(parsed.getTargetCompID())) {
       throw new IllegalArgumentException("session_id does not match FIX CompIDs");
@@ -24,5 +28,16 @@ public record FixSessionIdentity(
   /** Rehydrates the exact authenticated session captured in the durable command. */
   public SessionID requireAuthenticatedSessionId() {
     return new SessionID(authenticatedSessionId);
+  }
+
+  /** Validates the provisioned exchange-side connection identity. */
+  public static void requireAcceptorSession(SessionID session) {
+    final String broker = session.getTargetCompID();
+    if (!"FIX.4.4".equals(session.getBeginString())
+        || !broker.matches("[TO][A-Z0-9]{6}")
+        || !(broker.startsWith("T") ? "XTAI" : "ROCO").equals(session.getSenderCompID())
+        || !session.equals(new SessionID("FIX.4.4", session.getSenderCompID(), broker))) {
+      throw new IllegalArgumentException("Invalid seven-character FIX connection identity");
+    }
   }
 }

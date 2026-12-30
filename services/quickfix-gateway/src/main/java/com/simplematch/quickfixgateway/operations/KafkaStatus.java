@@ -5,37 +5,39 @@ import java.time.Instant;
 /** Kafka availability, topology, and reported conflict facts without a trading identity. */
 public record KafkaStatus(
     OperationalComponentState state,
-    int commandPartitionCount,
-    int eventPartitionCount,
+    TopicTopology topology,
     boolean sameEventIdDifferentPayload,
     Instant observedAt,
-    String reason,
-    String commandTopicId,
-    String eventTopicId) {
-  /** Allows legacy status reports to decode but does not certify their source identity. */
-  public KafkaStatus(
-      OperationalComponentState state,
-      int commandPartitionCount,
-      int eventPartitionCount,
-      boolean sameEventIdDifferentPayload,
-      Instant observedAt,
-      String reason) {
-    this(state, commandPartitionCount, eventPartitionCount,
-        sameEventIdDifferentPayload, observedAt, reason, null, null);
-  }
-
+    String reason) {
   /** Validates normalized Kafka topology and integrity facts. */
   public KafkaStatus {
     state = OperationalStatusValidation.required(state, "state");
-    commandPartitionCount =
-        OperationalStatusValidation.positive(commandPartitionCount, "commandPartitionCount");
-    eventPartitionCount =
-        OperationalStatusValidation.positive(eventPartitionCount, "eventPartitionCount");
+    topology = OperationalStatusValidation.required(topology, "topology");
     observedAt = OperationalStatusValidation.required(observedAt, "observedAt");
     reason = OperationalStatusValidation.requiredText(reason, "reason");
-    if (commandTopicId != null || eventTopicId != null) {
-      commandTopicId = OperationalStatusValidation.requiredText(commandTopicId, "commandTopicId");
-      eventTopicId = OperationalStatusValidation.requiredText(eventTopicId, "eventTopicId");
+  }
+
+  /** Verified or unverified Kafka command and event topic partition counts and generations. */
+  public record TopicTopology(
+      int commandPartitionCount,
+      int eventPartitionCount,
+      String commandTopicId,
+      String eventTopicId) {
+    /** Creates an unverified topology without Kafka topic generation identities. */
+    public TopicTopology(int commandPartitionCount, int eventPartitionCount) {
+      this(commandPartitionCount, eventPartitionCount, null, null);
+    }
+
+    /** Validates positive partition counts and paired nonblank topic identities when present. */
+    public TopicTopology {
+      commandPartitionCount =
+          OperationalStatusValidation.positive(commandPartitionCount, "commandPartitionCount");
+      eventPartitionCount =
+          OperationalStatusValidation.positive(eventPartitionCount, "eventPartitionCount");
+      if (commandTopicId != null || eventTopicId != null) {
+        commandTopicId = OperationalStatusValidation.requiredText(commandTopicId, "commandTopicId");
+        eventTopicId = OperationalStatusValidation.requiredText(eventTopicId, "eventTopicId");
+      }
     }
   }
 }

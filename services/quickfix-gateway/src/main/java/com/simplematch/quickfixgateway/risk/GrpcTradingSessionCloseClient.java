@@ -1,10 +1,10 @@
 package com.simplematch.quickfixgateway.risk;
 
-import com.simplematch.contracts.risk.v2.CloseTradingSessionRequest;
-import com.simplematch.contracts.risk.v2.TradingSessionOperationsServiceGrpc;
+import com.simplematch.proto.v1.risk.CloseTradingSessionRequest;
+import com.simplematch.proto.v1.risk.TradingSessionOperationsServiceGrpc;
 import com.simplematch.quickfixgateway.operations.RetryableTradingSessionCloseException;
 import com.simplematch.quickfixgateway.operations.TradingSessionClosePort;
-import io.grpc.ManagedChannel;
+import io.grpc.Channel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.util.concurrent.TimeUnit;
@@ -16,13 +16,13 @@ public final class GrpcTradingSessionCloseClient implements TradingSessionCloseP
   private final long deadlineMillis;
 
   /**
-   * Creates the close adapter for an existing managed Risk channel.
+   * Creates the close adapter for the shared Risk channel.
    *
-   * @param managedChannel shared channel to Risk
+   * @param channel shared channel to Risk
    * @param deadlineMillis bounded deadline applied to each close request
    */
-  public GrpcTradingSessionCloseClient(ManagedChannel managedChannel, long deadlineMillis) {
-    blockingStub = TradingSessionOperationsServiceGrpc.newBlockingStub(managedChannel);
+  public GrpcTradingSessionCloseClient(Channel channel, long deadlineMillis) {
+    blockingStub = TradingSessionOperationsServiceGrpc.newBlockingStub(channel);
     this.deadlineMillis = deadlineMillis;
   }
 

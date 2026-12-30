@@ -22,7 +22,7 @@ record GatewayBacklogPolicy(Duration stallAfter, Duration continuousBacklogAfter
   List<String> nativePressureFailures(MatchingSourceProgressHistory.Snapshot progress) {
     return progress.partitions().stream()
         .filter(partition -> partition.nativeCapacity().isEmpty())
-        .map(partition -> "MATCHING_PARTITION_" + partition.partitionId()
+        .map(partition -> "MATCHING_PARTITION_" + partition.owner().partitionId()
             + "_NATIVE_CAPACITY_UNVERIFIED")
         .toList();
   }
@@ -34,12 +34,12 @@ record GatewayBacklogPolicy(Duration stallAfter, Duration continuousBacklogAfter
     }
     nativePressureFailures(progress).forEach(assessment::pause);
     for (MatchingSourceProgressHistory.Partition partition : progress.partitions()) {
-      final String prefix = "MATCHING_PARTITION_" + partition.partitionId();
-      if (partition.committedNext() == partition.committedVisibleEnd()) {
+      final String prefix = "MATCHING_PARTITION_" + partition.owner().partitionId();
+      if (partition.offsets().committedNext() == partition.offsets().committedVisibleEnd()) {
         continue;
       }
-      final Instant first = partition.firstObservedBacklogAt().orElseThrow();
-      final Instant last = partition.lastDurableAdvanceAt()
+      final Instant first = partition.backlog().firstObservedAt().orElseThrow();
+      final Instant last = partition.backlog().lastDurableAdvanceAt()
           .filter(advance -> advance.isAfter(first)).orElse(first);
       assessWindow(prefix, first, last, assessment);
     }

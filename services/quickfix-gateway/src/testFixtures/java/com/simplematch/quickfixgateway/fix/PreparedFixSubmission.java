@@ -117,9 +117,13 @@ public final class PreparedFixSubmission {
         final var wave = orders.subList(start, Math.min(orders.size(), start + waveSize));
         for (var input : wave) {
           remainingSeconds(deadline);
-          final var order = newOrder(input.clOrdId(), input.symbol(),
-              Long.toString(input.quantity()), BigDecimal.valueOf(input.priceUnits(), 4)
-                  .toPlainString(), input.accountId().toString(), "3");
+          final var order = newOrder(new LimitOrderSpec(
+              input.clOrdId(),
+              input.symbol(),
+              Long.toString(input.quantity()),
+              BigDecimal.valueOf(input.priceUnits(), 4).toPlainString(),
+              input.accountId().toString(),
+              "3"));
           order.setChar(Side.FIELD, '1');
           session.send(order);
         }
@@ -167,9 +171,9 @@ public final class PreparedFixSubmission {
     settings.setBool("ResetOnDisconnect", false);
     settings.setString("FileStorePath", stateDir.resolve("store").toString());
     settings.setString("FileLogPath", stateDir.resolve("log").toString());
-    final String sender = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SENDER_COMP_ID", "CLIENT");
+    final String sender = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_SENDER_COMP_ID", "T123401");
     final String target = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TARGET_COMP_ID",
-        "SIMPLEMATCH");
+        "XTAI");
     final var sessionId = new SessionID("FIX.4.4", sender.strip(), target.strip());
     settings.setString(sessionId, SessionSettings.SENDERCOMPID, sender);
     settings.setString(sessionId, SessionSettings.TARGETCOMPID, target);
@@ -206,10 +210,13 @@ public final class PreparedFixSubmission {
     assertThat(side).as("FIX Side").isIn("1", "2");
     final String timeInForce = environmentOrDefault("SIMPLEMATCH_LIVE_FIX_TIME_IN_FORCE", "0");
     assertThat(timeInForce).as("FIX TimeInForce").isIn("0", "3", "4");
-    final var order = newOrder(requiredEnvironment("SIMPLEMATCH_LIVE_FIX_CL_ORD_ID"),
+    final var order = newOrder(new LimitOrderSpec(
+        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_CL_ORD_ID"),
         requiredEnvironment("SIMPLEMATCH_LIVE_FIX_SYMBOL"),
         requiredEnvironment("SIMPLEMATCH_LIVE_FIX_QUANTITY"),
-        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_PRICE"), accountId, timeInForce);
+        requiredEnvironment("SIMPLEMATCH_LIVE_FIX_PRICE"),
+        accountId,
+        timeInForce));
     order.setChar(Side.FIELD, side.charAt(0));
     return order;
   }
@@ -258,22 +265,26 @@ public final class PreparedFixSubmission {
       return FixReceipt.from(selectedDelivery(execId, Math.min(timeoutSeconds, limit)));
     }
 
-    /** Submits one distinct order with the original terms and requires its actual rejection. */
-    public FixReceipt reject(int timeoutSeconds) throws Exception {
+    /** Submits a distinct order and requires its market-interruption rejection. */
+    public FixReceipt rejectWhileInterrupted(int timeoutSeconds) throws Exception {
       final int limit = phaseLimit(receiptNanos);
       assertThat(timeoutSeconds).isPositive();
       final var report = rejectOrder(Math.min(timeoutSeconds, limit));
-      assertThat(report.getString(Text.FIELD)).startsWith("NEW_ORDERS_PAUSED: ");
+      assertThat(report.getString(Text.FIELD)).startsWith("MARKET_INTERRUPTED: ");
       return FixReceipt.from(report);
     }
 
     /** Replays both actual retained replies and retries the unchanged original order. */
     public void recover(FixReceipt completed, Duration budget) throws Exception {
       requireOpen();
-      application.recoveryProbe.recover(sessionId,
-          Objects.requireNonNull(initialOrder),
-          FixReceipt.from(Objects.requireNonNull(initialReport)),
-          completed, wireObserver, budget);
+      application.recoveryProbe.recover(
+          sessionId,
+          new FixRecoveryProbe.RetainedOrder(
+              Objects.requireNonNull(initialOrder),
+              FixReceipt.from(Objects.requireNonNull(initialReport)),
+              completed),
+          wireObserver,
+          budget);
     }
 
     /** Cancels the original order through its retained authenticated session. */
@@ -284,6 +295,7 @@ public final class PreparedFixSubmission {
       final var order = Objects.requireNonNull(initialOrder, "FIX order not submitted");
       final String originalId = order.getString(ClOrdID.FIELD);
       final var request = new OrderCancelRequest();
+      request.getHeader().setString(50, order.getHeader().getString(50));
       request.setString(ClOrdID.FIELD, "CAN-" + originalId);
       request.setString(OrigClOrdID.FIELD, originalId);
       request.setString(Account.FIELD, order.getString(Account.FIELD));
@@ -365,23 +377,27 @@ public final class PreparedFixSubmission {
     }
   }
 
-  private NewOrderSingle newOrder(
+  private record LimitOrderSpec(
       String clOrdId,
       String symbol,
       String quantity,
       String price,
       String accountId,
-      String timeInForce) {
+      String timeInForce) {}
+
+  private NewOrderSingle newOrder(LimitOrderSpec spec) {
     final NewOrderSingle order = new NewOrderSingle();
-    order.setString(ClOrdID.FIELD, clOrdId);
-    order.setString(Symbol.FIELD, symbol);
-    order.setString(OrderQty.FIELD, quantity);
+    order.getHeader().setString(50,
+        environmentOrDefault("SIMPLEMATCH_LIVE_FIX_BROKER_CODE", "1234"));
+    order.setString(ClOrdID.FIELD, spec.clOrdId());
+    order.setString(Symbol.FIELD, spec.symbol());
+    order.setString(OrderQty.FIELD, spec.quantity());
     order.setChar(OrdType.FIELD, '2');
-    order.setString(Price.FIELD, price);
-    order.setChar(TimeInForce.FIELD, timeInForce.charAt(0));
+    order.setString(Price.FIELD, spec.price());
+    order.setChar(TimeInForce.FIELD, spec.timeInForce().charAt(0));
     order.setChar(HandlInst.FIELD, '1');
     order.setString(TransactTime.FIELD, FIX_TIMESTAMP.format(Instant.now()));
-    order.setString(Account.FIELD, accountId);
+    order.setString(Account.FIELD, spec.accountId());
     return order;
   }
 

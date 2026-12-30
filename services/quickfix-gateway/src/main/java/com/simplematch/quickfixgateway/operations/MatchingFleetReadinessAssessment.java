@@ -18,13 +18,12 @@ final class MatchingFleetReadinessAssessment {
   void assess(MatchingFleetStatus fleet, TradingSystemAssessment assessment,
       boolean requireCaughtUp) {
     componentAssessment.assessFreshness("MATCHING_FLEET", fleet.observedAt(), assessment);
-    final Set<Integer> observedPartitions = new HashSet<>();
-    final Set<String> observedOwners = new HashSet<>();
+    final SeenFleet seen = new SeenFleet(new HashSet<>(), new HashSet<>());
     for (MatchingPartitionStatus partition : fleet.partitions()) {
-      assessPartition(partition, observedPartitions, observedOwners, assessment, requireCaughtUp);
+      assessPartition(partition, seen, assessment, requireCaughtUp);
     }
     for (int partitionId = 0; partitionId < thresholds.expectedPartitionCount(); partitionId++) {
-      if (!observedPartitions.contains(partitionId)) {
+      if (!seen.partitions().contains(partitionId)) {
         assessment.pause("MATCHING_PARTITION_" + partitionId + "_MISSING");
       }
     }
@@ -35,41 +34,41 @@ final class MatchingFleetReadinessAssessment {
 
   private void assessPartition(
       MatchingPartitionStatus partition,
-      Set<Integer> observedPartitions,
-      Set<String> observedOwners,
+      SeenFleet seen,
       TradingSystemAssessment assessment,
       boolean requireCaughtUp) {
-    final String prefix = "MATCHING_PARTITION_" + partition.partitionId();
-    if (partition.partitionId() >= thresholds.expectedPartitionCount()) {
+    final int partitionId = partition.owner().partitionId();
+    final String prefix = "MATCHING_PARTITION_" + partitionId;
+    if (partitionId >= thresholds.expectedPartitionCount()) {
       assessment.interrupt(prefix + "_OUT_OF_RANGE");
       return;
     }
-    if (!observedPartitions.add(partition.partitionId())) {
+    if (!seen.partitions().add(partitionId)) {
       assessment.interrupt(prefix + "_DUPLICATE_OWNER");
       return;
     }
-    if (!observedOwners.add(partition.ownerId())) {
+    if (!seen.owners().add(partition.owner().ownerId())) {
       assessment.interrupt("MATCHING_OWNER_ID_DUPLICATED");
       return;
     }
     componentAssessment.assessIdentity(prefix, partition.identity(), assessment);
     componentAssessment.assessComponentState(prefix, partition.state(), assessment);
     componentAssessment.assessFreshness(prefix, partition.observedAt(), assessment);
-    if (!partition.ownershipPermit()) {
-      assessment.pause(prefix + "_OWNERSHIP_PERMIT_MISSING");
-    }
-    if (!partition.recoveryComplete()) {
+    final var progress = partition.progress();
+    if (!progress.recoveryComplete()) {
       assessment.pause(prefix + "_RECOVERY_INCOMPLETE");
     }
-    partition.nativeCapacity().filter(capacity -> !capacity.hasHeadroom())
+    progress.nativeCapacity().filter(capacity -> !capacity.hasHeadroom())
         .ifPresent(ignored -> assessment.pause(prefix + "_NATIVE_CAPACITY_SATURATED"));
-    if (partition.committedOffset() > partition.endOffset()) {
+    if (progress.committedOffset() > progress.endOffset()) {
       // Independently sampled command-end and group commit may cross.
       // Deny admission without claiming source-confirmed corruption.
       assessment.pause(prefix + "_OFFSET_SAMPLE_INCONSISTENT");
     } else if (requireCaughtUp) {
       componentAssessment.assessOffsets(
-          prefix, partition.committedOffset(), partition.endOffset(), assessment);
+          prefix, progress.committedOffset(), progress.endOffset(), assessment);
     }
   }
+
+  private record SeenFleet(Set<Integer> partitions, Set<String> owners) {}
 }

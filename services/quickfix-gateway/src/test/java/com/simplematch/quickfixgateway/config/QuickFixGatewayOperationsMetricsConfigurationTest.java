@@ -3,8 +3,9 @@ package com.simplematch.quickfixgateway.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
-import com.simplematch.quickfixgateway.fix.GatewayAdmissionGate;
-import com.simplematch.quickfixgateway.store.JdbcGatewayOperationAuditStore;
+import com.simplematch.quickfixgateway.fix.AdmissionGate;
+import com.simplematch.quickfixgateway.fix.DailyFixSessionBoundary;
+import com.simplematch.quickfixgateway.store.JdbcOperationAuditStore;
 import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -18,9 +19,9 @@ class QuickFixGatewayOperationsMetricsConfigurationTest {
   void absentRegistryUsesDurableStore() {
     @SuppressWarnings("unchecked")
     final ObjectProvider<MeterRegistry> provider = mock(ObjectProvider.class);
-    assertThat(new QuickFixGatewayOperationsConfiguration()
+    assertThat(new GatewayOperationsConfiguration(mock(DailyFixSessionBoundary.class))
         .gatewayOperationAuditStore(mock(JdbcTemplate.class), provider))
-        .isInstanceOf(JdbcGatewayOperationAuditStore.class);
+        .isInstanceOf(JdbcOperationAuditStore.class);
   }
 
   @Test
@@ -32,17 +33,18 @@ class QuickFixGatewayOperationsMetricsConfigurationTest {
         throw new IllegalStateException("metrics registration unavailable");
       }
     });
-    final var gate = new GatewayAdmissionGate();
-    new QuickFixGatewayOperationsConfiguration().gatewayAdmissionMeterBinder(gate).bindTo(registry);
+    final var gate = new AdmissionGate();
+    new GatewayOperationsConfiguration(mock(DailyFixSessionBoundary.class))
+        .gatewayAdmissionMeterBinder(gate).bindTo(registry);
     assertThat(gate.open()).isTrue();
-    assertThat(gate.state()).isEqualTo(GatewayAdmissionGate.State.OPEN);
+    assertThat(gate.state()).isEqualTo(AdmissionGate.State.OPEN);
   }
 
   @Test
   void stateGaugesObserveTheLiveGlobalGateWithoutCreatingAnotherAuthority() {
-    final GatewayAdmissionGate gate = new GatewayAdmissionGate();
+    final AdmissionGate gate = new AdmissionGate();
     final var registry = new SimpleMeterRegistry();
-    new QuickFixGatewayOperationsConfiguration()
+    new GatewayOperationsConfiguration(mock(DailyFixSessionBoundary.class))
         .gatewayAdmissionMeterBinder(gate).bindTo(registry);
 
     assertThat(stateValue(registry, "pre_open")).isEqualTo(1.0);
