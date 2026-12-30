@@ -9,7 +9,7 @@ public interface CdcDeliveryProgressStore {
    * @return whether the observation was newly recorded, already recorded, conflicting, or not
    *     correlated
    */
-  CdcDeliveryObservationResult observe(CdcDeliveryObservation observation);
+  CdcDeliveryObservationResult recordObservation(CdcDeliveryObservation observation);
 
   /**
    * Refreshes the admission metric from durable outbox and observation state.
@@ -26,5 +26,5 @@ public interface CdcDeliveryProgressStore {
    * @throws IllegalStateException if the transaction, isolation, metric row, or strictly newer
    *     measurement timestamp requirement is not satisfied
    */
-  CdcDeliverySnapshot refresh(String metricName, String topic, long measuredAtUnixMs);
+  CdcDeliverySnapshot refreshLag(String metricName, String topic, long measuredAtUnixMs);
 }

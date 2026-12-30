@@ -3,8 +3,6 @@ package com.simplematch.riskservice.cdc;
 import com.simplematch.config.delivery.DeliveryPosition;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.util.Arrays;
-import java.util.Objects;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
@@ -16,38 +14,19 @@ public final class KafkaCdcDeliveryListener {
   private static final String EVENT_ID_HEADER = "id";
   private static final String EVENT_TYPE_HEADER = "eventType";
   private static final String HEADERS_JSON_HEADER = "headers_json";
-  private static final String FIXTURE_HEADER = "simplematch.fixture";
-  private static final byte[] FIXTURE_HEADER_VALUE =
-      "matching-kafka-fixture-v1".getBytes(StandardCharsets.UTF_8);
 
   private final CdcDeliveryProgressStore store;
   private final Clock clock;
-  private final boolean fixtureRecordsAllowed;
 
   /**
    * Creates the listener over the durable Risk delivery store.
    *
    * @param store durable Risk delivery observation store
    * @param clock clock used for observation timestamps
-   * @throws NullPointerException if {@code store} or {@code clock} is {@code null}
    */
   public KafkaCdcDeliveryListener(CdcDeliveryProgressStore store, Clock clock) {
-    this(store, clock, false);
-  }
-
-  /**
-   * Creates the listener and optionally permits explicitly marked local fixture records.
-   *
-   * @param store durable Risk delivery observation store
-   * @param clock clock used for observation timestamps
-   * @param fixtureRecordsAllowed whether the local-only fixture marker may be acknowledged
-   * @throws NullPointerException if {@code store} or {@code clock} is {@code null}
-   */
-  public KafkaCdcDeliveryListener(
-      CdcDeliveryProgressStore store, Clock clock, boolean fixtureRecordsAllowed) {
-    this.store = Objects.requireNonNull(store, "store");
-    this.clock = Objects.requireNonNull(clock, "clock");
-    this.fixtureRecordsAllowed = fixtureRecordsAllowed;
+    this.store = store;
+    this.clock = clock;
   }
 
   /**
@@ -55,7 +34,6 @@ public final class KafkaCdcDeliveryListener {
    *
    * @param record delivered Kafka record carrying Debezium outbox metadata
    * @param acknowledgment acknowledgement handle for the consumed Kafka offset
-   * @throws NullPointerException if {@code record} or {@code acknowledgment} is {@code null}
    * @throws IllegalArgumentException if the record has an invalid Debezium identity or envelope
    * @throws IllegalStateException if the durable store reports an unmatched or conflicting event;
    *     the Kafka offset remains unacknowledged
@@ -67,39 +45,9 @@ public final class KafkaCdcDeliveryListener {
       autoStartup = "${simplematch.risk-service.cdc-delivery.enabled:false}")
   public void onDelivery(
       ConsumerRecord<String, byte[]> record, Acknowledgment acknowledgment) {
-    Objects.requireNonNull(record, "record");
-    Objects.requireNonNull(acknowledgment, "acknowledgment");
-    if (isFixtureRecord(record)) {
-      acknowledgment.acknowledge();
-      return;
-    }
     final CdcDeliveryObservation observation = toObservation(record);
-    final CdcDeliveryObservationResult result =
-        Objects.requireNonNull(store.observe(observation), "observation result");
-    requireCorrelated(result, observation.eventId());
+    requireCorrelated(store.recordObservation(observation), observation.eventId());
     acknowledgment.acknowledge();
-  }
-
-  private boolean isFixtureRecord(ConsumerRecord<String, byte[]> record) {
-    final Header fixture = record.headers().lastHeader(FIXTURE_HEADER);
-    if (fixture == null) {
-      return false;
-    }
-    if (!fixtureRecordsAllowed || !Arrays.equals(fixture.value(), FIXTURE_HEADER_VALUE)) {
-      throw new IllegalArgumentException("unapproved CDC fixture marker");
-    }
-    validateFixtureRecord(record);
-    return true;
-  }
-
-  private static void validateFixtureRecord(ConsumerRecord<String, byte[]> record) {
-    if (record.headers().lastHeader(EVENT_ID_HEADER) != null) {
-      throw new IllegalArgumentException("CDC fixture record must not carry an id header");
-    }
-    if (record.key() == null || record.key().isBlank()
-        || record.value() == null || record.value().length == 0) {
-      throw new IllegalArgumentException("CDC fixture record must carry a key and payload");
-    }
   }
 
   private CdcDeliveryObservation toObservation(ConsumerRecord<String, byte[]> record) {
@@ -114,9 +62,7 @@ public final class KafkaCdcDeliveryListener {
         new CdcDeliveryEnvelope(
             eventId,
             record.key(),
-            record.value(),
-            eventType,
-            headersJson,
+            new CdcDeliveryEnvelope.Payload(record.value(), eventType, headersJson),
             record.timestamp()),
         new DeliveryPosition(record.topic(), record.partition(), record.offset()),
         clock.millis());

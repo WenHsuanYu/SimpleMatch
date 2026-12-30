@@ -27,7 +27,7 @@ class RiskServiceFlywayMigrationTest {
             jdbcTemplate.update(
                 """
                 INSERT INTO risk_service.outbox (
-                  event_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json,
+                  command_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json,
                   aggregate_type, aggregate_id, created_at_unix_ms, created_at
                 ) VALUES (gen_random_uuid(), 'matching.commands', 'order-1', 0, decode('01', 'hex'), 'event', '{}',
                   'risk_submission', 'order-1', 1, TIMESTAMP '1970-01-01 00:00:00.001')

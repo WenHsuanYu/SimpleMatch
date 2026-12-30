@@ -16,7 +16,7 @@ class AdmissionResultTest {
     final AdmissionDeliveryRoute route = AdmissionDeliveryRoute.assigned(3);
     final AdmissionJournalEntry entry =
         AdmissionJournalEntry.pending(command, route, 100L)
-            .finalizeWith(ReservationOutcome.accepted(UUID.randomUUID()), 200L);
+            .finalizeWith(ReservationOutcome.ACCEPTED, 200L);
 
     final AdmissionResult result = AdmissionResult.from(entry);
 

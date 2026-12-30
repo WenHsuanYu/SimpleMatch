@@ -67,15 +67,8 @@ public record AdmissionLifecycle(
               new AdmissionFailure.ReasonCode(outcome.reasonCode()),
               new AdmissionFailure.Detail(outcome.reasonDetail())));
     }
-    if (order.isCancellation()) {
-      if (outcome.reservationId() != null) {
-        throw new IllegalArgumentException("accepted cancel admission must not have a reservation");
-      }
-      return new AdmissionDecision.AcceptedCancel();
-    }
-    if (outcome.reservationId() == null) {
-      throw new IllegalArgumentException("accepted new admission requires a reservation");
-    }
-    return new AdmissionDecision.AcceptedNew(outcome.reservationId());
+    return order.isCancellation()
+        ? new AdmissionDecision.AcceptedCancel()
+        : new AdmissionDecision.AcceptedNew();
   }
 }

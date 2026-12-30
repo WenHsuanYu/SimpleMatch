@@ -4,8 +4,15 @@ import static com.simplematch.config.delivery.DeliveryMetric.CONNECTOR_LAG_EVENT
 import static com.simplematch.config.delivery.DeliveryMetric.OBSERVATION_UPDATED_AT_UNIX_MS;
 import static com.simplematch.config.delivery.DeliveryMetric.OUTBOX_AGE_MILLIS;
 
-import com.simplematch.config.delivery.DeliveryMetrics;
+import com.simplematch.config.delivery.DeliveryMetric;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tags;
+import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+import java.util.EnumMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -18,36 +25,61 @@ public final class CdcDeliveryMonitor {
 
   private final CdcDeliveryProgressStore store;
   private final CdcDeliveryProgressProbe probe;
-  private final DeliveryMetrics metrics;
+  private final MeterRegistry meterRegistry;
   private final CdcDeliveryMonitorContext context;
   private final TransactionTemplate transactions;
+  private final Map<DeliveryMetric, AtomicLong> gauges = new EnumMap<>(DeliveryMetric.class);
 
-  /**
-   * Creates the monitor over durable storage, Kafka progress, and telemetry ports.
-   *
-   * @param store durable observation and lag storage
-   * @param probe Kafka progress probe for the observer consumer group
-   * @param metrics delivery metric sink
-   * @param context CDC metric target and durable refresh clock
-   * @param transactions transaction boundary owned by this application monitor
-   */
-  public CdcDeliveryMonitor(
-      CdcDeliveryProgressStore store,
-      CdcDeliveryProgressProbe probe,
-      DeliveryMetrics metrics,
-      CdcDeliveryMonitorContext context,
-      TransactionTemplate transactions) {
-    this.store = Objects.requireNonNull(store, "store");
-    this.probe = Objects.requireNonNull(probe, "probe");
-    this.metrics = Objects.requireNonNull(metrics, "metrics");
-    this.context = Objects.requireNonNull(context, "context");
-    this.transactions = Objects.requireNonNull(transactions, "transactions");
+  private CdcDeliveryMonitor(Builder builder) {
+    this.store = builder.store;
+    this.probe = builder.probe;
+    this.meterRegistry = builder.meterRegistry;
+    this.context = builder.context;
+    this.transactions = builder.transactions;
   }
 
-  /** Refreshes durable lag and metrics, or preserves fail-closed staleness while behind. */
-  @Scheduled(
-      fixedDelayString =
-          "${simplematch.risk-service.cdc-delivery.refresh-interval:5s}")
+  /** Starts a builder with all mandatory CDC delivery monitoring collaborators. */
+  public static Builder builder(
+      CdcDeliveryProgressStore store,
+      CdcDeliveryProgressProbe probe,
+      CdcDeliveryMonitorContext context,
+      TransactionTemplate transactions) {
+    return new Builder(store, probe, context, transactions);
+  }
+
+  /** Builder allowing optional diagnostic meter registration over required collaborators. */
+  public static final class Builder {
+    private final CdcDeliveryProgressStore store;
+    private final CdcDeliveryProgressProbe probe;
+    private final CdcDeliveryMonitorContext context;
+    private final TransactionTemplate transactions;
+    private MeterRegistry meterRegistry = new CompositeMeterRegistry();
+
+    private Builder(
+        CdcDeliveryProgressStore store,
+        CdcDeliveryProgressProbe probe,
+        CdcDeliveryMonitorContext context,
+        TransactionTemplate transactions) {
+      this.store = Objects.requireNonNull(store, "store");
+      this.probe = Objects.requireNonNull(probe, "probe");
+      this.context = Objects.requireNonNull(context, "context");
+      this.transactions = Objects.requireNonNull(transactions, "transactions");
+    }
+
+    /** Registers diagnostic lag gauges on the supplied meter registry. */
+    public Builder meterRegistry(MeterRegistry registry) {
+      this.meterRegistry = Objects.requireNonNull(registry, "meterRegistry");
+      return this;
+    }
+
+    /** Builds the configured CDC delivery monitor. */
+    public CdcDeliveryMonitor build() {
+      return new CdcDeliveryMonitor(this);
+    }
+  }
+
+  /** Refreshes the CDC delivery lag metric when caught up. */
+  @Scheduled(fixedDelayString = "${simplematch.risk-service.cdc-delivery.refresh-interval:5s}")
   public void refresh() {
     final boolean caughtUp;
     try {
@@ -72,16 +104,12 @@ public final class CdcDeliveryMonitor {
       return;
     }
     final long measuredAtUnixMs = context.clock().millis();
-    final CdcDeliverySnapshot snapshot =
-        requireSnapshot(
-            transactions.execute(
-                status ->
-                    store.refresh(
-                        context.metricName(), context.topic(), measuredAtUnixMs)));
-    metrics.observe(CONNECTOR_LAG_EVENTS, COMPONENT, snapshot.lagEvents());
-    metrics.observe(OUTBOX_AGE_MILLIS, COMPONENT, snapshot.oldestUndeliveredAgeMillis());
+    final CdcDeliverySnapshot snapshot = transactions.execute(
+        status -> store.refreshLag(context.metricName(), context.topic(), measuredAtUnixMs));
+    observe(CONNECTOR_LAG_EVENTS, snapshot.lagEvents());
+    observe(OUTBOX_AGE_MILLIS, snapshot.oldestUndeliveredAgeMillis());
     // Publish the timestamp after the values; separate gauges are not sampled atomically.
-    metrics.observe(OBSERVATION_UPDATED_AT_UNIX_MS, COMPONENT, measuredAtUnixMs);
+    observe(OBSERVATION_UPDATED_AT_UNIX_MS, measuredAtUnixMs);
     LOGGER.atInfo()
         .addKeyValue("event.action", "cdc-delivery-refresh")
         .addKeyValue("event.outcome", "success")
@@ -91,10 +119,14 @@ public final class CdcDeliveryMonitor {
         .log("The monitor refreshed the CDC delivery metric.");
   }
 
-  private static CdcDeliverySnapshot requireSnapshot(CdcDeliverySnapshot snapshot) {
-    if (snapshot == null) {
-      throw new IllegalStateException("CDC delivery transaction returned a null result.");
-    }
-    return snapshot;
+  private void observe(DeliveryMetric metric, long value) {
+    gauges.computeIfAbsent(metric, key -> {
+      final var holder = new AtomicLong();
+      meterRegistry.gauge(
+          "simplematch.delivery.observations",
+          Tags.of("metric", key.name().toLowerCase(Locale.ROOT), "component", COMPONENT),
+          holder);
+      return holder;
+    }).set(value);
   }
 }

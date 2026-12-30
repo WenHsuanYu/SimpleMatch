@@ -1,7 +1,6 @@
 package com.simplematch.riskservice.admission;
 
 import java.util.Objects;
-import java.util.UUID;
 
 /**
  * State-specific terminal or pending decision for one admission lifecycle.
@@ -16,11 +15,6 @@ public sealed interface AdmissionDecision
         AdmissionDecision.Rejected {
   /** Returns the storage-compatible admission state represented by this decision. */
   AdmissionState state();
-
-  /** Returns the accepted-new reservation identity, or {@code null} for other decisions. */
-  default UUID reservationId() {
-    return this instanceof AcceptedNew accepted ? accepted.reservationId() : null;
-  }
 
   /** Returns the rejection code, or an empty value for non-rejected decisions. */
   default String reasonCode() {
@@ -41,17 +35,8 @@ public sealed interface AdmissionDecision
     }
   }
 
-  /**
-   * Represents an accepted new order with its account reservation identity.
-   *
-   * @param reservationId reservation created by account authority
-   */
-  record AcceptedNew(UUID reservationId) implements AdmissionDecision {
-    /** Requires the reservation created for the accepted new order. */
-    public AcceptedNew {
-      Objects.requireNonNull(reservationId, "reservationId");
-    }
-
+  /** Represents an accepted new order whose reservation key equals its unified order/command ID. */
+  record AcceptedNew() implements AdmissionDecision {
     /** Returns the accepted storage state. */
     @Override
     public AdmissionState state() {

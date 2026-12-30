@@ -4,26 +4,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.classic.spi.ThrowableProxy;
-import ch.qos.logback.core.read.ListAppender;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Configurator;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.Test;
-import org.slf4j.LoggerFactory;
 
 class PendingAdmissionRecoveryLogContractTest {
   @Test
   void failedRecoveryPreservesIdentityFieldsWithoutClaimingAnUnverifiedPendingState() {
-    final AdmissionJournalRepository journal = mock(AdmissionJournalRepository.class);
     final AccountReservationClient account = mock(AccountReservationClient.class);
     final AdmissionLifecycleTransactions transactions = mock(AdmissionLifecycleTransactions.class);
     final AdmissionCommand command = mock(AdmissionCommand.class);
@@ -38,35 +38,47 @@ class PendingAdmissionRecoveryLogContractTest {
             new AdmissionIdentity.OrderId(orderId),
             new AdmissionIdentity.AccountId(accountId));
     final RuntimeException failure = new IllegalStateException("Account unavailable");
-    when(journal.findPendingBefore(any(Instant.class), eq(100))).thenReturn(List.of(pending));
+    when(transactions.findPendingOlderThan(any(Duration.class), eq(100)))
+        .thenReturn(List.of(pending));
     when(pending.command()).thenReturn(command);
     when(command.identity()).thenReturn(identity);
     when(command.order()).thenReturn(order);
     when(account.reserve(command)).thenThrow(failure);
 
-    final Logger logger = (Logger) LoggerFactory.getLogger(PendingAdmissionRecovery.class);
-    final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    final Logger logger = (Logger) LogManager.getLogger(PendingAdmissionRecovery.class);
+    final List<LogEvent> events = new CopyOnWriteArrayList<>();
+    final AbstractAppender appender =
+        new AbstractAppender("test-capture", null, null, false, Property.EMPTY_ARRAY) {
+          @Override
+          public void append(LogEvent event) {
+            events.add(event.toImmutable());
+          }
+        };
     appender.start();
+    final Level previousLevel = logger.getLevel();
+    Configurator.setLevel(logger.getName(), Level.ALL);
     logger.addAppender(appender);
     try {
-      assertThat(new PendingAdmissionRecovery(
-          journal, account, transactions,
-          Clock.fixed(Instant.parse("2026-11-30T00:00:00Z"), ZoneOffset.UTC)).recover())
+      assertThat(new PendingAdmissionRecovery(account, transactions).recover())
           .isZero();
 
-      assertThat(appender.list).hasSize(1);
-      final ILoggingEvent warning = appender.list.getFirst();
+      assertThat(events).hasSize(1);
+      final LogEvent warning = events.getFirst();
       assertThat(warning.getLevel()).isEqualTo(Level.WARN);
-      assertThat(warning.getMessage())
+      assertThat(warning.getMessage().getFormattedMessage())
           .isEqualTo(
               "Pending admission recovery attempt failed: "
-                  + "command_id={} order_id={} account_id={} state_remains_pending=unknown");
-      assertThat(warning.getArgumentArray()).containsExactly(commandId, orderId, accountId);
-      assertThat(warning.getThrowableProxy()).isInstanceOf(ThrowableProxy.class);
-      assertThat(((ThrowableProxy) warning.getThrowableProxy()).getThrowable()).isSameAs(failure);
-      verifyNoInteractions(transactions);
+                  + "command_id=" + commandId
+                  + " order_id=" + orderId
+                  + " account_id=" + accountId
+                  + " state_remains_pending=unknown");
+      assertThat(warning.getMessage().getParameters())
+          .containsExactly(commandId, orderId, accountId, failure);
+      assertThat(warning.getThrown()).isSameAs(failure);
+      verify(transactions, never()).finalizeAdmission(any(), any());
     } finally {
-      logger.detachAppender(appender);
+      logger.removeAppender(appender);
+      Configurator.setLevel(logger.getName(), previousLevel);
       appender.stop();
     }
   }

@@ -2,38 +2,39 @@ package com.simplematch.riskservice.config;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
-import com.simplematch.riskservice.admission.AdmissionBackpressurePolicy;
+import com.simplematch.riskservice.admission.BackpressurePolicy;
 import com.simplematch.riskservice.admission.CdcLagBackpressurePolicy;
 import com.simplematch.riskservice.admission.CdcLagReader;
-import com.simplematch.riskservice.admission.NoopAdmissionBackpressurePolicy;
+import com.simplematch.riskservice.admission.NoopBackpressurePolicy;
 import java.time.Clock;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 class RiskServiceConfigurationTest {
-  private final RiskServiceConfiguration configuration = new RiskServiceConfiguration();
-  private final CdcLagReader unusedReader = metricName -> null;
   private final Clock clock = Clock.systemUTC();
+  private final RiskAdmissionConfiguration configuration =
+      new RiskAdmissionConfiguration(clock, null);
+  private final CdcLagReader unusedReader = metricName -> null;
 
   @Test
   void usesNoopPolicyOnlyWhenCdcBackpressureIsExplicitlyDisabled() {
-    final AdmissionBackpressurePolicy policy =
-        configuration.admissionBackpressurePolicy(unusedReader, clock, properties(false));
+    final BackpressurePolicy policy =
+        configuration.admissionBackpressurePolicy(unusedReader, properties(false));
 
-    assertInstanceOf(NoopAdmissionBackpressurePolicy.class, policy);
+    assertInstanceOf(NoopBackpressurePolicy.class, policy);
   }
 
   @Test
   void usesCdcLagPolicyWhenCdcBackpressureIsEnabled() {
-    final AdmissionBackpressurePolicy policy =
-        configuration.admissionBackpressurePolicy(unusedReader, clock, properties(true));
+    final BackpressurePolicy policy =
+        configuration.admissionBackpressurePolicy(unusedReader, properties(true));
 
     assertInstanceOf(CdcLagBackpressurePolicy.class, policy);
   }
 
-  private static RiskServiceProperties properties(boolean enabled) {
-    return new RiskServiceProperties(
-        new RiskServiceProperties.AdmissionProperties(
+  private static RiskProperties properties(boolean enabled) {
+    return new RiskProperties(
+        new RiskProperties.AdmissionProperties(
             enabled, "matching.commands", 10_000L, Duration.ofSeconds(30)));
   }
 }

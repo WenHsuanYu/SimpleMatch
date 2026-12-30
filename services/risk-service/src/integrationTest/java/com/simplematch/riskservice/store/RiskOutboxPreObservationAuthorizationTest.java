@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.riskservice.admission.AdmissionLifecycleTransactions;
 import com.simplematch.riskservice.admission.AdmissionOutboxFactory;
+import com.simplematch.riskservice.admission.AdmissionOutboxPublisher;
 import com.simplematch.riskservice.admission.AdmissionState;
 import com.simplematch.riskservice.admission.ReservationOutcome;
 import com.simplematch.riskservice.outbox.OutboxRecord;
@@ -25,9 +26,12 @@ import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -57,20 +61,20 @@ class RiskOutboxPreObservationAuthorizationTest {
           "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
           Integer.class, commandId)).isOne();
       assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+          "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE command_id = ?",
           Integer.class, eventId)).isZero();
 
       final String sourceFingerprint =
           auditor.queryForObject(
               """
               SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
-              FROM risk_service.outbox o WHERE event_id = ?
+              FROM risk_service.outbox o WHERE command_id = ?
               """,
               String.class,
               eventId);
       assertDenied(runtime, "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') "
-          + "WHERE event_id = ?", eventId);
-      assertDenied(runtime, "DELETE FROM risk_service.outbox WHERE event_id = ?", eventId);
+          + "WHERE command_id = ?", eventId);
+      assertDenied(runtime, "DELETE FROM risk_service.outbox WHERE command_id = ?", eventId);
       assertDenied(runtime, "TRUNCATE risk_service.outbox CASCADE", null);
       assertDenied(
           runtime, "ALTER TABLE risk_service.outbox ADD COLUMN unauthorized integer", null);
@@ -80,16 +84,16 @@ class RiskOutboxPreObservationAuthorizationTest {
               auditor.queryForObject(
                   """
                   SELECT encode(risk_service.cdc_outbox_envelope_sha256(o), 'hex')
-                  FROM risk_service.outbox o WHERE event_id = ?
+                  FROM risk_service.outbox o WHERE command_id = ?
                   """,
                   String.class,
                   eventId))
           .isEqualTo(sourceFingerprint);
       assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+          "SELECT count(*) FROM risk_service.cdc_delivery_observation WHERE command_id = ?",
           Integer.class, eventId)).isZero();
       assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM risk_service.outbox WHERE event_id = ?",
+          "SELECT count(*) FROM risk_service.outbox WHERE command_id = ?",
           Integer.class, eventId)).isOne();
 
       final UUID rolledBackEvent = UUID.randomUUID();
@@ -101,16 +105,16 @@ class RiskOutboxPreObservationAuthorizationTest {
             "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
             Integer.class, rolledBackCommand)).isOne();
         assertThat(writer.queryForObject(
-            "SELECT count(*) FROM risk_service.outbox WHERE event_id = ?",
+            "SELECT count(*) FROM risk_service.outbox WHERE command_id = ?",
             Integer.class, rolledBackEvent)).isOne();
         assertThatThrownBy(() -> writer.update(
-            "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') WHERE event_id = ?",
+            "UPDATE risk_service.outbox SET payload = decode('ff', 'hex') WHERE command_id = ?",
             rolledBackEvent)).rootCause().isInstanceOfSatisfying(SQLException.class,
                 failure -> assertThat(failure.getSQLState()).isEqualTo("42501"));
         status.setRollbackOnly();
       });
       assertThat(auditor.queryForObject(
-          "SELECT count(*) FROM risk_service.outbox WHERE event_id = ?",
+          "SELECT count(*) FROM risk_service.outbox WHERE command_id = ?",
           Integer.class, rolledBackEvent)).isZero();
       assertThat(auditor.queryForObject(
           "SELECT count(*) FROM risk_service.admission_journal WHERE command_id = ?",
@@ -128,23 +132,34 @@ class RiskOutboxPreObservationAuthorizationTest {
       final var writer = new JdbcTemplate(runtimeSource);
       final var auditor = new JdbcTemplate(fixture.source(Principal.RISK_MIGRATOR));
       final UUID commandId = UUID.randomUUID();
-      final UUID reservationId = UUID.randomUUID();
       appendJournal(writer, commandId);
       final Clock clock = Clock.fixed(Instant.ofEpochMilli(1_000), ZoneOffset.UTC);
-      final var lifecycle = new AdmissionLifecycleTransactions(
-          new JdbcAdmissionJournalRepository(writer),
-          new JdbcOutboxRepository(writer),
-          new AdmissionOutboxFactory("matching.commands", clock),
-          (command, at) -> {
-            throw new AssertionError("finalization must reuse the persisted route");
-          },
-          clock,
-          new TransactionTemplate(new DataSourceTransactionManager(runtimeSource)));
+      final var lifecycle =
+          AdmissionLifecycleTransactions.builder(
+                  new JdbcAdmissionJournalRepository(writer),
+                  new AdmissionOutboxPublisher(
+                      new JdbcOutboxRepository(writer),
+                      new AdmissionOutboxFactory("matching.commands", clock)),
+                  (command, at) -> {
+                    throw new AssertionError("finalization must reuse the persisted route");
+                  },
+                  new TransactionTemplate(new DataSourceTransactionManager(runtimeSource)))
+              .clock(clock)
+              .sessionGate(
+                  new AdmissionLifecycleTransactions.SessionAdmissionGate() {
+                    @Override
+                    public void acquireSharedLock() {}
+
+                    @Override
+                    public boolean isSessionClosed() {
+                      return false;
+                    }
+                  })
+              .build();
 
       final var accepted = lifecycle.finalizeAdmission(
-          commandId, ReservationOutcome.accepted(reservationId));
+          commandId, ReservationOutcome.ACCEPTED);
       assertThat(accepted.state()).isEqualTo(AdmissionState.ACCEPTED);
-      assertThat(accepted.reservationId()).isEqualTo(reservationId);
       assertThat(auditor.queryForObject(
           "SELECT state FROM risk_service.admission_journal WHERE command_id = ?",
           String.class, commandId)).isEqualTo("ACCEPTED");
@@ -158,24 +173,27 @@ class RiskOutboxPreObservationAuthorizationTest {
           "SELECT count(*) FROM risk_service.cdc_delivery_observation",
           Integer.class)).isZero();
       assertThat(lifecycle.finalizeAdmission(
-          commandId, ReservationOutcome.accepted(UUID.randomUUID()))).isEqualTo(accepted);
+          commandId, ReservationOutcome.ACCEPTED)).isEqualTo(accepted);
       assertThat(auditor.queryForObject(
           "SELECT count(*) FROM risk_service.outbox", Integer.class)).isOne();
       assertDenied(runtime, "UPDATE risk_service.outbox SET payload = decode('ff', 'hex')", null);
     }
   }
 
-  private static void assertDenied(Connection runtime, String query, UUID eventId)
-      throws SQLException {
-    try (var statement = runtime.prepareStatement(query)) {
+  private static void assertDenied(Connection runtime, String query, UUID eventId) {
+    final var ds = new SingleConnectionDataSource(runtime, true);
+    assertThatThrownBy(() -> {
       if (eventId != null) {
-        statement.setObject(1, eventId);
+        JdbcClient.create(ds).sql(query).param(eventId).update();
+      } else {
+        new JdbcTemplate(ds).execute(query);
       }
-      assertThatThrownBy(statement::execute)
-          .isInstanceOf(SQLException.class)
-          .satisfies(error ->
-              assertThat(((SQLException) error).getSQLState()).isEqualTo("42501"));
-    }
+    })
+        .isInstanceOf(DataAccessException.class)
+        .rootCause()
+        .isInstanceOf(SQLException.class)
+        .satisfies(error ->
+            assertThat(((SQLException) error).getSQLState()).isEqualTo("42501"));
   }
 
   private static OutboxRecord outboxRecord(UUID eventId) {
@@ -200,7 +218,7 @@ class RiskOutboxPreObservationAuthorizationTest {
           123, 123, DATE '2026-12-01', repeat('a', 64), 'v1')
         """,
         commandId,
-        UUID.randomUUID(),
+        commandId,
         UUID.randomUUID(),
         commandId.toString(),
         UUID.randomUUID());
@@ -225,11 +243,12 @@ class RiskOutboxPreObservationAuthorizationTest {
         }
         NativePostgresFixture.prepare(postgres, passwords);
         postgres.start();
-        try (var admin = admin(); var statement = admin.createStatement();
-            var result = statement.executeQuery(
-                "SELECT system_identifier::text FROM pg_control_system()")) {
-          assertThat(result.next()).isTrue();
-          systemIdentifier = result.getString(1);
+        try (var admin = admin()) {
+          systemIdentifier =
+              JdbcClient.create(new SingleConnectionDataSource(admin, true))
+                  .sql("SELECT system_identifier::text FROM pg_control_system()")
+                  .query(String.class)
+                  .single();
           NativePostgresFixture.run(postgres, ownership(), "bootstrap.sql");
         }
       } catch (Exception | Error failure) {

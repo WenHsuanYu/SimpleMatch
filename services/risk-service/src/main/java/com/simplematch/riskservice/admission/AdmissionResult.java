@@ -56,13 +56,6 @@ public record AdmissionResult(
     return decision.state();
   }
 
-  /** Returns the accepted-new reservation identifier, or {@code null} otherwise. */
-  public UUID reservationId() {
-    return decision instanceof AdmissionDecision.AcceptedNew accepted
-        ? accepted.reservationId()
-        : null;
-  }
-
   /** Returns the opaque ingress routing snapshot as the existing response string. */
   public String routingSnapshotId() {
     final UUID snapshotId = routing.snapshotId().value();

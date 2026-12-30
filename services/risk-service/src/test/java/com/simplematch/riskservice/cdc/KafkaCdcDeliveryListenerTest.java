@@ -49,9 +49,10 @@ class KafkaCdcDeliveryListenerTest {
                 new CdcDeliveryEnvelope(
                     EVENT_ID,
                     "key",
-                    new byte[] {1},
-                    "simplematch.matching.runtime.v1.MatchingCommand",
-                    "{\"trace-id\":\"cdc-test\"}",
+                    new CdcDeliveryEnvelope.Payload(
+                        new byte[] {1},
+                        "simplematch.matching.runtime.v1.MatchingCommand",
+                        "{\"trace-id\":\"cdc-test\"}"),
                     PUBLISHED_AT_UNIX_MS),
                 new DeliveryPosition("matching.commands", 3, 41L),
                 1788307205000L));
@@ -62,14 +63,14 @@ class KafkaCdcDeliveryListenerTest {
   @DisplayName("acknowledges only after the delivery store confirms the observation")
   void acknowledgesOnlyAfterTheDeliveryStoreConfirmsTheObservation() {
     final CdcDeliveryProgressStore store = mock(CdcDeliveryProgressStore.class);
-    when(store.observe(any(CdcDeliveryObservation.class)))
+    when(store.recordObservation(any(CdcDeliveryObservation.class)))
         .thenReturn(CdcDeliveryObservationResult.ALREADY_RECORDED);
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
 
     new KafkaCdcDeliveryListener(store, CLOCK).onDelivery(validRecord(), acknowledgment);
 
     final InOrder order = inOrder(store, acknowledgment);
-    order.verify(store).observe(any(CdcDeliveryObservation.class));
+    order.verify(store).recordObservation(any(CdcDeliveryObservation.class));
     order.verify(acknowledgment).acknowledge();
   }
 
@@ -77,7 +78,7 @@ class KafkaCdcDeliveryListenerTest {
   @DisplayName("does not acknowledge when durable observation fails")
   void doesNotAcknowledgeWhenDurableObservationFails() {
     final CdcDeliveryProgressStore store = mock(CdcDeliveryProgressStore.class);
-    when(store.observe(any(CdcDeliveryObservation.class)))
+    when(store.recordObservation(any(CdcDeliveryObservation.class)))
         .thenThrow(new IllegalStateException("durable observation failed"));
     final Acknowledgment acknowledgment = mock(Acknowledgment.class);
 
@@ -101,59 +102,6 @@ class KafkaCdcDeliveryListenerTest {
     assertThatThrownBy(() -> listener.onDelivery(record, acknowledgment))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("id header");
-    verify(acknowledgment, never()).acknowledge();
-  }
-
-  @Test
-  @DisplayName("acknowledges an explicitly marked local fixture without observing it")
-  void acknowledgesAnExplicitlyMarkedLocalFixtureWithoutObservingIt() {
-    final RecordingProgressStore store = new RecordingProgressStore();
-    final KafkaCdcDeliveryListener listener =
-        new KafkaCdcDeliveryListener(store, CLOCK, true);
-    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
-    final ConsumerRecord<String, byte[]> record =
-        new ConsumerRecord<>("matching.commands", 0, 1L, "fixture-key", new byte[] {1});
-    record.headers().add(
-        "simplematch.fixture", "matching-kafka-fixture-v1".getBytes(StandardCharsets.UTF_8));
-
-    listener.onDelivery(record, acknowledgment);
-
-    assertThat(store.observations).isEmpty();
-    verify(acknowledgment).acknowledge();
-  }
-
-  @Test
-  @DisplayName("rejects a fixture marker unless the local opt-in is enabled")
-  void rejectsFixtureMarkerUnlessTheLocalOptInIsEnabled() {
-    final KafkaCdcDeliveryListener listener =
-        new KafkaCdcDeliveryListener(new RecordingProgressStore(), CLOCK);
-    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
-    final ConsumerRecord<String, byte[]> record =
-        new ConsumerRecord<>("matching.commands", 0, 1L, "fixture-key", new byte[] {1});
-    record.headers().add(
-        "simplematch.fixture", "matching-kafka-fixture-v1".getBytes(StandardCharsets.UTF_8));
-
-    assertThatThrownBy(() -> listener.onDelivery(record, acknowledgment))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("unapproved CDC fixture marker");
-    verify(acknowledgment, never()).acknowledge();
-  }
-
-  @Test
-  @DisplayName("rejects a marked fixture that also carries a Debezium identity")
-  void rejectsMarkedFixtureThatAlsoCarriesDebeziumIdentity() {
-    final KafkaCdcDeliveryListener listener =
-        new KafkaCdcDeliveryListener(new RecordingProgressStore(), CLOCK, true);
-    final Acknowledgment acknowledgment = mock(Acknowledgment.class);
-    final ConsumerRecord<String, byte[]> record =
-        new ConsumerRecord<>("matching.commands", 0, 1L, "fixture-key", new byte[] {1});
-    record.headers().add(
-        "simplematch.fixture", "matching-kafka-fixture-v1".getBytes(StandardCharsets.UTF_8));
-    record.headers().add("id", EVENT_ID.toString().getBytes(StandardCharsets.UTF_8));
-
-    assertThatThrownBy(() -> listener.onDelivery(record, acknowledgment))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("must not carry an id header");
     verify(acknowledgment, never()).acknowledge();
   }
 
@@ -217,13 +165,13 @@ class KafkaCdcDeliveryListenerTest {
     private CdcDeliveryObservationResult result = CdcDeliveryObservationResult.RECORDED;
 
     @Override
-    public CdcDeliveryObservationResult observe(CdcDeliveryObservation observation) {
+    public CdcDeliveryObservationResult recordObservation(CdcDeliveryObservation observation) {
       observations.add(observation);
       return result;
     }
 
     @Override
-    public CdcDeliverySnapshot refresh(String metricName, String topic, long measuredAtUnixMs) {
+    public CdcDeliverySnapshot refreshLag(String metricName, String topic, long measuredAtUnixMs) {
       throw new UnsupportedOperationException("not used by this test");
     }
   }

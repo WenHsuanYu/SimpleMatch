@@ -1,12 +1,10 @@
 package com.simplematch.riskservice.admission;
 
-import java.time.Clock;
-import java.time.Duration;
-import java.time.Instant;
+import com.simplematch.riskservice.config.RiskProperties;
 import java.util.List;
-import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -14,34 +12,34 @@ import org.springframework.stereotype.Service;
 @Service
 public final class PendingAdmissionRecovery {
   private static final Logger LOGGER = LoggerFactory.getLogger(PendingAdmissionRecovery.class);
-  private static final Duration RECOVERY_AGE = Duration.ofSeconds(30);
-  private static final int RECOVERY_BATCH_SIZE = 100;
-  private static final long RECOVERY_INTERVAL_MILLIS = 30_000L;
 
-  private final AdmissionJournalRepository journal;
   private final AccountReservationClient account;
   private final AdmissionLifecycleTransactions lifecycleTransactions;
-  private final Clock clock;
+  private final RiskProperties.PendingRecoveryProperties recovery;
 
-  /**
-   * Creates the recovery module over durable journal, remote reservation, and local transaction
-   * seams.
-   *
-   * @param journal durable pending-admission source
-   * @param account account reservation client used outside local transactions
-   * @param lifecycleTransactions local transaction owner for terminal state
-   * @param clock source of the recovery cutoff
-   */
+  /** Creates the recovery module from configured Spring operational properties. */
+  @Autowired
   public PendingAdmissionRecovery(
-      AdmissionJournalRepository journal,
       AccountReservationClient account,
       AdmissionLifecycleTransactions lifecycleTransactions,
-      Clock clock) {
-    this.journal = Objects.requireNonNull(journal, "journal");
-    this.account = Objects.requireNonNull(account, "account");
-    this.lifecycleTransactions =
-        Objects.requireNonNull(lifecycleTransactions, "lifecycleTransactions");
-    this.clock = Objects.requireNonNull(clock, "clock");
+      RiskProperties properties) {
+    this(account, lifecycleTransactions, properties.pendingRecovery());
+  }
+
+  /** Creates the recovery module with default age and batch size for direct tests. */
+  public PendingAdmissionRecovery(
+      AccountReservationClient account,
+      AdmissionLifecycleTransactions lifecycleTransactions) {
+    this(account, lifecycleTransactions, RiskProperties.PendingRecoveryProperties.defaults());
+  }
+
+  private PendingAdmissionRecovery(
+      AccountReservationClient account,
+      AdmissionLifecycleTransactions lifecycleTransactions,
+      RiskProperties.PendingRecoveryProperties recovery) {
+    this.account = account;
+    this.lifecycleTransactions = lifecycleTransactions;
+    this.recovery = recovery;
   }
 
   /**
@@ -53,17 +51,17 @@ public final class PendingAdmissionRecovery {
    *
    * @return the number of rows finalized during this pass
    */
-  @Scheduled(fixedDelay = RECOVERY_INTERVAL_MILLIS)
+  @Scheduled(fixedDelayString = "${simplematch.risk-service.pending-recovery.interval:30s}")
   public int recover() {
     final List<AdmissionJournalEntry> pending =
-        journal.findPendingBefore(Instant.now(clock).minus(RECOVERY_AGE), RECOVERY_BATCH_SIZE);
+        lifecycleTransactions.findPendingOlderThan(recovery.age(), recovery.batchSize());
     int recovered = 0;
     for (AdmissionJournalEntry entry : pending) {
       final AdmissionCommand command = entry.command();
       try {
         final ReservationOutcome outcome =
             command.order().isCancellation()
-                ? ReservationOutcome.accepted(null)
+                ? ReservationOutcome.ACCEPTED
                 : account.reserve(command);
         lifecycleTransactions.finalizeAdmission(command.identity().commandId().value(), outcome);
         recovered++;

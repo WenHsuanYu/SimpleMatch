@@ -73,7 +73,7 @@ public record AdmissionDeliveryRoute(
    * @throws IllegalStateException if provenance, partition, or trading day is invalid
    */
   public AdmissionDeliveryRoute requirePersistableFor(LocalDate tradingDay) {
-    return requirePersistableFor(tradingDay, MatchingTopologyProfile.LOCAL_5_400);
+    return requirePersistableFor(tradingDay, MatchingTopologyProfile.FIVE_PARTITIONS);
   }
 
   /**

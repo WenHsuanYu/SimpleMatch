@@ -3,11 +3,12 @@ package com.simplematch.riskservice.admission;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.config.GrpcProperties;
-import com.simplematch.contracts.account.v2.AccountLifecycleEvent;
-import com.simplematch.contracts.account.v2.AccountLifecycleState;
-import com.simplematch.contracts.account.v2.AccountReservationServiceGrpc;
-import com.simplematch.contracts.account.v2.ReservationCommand;
+import com.simplematch.proto.v1.account.AccountLifecycleEvent;
+import com.simplematch.proto.v1.account.AccountLifecycleState;
+import com.simplematch.proto.v1.account.AccountReservationServiceGrpc;
+import com.simplematch.proto.v1.account.ReservationCommand;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
 import io.grpc.Server;
 import io.grpc.ServerBuilder;
 import io.grpc.Status;
@@ -28,9 +29,14 @@ class GrpcAccountReservationClientErrorMappingTest {
       UUID.fromString("0194a8f0-7c77-7b38-9e2d-2a5fdd0f7c13");
 
   private Server server;
+  private ManagedChannel channel;
 
   @AfterEach
   void stopServer() throws InterruptedException {
+    if (channel != null) {
+      channel.shutdownNow();
+      assertThat(channel.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+    }
     if (server != null) {
       server.shutdownNow();
       assertThat(server.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
@@ -42,13 +48,11 @@ class GrpcAccountReservationClientErrorMappingTest {
   void mapsAccountBusinessRejectionWithoutCreatingTransportFailure() throws Exception {
     server = serverReturning(rejectedEvent());
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      final ReservationOutcome outcome = client.reserve(command());
-
-      assertThat(outcome)
-          .isEqualTo(
-              ReservationOutcome.rejected("LIMIT_EXCEEDED", "daily notional limit exceeded"));
-    }
+    final var client = reservationClient();
+    final ReservationOutcome outcome = client.reserve(command());
+    assertThat(outcome)
+        .isEqualTo(
+            ReservationOutcome.rejected("LIMIT_EXCEEDED", "daily notional limit exceeded"));
   }
 
   @DisplayName("Account validation remains a business rejection without exposing remote details")
@@ -57,14 +61,13 @@ class GrpcAccountReservationClientErrorMappingTest {
     final String remoteDetail = "private account schema=customer_secrets, key=restricted";
     server = serverFailing(Status.INVALID_ARGUMENT.withDescription(remoteDetail));
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      final ReservationOutcome outcome = client.reserve(command());
-      assertThat(outcome)
-          .isEqualTo(
-              ReservationOutcome.rejected(
-                  "INVALID_COMMAND", "account reservation command was invalid"));
-      assertThat(outcome.reasonDetail()).doesNotContain(remoteDetail);
-    }
+    final var client = reservationClient();
+    final ReservationOutcome outcome = client.reserve(command());
+    assertThat(outcome)
+        .isEqualTo(
+            ReservationOutcome.rejected(
+                "INVALID_COMMAND", "account reservation command was invalid"));
+    assertThat(outcome.reasonDetail()).doesNotContain(remoteDetail);
   }
 
   @DisplayName("Account request conflicts remain stable conflicts")
@@ -72,10 +75,9 @@ class GrpcAccountReservationClientErrorMappingTest {
   void mapsAlreadyExistsToConflict() throws Exception {
     server = serverFailing(Status.ALREADY_EXISTS.withDescription("request conflict"));
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      assertThatThrownBy(() -> client.reserve(command()))
-          .isInstanceOf(AdmissionConflictException.class);
-    }
+    final var client = reservationClient();
+    assertThatThrownBy(() -> client.reserve(command()))
+        .isInstanceOf(AdmissionConflictException.class);
   }
 
   @DisplayName("retryable Account transport failures remain recoverable")
@@ -83,10 +85,9 @@ class GrpcAccountReservationClientErrorMappingTest {
   void mapsUnavailableToRetryableFailure() throws Exception {
     server = serverFailing(Status.UNAVAILABLE.withDescription("account is restarting"));
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      assertThatThrownBy(() -> client.reserve(command()))
-          .isInstanceOf(AdmissionUnavailableException.class);
-    }
+    final var client = reservationClient();
+    assertThatThrownBy(() -> client.reserve(command()))
+        .isInstanceOf(AdmissionUnavailableException.class);
   }
 
   @DisplayName("Account deadline failures remain recoverable")
@@ -94,10 +95,9 @@ class GrpcAccountReservationClientErrorMappingTest {
   void mapsDeadlineExceededToRetryableFailure() throws Exception {
     server = serverFailing(Status.DEADLINE_EXCEEDED.withDescription("account deadline"));
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      assertThatThrownBy(() -> client.reserve(command()))
-          .isInstanceOf(AdmissionUnavailableException.class);
-    }
+    final var client = reservationClient();
+    assertThatThrownBy(() -> client.reserve(command()))
+        .isInstanceOf(AdmissionUnavailableException.class);
   }
 
   @DisplayName("unexpected Account failures remain distinct from transient unavailability")
@@ -105,11 +105,10 @@ class GrpcAccountReservationClientErrorMappingTest {
   void mapsInternalFailureToAccountFailure() throws Exception {
     server = serverFailing(Status.INTERNAL.withDescription("account invariant failure"));
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      assertThatThrownBy(() -> client.reserve(command()))
-          .isInstanceOf(AdmissionAccountFailureException.class)
-          .isNotInstanceOf(AdmissionUnavailableException.class);
-    }
+    final var client = reservationClient();
+    assertThatThrownBy(() -> client.reserve(command()))
+        .isInstanceOf(AdmissionAccountFailureException.class)
+        .isNotInstanceOf(AdmissionUnavailableException.class);
   }
 
   @DisplayName("Account invariant failures remain distinct from validation and outage")
@@ -117,13 +116,12 @@ class GrpcAccountReservationClientErrorMappingTest {
   void mapsFailedPreconditionToInvariantFailure() throws Exception {
     server = serverFailing(Status.FAILED_PRECONDITION.withDescription("account invariant failure"));
 
-    try (GrpcAccountReservationClient client = reservationClient()) {
-      assertThatThrownBy(() -> client.reserve(command()))
-          .isInstanceOf(AdmissionInvariantException.class)
-          .isNotInstanceOf(AdmissionValidationException.class)
-          .isNotInstanceOf(AdmissionUnavailableException.class)
-          .isNotInstanceOf(AdmissionAccountFailureException.class);
-    }
+    final var client = reservationClient();
+    assertThatThrownBy(() -> client.reserve(command()))
+        .isInstanceOf(AdmissionInvariantException.class)
+        .isNotInstanceOf(AdmissionValidationException.class)
+        .isNotInstanceOf(AdmissionUnavailableException.class)
+        .isNotInstanceOf(AdmissionAccountFailureException.class);
   }
 
   private Server serverReturning(AccountLifecycleEvent response) throws Exception {
@@ -158,10 +156,9 @@ class GrpcAccountReservationClientErrorMappingTest {
   }
 
   private GrpcAccountReservationClient reservationClient() {
-    return new GrpcAccountReservationClient(
-        new GrpcProperties(
-            new GrpcProperties.GrpcTargetsProperties(
-                "localhost:" + server.getPort(), "localhost:0")));
+    channel = ManagedChannelBuilder.forAddress("localhost", server.getPort())
+        .usePlaintext().build();
+    return new GrpcAccountReservationClient(channel);
   }
 
   private AccountLifecycleEvent rejectedEvent() {

@@ -10,62 +10,46 @@ import java.time.Instant;
 import java.util.Objects;
 
 /** Rejects new admissions when the observed durable publication lag exceeds a bound. */
-public final class CdcLagBackpressurePolicy implements AdmissionBackpressurePolicy {
+public final class CdcLagBackpressurePolicy implements BackpressurePolicy {
 
   private final CdcLagReader lagReader;
-  private final String metricName;
-  private final long maximumLag;
-  private final Duration maximumMetricAge;
+  private final Threshold threshold;
   private final Clock clock;
 
-  /**
-   * Creates a policy backed by a live CDC delivery-lag metric.
-   *
-   * @param lagReader metric persistence adapter
-   * @param metricName stable CDC metric identity
-   * @param maximumLag maximum allowed durable event backlog
-   * @param maximumMetricAge maximum permitted age of the metric
-   * @param clock time source used for deterministic freshness checks
-   */
-  public CdcLagBackpressurePolicy(
-      CdcLagReader lagReader,
-      String metricName,
-      long maximumLag,
-      Duration maximumMetricAge,
-      Clock clock) {
+  /** Immutable lag and freshness threshold for one durable CDC delivery metric. */
+  public record Threshold(String metricName, long maximumLag, Duration maximumMetricAge) {
+    /** Rejects blank metric names, negative lag bounds, and non-positive max metric ages. */
+    public Threshold {
+      if (metricName == null || metricName.isBlank()) {
+        throw new IllegalArgumentException("metricName must not be blank");
+      }
+      if (maximumLag < 0) {
+        throw new IllegalArgumentException("maximumLag must not be negative");
+      }
+      Objects.requireNonNull(maximumMetricAge, "maximumMetricAge");
+      if (maximumMetricAge.isNegative() || maximumMetricAge.isZero()) {
+        throw new IllegalArgumentException("maximumMetricAge must be positive");
+      }
+    }
+  }
 
+  /** Creates a policy backed by a live CDC delivery-lag metric and explicit threshold. */
+  public CdcLagBackpressurePolicy(CdcLagReader lagReader, Threshold threshold, Clock clock) {
     this.lagReader = Objects.requireNonNull(lagReader, "lagReader");
-
-    if (metricName == null || metricName.isBlank()) {
-      throw new IllegalArgumentException("metricName must not be blank");
-    }
-
-    if (maximumLag < 0) {
-      throw new IllegalArgumentException("maximumLag must not be negative");
-    }
-
-    Objects.requireNonNull(maximumMetricAge, "maximumMetricAge");
-
-    if (maximumMetricAge.isNegative() || maximumMetricAge.isZero()) {
-      throw new IllegalArgumentException("maximumMetricAge must be positive");
-    }
-
-    this.metricName = metricName;
-    this.maximumLag = maximumLag;
-    this.maximumMetricAge = maximumMetricAge;
+    this.threshold = Objects.requireNonNull(threshold, "threshold");
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
   @Override
   public void check() {
-    final CdcLagSnapshot snapshot = lagReader.read(metricName);
+    final CdcLagSnapshot snapshot = lagReader.read(threshold.metricName());
 
     validateLag(snapshot);
     validateFreshness(snapshot);
   }
 
   private void validateLag(CdcLagSnapshot snapshot) {
-    if (snapshot.lagEvents() > maximumLag) {
+    if (snapshot.lagEvents() > threshold.maximumLag()) {
       throw new AdmissionBackpressureException(
           BACKLOG_EXCEEDED, "CDC delivery lag exceeds the configured maximum.");
     }
@@ -81,7 +65,7 @@ public final class CdcLagBackpressurePolicy implements AdmissionBackpressurePoli
 
     final Duration metricAge = Duration.between(snapshot.updatedAt(), now);
 
-    if (metricAge.compareTo(maximumMetricAge) > 0) {
+    if (metricAge.compareTo(threshold.maximumMetricAge()) > 0) {
       throw new AdmissionBackpressureException(
           METRIC_STALE, "CDC lag metric is older than its permitted age");
     }

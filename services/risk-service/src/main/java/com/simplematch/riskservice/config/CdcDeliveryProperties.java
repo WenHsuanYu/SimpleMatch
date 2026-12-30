@@ -8,7 +8,6 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("simplematch.risk-service.cdc-delivery")
 public record CdcDeliveryProperties(
     @DefaultValue("false") boolean enabled,
-    @DefaultValue("false") boolean fixtureRecordsAllowed,
     @DefaultValue("risk-cdc-delivery") String consumerGroup,
     @DefaultValue("5s") Duration refreshInterval,
     @DefaultValue("5s") Duration queryTimeout) {

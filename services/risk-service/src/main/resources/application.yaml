@@ -3,26 +3,26 @@ spring:
     name: risk-service
   profiles:
     default: local
-  config:
-    import: ${SIMPLEMATCH_KUBERNETES_CONFIG_IMPORT:optional:kubernetes:}
-  cloud:
-    kubernetes:
-      config:
-        enabled: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        fail-fast: true
-        retry:
-          enabled: false
-        read-type: SINGLE
-        sources:
-          - name: simplematch-platform-config
-          - name: ${spring.application.name}-config
-      secrets:
-        enabled: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        enable-api: ${SIMPLEMATCH_KUBERNETES_ENABLED:false}
-        sources:
-          - name: ${spring.application.name}-secrets
+  datasource:
+    hikari:
+      schema: risk_service
+  transaction:
+    default-timeout: 8s
   flyway:
     enabled: false
+  grpc:
+    server:
+      port: 50052
+      reflection:
+        enabled: false
+      shutdown:
+        grace-period: 10s
+    client:
+      channel:
+        account:
+          target: dns:///account-service:50051
+          default:
+            deadline: 2s
   kafka:
     bootstrap-servers: ${simplematch.kafka.brokers:localhost:9092}
     producer:
@@ -39,10 +39,35 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
     listener:
       ack-mode: manual_immediate
+      observation-enabled: true
+
+server:
+  port: -1
+
+management:
+  server:
+    port: 8080
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  opentelemetry:
+    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
 
 simplematch:
   matching:
-    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:LOCAL_5_400}
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:FIVE_PARTITIONS}
   risk-service:
     scheduling-enabled: true
     cdc-delivery:
@@ -54,18 +79,10 @@ simplematch:
       cdc-metric-name: matching.commands
       maximum-cdc-lag-events: 10000
       maximum-metric-age: 30s
-
-management:
-  otlp:
-    metrics:
-      export:
-        enabled: false
-  tracing:
-    export:
-      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
-  opentelemetry:
-    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
-  endpoints:
-    web:
-      exposure:
-        include: health,info,metrics,prometheus
+    account-client:
+      deadline: 2s
+      shutdown-grace-period: 5s
+    pending-recovery:
+      age: 30s
+      batch-size: 100
+      interval: 30s

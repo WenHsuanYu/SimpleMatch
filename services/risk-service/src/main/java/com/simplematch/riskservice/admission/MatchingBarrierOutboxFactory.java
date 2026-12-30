@@ -1,12 +1,12 @@
 package com.simplematch.riskservice.admission;
 
-import com.simplematch.contracts.matching.runtime.v1.ArtifactIdentity;
-import com.simplematch.contracts.matching.runtime.v1.CloseBarrier;
-import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
-import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
-import com.simplematch.contracts.matching.runtime.v1.OpenBarrier;
 import com.simplematch.marketreference.MatchingTopologyProfile;
 import com.simplematch.marketreference.VerifiedMarketReferenceArtifact;
+import com.simplematch.proto.v1.ArtifactIdentity;
+import com.simplematch.proto.v1.matching.CloseBarrier;
+import com.simplematch.proto.v1.matching.CommandHeader;
+import com.simplematch.proto.v1.matching.MatchingCommand;
+import com.simplematch.proto.v1.matching.OpenBarrier;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -23,38 +23,45 @@ public final class MatchingBarrierOutboxFactory {
   private final String matchingImageDigest;
   private final Clock clock;
 
-  /** Creates the Standard fleet's daily barriers for existing callers. */
+  /** Creates daily barriers sized to the verified artifact's routing topology. */
   public MatchingBarrierOutboxFactory(
       String topic,
       VerifiedMarketReferenceArtifact artifact,
-      String matchingImageDigest,
-      Clock clock) {
-    this(topic, artifact, MatchingTopologyProfile.LOCAL_5_400, matchingImageDigest, clock);
-  }
-
-  /** Creates daily barriers only when the verified artifact matches the selected topology. */
-  public MatchingBarrierOutboxFactory(
-      String topic,
-      VerifiedMarketReferenceArtifact artifact,
-      MatchingTopologyProfile topologyProfile,
       String matchingImageDigest,
       Clock clock) {
     this.topic = requireNonBlank(topic, "topic");
     this.artifact = Objects.requireNonNull(artifact, "artifact");
-    Objects.requireNonNull(topologyProfile, "Matching topology profile is required")
-        .requireRoutingPolicy(artifact.artifact().routingPolicy());
+    final MatchingTopologyProfile topologyProfile =
+        MatchingTopologyProfile.fromPartitionCount(
+            artifact.artifact().routingPolicy().partitionCount());
+    topologyProfile.requireRoutingPolicy(artifact.artifact().routingPolicy());
     this.partitionCount = topologyProfile.partitionCount();
     this.matchingImageDigest = requireImageDigest(matchingImageDigest);
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
+  /** Returns the canonical active trading session identifier derived from the verified artifact. */
+  public String activeTradingSessionId() {
+    return artifact.identity().tradingDay() + "-regular";
+  }
+
+  /** Returns the deterministic Close Barrier command IDs for every partition of the session. */
+  public List<UUID> closeBarrierCommandIds(String tradingSessionId) {
+    final String verifiedSession = requireSession(tradingSessionId);
+    final List<UUID> ids = new ArrayList<>(partitionCount);
+    for (int partition = 0; partition < partitionCount; partition++) {
+      ids.add(UUID.fromString(commandId(verifiedSession, partition, BarrierKind.CLOSE)));
+    }
+    return List.copyOf(ids);
+  }
+
   /** Returns one Open Barrier per selected owner, in numeric partition order. */
-  public List<OutboxRecord> open(String tradingSessionId) {
+  public List<OutboxRecord> createOpenBarriers(String tradingSessionId) {
     return barriers(requireSession(tradingSessionId), BarrierKind.OPEN);
   }
 
   /** Returns one Close Barrier per selected owner, in numeric partition order. */
-  public List<OutboxRecord> close(String tradingSessionId) {
+  public List<OutboxRecord> createCloseBarriers(String tradingSessionId) {
     return barriers(requireSession(tradingSessionId), BarrierKind.CLOSE);
   }
 
@@ -82,7 +89,6 @@ public final class MatchingBarrierOutboxFactory {
     final var identity = artifact.identity();
     final CommandHeader header =
         CommandHeader.newBuilder()
-            .setSchemaVersion(1)
             .setCommandId(commandId)
             .setTradingSessionId(tradingSessionId)
             .setPartitionId(partition)
@@ -99,7 +105,6 @@ public final class MatchingBarrierOutboxFactory {
               OpenBarrier.newBuilder()
                   .setExpectedPartitionCount(partitionCount)
                   .setEventSchemaVersion(1)
-                  .setEventIdentityVersion(1)
                   .setMatchingImageDigest(matchingImageDigest))
           .build();
     }
@@ -110,8 +115,7 @@ public final class MatchingBarrierOutboxFactory {
   }
 
   private String requireSession(String tradingSessionId) {
-    final String expected = artifact.identity().tradingDay() + "-regular";
-    if (!expected.equals(tradingSessionId)) {
+    if (!activeTradingSessionId().equals(tradingSessionId)) {
       throw new IllegalArgumentException("trading session must match the final artifact day");
     }
     return tradingSessionId;

@@ -30,28 +30,24 @@ class AdmissionJournalEntryTest {
     assertThat(pending.lifecycle().version()).isZero();
   }
 
-  @DisplayName("accepted new outcome records a reservation identity")
+  @DisplayName("accepted new outcome transitions pending admission")
   @Test
   void acceptedNewOutcomeTransitionsPendingAdmission() {
-    final UUID reservationId = UUID.randomUUID();
     final AdmissionJournalEntry transitioned =
-        pending("LIMIT")
-            .finalizeWith(ReservationOutcome.accepted(reservationId), 200L);
+        pending("LIMIT").finalizeWith(ReservationOutcome.ACCEPTED, 200L);
 
     assertThat(transitioned.lifecycle().decision())
-        .isInstanceOfSatisfying(
-            AdmissionDecision.AcceptedNew.class,
-            accepted -> assertThat(accepted.reservationId()).isEqualTo(reservationId));
+        .isEqualTo(new AdmissionDecision.AcceptedNew());
     assertThat(transitioned.lifecycle().state()).isEqualTo(AdmissionState.ACCEPTED);
     assertThat(transitioned.lifecycle().version()).isEqualTo(1L);
     assertThat(transitioned.lifecycle().updatedAtUnixMs()).isEqualTo(200L);
   }
 
-  @DisplayName("accepted cancel outcome has no reservation identity")
+  @DisplayName("accepted cancel outcome uses explicit decision")
   @Test
   void acceptedCancelOutcomeUsesExplicitDecision() {
     final AdmissionJournalEntry transitioned =
-        pending("CANCEL").finalizeWith(ReservationOutcome.accepted(null), 200L);
+        pending("CANCEL").finalizeWith(ReservationOutcome.ACCEPTED, 200L);
 
     assertThat(transitioned.lifecycle().decision())
         .isEqualTo(new AdmissionDecision.AcceptedCancel());
@@ -93,19 +89,11 @@ class AdmissionJournalEntryTest {
         .isInstanceOf(IllegalArgumentException.class);
   }
 
-  @DisplayName("new-order acceptance cannot omit its reservation identity")
-  @Test
-  void acceptedNewOutcomeRequiresReservation() {
-    assertThatThrownBy(() -> pending("LIMIT").finalizeWith(ReservationOutcome.accepted(null), 200L))
-        .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("accepted new admission requires a reservation");
-  }
-
   @DisplayName("terminal admission ignores a replayed different outcome")
   @Test
   void terminalAdmissionIsIdempotent() {
     final AdmissionJournalEntry accepted =
-        pending("LIMIT").finalizeWith(ReservationOutcome.accepted(UUID.randomUUID()), 200L);
+        pending("LIMIT").finalizeWith(ReservationOutcome.ACCEPTED, 200L);
 
     assertThat(accepted.finalizeWith(ReservationOutcome.rejected("LATE", "ignored"), 300L))
         .isSameAs(accepted);

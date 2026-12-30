@@ -5,12 +5,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.simplematch.contracts.risk.v2.AdmissionOutcomeStatus;
-import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeRequest;
-import com.simplematch.contracts.risk.v2.GetAdmissionOutcomeResponse;
+import com.simplematch.contracts.TestStreamObserver;
+import com.simplematch.proto.v1.risk.AdmissionOutcomeStatus;
+import com.simplematch.proto.v1.risk.GetAdmissionOutcomeRequest;
+import com.simplematch.proto.v1.risk.GetAdmissionOutcomeResponse;
 import com.simplematch.riskservice.admission.AdmissionResult;
 import com.simplematch.riskservice.admission.AdmissionState;
-import com.simplematch.riskservice.admission.OrderAdmissionApplicationService;
+import com.simplematch.riskservice.admission.OrderAdmissionService;
 import io.grpc.Status;
 import java.time.Clock;
 import java.time.Instant;
@@ -31,11 +32,11 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsPendingForDurableInFlightAdmission() {
-    final OrderAdmissionApplicationService admissions =
-        mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionService admissions =
+        mock(OrderAdmissionService.class);
     final AdmissionResult pending = result(AdmissionState.PENDING, "", "");
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.of(pending));
-    final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
+    final GrpcOrderAdmissionService service = new GrpcOrderAdmissionService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
 
     service.getAdmissionOutcome(request(COMMAND_ID), observer);
@@ -50,11 +51,11 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsAcceptedForTerminalAdmission() {
-    final OrderAdmissionApplicationService admissions =
-        mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionService admissions =
+        mock(OrderAdmissionService.class);
     final AdmissionResult accepted = result(AdmissionState.ACCEPTED, "", "");
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.of(accepted));
-    final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
+    final GrpcOrderAdmissionService service = new GrpcOrderAdmissionService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
 
     service.getAdmissionOutcome(request(COMMAND_ID), observer);
@@ -67,12 +68,12 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsRejectedWithAuthoritativeReason() {
-    final OrderAdmissionApplicationService admissions =
-        mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionService admissions =
+        mock(OrderAdmissionService.class);
     final AdmissionResult rejected =
         result(AdmissionState.REJECTED, "ACCOUNT_LIMIT", "available limit is insufficient");
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.of(rejected));
-    final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
+    final GrpcOrderAdmissionService service = new GrpcOrderAdmissionService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
 
     service.getAdmissionOutcome(request(COMMAND_ID), observer);
@@ -87,10 +88,10 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationReturnsNotFoundAsNormalOutcome() {
-    final OrderAdmissionApplicationService admissions =
-        mock(OrderAdmissionApplicationService.class);
+    final OrderAdmissionService admissions =
+        mock(OrderAdmissionService.class);
     when(admissions.findOutcome(COMMAND_ID)).thenReturn(Optional.empty());
-    final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
+    final GrpcOrderAdmissionService service = new GrpcOrderAdmissionService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
 
     service.getAdmissionOutcome(request(COMMAND_ID), observer);
@@ -104,9 +105,9 @@ class OrderAdmissionGrpcServiceReconciliationTest {
 
   @Test
   void reconciliationRejectsInvalidCommandIdentity() {
-    final OrderAdmissionApplicationService admissions =
-        mock(OrderAdmissionApplicationService.class);
-    final OrderAdmissionGrpcService service = new OrderAdmissionGrpcService(admissions, CLOCK);
+    final OrderAdmissionService admissions =
+        mock(OrderAdmissionService.class);
+    final GrpcOrderAdmissionService service = new GrpcOrderAdmissionService(admissions, CLOCK);
     final TestStreamObserver<GetAdmissionOutcomeResponse> observer = new TestStreamObserver<>();
 
     service.getAdmissionOutcome(

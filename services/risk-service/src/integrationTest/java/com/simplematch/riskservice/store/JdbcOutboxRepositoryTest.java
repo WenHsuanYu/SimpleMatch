@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.simplematch.config.testsupport.PostgresTestDatabase;
-import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
+import com.simplematch.proto.v1.matching.MatchingCommand;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import com.simplematch.riskservice.outbox.OutboxRepository;
 import java.util.UUID;
@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.jdbc.JdbcTestUtils;
 
 class JdbcOutboxRepositoryTest {
   private static final String EVENT_ID_ONE = "00000000-0000-7000-8000-000000000001";
@@ -44,15 +45,15 @@ class JdbcOutboxRepositoryTest {
     final OutboxRecord stored =
         jdbcTemplate.queryForObject(
             """
-            SELECT event_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json,
+            SELECT command_id, topic, message_key, kafka_partition_id, payload, payload_type, headers_json,
                    aggregate_type, aggregate_id, created_at_unix_ms
             FROM outbox
-            WHERE event_id = ?
+            WHERE command_id = ?
             """,
             (resultSet, rowNum) ->
                 OutboxRecord.create(
                     new OutboxRecord.EventInfo(
-                        resultSet.getObject("event_id", UUID.class).toString(),
+                        resultSet.getObject("command_id", UUID.class).toString(),
                         resultSet.getLong("created_at_unix_ms")),
                     OutboxRecord.Routing.of(
                         resultSet.getString("topic"),
@@ -90,11 +91,11 @@ class JdbcOutboxRepositoryTest {
         new OutboxRecord.PayloadEnvelope(
             new byte[] {1, 2, 3},
             MatchingCommand.getDescriptor().getFullName(),
-            "{\"event_id\":\"" + eventId + "\"}"),
+            "{\"command_id\":\"" + eventId + "\"}"),
         new OutboxRecord.AggregateRef("order_admission", "O-C1"));
   }
 
   private int countRows(String tableName) {
-    return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + tableName, Integer.class);
+    return JdbcTestUtils.countRowsInTable(jdbcTemplate, tableName);
   }
 }

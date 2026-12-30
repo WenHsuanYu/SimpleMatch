@@ -8,13 +8,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("simplematch.risk-service.market-reference")
 public record MarketReferenceArtifactProperties(
     String artifactLocation,
-    String checksumLocation,
     LocalDate tradingDay,
     String matchingImageDigest) {
   /** Rejects incomplete startup configuration before Risk can become ready. */
   public MarketReferenceArtifactProperties {
     artifactLocation = requireLocation(artifactLocation, "artifactLocation");
-    checksumLocation = requireLocation(checksumLocation, "checksumLocation");
     Objects.requireNonNull(tradingDay, "tradingDay");
     matchingImageDigest = requireImageDigest(matchingImageDigest);
   }

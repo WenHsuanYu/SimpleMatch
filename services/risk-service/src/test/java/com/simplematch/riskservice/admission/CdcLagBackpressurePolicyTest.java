@@ -98,8 +98,10 @@ class CdcLagBackpressurePolicyTest {
   }
 
   private CdcLagBackpressurePolicy policy(CdcLagReader reader, long maximumLag) {
-
     return new CdcLagBackpressurePolicy(
-        reader, "matching.commands", maximumLag, MAXIMUM_METRIC_AGE, CLOCK);
+        reader,
+        new CdcLagBackpressurePolicy.Threshold(
+            "matching.commands", maximumLag, MAXIMUM_METRIC_AGE),
+        CLOCK);
   }
 }

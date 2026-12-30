@@ -1,17 +1,16 @@
 package com.simplematch.riskservice.admission;
 
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
-import com.simplematch.contracts.common.v2.VenueInstrument;
-import com.simplematch.contracts.matching.runtime.v1.ArtifactIdentity;
-import com.simplematch.contracts.matching.runtime.v1.CancelOrder;
-import com.simplematch.contracts.matching.runtime.v1.CommandHeader;
-import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
-import com.simplematch.contracts.matching.runtime.v1.NewOrder;
+import com.simplematch.proto.v1.ArtifactIdentity;
+import com.simplematch.proto.v1.OrderType;
+import com.simplematch.proto.v1.Side;
+import com.simplematch.proto.v1.TimeInForce;
+import com.simplematch.proto.v1.VenueInstrument;
+import com.simplematch.proto.v1.matching.CancelOrder;
+import com.simplematch.proto.v1.matching.CommandHeader;
+import com.simplematch.proto.v1.matching.MatchingCommand;
+import com.simplematch.proto.v1.matching.NewOrder;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import java.time.Clock;
-import java.util.Objects;
 import java.util.Optional;
 
 /** Creates final artifact-routed Matching commands for accepted Risk Admission outcomes. */
@@ -21,8 +20,8 @@ public final class AdmissionOutboxFactory {
 
   /** Creates an outbox factory over the configured topic and terminal-event clock. */
   public AdmissionOutboxFactory(String topic, Clock clock) {
-    this.topic = Objects.requireNonNull(topic, "topic");
-    this.clock = Objects.requireNonNull(clock, "clock");
+    this.topic = topic;
+    this.clock = clock;
   }
 
   /**
@@ -32,7 +31,6 @@ public final class AdmissionOutboxFactory {
    * Matching command. That prevents a rejected risk outcome from becoming a Matching input.
    */
   public Optional<OutboxRecord> create(AdmissionJournalEntry entry) {
-    Objects.requireNonNull(entry, "entry");
     if (entry.lifecycle().state() == AdmissionState.REJECTED) {
       return Optional.empty();
     }
@@ -65,7 +63,6 @@ public final class AdmissionOutboxFactory {
     final var artifact = route.requireArtifactIdentity();
     final CommandHeader header =
         CommandHeader.newBuilder()
-            .setSchemaVersion(1)
             .setCommandId(identity.commandId().value().toString())
             .setTradingSessionId(artifact.tradingDay() + "-regular")
             .setPartitionId(route.requireAssignedPartition())

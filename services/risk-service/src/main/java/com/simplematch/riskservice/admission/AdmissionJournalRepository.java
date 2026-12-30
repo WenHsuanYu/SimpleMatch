@@ -21,4 +21,7 @@ public interface AdmissionJournalRepository {
 
   /** Finds pending rows old enough for bounded recovery. */
   List<AdmissionJournalEntry> findPendingBefore(Instant cutoff, int limit);
+
+  /** Returns whether any admission journal row is currently still PENDING. */
+  boolean hasPendingAdmissions();
 }

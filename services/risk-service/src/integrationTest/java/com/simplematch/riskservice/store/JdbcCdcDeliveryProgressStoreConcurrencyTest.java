@@ -27,6 +27,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementCreator;
+import org.springframework.jdbc.core.SqlProvider;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -52,7 +54,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     store = new JdbcCdcDeliveryProgressStore(jdbc);
     jdbc.update(
         "INSERT INTO risk_service.outbox ("
-            + "event_id, topic, message_key, kafka_partition_id, payload, payload_type, "
+            + "command_id, topic, message_key, kafka_partition_id, payload, payload_type, "
             + "headers_json, created_at_unix_ms, aggregate_type, aggregate_id, created_at) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         EVENT_ID, "matching.commands", EVENT_ID.toString(), 2, PAYLOAD,
@@ -67,11 +69,11 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     try (var executor = Executors.newFixedThreadPool(2)) {
       final var first = executor.submit(() -> {
         ready.await(10, TimeUnit.SECONDS);
-        return store.observe(observation(14L));
+        return store.recordObservation(observation(14L));
       });
       final var second = executor.submit(() -> {
         ready.await(10, TimeUnit.SECONDS);
-        return store.observe(observation(19L));
+        return store.recordObservation(observation(19L));
       });
       ready.await(10, TimeUnit.SECONDS);
 
@@ -84,12 +86,12 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
             "SELECT COUNT(*) FROM risk_service.cdc_delivery_observation", Long.class))
         .isEqualTo(1L);
     assertThat(jdbc.queryForObject(
-            "SELECT kafka_offset FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+            "SELECT kafka_offset FROM risk_service.cdc_delivery_observation WHERE command_id = ?",
             Long.class, EVENT_ID))
         .isIn(14L, 19L);
     assertThat(jdbc.queryForObject(
             "SELECT octet_length(envelope_sha256) "
-                + "FROM risk_service.cdc_delivery_observation WHERE event_id = ?",
+                + "FROM risk_service.cdc_delivery_observation WHERE command_id = ?",
             Integer.class, EVENT_ID))
         .isEqualTo(32);
   }
@@ -104,8 +106,10 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     final JdbcTemplate blocked =
         new JdbcTemplate(source) {
           @Override
-          public int update(String sql, Object... args) {
-            if (sql.contains("UPDATE risk_service.cdc_delivery_lag")) {
+          public int update(PreparedStatementCreator psc) {
+            if (psc instanceof SqlProvider provider
+                && provider.getSql() != null
+                && provider.getSql().contains("UPDATE risk_service.cdc_delivery_lag")) {
               earlierMeasured.countDown();
               try {
                 if (!releaseEarlier.await(15, TimeUnit.SECONDS)) {
@@ -117,7 +121,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
                     "interrupted while holding earlier CDC snapshot", interrupted);
               }
             }
-            return super.update(sql, args);
+            return super.update(psc);
           }
         };
     final CdcDeliveryProgressStore earlier = new JdbcCdcDeliveryProgressStore(blocked);
@@ -125,17 +129,17 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
         new TransactionTemplate(new DataSourceTransactionManager(source));
     try (var executor = Executors.newFixedThreadPool(2)) {
       final var prior = executor.submit(() -> transactions.execute(
-          status -> earlier.refresh("matching.commands", "matching.commands", 1_000L)));
+          status -> earlier.refreshLag("matching.commands", "matching.commands", 1_000L)));
       Future<CdcDeliverySnapshot> newer;
       try {
         assertThat(earlierMeasured.await(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(store.observe(observation(14L)))
+        assertThat(store.recordObservation(observation(14L)))
             .isEqualTo(CdcDeliveryObservationResult.RECORDED);
         newer = executor.submit(() -> {
           return transactions.execute(status -> {
             newerBackendPid.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
             newerRequested.countDown();
-            return store.refresh("matching.commands", "matching.commands", 2_000L);
+            return store.refreshLag("matching.commands", "matching.commands", 2_000L);
           });
         });
         assertThat(newerRequested.await(10, TimeUnit.SECONDS)).isTrue();
@@ -162,11 +166,11 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     final TransactionTemplate transactions =
         new TransactionTemplate(new DataSourceTransactionManager(source));
     assertThat(transactions.execute(status ->
-        store.refresh("matching.commands", "matching.commands", 2_000L)).lagEvents())
+        store.refreshLag("matching.commands", "matching.commands", 2_000L)).lagEvents())
         .isEqualTo(1);
 
     assertThatThrownBy(() -> transactions.execute(status ->
-            store.refresh("matching.commands", "matching.commands", 1_000L)))
+            store.refreshLag("matching.commands", "matching.commands", 1_000L)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("older");
     assertThat(jdbc.queryForObject(
@@ -181,13 +185,13 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     final TransactionTemplate transactions =
         new TransactionTemplate(new DataSourceTransactionManager(source));
     assertThat(transactions.execute(status ->
-        store.refresh("matching.commands", "matching.commands", 2_000L)).lagEvents())
+        store.refreshLag("matching.commands", "matching.commands", 2_000L)).lagEvents())
         .isEqualTo(1);
-    assertThat(store.observe(observation(14L)))
+    assertThat(store.recordObservation(observation(14L)))
         .isEqualTo(CdcDeliveryObservationResult.RECORDED);
 
     assertThatThrownBy(() -> transactions.execute(status ->
-        store.refresh("matching.commands", "matching.commands", 2_000L)))
+        store.refreshLag("matching.commands", "matching.commands", 2_000L)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("timestamp");
     assertThat(jdbc.queryForObject(
@@ -203,7 +207,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
   @Test
   @DisplayName("refresh requires an actual transaction bound to its datasource")
   void refreshRequiresDatasourceTransaction() {
-    assertThatThrownBy(() -> store.refresh("matching.commands", "matching.commands", 2_000L))
+    assertThatThrownBy(() -> store.refreshLag("matching.commands", "matching.commands", 2_000L))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("transaction");
     assertThat(jdbc.queryForObject(
@@ -219,7 +223,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
         new DataSourceTransactionManager(new DelegatingDataSource(source)));
 
     assertThatThrownBy(() -> unrelatedTransactions.execute(status ->
-        store.refresh("matching.commands", "matching.commands", 2_000L)))
+        store.refreshLag("matching.commands", "matching.commands", 2_000L)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("datasource-bound transaction");
     assertThat(jdbc.queryForObject(
@@ -236,7 +240,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     transactions.setIsolationLevel(TransactionTemplate.ISOLATION_REPEATABLE_READ);
 
     assertThatThrownBy(() -> transactions.execute(status ->
-        store.refresh("matching.commands", "matching.commands", 2_000L)))
+        store.refreshLag("matching.commands", "matching.commands", 2_000L)))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("READ COMMITTED");
     assertThat(jdbc.queryForObject(
@@ -251,7 +255,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
     final TransactionTemplate transactions =
         new TransactionTemplate(new DataSourceTransactionManager(source));
     transactions.execute(status -> {
-      assertThat(store.refresh("matching.commands", "matching.commands", 2_000L).lagEvents())
+      assertThat(store.refreshLag("matching.commands", "matching.commands", 2_000L).lagEvents())
           .isEqualTo(1);
       status.setRollbackOnly();
       return null;
@@ -262,7 +266,7 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
                 + "WHERE metric_name = 'matching.commands'", Long.class))
         .isZero();
     assertThat(transactions.execute(status ->
-        store.refresh("matching.commands", "matching.commands", 1_000L)).lagEvents())
+        store.refreshLag("matching.commands", "matching.commands", 1_000L)).lagEvents())
         .isEqualTo(1);
   }
 
@@ -283,7 +287,11 @@ class JdbcCdcDeliveryProgressStoreConcurrencyTest {
 
   private static CdcDeliveryObservation observation(long offset) {
     return new CdcDeliveryObservation(
-        new CdcDeliveryEnvelope(EVENT_ID, EVENT_ID.toString(), PAYLOAD, TYPE, HEADERS, 100L),
+        new CdcDeliveryEnvelope(
+            EVENT_ID,
+            EVENT_ID.toString(),
+            new CdcDeliveryEnvelope.Payload(PAYLOAD, TYPE, HEADERS),
+            100L),
         new DeliveryPosition("matching.commands", 2, offset), 1_000L);
   }
 }

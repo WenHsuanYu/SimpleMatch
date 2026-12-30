@@ -16,7 +16,10 @@ class CdcDeliveryEnvelopeTest {
     final byte[] sourcePayload = {1, 2, 3};
     final CdcDeliveryEnvelope envelope =
         new CdcDeliveryEnvelope(
-            EVENT_ID, "key", sourcePayload, "event.type", "{}", 1_788_307_200_000L);
+            EVENT_ID,
+            "key",
+            new CdcDeliveryEnvelope.Payload(sourcePayload, "event.type", "{}"),
+            1_788_307_200_000L);
 
     sourcePayload[0] = 9;
     final byte[] returnedPayload = envelope.payload();

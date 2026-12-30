@@ -12,7 +12,7 @@ class CdcDeliveryPropertiesTest {
   void rejectsQueryTimeoutAboveProbeBoundary() {
     assertThatThrownBy(() ->
             new CdcDeliveryProperties(
-                true, false, "risk-cdc-delivery", Duration.ofSeconds(5), Duration.ofSeconds(11)))
+                true, "risk-cdc-delivery", Duration.ofSeconds(5), Duration.ofSeconds(11)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("queryTimeout must not exceed 10 seconds");
   }
@@ -21,7 +21,7 @@ class CdcDeliveryPropertiesTest {
   @DisplayName("accepts the maximum CDC query timeout")
   void acceptsMaximumQueryTimeout() {
     new CdcDeliveryProperties(
-        true, false, "risk-cdc-delivery", Duration.ofSeconds(5), Duration.ofSeconds(10));
+        true, "risk-cdc-delivery", Duration.ofSeconds(5), Duration.ofSeconds(10));
   }
 
   @Test
@@ -31,7 +31,6 @@ class CdcDeliveryPropertiesTest {
             () ->
                 new CdcDeliveryProperties(
                     true,
-                    false,
                     "risk-cdc-delivery",
                     Duration.ofSeconds(5),
                     Duration.ofNanos(999_999)))

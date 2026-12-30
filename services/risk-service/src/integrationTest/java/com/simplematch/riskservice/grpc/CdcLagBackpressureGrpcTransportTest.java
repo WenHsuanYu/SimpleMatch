@@ -5,13 +5,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.simplematch.contracts.orders.v2.CancelOrderCommand;
-import com.simplematch.contracts.orders.v2.NewOrderCommand;
-import com.simplematch.contracts.risk.v2.OrderAdmissionResponse;
-import com.simplematch.contracts.risk.v2.OrderAdmissionServiceGrpc;
+import com.simplematch.proto.v1.risk.CancelOrderCommand;
+import com.simplematch.proto.v1.risk.NewOrderCommand;
+import com.simplematch.proto.v1.risk.OrderAdmissionResponse;
+import com.simplematch.proto.v1.risk.OrderAdmissionServiceGrpc;
+import com.simplematch.riskservice.admission.AdmissionCommand;
 import com.simplematch.riskservice.admission.CdcLagBackpressurePolicy;
 import com.simplematch.riskservice.admission.CdcLagSnapshot;
-import com.simplematch.riskservice.admission.OrderAdmissionApplicationService;
+import com.simplematch.riskservice.admission.OrderAdmissionService;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.Server;
@@ -56,16 +57,23 @@ class CdcLagBackpressureGrpcTransportTest {
       throws IOException, InterruptedException {
     final CdcLagBackpressurePolicy policy =
         new CdcLagBackpressurePolicy(
-            ignored -> snapshot, "matching.commands", 10, Duration.ofSeconds(30), CLOCK);
-    final OrderAdmissionApplicationService admissions =
-        mock(OrderAdmissionApplicationService.class);
-    when(admissions.admit(any(NewOrderCommand.class)))
+            ignored -> snapshot,
+            new CdcLagBackpressurePolicy.Threshold(
+                "matching.commands", 10, Duration.ofSeconds(30)),
+            CLOCK);
+    final OrderAdmissionService admissions =
+        mock(OrderAdmissionService.class);
+    final GrpcAdmissionCommandValidator validator = mock(GrpcAdmissionCommandValidator.class);
+    final AdmissionCommand validated = mock(AdmissionCommand.class);
+    when(validator.validate(any(NewOrderCommand.class))).thenReturn(validated);
+    when(validator.validateCancel(any(CancelOrderCommand.class))).thenReturn(validated);
+    when(admissions.admitNewOrder(any(AdmissionCommand.class)))
         .thenAnswer(
             invocation -> {
               policy.check();
               return null;
             });
-    when(admissions.admitCancel(any(CancelOrderCommand.class)))
+    when(admissions.admitCancelOrder(any(AdmissionCommand.class)))
         .thenAnswer(
             invocation -> {
               policy.check();
@@ -74,7 +82,7 @@ class CdcLagBackpressureGrpcTransportTest {
 
     final Server server =
         ServerBuilder.forPort(0)
-            .addService(new OrderAdmissionGrpcService(admissions, CLOCK))
+            .addService(new GrpcOrderAdmissionService(admissions, validator, CLOCK))
             .build()
             .start();
     final ManagedChannel channel =

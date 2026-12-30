@@ -3,11 +3,11 @@ package com.simplematch.riskservice.admission;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.simplematch.contracts.common.v2.OrderType;
-import com.simplematch.contracts.common.v2.Side;
-import com.simplematch.contracts.common.v2.TimeInForce;
-import com.simplematch.contracts.matching.runtime.v1.MatchingCommand;
 import com.simplematch.marketreference.ArtifactIdentity;
+import com.simplematch.proto.v1.OrderType;
+import com.simplematch.proto.v1.Side;
+import com.simplematch.proto.v1.TimeInForce;
+import com.simplematch.proto.v1.matching.MatchingCommand;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import java.time.Clock;
 import java.time.Instant;
@@ -23,7 +23,7 @@ class AdmissionOutboxFactoryTest {
   private static final ArtifactIdentity ARTIFACT_IDENTITY =
       new ArtifactIdentity(
           LocalDate.of(2026, 8, 11),
-          "7cd06c51691bcde248e606ed1adfaddc4bd10ece582a6803fd2f04155a032943");
+          "559b20a59b27576d983eb1b45737f9714c9a3b21f44c2bfb119cf0190f12a2e2");
   private final AdmissionOutboxFactory factory =
       new AdmissionOutboxFactory(
           "matching.commands",
@@ -77,7 +77,7 @@ class AdmissionOutboxFactoryTest {
 
   private AdmissionJournalEntry accepted(AdmissionDeliveryRoute route) {
     return AdmissionJournalEntry.pending(command(), route, 100L)
-        .finalizeWith(ReservationOutcome.accepted(UUID.randomUUID()), 200L);
+        .finalizeWith(ReservationOutcome.ACCEPTED, 200L);
   }
 
   private AdmissionCommand command() {

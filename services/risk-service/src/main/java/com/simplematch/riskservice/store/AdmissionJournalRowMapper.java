@@ -92,25 +92,14 @@ final class AdmissionJournalRowMapper {
     final AdmissionState state = AdmissionState.valueOf(resultSet.getString("state"));
     return switch (state) {
       case PENDING -> new AdmissionDecision.Pending();
-      case ACCEPTED -> acceptedDecision(command, resultSet.getObject("reservation_id", UUID.class));
+      case ACCEPTED -> command.order().isCancellation()
+          ? new AdmissionDecision.AcceptedCancel()
+          : new AdmissionDecision.AcceptedNew();
       case REJECTED ->
           new AdmissionDecision.Rejected(
               new AdmissionFailure(
                   new AdmissionFailure.ReasonCode(resultSet.getString("reason_code")),
                   new AdmissionFailure.Detail(resultSet.getString("reason_detail"))));
     };
-  }
-
-  private static AdmissionDecision acceptedDecision(AdmissionCommand command, UUID reservationId) {
-    if (command.order().isCancellation()) {
-      if (reservationId != null) {
-        throw new IllegalArgumentException("accepted cancel admission must not have a reservation");
-      }
-      return new AdmissionDecision.AcceptedCancel();
-    }
-    if (reservationId == null) {
-      throw new IllegalArgumentException("accepted new admission requires a reservation");
-    }
-    return new AdmissionDecision.AcceptedNew(reservationId);
   }
 }

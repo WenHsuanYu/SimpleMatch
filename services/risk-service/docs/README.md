@@ -14,8 +14,8 @@ that matching has completed.
 
 ## Boundary
 
-The service exposes the synchronous RPCs in
-[`risk_v2.proto`](../../../proto/risk_v2.proto). It is the first durable business boundary behind
+`OrderAdmissionService` and `TradingSessionOperationsService.CloseTradingSession` in
+[`risk.proto`](../../../proto/simplematch/v1/risk.proto). It is the first durable business boundary behind
 `quickfix-gateway`.
 
 After durable admission, the outbox supplies the integration boundary for ordered downstream work.
@@ -86,17 +86,23 @@ Account RPC（不跨服務持有資料庫交易）與恢復；`AdmissionLifecycl
 將 PENDING journal 與終結 journal/outbox 的兩個本地交易分開。Risk CDC 首次觀察
 的 fingerprint 及實際 Kafka EventID、topic、partition 驗證不能由一次 consumer
 offset 提交取代。
+Spring Boot 管理唯一 Runtime JDBC DataSource 與交易管理器，
+以 `spring.datasource.url/username/password` 連線至受限帳號及 `risk_service` schema；
+交易預設逾時維持 8 秒。
 
-`risk_service` 由單一 V1 建立 Outbox、
-Admission Journal、CDC Observation、lag 與 Local diagnostics，保留首次觀察
+`risk_service` 由 versioned Flyway migrations 管理。V1 建立 Outbox、
+Admission Journal、CDC Observation、lag 與 Local diagnostics；V2 改用既有
+CommandID 作為 Admission Journal 主鍵，退役未使用的 surrogate ID，保留業務資料、
+FIX business key 與 Outbox identity。遷移在核准的 quiesced 邊界執行。
+保留首次觀察
 SHA-256、不可變 Trigger 及原有消費語義。原生 PostgreSQL `psql` 建立非 owner 的 Runtime／CDC Login，
-官方 Flyway 在獨立 Migrator 身分下執行 V1，並使用
-該服務的 Flyway V1 migration 授權。Runtime 對 Outbox 僅有 `SELECT, INSERT`，不得
+官方 Flyway 在獨立 Migrator 身分下執行 owner migrations，並使用
+該服務的 Flyway migrations 授權。Runtime 對 Outbox 僅有 `SELECT, INSERT`，不得
 `UPDATE, DELETE, TRUNCATE`，而且正常 Journal／Outbox 交易仍可完成。
 
 重播與 CDC 觀察須證明
 PostgreSQL commit-before-Kafka-ACK；Publication 在 Connect 前由獨立授權
-階段建立。Local Kubernetes 須驗證專屬 DSN 及啟動閘門。
-Matching 路由使用五分區／每 owner 400 books（ADR-0018）。
+階段建立。Local Kubernetes 須驗證專屬 JDBC 憑證及啟動閘門。
+Matching 路由使用 ADR-0022 的環境 topology 與核准 Artifact；Book count 由 Artifact 決定。
 權威來源：`services/risk-service/src/main/`、ADR-0016–0019、
 `deploy/k8s/overlays/local/postgresql/`、`services/risk-service/src/main/resources/db/`。
