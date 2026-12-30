@@ -3,16 +3,17 @@
 This page records the v2 Protobuf contracts that define the current typed admission
 vocabulary. QuickFIX Gateway and Risk now use the v2 order-admission contracts on the production
 synchronous path. Independently versioned Matching and market-data runtime v1
-wire contracts remain in source. The Gateway's current durable WAL encoding
-is v2, not v1 (`WalMetadata.CURRENT_SCHEMA_VERSION`). The independent version
+wire contracts remain in source. The Gateway's transactional intent persistence is
+independent of the wire contract. The independent version
 names do not imply that the retired Risk admission v1 interface is supported.
 
 ## Contract shape
 
-The v2 files are `common_v2.proto`, `orders_v2.proto`, `account_v2.proto`, and
-`matching_v2.proto`. Every v2 command or event carries `EventMetadata` with a literal
-`schema_version` of `v2`, UUID event/correlation identifiers, a UTC millisecond timestamp, and a
-source service. Causation is optional but, when present, is also a UUID.
+The consolidated Protobuf files live under `proto/simplematch/v1/` (`common.proto`,
+`risk.proto`, `account.proto`, `matching.proto`, `marketdata.proto`, and `query.proto`).
+Every v2 command or event carries `EventMetadata` (`event_id`, `created_at_unix_ms`,
+`source_service`, `correlation_id`, and optional `causation_id`). `schema_version` (`"v2"`)
+is carried on `MatchingEvent` and outbox `headers_json`, not on `EventMetadata`.
 
 `NewOrderCommand` and `CancelOrderCommand` are commands. Admission, account, reservation, lifecycle,
 and execution messages are facts emitted after an owning service has made a durable state decision.
@@ -32,6 +33,12 @@ A rejection is a domain fact, not a transport failure or dead-letter record.
   venue MIC and business trading day with the reservation, so a repeated command with different
   request facts is a stable request conflict rather than an equivalent replay.
   `ShareQuantity` uses signed 64-bit whole shares.
+- The optional `AccountLifecycleEvent.capacity` message is a capacity-only event, never a
+  reservation response. It carries Account's full daily buy-limit ledger and explicit revision.
+  The four notional amounts use canonical decimal TWD strings with four fractional digits and at
+  most 38 digits of precision, preserving the aggregate ledger's `NUMERIC(38,4)` range.
+  Account emits the snapshot atomically with a daily limit insert or update through the existing
+  outbox, keyed by AccountID on `account.lifecycle`. Reservation lifecycle events remain distinct.
 - The only v2 currency is `TWD`; phase-one venues are `XTAI` (TWSE) and `ROCO` (TPEx).
   Within each trading day, a symbol belongs to exactly one venue. Symbols contain 1–12 uppercase
   alphanumeric characters. A request must use the symbol/venue pair in the approved artifact.
@@ -49,9 +56,9 @@ constructors enforce the stronger nonblank-detail rule. SQL does not reproduce J
 whitespace classification. Current Account writers use fixed codes/messages, and Risk persists the
 Account result rather than accepting user-authored reason text.
 
-Query requires Account lifecycle metadata event IDs to be lowercase, hyphenated canonical UUIDs
+Trading Query requires Account lifecycle metadata event IDs to be lowercase, hyphenated canonical UUIDs
 before any inbox/projection/checkpoint mutation. Matching runtime event IDs remain lowercase
-64-character SHA-256 values derived by the verified envelope; Query's shared inbox retains text
+64-character SHA-256 values derived by the verified envelope; Trading Query's shared inbox retains text
 storage for these two source formats.
 
 ## Account reservation saga boundary
@@ -81,10 +88,12 @@ Gateway-owned durable `WalRecord`, then maps that record directly to a validated
 resubmission use the same mapper so command identity, typed values, and internal order identity
 cannot drift between paths.
 
-The Gateway WAL has its own local persistence schema. A WAL record with JSON
-`schemaVersion` set to `v2` identifies its current stable WAL encoding. It
-does not define or select the Risk service wire version. WAL v1 is rejected
-by the current reader, as documented by the Gateway's runtime contract.
+The Gateway owns a transactional intent schema independent of the Risk wire
+version, using its existing PostgreSQL schema and Boot-managed DataSource.
+Only normalized command facts, complete authenticated FIX session, original
+identity and outcome knowledge are retained there. File WAL and SQLite
+mechanisms are retired; fresh isolated installations need no historical
+compatibility path. Current-format recovery state must not be reset.
 
 ## Compatibility
 

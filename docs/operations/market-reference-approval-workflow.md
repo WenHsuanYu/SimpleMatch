@@ -1,7 +1,6 @@
 # Daily Market Reference build and deployment
 
-This path is retained for existing documentation links. The old independent approval
-workflow has been replaced by one deterministic Local 5/400 daily build.
+Build one deterministic snapshot per trading day and selected topology.
 
 ## Build the current day's artifact
 
@@ -10,7 +9,7 @@ source capture or the live TWSE/TPEx endpoints:
 
 ```bash
 ./gradlew :tools:market-reference-builder:run \
-  --args='build --trading-day YYYY-MM-DD \
+  --args='build --trading-day YYYY-MM-DD --partition-count 5 \
     --source-dir /absolute/path/to/captured-official-documents \
     --output-root /absolute/path/to/SimpleMatch/config/market-reference/approved/local'
 ```
@@ -21,8 +20,7 @@ independent expected SHA-256, or separate preliminary derivation step.
 
 The selected output root matches the Kubernetes default
 `config/market-reference/approved/local/YYYY-MM-DD/market_reference.json`.
-Output for a day consists of `market_reference.json`, its **automatically computed**
-`market_reference.sha256` runtime fingerprint.
+Output for a day consists of `market_reference.json`.
 An existing daily directory must not be overwritten; an attempted second build fails.
 The builder writes to `.YYYY-MM-DD.staging` in the same output root before atomically
 publishing `YYYY-MM-DD`. If an interrupted run leaves staging behind, verify no build
@@ -30,17 +28,21 @@ is active and inspect the incomplete files before removing staging for a retry.
 Never remove an already published daily directory for a second build.
 
 Each day's routes are allocated independently by sorting eligible symbols and
-assigning them to the least-loaded of five owners (capacity 400 each). An instrument
+assigning them to the least-loaded of five Local or fifteen Staging/Production owners.
+The count must be supplied explicitly. Use a separate environment-specific output root
+for fifteen partitions; building the artifact does not certify or enable that deployment.
+There is no fixed instrument capacity in the Artifact. An instrument
 may change owner on a subsequent trading day. Risk and Matching must load the exact
 same Artifact during a trading session; the content fingerprint still fences
 mismatched command and replay identities.
 
 ## Deployment and recovery boundary
 
-The selected raw files are the builder's output, not evidence of a ready
-Kubernetes environment. Build the OCI data image using the repository Dockerfile,
-then deploy the same image to all consumers and prove their startup identity checks.
-There is no Local ConfigMap artifact fallback. Do not change the Artifact within a live session.
+Publish the selected raw JSON once as a dated immutable ConfigMap using
+[native ConfigMap creation](../../deploy/k8s/README.md#daily-market-reference).
+Matching, Risk, Trading Query and the Risk verifier mount that version directly.
+Consumers derive their snapshot identity from the mounted bytes. Retain the object
+for recovery and do not replace it within a session.
 
 The existing Kafka recovery implementation pins one session to the retained opening
 baseline. A different trading day requires its own safe journal/recovery and downstream

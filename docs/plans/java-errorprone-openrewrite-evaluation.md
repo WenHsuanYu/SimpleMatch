@@ -5,8 +5,8 @@ MSAL 2.77.0 runtime remains unverified. This is not an automated remediation gat
 
 ## Existing Error Prone policy and evidence
 
-All repository-owned Java compile tasks use Java 25, `net.ltgt.errorprone` 5.1.0, and
-Error Prone 2.50.0 through `SimpleMatchJavaConventionsPlugin`. Enabled built-in checks
+All repository-owned Java compile tasks use Java 25, `net.ltgt.errorprone` 5.2.0, and
+Error Prone 2.54.0 through `simplematch.java-conventions.gradle.kts`. Enabled built-in checks
 retain their upstream `ERROR` or `WARNING` severity; disabled/experimental checks are
 not silently activated. The existing three explicit `ERROR` overrides are
 `MissingOverride`, `EqualsGetClass`, and `FutureReturnValueIgnored`. In particular,
@@ -106,10 +106,10 @@ concurrency, security, nullability or resource-lifetime changes.
 
 ## Decision
 
-The opt-in workflow is configured in
-`tools/postgresql-bootstrap/build.gradle.kts`,
-`gradle/openrewrite-preview.gradle.kts` and `config/openrewrite/recipes.yml`;
-see [execution and safety](../development/openrewrite-preview.md).
+The former opt-in OpenRewrite pilot (`gradle/openrewrite-preview.gradle.kts`,
+`config/openrewrite/recipes.yml`, and `docs/development/openrewrite-preview.md`)
+has been removed; `tools/postgresql-bootstrap/build.gradle.kts` does not wire
+OpenRewrite or `-PrewritePreview`.
 Apache-2.0 and MSAL internal-use recipes may be used under their respective
 licenses without an assumption of commercial licensing, but an accessible
 binary, complete dependency resolution and a successful target-project dry run

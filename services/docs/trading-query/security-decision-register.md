@@ -1,6 +1,6 @@
-# Open Query security decisions
+# Open Trading Query security decisions
 
-The following decisions concern future external access and account-data capabilities. Current application behavior is specified in [Query](README.md) and the [security specification](security-external-access-spec.md).
+The following decisions concern future external access and account-data capabilities. Current application behavior is specified in [Trading Query](README.md) and the [security specification](security-external-access-spec.md).
 
 | ID | Decision | Status / resolution needed | Approval gate |
 | --- | --- | --- | --- |
@@ -21,4 +21,4 @@ The following decisions concern future external access and account-data capabili
 | OD-16 | Transport | Development validation with replaceable trust/identity configuration; test certificates do not waive production TLS verification. | Before staging/production use |
 | OD-17 | Effective revocation and rollback | Production in-flight completion, effective cutoff and authority independent of image rollback; unsafe rollback leaves reads unavailable. | Production lifecycle |
 | OD-18 | External response schema | Approve minimal external disclosure and compatibility policy; full checkpoints remain authorized operations diagnostics. | External release |
-| OD-19 | Account semantics and revision | Source-owned available trading capacity, publication, revision, replay and monotonicity; cash balance/settlement excluded. | Separate domain approval |
+| OD-19 | Account semantics and revision | Daily capacity uses Account-owned revisions; external publication and strict client-observed monotonicity remain separate decisions. Cash balance/settlement excluded. | External release |

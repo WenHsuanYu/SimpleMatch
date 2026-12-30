@@ -176,7 +176,7 @@ These routes are not valid for production delivery.
 
 Before inserting a new admission journal row, `AdmissionLifecycleTransactions` requires the resolved
 route to have complete artifact provenance, a partition within the startup-selected and verified
-Matching topology (partitions 0–4), and an artifact
+Matching topology (partitions 0–4 for `FIVE_PARTITIONS` or 0–14 for `FIFTEEN_PARTITIONS`), and an artifact
 trading day matching the validated command. An incomplete or inconsistent resolver result fails
 before the Account reservation call or journal insertion. The database constraints and Matching
 outbox validation remain independent fail-closed safeguards; this check does not itself prove
@@ -239,7 +239,7 @@ They do not prove ownership of a stored reservation or approval of a routing art
 | Reservation request identity | account-service | Request, order, and account identifiers are present. Their distinct types prevent positional exchanges. |
 | Reservation terms | account-service | Symbol and side are present. Quantity is positive. Limit price is absent or positive. |
 | Reservation identity | account-service | Request, reservation, and order identifiers are present and have distinct UUID-backed types. |
-| Execution fill | account-service | Execution ID is present. A supplied sequence is non-negative. Quantity and price are positive. |
+| Execution fill | account-service | Quantity and price are positive; deduplication belongs to the verified Matching Event, not individual legs. |
 | Admission command | risk-service | Required identity, order facts, FIX identity, and trading day are valid. The routing snapshot reference is optional and opaque. |
 | Submission reference | risk-service | Request/order reference and normalized command type travel together. |
 | FIX submission identity | risk-service | Sender, target, trading day, and client-order identifiers form one business identity. |
@@ -271,107 +271,34 @@ wide only as external shapes. A handwritten Java representation should instead c
 values. Only its adapter flattens and rehydrates the external shape. PMD is the only automated
 parameter-count gate. Checkstyle does not set a parameter limit.
 
-## WAL persistence slice
+## Durable FIX intent persistence
 
-`WalRecord` is a FIX Gateway persistence model, not an aggregate. The WAL reads and writes only v2, with complete authenticated FIX SessionID.
+The Gateway owns one PostgreSQL intent store, not a serialized WAL format.
+The #341/#353 decision retains the semantic values of the original WAL design
+while retiring the JSON codec, raw FIX storage, file and SQLite resources.
+Native QuickFIX/J JDBC persistence owns protocol replay.
 
-Recovery rejects unsupported versions before remote work. It does not rewrite, skip, or silently
-upgrade their bytes. Existing v2 records retain restart recovery and cancellation checks for the
-owning session. Future changes to the persisted shape require a new schema version and an explicit
-compatibility decision. Grouping Java fields alone is not a version change.
+`WalRecord(WalMetadata, FixSessionIdentity, WalOrderReference, WalCommand)`
+groups the normalized command, authenticated session, original broker and
+Account provenance and durable identity. A new order contains `WalOrderTerms`;
+a cancellation references its original order and retains its ownership context.
+These Gateway-local values are not a shared order-domain model. The JDBC
+adapter flattens and rehydrates them, while Flyway owns the persistent schema.
 
-The codec validates each decoded record as strictly as a newly appended record. It checks the
-permitted FIX-message-type and command-type pairs. Before semantic rehydration, the strict reader
-rejects unknown or duplicate fields and trailing JSON tokens. It also rejects malformed or
-unmappable character sequences.
+The authenticated business key resolves before allocating a command ID.
+A first claim commits the original intent and UNKNOWN state in one short
+transaction before Risk submission. Equivalent repeats retain identity;
+conflicting content cannot create another intent. Risk still owns risk policy,
+routing, reservation and authoritative admission results. No transaction spans
+an RPC.
 
-WAL bytes use UTF-8. The writer produces LF-delimited records. The reader accepts LF, CRLF, or CR.
-It reports physical line numbers consistently across platforms.
-
-The canonical Java representation is `WalRecord(WalMetadata, FixSessionIdentity,
-WalOrderReference, WalCommand, RawFixMessage)`. `WalCommand` retains the FIX message type and
-command type. Its new-order variant contains `WalOrderTerms`. These gateway-local values express
-persistence roles without creating a shared order-domain model.
-
-Only normalized commands that are complete within the gateway may enter the WAL. Before append,
-these command values must be valid:
-
-- Durable identity.
-- Raw FIX.
-- Consistent message type and command type.
-- Required fields for that command type.
-
-The WAL does not repeat Risk Admission decisions about account authority, market eligibility,
-trading day, routing, idempotency, or reservations.
-
-FIX ingress constructs the semantic command before calling `WalAppender`. It rejects missing or
-oversized FIX identities, missing required fields, and invalid normalized command values. These
-protocol rejections precede WAL append and Risk Admission submission.
-
-The rejection renderer uses only available wire values. It does not force an incomplete message
-into a valid order snapshot. These checks establish completeness within the gateway and basic
-value validity. Risk Admission retains account authority, market eligibility, trading-day,
-routing, idempotency, and reservation policy.
-
-`InboundFixMessageHandler` is the public message-type dispatcher. It depends only on the new-order
-and cancel handlers. Those handlers remain separate because their required data and failure
-behavior differ. The current `NewOrderFixMessageHandler` delegates these steps in order:
-
-1. Validate the command.
-2. Append the WAL record.
-3. Submit the command to Risk.
-4. Register accepted-order correlation in `AcceptedNewOrderResponder`.
-5. Send the FIX PendingNew response from that responder.
-
-Its collaborators are `NewOrderCommandPreparer`, `NewOrderDurableAdmission`,
-`AcceptedNewOrderResponder`, and `NewOrderRejectionResponder`. They encapsulate those path
-responsibilities. `NewOrderDurableAdmission` requires successful WAL persistence before Risk
-submission starts. This responsibility explains its purpose. It does not prove that every
-extracted collaborator is a deep module.
-
-Spring composes these modules in `QuickFixGatewayIngressConfiguration`. The public inbound
-dispatcher receives only the two path handlers.
-
-The `NewOrderFixMessageHandler` constructor currently accepts seven parameters. Four are path
-collaborators. The others are the admission gate, a clock, and the session registry for duplicate
-detection. This is a reviewed seven-to-nine-parameter exception.
-
-Each dependency has a distinct role and type. Combining them in `Dependencies` would hide
-coordination without adding an invariant. Keep these dependencies explicit. Reassess the
-constructor if its responsibilities grow.
-
-`OrderSessionState` remains a gateway-local correlation snapshot, not an aggregate. It combines
-the owning FIX session, account identity for cancellation fallback, `FixOrderSnapshot`, and
-`OrderSessionLifecycle`. The lifecycle owns current order status and outstanding cancel
-correlation. Eviction and distributed session ownership remain outside this parameter-safety
-slice.
-
-`WalCommand` depends on command type. A new-order command requires `WalOrderTerms`. A cancellation
-requires its cancellation identity and original client-order identity, but no order terms. The
-codec writes the existing blank or unspecified fields for a cancellation. Those placeholders do
-not become part of the Java model.
-
-Replay is fail-fast. It stops if it cannot decode a nonblank WAL line or if the record violates
-these invariants. It reports the physical line number and preserves the WAL bytes for operator
-investigation. The gateway never skips, silently repairs, or continues past a durable inbound
-command.
-
-`WalRecordJsonCodec` is the package-private FIX Gateway adapter facade for
-`v2` WAL JSON. It delegates actual flattening to `WalRecordJsonEncoder`
-and strict rehydration/validation to `WalRecordJsonDecoder` and
-`WalJsonDocument`. Together these focused package-local codecs own the
-stable external WAL shape and its input invariants; none owns files, channels,
-locking, or replay orchestration.
-
-`WalAppender` owns line-oriented file I/O, complete record writes, and file-content synchronization.
-It does not know JSON field names. `appendAndFlush` drains the record buffer, including the final
-LF byte. Only then does it call `FileChannel.force(false)`. A write failure or lack of progress must
-fail the append before synchronization.
-
-This does not guarantee atomic record writes. An I/O failure can leave an incomplete record.
-Replay must report that record without changing the file.
-
-JSON compatibility belongs solely to the codec.
+The inbound dispatcher delegates to separate new-order and cancel handlers.
+`NewOrderDurableAdmission` requires a committed claim and current admission
+permission before first submission. `OrderSessionState` remains a Gateway-local
+correlation snapshot of authenticated session, order facts and lifecycle.
+Recovery restores missing context without resetting live lifecycle state;
+it reconciles original identities before manual OPEN and never invents an
+outcome or silently repairs a contradictory durable record.
 
 ## Rejected alternatives
 
@@ -408,12 +335,12 @@ Required verification includes:
 - Account transaction integration tests for duplicate and oversized fills.
 - Risk validator tests for accepted and rejected outcomes.
 - FIX golden-message tests.
-- WAL v2 round-trips and unsupported-version rejection.
+- Real PostgreSQL intent, identity, transaction and recovery contracts.
 - `./gradlew check -x test`.
 
-WAL tests cover short writes, write failures, and signed 64-bit integer range checks. Invalid
-records must report the physical line and leave WAL bytes unchanged. Retired WAL v1 readers and
-command adapters are not compatibility test targets.
+Intent tests establish commit-before-RPC, equivalent-repeat identity, conflict rejection,
+monotonic outcomes and reconciliation before manual OPEN. Retired file and SQLite mechanics
+are not regression or compatibility test targets.
 
 Refactoring must preserve SQL schema, protobuf schema, event payload, transaction boundary,
 idempotency key, and FIX field output.
@@ -426,7 +353,5 @@ idempotency key, and FIX field output.
   describes semantic isolation between models.
 - [Ousterhout: Modular Design](https://web.stanford.edu/~ouster/cgi-bin/cs190-spring16/lecture.php?topic=modularDesign)
   explains simple interfaces, information hiding, and module depth.
-- [FileChannel](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/FileChannel.html)
-  defines write completion and file synchronization separately.
 - [Jackson JsonNode](https://fasterxml.github.io/jackson-databind/javadoc/2.11/com/fasterxml/jackson/databind/JsonNode.html)
   defines `isIntegralNumber()` and `canConvertToLong()`.

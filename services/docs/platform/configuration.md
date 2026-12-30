@@ -21,7 +21,7 @@ The system has three configuration scopes:
 
 Each setting has one documented owner and one clear application point. A shared setting is not a
 licence for a service to mutate another service's policy.
-Query uses PostgreSQL projections directly. The former Redis response-cache adapter is retired.
+Trading Query uses PostgreSQL projections directly. The former Redis response-cache adapter is retired.
 
 ## Resolution and safety rules
 

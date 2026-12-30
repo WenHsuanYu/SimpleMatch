@@ -1,8 +1,8 @@
 # Local image and resource lifecycle
 
-The reusable `simplematch-live` kind cluster treats application images as reproducible cache, not permanent node-local state. Each kind node owns an independent containerd content store and overlayfs snapshot store, so preloading the complete SimpleMatch image inventory into every node multiplies disk usage even when a workload never runs there.
+Local kind environments treat application images as reproducible cache, not permanent node-local state. Each node has its own containerd content and snapshot stores; indiscriminate preloading multiplies disk usage.
 
-This document describes the staged local-lab design implemented by the repository. It is bounded development evidence, not a production HA or storage-HA claim.
+Local verification uses the authorized `simplematch-local` cluster, not the separately protected canonical `simplematch-live` lab. These procedures do not establish production HA or storage HA.
 
 ## 1. Cleanup ownership and ordering
 
@@ -25,16 +25,9 @@ Verify the remaining inventory and record removed identities.
 ### Exceptional explicit cleanup with cluster-wide CRI pruning
 
 Normal application updates rely on kubelet image GC, not a prune after
-each rollout. The following existing path is for explicitly authorized
-resource cleanup when ordinary GC is insufficient or immediate recovery
-of idle disk space is necessary; it is not part of the development loop.
-
-Agents may run the default cleanup path of [`scripts/simplematch-clean-local-disk.sh`](../../scripts/simplematch-clean-local-disk.sh)
-when the authorized cleanup scope includes disposable namespaces and unused CRI images on the target cluster.
-Verify the Docker daemon and kind cluster identity before using the script.
-Check that all matching namespaces belong to the cleanup scope.
-Confirm that affected runs have ended. Use exact resource cleanup if the script would affect resources outside the authorized scope.
-Use exact resource cleanup if a protected image must remain in the node cache.
+each rollout. If ordinary GC is insufficient or immediate recovery of idle disk
+space is necessary, obtain explicit owner authorization and clean up only exact
+verified resource identities with native `kubectl` / `crictl` commands.
 
 Every certification or resilience namespace that routine cleanup may remove must carry:
 
@@ -80,13 +73,11 @@ docker exec "$node" crictl pods --state NotReady
 
 These observations are optional diagnostics, not a cluster-creation gate.
 
-After a deployment test, inventory Docker builder caches, generated build caches, and duplicate image tags.
+Inventory Docker builder caches, generated build caches and duplicate image tags when investigating disk pressure, suspected leaks or preparing authorized cleanup, not after every deployment test.
 Remove only verified stale run-owned caches or unused image aliases in the authorized cleanup scope.
 Keep caches that active or planned workflows need. Use ownership and references to assess older tags and shared layers.
-Compare host Docker and node containerd storage before and after image cleanup.
-Use the same daemon and nodes for both measurements.
-Report Docker, BuildKit, kind containerd, VM filesystem, and host filesystem measurements separately where applicable.
-Use the host filesystem measurement to report reclaimed host space. Keep overlapping measurements separate.
+When measuring reclaimed space, compare the same daemon and nodes before and after cleanup.
+Keep overlapping Docker, BuildKit, containerd, VM and host measurements separate; use the host filesystem to establish actual host-space reclamation.
 
 ## 3. Native local image transport
 
@@ -97,7 +88,7 @@ serialize fixed-tag builds and load the current images into every eligible node
 before deploying or replacing workloads. Use `docker image save --platform
 linux/amd64` and `kind load image-archive`, or native `kind load docker-image`
 for an explicitly selected image. Use native Kustomize for operator-owned
-manifest rendering; select the approved daily OCI data image and immutable
+manifest rendering; select the dated immutable daily artifact ConfigMap and immutable
 Matching session ConfigMap as described in
 [deployment configuration](../../deploy/k8s/README.md). Import alone does not
 replace a running container or authorize a trading session.
@@ -122,8 +113,8 @@ If a Pod reports `exec format error`, a missing layer digest, a snapshot error, 
 3. If the evidence identifies stale content on that node, remove only the affected image through supported runtime commands.
    Leave snapshot management to containerd. Reload the selected local image or pull the exact external pinned image again.
 4. After the targeted repair, verify the affected workload. Preserve the original and new observations.
-5. If containerd state remains inconsistent, preserve the diagnostics and propose a canonical cluster rebuild.
-   Follow the [hard-reset authorization rules](#5-hard-reset-ownership) before deleting or rebuilding the cluster.
+5. If containerd state remains inconsistent, preserve diagnostics and escalate repair of the affected cluster to its operator.
+   Follow the [hard-reset authorization rules](#5-hard-reset-ownership) for any proposed canonical cluster rebuild.
 
 If a PVC remains `Pending`, inspect the consumer Pod's scheduling and the PVC events.
 With `WaitForFirstConsumer`, volume binding depends on the consumer's scheduling.
@@ -132,36 +123,22 @@ Verify the local-path provisioner, its helper Pod, and the target node's contain
 ## Complete-local verification boundary
 
 The [L0–L3 Spec acceptance policy](../verification/local-production-like-certification.md#spec-level-acceptance-policy)
-governs ticket closure, compatible evidence, deployment isolation and normal
-cache reuse. Select native entry points according to the owning Spec.
-Formal verification requires a clean committed Git revision and stable source
-throughout the run. Operators serialize runs sharing the fixed verification-local
-tag on a Docker daemon; no OS lease is acquired. Native tasks select the
-required profiles and report failures. Artifact and business image identity
-checks remain mandatory. Focused dirty-source tests are not formal acceptance.
-The selected Kubernetes owner prepares its required images and run-owned namespace resources.
+governs verification scope, isolation, compatible evidence and cache reuse.
+Follow its [formal prerequisites](../verification/local-production-like-certification.md#formal-verification-prerequisites-and-scope)
+for stable committed source and business artifact/image identity.
 
 ## 4. Kubelet image-cache policy
 
-The canonical local kind cluster configures local-only kubelet image GC:
-
-```text
-imageMinimumGCAge: 2m0s
-imageMaximumGCAge: 0s
-imageGCHighThresholdPercent: 80
-imageGCLowThresholdPercent: 70
-```
-
-`manage-simplematch-live.sh verify` reads the effective kubelet config from all four canonical nodes and fails on drift. The Local operator and Hosted Kind owner also use
 [`deploy/kind/local-four-node.yaml`](../../deploy/kind/local-four-node.yaml)
-at cluster creation. Effective settings on an existing cluster must not be
-inferred from the file alone.
+defines the kubelet GC settings used at Local and Hosted cluster creation.
+`manage-simplematch-live.sh` implements `{create|delete|recreate|status}` for the canonical cluster (no `verify` subcommand or drift/PV probe). Inspect the effective configuration on all four
+canonical nodes and fails on drift. Effective settings on existing nodes must
+not be inferred from the file alone.
 
 Native [kubelet image GC](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)
-is the normal node-cache lifecycle owner. Pressure-based collection targets
-70% after crossing 80%; the owner selected the upstream age defaults
-(minimum two minutes, no maximum age). Unused images are not collected
-solely because of age. Kubelet checks periodically and protects in-use
+is the normal node-cache lifecycle owner. The policy uses pressure-based
+collection and upstream age defaults, with no maximum-age eviction.
+Kubelet checks periodically and protects in-use
 images. The thresholds are not a storage quota
 or a guarantee of immediate reclamation. Containerd may retain shared
 layers and snapshots until references disappear. GC does not remove
@@ -256,18 +233,7 @@ Deterministic validation covers:
 
 - lifecycle label ownership and fail-closed namespace/PV observation;
 - native image build selection and manifest validation;
-- kubelet image-GC configuration;
-- hard-reset manager delegation and aggressive-mode boundaries.
+- kubelet image-GC configuration.
 
-Run `./gradlew :tools:kubernetes-tests:test --tests '*HardResetSafetyTest'` for the behavioral deletion gate
-regression. It executes the real hard-reset and manager entry points in a temporary
-repository, with only fake Docker/kind tools on the child PATH. The checked-in
-`scripts/testdata/hard-reset/baseline.json` defines expected exit status, diagnostic,
-and deletion effects; assertion failures show the expected/actual difference.
-It covers missing kind, failed discovery, manager identity refusal, failed Docker
-observation, healthy deletion, an already absent cluster, and dry-run. This test
-does not modify or certify a live Docker/kind deployment.
-
-Kubernetes Integration checks the retained native image build contract.
-The Testcontainers CDC suite checks Kafka Connect transport recovery; the retired 62-phase
-Shell certification runner no longer has an executable owner.
+`:tests:kubernetes:manifestTest` checks the manifest contract.
+The Testcontainers CDC suite checks Kafka Connect transport recovery.

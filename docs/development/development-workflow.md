@@ -1,94 +1,29 @@
 # SimpleMatch Development Workflow
 
-This document defines the default development workflow for changes in this repository. It is
-intended to guide feature work, refactoring, debugging, and cross-service changes so that
-implementation, documentation, and verification stay aligned.
+This document defines repository-specific development conventions and verification requirements.
+Consult the sections relevant to the change; [AGENTS.md](../../AGENTS.md) defines the
+repository-wide engineering contracts.
 
 ## 1. Start With The Request
 
-Before you edit, identify the smallest concrete change that satisfies the request.
-
-- Read the owning GitHub Issue, applicable ADR/plan, README, and service docs.
-- Identify the exact services, modules, and files affected.
-- Write down acceptance criteria in plain language.
-- Separate must-have behavior from nice-to-have follow-ups.
-- If the change crosses service boundaries, data flow boundaries, or failure domains, treat it as a
-  distributed-systems design problem, not just a code change.
-
-If the user requests diagnosis, establish the cause or the remaining uncertainty first.
-Implement a fix when the requested scope includes it.
+Use the owning Issue and applicable specifications, ADRs and service documentation to
+establish the current contracts and acceptance criteria.
 
 ## 2. Design The Smallest Safe Slice
 
-Design the solution before implementation, but keep it small enough to deliver in one slice.
-
-- Prefer vertical slices over broad platform refactors.
-- Keep dependencies pointed inward and responsibilities narrow.
-- Delete before replacing. Remove unnecessary requirements and abstractions (over-design);
-  use native tools or direct implementations for necessary behavior (over-engineering);
-  retain the decisive independent regression seam (over-testing).
-- Document key decisions: ownership, idempotency, retries, consistency, and failure handling.
-- Before selecting implementation tools, identify the problem's invariants, valid and invalid
-  states, resource lifetimes, concurrency and failure model, and expected workload. Compare
-  appropriate data structures, algorithms, and design patterns by their correctness guarantees,
-  asymptotic and measured costs, maintainability, and compatibility constraints. Prefer the
-  smallest interface that makes the chosen guarantees clear; do not select a pattern merely
-  because it is modern or appears in an example.
-- For PostgreSQL changes, design the versioned Flyway migration, compatibility expectations, and
-  verification plan before editing.
-- If the change involves a distributed system concern, evaluate the relevant cloud design patterns
-  explicitly, not implicitly.
-
-### Required design principles
-
-- Apply SOLID principles to classes, modules, and interfaces.
-- Prefer single-responsibility components with clear boundaries.
-- Use abstractions for policies and infrastructure details for implementation.
-- Add generality only for demonstrated current needs.
 - **Make invariants structural.** Prefer types, construction rules, validated operations, and
-  appropriately bounded data structures that make invalid states difficult to represent and
-  prevent callers from repeatedly re-establishing the same preconditions. Examine lifetime,
-  mutability, capacity, ordering, and concurrency constraints as part of the design; do not
-  mistake a local assertion or checked accessor for an end-to-end invariant proof.
-- **Isolate incompatible interfaces at deliberate seams.** Keep platform, protocol, vendor,
-  persistence, and other low-level contracts behind focused, type-safe interfaces when doing
-  so reduces caller knowledge and centralizes lifecycle, ownership transfer, validation, and
-  error translation. Apply RAII or other suitable lifetime-management patterns for acquired
-  resources, but choose an abstraction that matches the resource's actual semantics; a thin
-  wrapper that only moves unsafe operations elsewhere is insufficient.
-- **Separate correctness from optimization and tool compliance.** Establish observable
-  behavior, failure guarantees, allocation/concurrency budgets, performance requirements, and
-  compatibility constraints before changing code. Use tests, static analysis, source-level
-  reasoning, and measurements as complementary evidence. Treat warnings as design signals,
-  not independent defects or targets for cosmetic suppression; retain a justified low-level
-  exception when replacing it would weaken a required contract.
-
-### Cloud design pattern checklist
-
-For multi-service work, evaluate patterns such as:
-
-- Outbox for reliable event publication.
-- Retry for transient failures only, with bounded attempts.
-- Circuit Breaker for failing dependencies.
-- Bulkhead for isolating resources and blast radius.
-- CQRS or Materialized View for read-heavy projections.
-- Cache-Aside for Redis-first read paths.
-- Sharding for routing or partitioned workloads.
-- Gateway Routing for service boundary control.
-- External Configuration Store for environment-specific settings.
-- Saga or Choreography when a business transaction spans services.
-
-Use patterns deliberately. Do not force a pattern just because it exists.
+  bounded data structures that enforce invariants without repeated caller checks.
+  A local assertion or checked accessor is not an end-to-end invariant proof.
+- Preserve ownership and lifecycle boundaries at incompatible interfaces; do not introduce
+  wrappers that merely relocate unsafe operations.
+- Preserve correctness, failure guarantees and required performance when addressing
+  analyzer findings. Follow the [static-analysis change policy](../agents/static-analysis-changes.md).
 
 ## 3. Write Tests Before Production Code
 
-Follow this sequence for every non-trivial behavior change, except Gradle
-build-logic/convention changes, which follow the separate verification policy below.
-
-1. Define the failing behavior first.
-2. Write or update the smallest test that fails because of the problem.
-3. Implement the minimum code required to make the test pass.
-4. Refactor only after the test passes.
+For non-trivial behavior changes, establish the failing behavior with the decisive
+regression test before implementing the change. Build-logic and non-behavior changes
+follow the exceptions below.
 
 Gradle build-logic and convention configuration do not require a parallel TestKit/TDD
 suite. Verify such changes by compiling and applying the actual plugins and by
@@ -97,17 +32,8 @@ Do not remove these integration gates or claim that retiring build-logic fixture
 proves failure-path behavior. For documentation, formatting, and other changes without behavior impact, use the applicable
 [focused checks](#5-validate-in-the-right-order). These changes do not require a new regression test.
 
-Flyway Gradle tasks take native JDBC URL, username and password settings
-(`FLYWAY_URL`, `FLYWAY_USER`, `FLYWAY_PASSWORD`). Invoke one owner per
-credential environment; never run an unqualified migration across owners.
-Keep migration credentials separate from application runtime credentials and
-do not expose credentials in errors. Verify the resulting schema and migration
-ownership through the existing PostgreSQL integration tests.
-
 ### Testing guidance for this repository
 
-- Write focused unit tests for pure logic and domain rules.
-- Write integration tests for Spring context, database, messaging, and service wiring.
 - Use Gradle source-set boundaries: production code in `src/main/java`, unit
   tests in `src/test/java`, integration scenarios in `src/integrationTest/java`,
   and reusable test fixtures in `src/testFixtures/java` (`java-test-fixtures`).
@@ -118,31 +44,19 @@ ownership through the existing PostgreSQL integration tests.
   Create additional source sets only for actual tests, not empty directories.
   Apply the same layout to resources. Standalone executables belong in main only
   when they have an independent non-test responsibility.
-- Write smoke or certification tests when a service has an external entry point.
-- Keep each test focused on one behavior.
-- Use descriptive test names that state the scenario and outcome.
-- **Test the SimpleMatch boundary.** Prefer the
-  smallest representative positive and consequential negative at the highest
-  existing behavior seam that can falsify the application's contract. Trust
-  native tools for normal supported infrastructure operations. Do not
-  independently certify Docker/CRI/Linux/CNI internals, repeat equivalent
-  fault matrices, or retain temporary parity harnesses. Lower-level evidence
-  is justified only when an explicitly selected application invariant or
-  fault cannot be observed at a higher seam. For normal Query scale-down,
-  use Kubernetes Pod deletion and zero replicas/no Pods; test FIX, replay
-  and authorization at their actual application seams. This assumes a
-  healthy isolated cluster without forced deletion or node partitions.
-  Matching's independent writer fencing and intentional crash recovery,
-  Kafka transaction visibility, database privilege and business data
-  correctness remain necessary application contracts.
+- Select the smallest sufficient public seam that can falsify each application contract,
+  including representative positive and consequential negative cases where applicable.
+  Preserve independent Matching writer fencing and crash recovery, Kafka transaction
+  visibility, database privilege and business data correctness oracles. For normal Query
+  scale-down in a healthy isolated cluster, use native Pod deletion and zero replicas/no Pods;
+  test FIX, replay and authorization at their actual application seams. Do not extend this
+  normal scale-down assumption to forced deletion or node partitions.
 
 ### Test lifecycle
 
-- **Temporary verification.** Use native tools and executed assertions to determine success.
-  Retire existing and avoid new verification-generated JSON files, even temporary files,
-  unless the owner explicitly agrees to their necessity. Prefer in-memory data and native streams.
-  Use failing tests to locate the underlying implementation or design defect.
-  Remove temporary scripts after verification. Keep these scripts out of commits and permanent test infrastructure.
+- **Temporary verification.** Follow the native verification policy in
+  [AGENTS.md](../../AGENTS.md#verification-and-acceptance). Remove authorized temporary
+  scripts after verification; keep them out of commits and permanent test infrastructure.
 - **Regression tests.** Add or keep a test only if it provides independent regression coverage for a current requirement.
   Keep the test only if that coverage justifies its maintenance cost.
   After verification, remove low-quality, redundant, or low-value tests and fixtures.
@@ -152,94 +66,55 @@ ownership through the existing PostgreSQL integration tests.
   Verify which tests or tasks will provide basic regression coverage for requirements that still apply.
   Add coverage only if a current requirement would otherwise lack basic regression coverage.
   Remove the callers and fixtures that serve only the retired test.
-- Coordinate independent Runtime changes with #341 and existing tooling,
-  observability and integration owners. Reuse compatible source-bound evidence
-  under the L0-L3 acceptance policy. Do not reopen retired requirements or
-  recreate retired tooling for historical parity. Do not change gate wiring
-  or deadlines without explicit approval.
-
-
-### JUnit 5 best practices
-
-- Use `@Test` for standard cases and `@ParameterizedTest` for data-driven cases.
-- Follow the Arrange-Act-Assert structure.
-- Use `@DisplayName` for human-readable test names.
-- Keep tests independent and idempotent.
-- Use `@SpringBootTest` only when a full application context is required.
-- Prefer narrower test slices when the behavior can be isolated.
-- Use Testcontainers when a real dependency is needed for trustworthy integration coverage.
+- Do not change gate wiring or deadlines without explicit approval.
 
 ## 4. Implement Using Repo Conventions
-
-Implement the smallest production change that makes the tests pass.
 
 ### Java conventions
 
 - Use Java 25 for applicable implementation, refactoring, and tests, with the
   [configured Java toolchain](dependencies.md#java-and-gradle).
-- Combine Joshua Bloch's Effective Java rigor (immutable values, clear API contracts, defensive
-  checks, minimal mutability) with Brian Goetz's idiomatic modern Java. Prefer records for simple
-  immutable carriers; use sealed interfaces, exhaustive pattern matching, and virtual threads
-  when they improve correctness, clarity, or the workload's concurrency model.
 
 ### C++ conventions
 
-- Use C++20 for applicable implementation, refactoring, and tests. Favor Jason Turner's
-  modern value-oriented C++ style: RAII, strong types, const-correctness, value semantics,
-  `constexpr` and `noexcept` where justified, explicit ownership, and bounded resource use.
-- Prefer concise, readable, lifetime-safe code and zero-overhead abstractions with demonstrable
-  value. Avoid adding wrappers or generality merely to satisfy an analyzer.
+- Use C++20 with value semantics, RAII, strong types, explicit ownership and bounded resource
+  use. Preserve hot-path costs and use `constexpr` and `noexcept` where justified.
 
 ### Spring Boot conventions
 
 - Organize Java code by feature or domain, not by technical layer.
-- Use constructor injection for required dependencies.
-- Keep dependency fields `private final`.
 - In `services/*`, Lombok may be used narrowly for Spring boilerplate such as required-args
   constructors or logging. Avoid broad annotations such as `@Data`, and keep domain, configuration,
   mutable, validation-heavy, normalization-heavy, custom-equality, or defensive-copy types
   handwritten.
 - Use `@ConfigurationProperties` for type-safe configuration binding.
-- Use profiles for environment-specific behavior.
 - Use DTOs for boundary contracts instead of exposing persistence entities.
-- Use Bean Validation for request validation.
 - Follow the [transaction ownership policy](../reference/transaction-and-consistency-policy.md)
   when choosing an application-service boundary and Spring transaction mechanism.
 - Keep `JdbcTemplate` confined to thin repository adapters.
-- Use SLF4J with parameterized logging.
 
 ### PostgreSQL migration conventions
 
-- Treat schema changes as first-class code changes, not operational afterthoughts.
 - Use versioned Flyway migrations for PostgreSQL schema evolution.
 - Apply the native Flyway Gradle plugin and declare the owner schema in each PostgreSQL migration module.
-- Keep migration SQL, repository code, service code, tests, and docs in the same change set.
 - Do not reintroduce runtime migration code paths or one-off schema initialization logic when Flyway
   is the intended owner.
+- Use service-qualified Flyway tasks with one owner's migration credentials per environment
+  (`FLYWAY_URL`, `FLYWAY_USER`, `FLYWAY_PASSWORD`). Keep migration and runtime credentials
+  separate; never expose them in errors or run an unqualified migration across owners.
 - Review SQL safety, compatibility, and maintainability before merging.
 - Review query plans, indexing, and write/read amplification when a change affects
   performance-sensitive SQL.
 
 ### Java documentation conventions
 
-- Document public and protected members with Javadocs.
-- Document complex package-private or private members when they are not obvious.
-- Start every Javadoc comment with a concise summary sentence ending in a period.
-- Use `@param`, `@return`, and `@throws` where applicable.
-- Use `@see` for related types or members.
-- Use `{@code}` for inline code and `<pre>{@code ... }</pre>` for code examples.
-
-### Code quality expectations
-
-- Keep methods small and readable.
-- Prefer explicit names over clever names.
-- Remove duplication only after it is clearly proven.
-- Keep classes focused and easy to test.
-- Prefer stateless services and isolated side effects.
+Follow the [Checkstyle configuration](../../config/checkstyle/checkstyle.xml) for required
+Javadocs and their format. Document non-obvious API contracts.
 
 ## 5. Validate In The Right Order
 
-Run validation in the order that gives the fastest useful feedback.
+Choose focused checks for fast feedback and complete the required verification for the
+affected contracts. Use native task dependencies to avoid repeating equivalent checks.
 
 ### Markdown changes
 
@@ -262,28 +137,22 @@ and domain verification checks.
 
 ### Java changes
 
-1. Run the narrowest relevant unit or integration tests first.
-2. Run the service test suite for the touched module.
-3. Run `./gradlew -q check -x test` for Java changes.
-4. Run the relevant service smoke or certification test when available.
+For Java changes, run the affected service test suite and `./gradlew -q check -x test`.
+Run relevant service smoke or certification tests when available for affected contracts,
+and complete the owning acceptance criteria.
 
 ### PostgreSQL changes
 
-For every SQL change, follow the [migration conventions](#postgresql-migration-conventions).
-Complete the applicable validation steps below.
-
-1. Run migration-focused tests and any affected repository or service tests.
-2. Run the relevant Flyway info, validate, or migrate task for the touched service.
-3. Review the final SQL for PostgreSQL safety, compatibility, and maintainability.
-4. Review indexing and execution-plan implications for performance-sensitive changes.
-5. Run the relevant service verification when the schema change affects startup or integration
-   behavior.
+Follow the [migration conventions](#postgresql-migration-conventions) for every SQL change.
+Run the applicable native Flyway info, validate or migrate task and migration-focused
+PostgreSQL integration tests to verify the resulting schema and migration ownership.
+Run affected repository or service tests, including relevant service verification when
+startup or integration behavior changes.
 
 ### Native changes
 
-1. Run the narrowest native build or test target first.
-2. Use `dev-debug` for normal local native validation.
-3. Use `ci-messaging` to reproduce the pull-request Native Runtime gate,
+- Use `dev` for normal local native validation.
+- Use `ci-messaging` to reproduce the pull-request Native Runtime gate,
    `ci-fast` for core-only CI-style checks, or `ci-sanitize` for core ASan/UBSan.
 
 ### Deployment tests
@@ -325,7 +194,7 @@ dependencies just to change application code.
 **Local lifecycle.** Prefer reusing the
 authorized Local cluster and avoid unnecessary duplicate backends as an
 operational practice. Operators serialize fixed-tag verification and
-coordinate business and Native Lease fixtures across worktrees. Local and
+coordinate business and isolated Native Kafka fixtures across worktrees. Local and
 Hosted verification do not require an empty Docker or Kubernetes inventory.
 Native tools report actual resource allocation and startup failures. Never
 stop, adopt or delete a retained failed run or canonical/foreign cluster
@@ -364,8 +233,11 @@ readiness, then exercise the relevant domain assertions. A completed Job
 requires a new owned execution when its behavior must be retested.
 Do not infer rollback to an earlier image from a mutable tag or Pod template.
 
-Matching replacement must follow the existing admission, session image
-identity, Lease fencing, replay and READY/manual OPEN contracts. Do not
+Matching replacement must follow ADR-0023's normal StatefulSet/Kubelet lifecycle,
+session image identity, Kafka producer fencing, replay and business readiness
+contracts. Healthy replacement alone does not revoke OPEN; actual pause,
+interruption or Gateway restart requires reconciled manual OPEN. Do not force
+takeover while predecessor termination is unknown. Do not
 assume mixed-version compatibility or restart authoritative dependencies
 without a compatible migration/recovery plan. If an affected schema,
 artifact, topic, offset, checkpoint or trading session is incompatible,
@@ -414,17 +286,19 @@ When a failure establishes a necessary regression contract, retain its decisive 
     - This compiles owned Java with blocking Error Prone checks; Checkstyle, PMD category rulesets,
       and SpotBugs with FindSecBugs remain blocking for every configured Java source set,
       including tests and test fixtures. Generated and external Java are excluded.
-    - Install the pinned ast-grep once with `cargo install --locked ast-grep --version 0.45.0`.
-      Run `./gradlew sourceLint` explicitly on the local workstation to execute the Java/Native
-      source-contract rule fixtures and scan. This opt-in developer check is not an implicit
-      dependency of `check -x test` or hosted CI. See the
+    - `config/ast-grep/` defines custom ast-grep rules (target version 0.45.0) preventing deprecated
+      APIs (`deprecated-java-apis.yml`) and auto-commit Kafka consumers
+      (`kafka-consumer-auto-commit.yml`). Follow these rules when writing Java or native C++ code;
+      run `ast-grep scan --config config/ast-grep/sgconfig.yml` locally when installed. It is not
+      wired to a Gradle `sourceLint` task or hosted CI. See the
       [rule catalog](../reference/java-code-quality-rule-catalog.md).
-- Flyway examples:
-    - `./gradlew :services:risk-service:flywayInfo`
-    - `./gradlew :services:risk-service:flywayMigrate`
-    - `./gradlew :services:risk-service:flywayValidate`
+- Flyway migrations:
+    - Migrations run via the Flyway CLI container image (`deploy/docker/Dockerfile.flyway-runner`)
+      in Kubernetes and via the Flyway Java API in tests (no Flyway Gradle plugin is applied).
 - Local automation:
     - `git config core.hooksPath .githooks`
+    - The commit-message hook requires `commitlint` on `PATH` or an offline
+      installation under `~/.config/commitlint`.
     - Installed pre-commit hooks reject staged whitespace errors and introduced conflict markers.
     - Installed pre-commit hooks run targeted Gradle compile/checkstyle checks for staged Java or
       Gradle changes.
@@ -438,16 +312,14 @@ When a failure establishes a necessary regression contract, retain its decisive 
     - The Native Runtime job in Native Verification uses the `ci-messaging`
       CMake and CTest presets. It builds the production Matching executable
       and runs existing core, adapter, telemetry, startup and liveness tests;
-      real Kafka/Lease integration and approved Local artifact tests remain
+      real Kafka integration and approved Local artifact tests remain
       in full Local verification. Clang-tidy and sanitizers remain separate.
 - Native build:
-    - `./gradlew nativeTest` configures, builds, and executes the existing `dev-debug` CTest suite.
-      Use `-PnativePreset=<preset>` to select `full-native-dev`, `ci-fast`,
-      `ci-messaging`, or `ci-sanitize`.
+    - `cmake --preset dev`
+    - `cmake --build --preset dev --parallel`
+    - `ctest --preset dev`
+      Use `ci-fast`, `ci-messaging`, `ci-sanitize`, or `release` presets as needed.
       See the [native verification interface](../verification/native-verification.md).
-    - `cmake --preset dev-debug`
-    - `cmake --build --preset dev-debug --parallel`
-    - `ctest --preset dev-debug`
 
 If the change spans both Java and native code, validate both sides before closing the task.
 
@@ -474,40 +346,3 @@ Whenever paths, behavior, or boundaries change, update the documentation in the 
 - Update docs/reference/runtime-configuration.md when configuration keys or defaults change.
 - Update docs/development/dependencies.md when build or dependency expectations change.
 - Keep file and folder names consistent across docs and the actual repository layout.
-
-## 7. Delivery Checklist
-
-Before you consider a task done, confirm all of the following:
-
-- The acceptance criteria are met.
-- The applicable focused checks and complete test suites pass.
-- Static analysis passes for Java changes.
-- Documentation matches the actual implementation.
-- Any new file or folder names are reflected in docs and build files.
-- Follow-up work is explicitly recorded if it was intentionally deferred.
-- The handoff records any limits the user set on diagnosis, validation, staging, or committing.
-- The final diff is consistent with the requested change. For code changes, check for unexplained
-  literals, shared mutable state, overgrown adapters, and unresolved design risks.
-
-## 8. Practical Default Sequence
-
-Use the linked sections in order. Apply the steps for the type of change.
-
-1. [Start with the request](#1-start-with-the-request) and [design the smallest safe slice](#2-design-the-smallest-safe-slice).
-2. [Write tests before production code](#3-write-tests-before-production-code) and [implement using repo conventions](#4-implement-using-repo-conventions).
-3. [Validate in the right order](#5-validate-in-the-right-order).
-4. [Keep documentation in sync](#6-keep-documentation-in-sync) and [complete the delivery checklist](#7-delivery-checklist).
-
-## 9. When To Escalate Design Work
-
-Pause and do a deeper design pass when the change involves:
-
-- A new service boundary.
-- A new event stream or topic.
-- Cross-service consistency or idempotency.
-- Retry, circuit breaking, or bulkheading.
-- Read-model projections or caching.
-- New configuration surfaces or environment-specific behavior.
-- A change that would cause shotgun surgery across many files.
-
-In those cases, prefer a short design note or implementation plan before coding.

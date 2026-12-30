@@ -28,9 +28,9 @@ lifecycle event, publishing a snapshot, or updating a projection from an inbox e
 The method must be invoked through the Spring-managed proxy. Do not rely on self-invocation to
 activate a transaction or different propagation behavior.
 
-### Matching Event consumers (target refactoring, not yet implemented)
+### Matching Event consumers
 
-Account, Persistence, Gateway and Query must require the existing Verified
+Account, Trade Ledger, Gateway and Trading Query must require the existing Verified
 Matching Read Authority for every Matching event application and checkpoint
 advance. Remove raw application/store/listener entry points, nullable authority
 branches and their exclusive dense-offset assumptions and tests. Preserve
@@ -40,17 +40,25 @@ PostgreSQL commit before synchronous Kafka acknowledgment. An uncertain
 acknowledgment after a committed transaction is not a business quarantine.
 Account lifecycle delivery is a separate contract.
 
-Use native Spring Kafka retry, seek, partition pause/resume and lifecycle
-mechanisms where they preserve the existing critical-consumer contract.
-Retain partition-specific recovery: a quarantined partition blocks its own
-unprocessed events while healthy partitions remain eligible to process
-accepted events. Retain durable quarantine and its independent Gateway
-observation; no skipping, acknowledgment of a failed record, automatic
-quarantine clearance or automatic market reopening. Container stopping is
-reserved for failures requiring loss of read authority or wider fail-closed
-handling, not a replacement for partition quarantine. Prefer minimal manual
-recovery without a new operator API. Verify the exact native retry and
-recovery integration before deleting custom mechanisms.
+Account's verified final Matching Event application owns the single inbox claim,
+both legs, reservation and authority mutations, reservation/capacity outbox events
+and verified progress. Fill/release participate in that transaction; they do not
+open independent transactions or maintain per-leg deduplication identities.
+
+Account, Trade Ledger and Gateway retain bounded same-offset business retry
+and durable partition quarantine in the existing critical delivery policy.
+Use the native Kafka consumer's checked backward seek before immediate
+partition pause, with the same-poll guard for already fetched records.
+Healthy partitions remain eligible to process accepted events.
+Preserve independent Gateway observation of durable quarantine. The pinned
+Spring Kafka 4.2.1 DefaultErrorHandler recovery path can skip a successfully
+recovered record even when commitRecovered is false, and SeekUtils logs seek
+failures without propagating them. It is not a qualified replacement.
+Use the native container-stopping error handler for failed quarantine
+persistence, failed seek or pause, lost read authority, and uncertain ACK.
+Manual repair requires a stopped runtime, an authorized exact durable
+quarantine transition and fresh verified assignment from the unchanged
+PostgreSQL checkpoint. No automatic clearance or market reopening.
 
 ## TP-3 — Narrow Programmatic Transactions
 
@@ -153,7 +161,7 @@ business responsibility.
 
 The numbered phase criteria below preserve their original program scope.
 ADR-0018 later retires the legacy Market Data Projection/Outbox/Streamer
-pipeline from the accepted target. Unified Market Data directly consumes
+pipeline from the accepted target. Market Data directly consumes
 `matching.events` and commits its PostgreSQL source-backed projection before
 the Kafka acknowledgment. Do not apply the former Phase 5 Market Snapshot
 Outbox requirement to that new source path. Existing Risk/Account critical
@@ -171,13 +179,11 @@ deterministic existing-result or new-version behavior.
 
 ### Phase 6 — Reservation, Lifecycle Processing, and Inbox
 
-Each public account reservation or event-processing operation owns the outcome:
-inbox state, account and reservation mutation, version, sequence, lifecycle result, account outbox
-record, and inbox completion. Decode and statically validate outside; duplicate checks, account load
-and concurrency enforcement, available-balance or position validation, mutation, sequence checks,
-outbox, and inbox completion inside. Insufficient funds may atomically commit a durable rejection
-without a reservation. Infrastructure failure leaves the event retryable; per-account database
-concurrency prevents duplicate mutation.
+Reservation admission owns request identity, account locking, available-authority checks,
+the durable reservation decision and required outbox events in one transaction.
+Equivalent retries return the stored decision; conflicting request facts fail closed.
+Insufficient authority commits a durable rejection without reserving funds or positions.
+Verified Matching Event processing owns settlement and release as specified in Phase 11.
 
 ### Phase 7 — Order Admission and Outbox
 
@@ -195,11 +201,12 @@ recovery policy linked at the top of this document.
 
 ### Phase 11 — Account Lifecycle Integration and Outbox
 
-Each public account lifecycle processor owns inbox state, account and reservation settlement or
-release, account version, aggregate sequence, lifecycle outcome, outbox record, and inbox completion
-as one local outcome. Duplicate events reproduce the stored result; sequence gaps are quarantined
-without advancing state; database or outbox failure leaves the event retryable. Per-account locking,
-versioning, or conditional updates prevents double settlement or release.
+One verified Matching Event transaction claims the exact event identity and raw fingerprint,
+applies all effects, updates account and reservation versions, writes required reservation and
+capacity outbox records, and advances verified source progress. Exact duplicates advance only
+verified progress; conflicting payloads or unverified source order fail closed. Failure rolls back
+both legs and leaves the event retryable. Account locking and conditional version updates protect
+settlement and release.
 
 ### Phase 12 — Projection Processing and Inbox
 

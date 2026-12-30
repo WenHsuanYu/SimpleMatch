@@ -7,53 +7,31 @@ unit with its real compiler flags and vcpkg include directories.
 
 ## Google style and clang-tidy checks
 
-The root `.clang-format` uses `BasedOnStyle: Google` for C++ formatting, with
-`ColumnLimit: 0` explicitly disabling column-width restrictions.
+The root [`.clang-format`](../../.clang-format) owns the Google formatting policy.
 Formatting is a separate operation from clang-tidy. This policy does not
 reformat existing Native sources or add a repository-wide formatting gate.
 
-The root `.clang-tidy` enables the following broad check families, with
-explicit exclusions for non-target platforms, duplicate aliases and selected
-style/design refactorings:
+The root [`.clang-tidy`](../../.clang-tidy) and
+[test configuration](../../matching-engine/tests/.clang-tidy) own the enabled
+checks, exclusions, thresholds and scope. [ADR-0021](../adr/0021-native-clang-tidy-baseline.md)
+defines the selection rationale and strict-by-default policy. Overlapping
+diagnostics are not independent defects.
 
-- `clang-analyzer-*`
-- `bugprone-*`
-- `modernize-*`
-- `performance-*`
-- `readability-*`
-- `cppcoreguidelines-*`
-- `misc-*`
-- `concurrency-*`
+Treat `readability-function-size` thresholds as design feedback. Review the
+actual cause at the appropriate architectural, module or function boundary;
+exceeding a threshold does not by itself justify extracting a function.
 
-The policy also selects specific Google and portability checks, retains
-Google-style leading return types and consolidates CERT ERR33-C return-value
-coverage into `bugprone-unused-return-value`. The effective set depends on
-the configured LLVM release; overlapping diagnostics are not independent defects.
-See [ADR-0021](../adr/0021-native-clang-tidy-baseline.md).
-
-`readability-function-size` is enabled for the Native sources with limits of
-200 lines, 120 statements, 10 branches, nesting depth 4, 20 local variables,
-and 4 parameters. Exceeding a limit produces a diagnostic for review; it does
-not by itself establish that extracting a function would improve the design.
-
-Direct clang-tidy invocations and CMake reports use advisory severity
-(`WarningsAsErrors: '-*'`). The developer's risk-based acceptance in
-[#210](https://github.com/WenHsuanYu/SimpleMatch/issues/210) governs both.
-An optional explicit `--warnings-as-errors='*'` invocation promotes
-diagnostics to errors for investigation; its exit code is not a separate
-acceptance gate.
-`matching-engine/tests/.clang-tidy` inherits the root policy, except that
-`readability-function-cognitive-complexity` is excluded for test,
-benchmark and fixture translation units. GTest macro expansion and
-independent regression oracles can inflate that metric; reviewers still
-assess test readability and regression value. Production translation
-units retain the root threshold of 25. Both scopes retain all other
-checks and inherit advisory severity. Do not pass a root-only
-`--config-file` when relying on inheritance. The CMake report
-target explicitly passes `-warnings-as-errors=-*` so local
-reports remain **advisory-only** without disabling enabled checks. Compiler
-errors and tool failures still fail. Formatting remains separate:
-clang-tidy uses `FormatStyle: none`; the Google formatting preset is unchanged.
+Direct clang-tidy invocations and CMake reports use the root
+`WarningsAsErrors: '*'` policy. After source review, only explicitly
+owner-approved individual checks may be excluded from error promotion in
+`WarningsAsErrors`. They remain enabled and emit warnings. Record approval,
+rationale and validation under the [static-analysis change policy](../agents/static-analysis-changes.md).
+Do not globally override severity to obtain a successful report.
+The test-only cognitive-complexity and function-size exclusions preserve
+independent regression oracles. The root excludes the template virtual-member
+portability check under ADR-0021. Production complexity thresholds remain
+enabled; do not pass a root-only `--config-file` when relying on inheritance.
+Compiler errors and tool failures still fail. Formatting remains separate.
 
 ## Reproducing the report
 
@@ -61,13 +39,13 @@ Use the existing vcpkg root and the opt-in native preset:
 
 ```sh
 export VCPKG_ROOT=/path/to/vcpkg
-cmake --preset clang-tidy-report
-cmake --build --preset clang-tidy-report --parallel 2
+cmake --preset clang-tidy
+cmake --build --preset clang-tidy --parallel 2
 ```
 
 The build preset explicitly targets `simplematch_clang_tidy_report`;
-the target is not part of `ALL`, `CTest`, or `nativeTest`.
-The target builds its Native prerequisites and invokes `run-clang-tidy`
+the target is not part of `ALL` or `CTest`.
+The target depends only on `simplematch_proto_headers` (it never compiles or links binaries) and invokes `run-clang-tidy`
 against the compilation database. It analyzes handwritten
 `matching-engine/src/*.cpp`, `matching-engine/tests/*.cpp`, and the
 project-owned headers included by those files. Generated protobuf
@@ -75,23 +53,11 @@ project-owned headers included by those files. Generated protobuf
 The analyzer presets disable unused C++20 module dependency scanning.
 With local GCC 15 and CMake 4.4, that scanner adds GCC-specific
 `-fdeps-format`, `-fmodule-mapper`, and `-fmodules-ts` arguments
-which clang-tidy 21 cannot parse. This toggle changes only the
-analysis presets; the ordinary Native presets retain their defaults.
+which clang-tidy 21 cannot parse. `CMAKE_CXX_SCAN_FOR_MODULES=OFF` is set globally in `CMakeLists.txt`.
 
-To include the optional Kafka/messaging Native targets, configure and
-build the dedicated full preset instead:
-
-```sh
-cmake --preset full-clang-tidy-report
-cmake --build --preset full-clang-tidy-report --parallel 2
-```
-
-This second preset is available for fuller coverage. Its dependencies
-are wider than the ordinary `clang-tidy-report` preset.
-
-Use native LLVM 21.1.8 and its matching upstream `run-clang-tidy` from
-the installed toolchain. CMake rejects a missing tool or any other
-clang-tidy version, regardless of older cached version expectations.
+Use the native LLVM version via `find_program` (`clang-tidy-21` or `clang-tidy`)
+and its matching upstream `run-clang-tidy`. CMake rejects a missing tool (no version-mismatch check is enforced).
+or a clang-tidy version mismatch.
 Select the installed executable and runner with
 `SIMPLEMATCH_CLANG_TIDY_EXECUTABLE` and
 `SIMPLEMATCH_RUN_CLANG_TIDY_EXECUTABLE` if an older path is cached.
@@ -101,8 +67,8 @@ You can inspect the configuration and Google formatting without
 changing source files:
 
 ```sh
-clang-tidy --verify-config -p out/build/clang-tidy-report matching-engine/src/input_offset_ledger.cpp
-clang-tidy --list-checks -p out/build/clang-tidy-report matching-engine/src/input_offset_ledger.cpp
+clang-tidy --verify-config -p out/build/clang-tidy matching-engine/src/input_offset_ledger.cpp
+clang-tidy --list-checks -p out/build/clang-tidy matching-engine/src/input_offset_ledger.cpp
 clang-format --style=file matching-engine/src/input_offset_ledger.cpp
 ```
 
@@ -111,16 +77,13 @@ codebase. Isolate deliberate formatting changes from business logic
 changes, and review runtime/hot-path allocation, ABI, FIX/Kafka and
 protobuf contract effects before adopting automated fixes.
 
-For a narrow `clang-tidy -fix` batch, first capture the current source
-hashes and export the proposed replacements without editing files.
-Check each replacement destination, including included headers. Select
-the smallest owned source and check set that preserves required behavior.
-Use a compilation database whose generated protobuf headers and other
-build prerequisites are available. A configured but unbuilt directory
-does not meet this condition. Do not use `-fix-errors` to bypass parsing
-failures. After each accepted batch, inspect the diff and run the focused
-checks, source-aligned build and relevant CTest suites. Keep unresolved
-advisory findings explicit rather than suppressing entire check families.
+For a narrow `clang-tidy -fix` batch, capture source identity and review
+exported replacements before editing, including destinations in shared headers.
+Limit the batch to the smallest owned source and check set.
+Use a compilation database with built prerequisites, including generated protobuf
+headers; do not bypass parsing failures with `-fix-errors`. Review the diff and
+verify each accepted batch with the source-aligned build and relevant CTest suites.
+Keep unresolved findings explicit rather than suppressing checks.
 In particular, do not add implementation-only `<bits/...>` headers just
 because `misc-include-cleaner` proposes them for standard-library literals
 or POSIX structures. Keep supported public providers such as `<chrono>` and
@@ -173,8 +136,8 @@ database remain unchanged through analysis. Retain the
 approved families and at least 300 checks. The ordinary preset is not
 full messaging coverage. Use native Git, compilation database, LLVM check
 lists, diagnostics and exit status rather than a permanent CI report parser.
-Incomplete coverage or compiler/tool failure is not an analysis PASS.
-Warnings require risk disposition, not a zero-warning count. Individually
+Incomplete coverage, compiler/tool failure or an error diagnostic is not an
+analysis PASS. Approved warning exceptions still require risk disposition. Individually
 review confirmed or plausible high-impact correctness, lifetime, memory,
 ownership, concurrency and failure-contract findings. Fix confirmed material
 defects with applicable regression evidence; unresolved unaccepted high-impact

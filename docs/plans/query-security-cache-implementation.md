@@ -1,6 +1,6 @@
-# Query security implementation plan
+# Trading Query security implementation plan
 
-Future external transport, production authorization lifecycle and account-data design require separate approval. The current application and R18/R19 contracts are in the [Query overview](../../services/docs/query-service/README.md); the [external security specification](../../services/docs/query-service/security-external-access-spec.md) and [open decisions](../../services/docs/query-service/security-decision-register.md) govern future work.
+Future external transport, production authorization lifecycle and account-data design require separate approval. The current application and R18/R19 contracts are in the [Trading Query overview](../../services/docs/trading-query/README.md); the [external security specification](../../services/docs/trading-query/security-external-access-spec.md) and [open decisions](../../services/docs/trading-query/security-decision-register.md) govern future work.
 
 ## Authorized reads and minimal business freshness
 

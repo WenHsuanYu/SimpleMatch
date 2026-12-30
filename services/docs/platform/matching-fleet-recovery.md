@@ -3,70 +3,61 @@
 This runbook applies to one fixed Phase 1 Matching partition. It preserves the rule that
 `matching-N` owns only partition `N`; no operator action may reroute an instrument, add an intraday
 order book, or let another ordinal consume that partition.
+It describes the [ADR-0023](../../../docs/adr/0023-native-matching-lifecycle-and-kafka-recovery.md)
+target; R03 and complete Local deployment acceptance remain pending.
 
 ## Preconditions
 
-The operator first pauses new orders through the Gateway operational boundary. Cancels remain
-durably accepted according to the Gateway state policy, but they wait in `matching.commands` until
-the affected partition returns. Confirm the approved artifact identity and trading-session ID before
-starting recovery.
+Confirm the approved artifact identity and trading-session ID before starting recovery.
+Observe Gateway admission and critical dependency readiness. Healthy owner replacement alone
+does not revoke OPEN. Unsafe or stale readiness follows the existing pause/interruption policy.
+An operator may explicitly pause new orders when needed; cancels follow the Gateway state policy
+and durably journaled commands wait for the affected partition to return.
 
-The target cluster must support the StatefulSet pod-index label and use a CSI StorageClass that
-enforces `ReadWriteOncePod`. A matching pod is Ready only after it has the correct ordinal, PVC,
-artifact, Lease permit, replay state, and acceptable Kafka catch-up position.
+The target cluster must support the StatefulSet pod-index label. A Matching Pod is Ready
+only after it has the correct ordinal, artifact, verified recovery and acceptable
+Kafka catch-up position. Matching has no local durable recovery locator.
 
 ## Normal restart
 
-1. Record the affected ordinal, Pod UID, Lease name, artifact identity, trading-session ID, and
-   latest committed Kafka offset.
-2. Use a normal deletion or rollout action for `matching-N`; preserve its PVC and its named Lease.
-   Do not change the StatefulSet replica count or partition mapping.
-3. Wait for the replacement Pod with the same ordinal to attach its own `matching-baseline-N` PVC.
-4. Wait for controlled release by the previous owner and conditional acquisition by the replacement
-   with its own Pod UID, process incarnation, partition, and the approved trading session.
-   The native permit is initially denied and cannot
-   poll, replay, match, publish, or report Ready before this step.
-5. The replacement replays from the retained Open Barrier through the committed boundary, then
-   catches up normally. Its readiness command succeeds only after the permit and recovery gate are
-   valid.
-6. Verify all five owners in the actual selected topology. Recovery never reopens the market automatically.
-   The operator performs the Gateway `open` command only after all owners pass readiness checks.
+1. Record the affected ordinal, Pod UID, container incarnation, artifact identity, trading-session ID, and
+   verified Kafka source identity and stable committed-next offset in `matching-partition-consumer`.
+2. Use a normal deletion or rollout action for `matching-N`; preserve durable dependency data.
+   Do not change the StatefulSet replica count or partition mapping. SIGTERM stops intake and
+   readiness and terminates resources; committing pending commands is not required for exit.
+   This does not perform Trading Session Close.
+3. Wait for normal StatefulSet/Kubelet replacement at the same ordinal. Do not bypass the
+   normal lifecycle if predecessor termination is unknown.
+4. The replacement initializes transactions, verifies pinned source topology and
+   session/artifact/routing/image/schema identities, the stable committed-next offset C
+   and retained offset-zero Open Barrier for C > 0, and replays [0,C) without republishing
+   historical outputs. It restores contiguous local completion, seeks to C and verifies the
+   stable boundary again before catching up normally. Explicit C = 0 awaits the Open Barrier;
+   missing or invalid offsets or retained history fail closed. Its readiness command succeeds
+   only after recovery and the Open Barrier are valid.
+5. Verify all owners and business readiness in the actual selected topology. If admission
+   stayed OPEN, there is no reopen action. After actual pause/interruption or Gateway restart,
+   only an explicit Gateway `open` after authoritative reconciliation and readiness may reopen.
 
-**Ownership recovery:** Elapsed Lease time is never authority for takeover.
-If a Lease remains held, recovery requires attested termination of the
-previous process incarnation within the same Pod before conditional acquisition.
-When this evidence is unavailable, the replacement remains `NOT_READY`.
-Keep Gateway admission fail-closed and preserve Lease and Pod/container
-identity evidence. Do not force-delete the old Pod, Lease or PVC to bypass it.
-
-## Lease uncertainty
-
-The Lease adapter uses `MATCHING_LEASE_RENEW_INTERVAL_SECONDS` (two seconds in
-the checked-in StatefulSet and as the Native default). If it cannot confirm
-renewal, it reports uncertainty immediately. Once five seconds have elapsed
-since its last successful Lease confirmation on the monotonic clock, it
-self-fences the local runtime: direct Kafka polling,
-replay, the single-writer core, publication, and readiness stop. Pending commands and cancellations
-remain retained in Kafka. A late renewal cannot resume a self-fenced process; it must be restarted
-and acquire a fresh permit.
+SIGKILL, fencing and uncertain transaction outcomes use the same next-process recovery.
+A terminal process never reinitializes its producer or resumes intake/publication; native
+restart/backoff replaces it. Reverse fencing is acceptable only if data safety holds.
+No bounded recovery time or arbitrary delayed-RPC safety is established.
 
 ## Prohibited force recovery
 
 Do not use `kubectl delete pod matching-N --force --grace-period=0` as a normal restart operation.
-Do not delete the ordinal PVC or its Lease to accelerate replacement. Those actions can allow an old
-process to continue while a replacement begins, defeating cooperative fencing. If a node is
-unreachable, use the cluster provider's node-isolation and control-plane recovery procedure, keep
-new orders paused, and preserve the ownership evidence. Elapsed time alone
-does not authorize replacement acquisition.
+Do not remove the Node object or apply out-of-service fencing while the predecessor may still
+be alive. If a node is unreachable, use the cluster provider's node-isolation and control-plane
+recovery procedure, keep admission fail-closed when readiness is unsafe, and preserve
+Pod/container identity evidence. Elapsed time alone does not authorize takeover.
 
 ## Worker loss and local storage limitation
 
-A same-ordinal Pod restart is **not** cross-worker storage failover.
-Kind's `local-path` PV is bound to its original worker through
-`nodeAffinity`; Kubernetes does not replicate its bytes or reassign that
-affinity when the worker disappears. The accepted target's CSI/RWOP
-preconditions are not established merely by a successful local-path smoke
-run. A future isolated worker-drain, restart or permanent-removal acceptance
-must observe the actual Pod/Lease, PV/PVC affinity and durable Kafka source
-before any replacement or trading reopen. No cross-node durable failover PASS
-is claimed.
+Matching needs no local recovery volume, but a same-ordinal Pod restart is **not**
+cross-worker durable failover. Required dependency volumes using Kind's `local-path`
+PV remain bound to their original workers through `nodeAffinity`; Kubernetes does
+not replicate their bytes or reassign that affinity when a worker disappears.
+A future isolated worker-drain, restart or permanent-removal acceptance must observe
+actual Pod/container identities, relevant dependency PV/PVC affinity and the durable Kafka
+source before trading reopens. No cross-node durable failover PASS is claimed.

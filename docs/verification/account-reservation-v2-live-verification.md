@@ -31,7 +31,7 @@ Run these commands from the repository root:
 
 ```bash
 GRADLE_USER_HOME=/tmp/simplematch-gradle-home ./gradlew --no-daemon \
-  :services:risk-service:test \
+  :tests:e2e:test \
   --tests 'com.simplematch.riskservice.admission.AccountReservationSagaRecoveryIntegrationTest' \
   --tests 'com.simplematch.riskservice.admission.GrpcAccountReservationClientAccountIdentityTest'
 
@@ -59,7 +59,7 @@ Run the focused scenario from the repository root:
 
 ```bash
 GRADLE_USER_HOME=/tmp/simplematch-gradle-home ./gradlew --no-daemon \
-  :services:risk-service:test \
+  :tests:e2e:test \
   --tests 'com.simplematch.riskservice.admission.AccountReservationSagaRecoveryIntegrationTest'
 ```
 
@@ -83,7 +83,7 @@ Replace only environment-owned placeholders in a disposable promotion overlay. D
 credentials, private keys, DSNs, registry values, or real endpoint CIDRs.
 
 ```bash
-./gradlew :tools:kubernetes-tests:manifestTest
+./gradlew :tests:kubernetes:manifestTest
 kubectl config current-context
 kubectl auth can-i get secrets -n "$SIMPLEMATCH_NAMESPACE"
 ```

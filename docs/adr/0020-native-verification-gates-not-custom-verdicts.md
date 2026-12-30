@@ -16,9 +16,9 @@ separate report or metadata file.
 The ordinary developer Local entry point requires no custom Gradle `-P`
 inputs; exceptional verification should require at most two manually supplied
 values. Necessary toolchain setup, runtime preflight and ownership proofs
-remain mandatory. The messaging-enabled Native tests obtain their isolated
-Kafka and Lease fixtures from CTest's native fixture lifecycle without operator
-configuration or an additional bespoke verdict interface.
+remain mandatory. Under ADR-0023, the messaging-enabled Native tests obtain
+their isolated Kafka fixture from CTest's native fixture lifecycle without
+operator configuration or an additional bespoke verdict interface.
 
 ### Accepted refinement
 
@@ -98,27 +98,27 @@ Native JSON protocol data may be consumed directly without a report file.
 ## Current verification ownership
 
 - Select the required Java owners using native `test` and `check`, the concrete
-  `:tools:kubernetes-tests:manifestTest`, `nativeTest`, database authority tests,
-  `verifyOutboxPublicationAndRecovery` and `:tools:kubernetes-tests:kubernetesTest`
+  `:tests:kubernetes:manifestTest`, native CMake/CTest, database authority tests,
+  `verifyOutboxPublicationAndRecovery` and `:tests:kubernetes:kubernetesTest`
   at the owning ticket or Spec's decisive seam. Formal acceptance
   requires clean committed and stable source, all required assertions and
   successful run-owned cleanup. Operators enforce source stability and
   serialize fixed-tag runs on a shared Docker daemon without an OS lease. See the
   [Local runbook](../verification/local-production-like-certification.md).
-- `nativeTest` invokes native CMake/CTest with no-tests failure and writes
+- Native verification invokes CMake/CTest directly (no root `nativeTest` Gradle task) and writes
   native JUnit evidence. Native labels select the approved artifact and Kafka
-  scopes. CTest schedules setup/required/cleanup for the seven real Broker and
-  Lease witnesses, with `RESOURCE_LOCK` for their shared topics. Setup and
+  scopes. CTest schedules setup/required/cleanup for the real Broker witnesses,
+  with `RESOURCE_LOCK` for their shared topics. Setup and
   cleanup failures propagate through CTest; unrelated tests may execute in
-  parallel. No custom skip-count monitor. The temporary Lease API cluster is
-  distinct from business acceptance and must not overlap its Kind lifecycle.
+  parallel. No custom skip-count monitor. Serialize the isolated Native
+  broker fixture and business acceptance on the shared Docker daemon.
 - Hosted GitHub Actions retains its independent, focused test owners rather
   than claiming complete-Local certification. Workflow failure propagates
   from actual verification tasks. See [Focused CI](../verification/focused-ci-contract.md).
 - CDC test owners assert outbox/Kafka/Connect results directly; final success
   and failure report JSON files are not acceptance authority.
   See [CDC verification](../verification/cdc-publication-verification.md).
-- Kubernetes Risk, critical consumer, Query, Unified and FIX scenarios retain
+- Kubernetes Risk, critical consumer, Trading Query, Market Data and FIX scenarios retain
   their actual JDBC/Kafka/gRPC/HTTP/FIX/domain assertions in the selected
   JUnit owners; success-only field snapshots are not required to determine
   acceptance. Any generated JSON file for observations or hand-off requires owner approval.
@@ -173,7 +173,7 @@ Preserve the
 per-owner runtime/migrator identities, mTLS, source generation and
 bootstrap/migration/grant requirements in
 [ADR-0019](0019-postgresql-bootstrap-role-and-schema-ownership.md).
-The Unified source oracle must independently verify provenance and durable
+The Market Data source oracle must independently verify provenance and durable
 checkpoints.
 Do not bypass preflight guards, narrow required test selection, or claim a
 full Local PASS from focused tests. The current L0–L3 policy does not

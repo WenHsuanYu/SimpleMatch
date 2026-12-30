@@ -6,7 +6,7 @@ with operating rules in the [PMD reference](../reference/pmd-quality-policy.md).
 
 ## Decision
 
-Apply pinned PMD 7.24.0 to all project-owned handwritten Java in configured
+Apply pinned PMD 7.30.0 to all project-owned handwritten Java in configured
 main, test, and test-fixtures source sets. Exclude generated and third-party
 code by source ownership, not by broad package-name exemptions. Run the
 blocking `check -x test` Gradle lifecycle and per-module quality gates.
@@ -21,7 +21,7 @@ Do not assume an enumerated rule count: category contents are version-dependent.
 The Gradle minimum priority is 2, with priority 1–2 findings blocking.
 
 PMD's `ExcessiveParameterList`, `MutableStaticState`, and
-`AssignmentToNonFinalStatic` have default priority 3 in PMD 7.24.0 and
+`AssignmentToNonFinalStatic` have default priority 3 in PMD 7.30.0 and
 are not evaluated at the approved priority-2 threshold. Parameter safety
 and mutable-state ownership remain design-review concerns. Do not add a
 parallel parameter-count gate or elevate individual rules without separate

@@ -1,6 +1,11 @@
 # Establish Matching command tracking before writer visibility
 
-Status: accepted design; implementation separately authorized.
+Status: **04B implemented** (tracking established before `input_ring_` submission in `PartitionReplayCoordinator::admit_distinct`); **04A deferred** (`CommandSession` refactor not implemented).
+
+ADR-0023 supersedes the cross-process Lease permission contract and final
+permission snapshot described below. Preserve tracking before writer visibility,
+local terminal admission guards, atomic Kafka publication and the single-writer
+invariant; do not replace the retired permission mechanism.
 
 ## Context and decision
 
@@ -33,7 +38,7 @@ terminal, not an ordinary retry.
 ## Consequences and boundaries
 
 This decision supplements [ADR 0009](0009-kafka-journaled-lmax-matching.md) and preserves
-[ADR 0011](0011-native-disruptor-sequencing.md). The local acceptance invariant is not Kafka
+[ADR 0024](0024-native-disruptor-sequencing.md). The local acceptance invariant is not Kafka
 durability, atomic Matching publication, or strict P0 ownership. It does not supersede
 [ADR 0010](0010-fixed-matching-fleet-and-admission.md) or
 [ADR 0012](0012-atomic-kafka-publication-with-downstream-convergence.md).

@@ -9,7 +9,7 @@ SimpleMatch 是 Java 與 C++ 共存的 monorepo，處理現金股票的 FIX 訂�
 1. **Gateway 接住外部請求。** `quickfix-gateway` 負責 FIX session、輸入正規化、gateway-local validation、有效輸入的 durable intent，以及對外 FIX 回應，再同步呼叫 Risk Admission。
 2. **Risk 與 Account 各自作出所屬決定。** `risk-service` 擁有 admission identity、可恢復的接受／拒絕結果與可靠命令發布；`account-service` 擁有額度、部位和 reservation，並在自己的交易中維持不變量。Risk 不能直接接管 Account 的狀態。
 3. **被接受的命令進入有序 Matching 路徑。** Matching 依固定 partition ownership 處理命令、維護 order book 並產生確定性的結果。目標流程中的第一個成功 acknowledgment 代表 durable admission；成交結果會由後續非同步事件傳回。
-4. **下游各自處理事件。** Account、Persistence 與 Gateway 負責各自的永久效果及冪等處理；Query 與 Unified Market Data 提供可重建的讀取或串流視圖。這些讀取視圖不取得下單或帳務的決策權。ADR-0018 已接受五個 Matching owner 和 UMD，跨環境實作及完整認證仍須另外驗證。
+4. **下游各自處理事件。** Account、Trade Ledger 與 Gateway 負責各自的永久效果及冪等處理；Trading Query 與 Market Data 提供可重建的讀取或串流視圖。這些讀取視圖不取得下單或帳務的決策權。ADR-0018 已接受五個 Matching owner 和 MDS，跨環境實作及完整認證仍須另外驗證。
 
 這條路徑還有兩個先決條件：離線 Market Reference builder 產出已核准的每日 immutable artifact，Risk 與 Matching 載入相同 bytes；Gateway 內的 Operational Coordination 綜合各 owner 的狀態決定 admission 是否可開啟，恢復不會自動重新開放。這些責任邊界與完整的 identity、retry、replay 規則都在 [CONTEXT.md](../../CONTEXT.md)，更精確的跨服務時序見 [system boundaries](../../services/docs/architecture/system-boundaries.md)、[Kafka contract](../../services/docs/contracts/kafka-events.md) 和 [consistency/recovery policy](../../services/docs/platform/consistency-recovery-identity-and-errors.md)。
 
@@ -23,8 +23,8 @@ SimpleMatch 是 Java 與 C++ 共存的 monorepo，處理現金股票的 FIX 訂�
 | Admission、risk decision、accepted command 發布 | `services/risk-service/` | [Risk 規格](../../services/risk-service/docs/README.md) |
 | 額度、部位、reservation 與 fill application | `services/account-service/` | [Account 規格](../../services/account-service/docs/README.md) |
 | 確定性撮合、partition ownership 與 replay | `matching-engine/` | [Matching ingress and recovery](../../services/docs/architecture/matching-ingress.md) |
-| 永久交易紀錄、critical inbox 與投影 | `services/persistence/` | [Persistence 規格](../../services/persistence/docs/README.md) |
-| 可重建的查詢視圖與讀取 API | `services/query-service/` | [Query 規格](../../services/docs/query-service/README.md) |
+| 永久交易紀錄、critical inbox 與投影 | `services/trade-ledger/` | [Trade Ledger 規格](../../services/trade-ledger/docs/README.md) |
+| 可重建的查詢視圖與讀取 API | `services/trading-query/` | [Trading Query 規格](../../services/docs/trading-query/README.md) |
 | 每日 Market Reference artifact | `tools/market-reference-builder/`、`shared-java/market-reference-contract/` | [Builder 使用指南](../../config/market-reference/README.md)、[artifact contract](../reference/market-reference-artifact-contract.md) |
 | 跨服務 protocol 與 wire contract | `proto/`、`shared-java/` | [Contracts 索引](../../services/docs/contracts/README.md) |
 

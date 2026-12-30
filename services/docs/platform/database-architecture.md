@@ -14,11 +14,17 @@ data merely because both schemas are hosted by the same PostgreSQL deployment.
 |--------------------|--------------------|------------------------------------------------------------------------|
 | `risk-service`     | `risk_service`     | Durable admissions, risk decisions, and outbox records                 |
 | `account-service`  | `account_service`  | Limits, positions, and reservations                                    |
-| `persistence`      | `persistence`      | Execution, order, and audit projections                                |
-| `query-service`    | `query_service`    | Rebuildable order, execution, Account summary, and active-reference reads |
-| Unified Market Data | `unified_market_data` | Committed source-backed order books, inbox, partition checkpoints, generations, and snapshots |
-| `matching-engine`  | `matching_engine`  | Reserved for a PostgreSQL-owned journal or outbox if one is introduced |
+| `trade-ledger`     | `persistence`      | Execution, order, and audit projections                                |
+| `trading-query`    | `query_service`    | Durable order, execution, Account summary, and active-reference reads |
+| Market Data | `market_data` | Committed source-backed order books, inbox, partition checkpoints, generations, and snapshots |
+| `matching-engine`  | `matching_engine`  | Reserved name for a PostgreSQL-owned journal or outbox (not created by `bootstrap.sql`) |
 | `quickfix-gateway` | `quickfix_gateway` | Durable FIX sessions, MessageStore, final-event delivery state, and operator audit |
+
+Trade Ledger and Trading Query retain the existing `persistence` and `query_service` schemas,
+their PostgreSQL principals and Flyway history, and their Kafka groups
+(`persistence-matching-events`, `query-service-matching-events`, `query-service-account-lifecycle`).
+These are durable identities, independent of the application and migration directory names.
+The Gateway operational API and audit reason codes retain the existing `PERSISTENCE` identifier.
 
 The Matching reserved entry does not require active business tables.
 QuickFIX already owns PostgreSQL state: its fresh Gateway Flyway V1 creates
@@ -58,7 +64,7 @@ authorization and cross-service runtime convergence require separate evidence.
 When Risk or Account publishes a critical integration event, its outbox is in the same owner schema
 and transaction as the business state. A separately authenticated Debezium connector uses a
 pre-created named publication. Runtime principals must not own tables or modify past Outbox rows.
-Unified Market Data is different: it consumes `matching.events` directly and persists the
+Market Data is different: it consumes `matching.events` directly and persists the
 committed snapshot without a second Market Data outbox or connector.
 
 ## Operational implications

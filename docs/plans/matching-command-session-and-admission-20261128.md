@@ -4,6 +4,15 @@
 架構決策見 [ADR 0014](../adr/0014-matching-command-tracking-before-publication.md)。
 領域術語見 [GLOSSARY.md](../../GLOSSARY.md) 與 [CONTEXT.md](../../CONTEXT.md)。
 
+後續 [ADR-0023](../adr/0023-native-matching-lifecycle-and-kafka-recovery.md) 取代
+本設計的 PVC schema、locator、recovery anchor discovery 與 Lease/self-fencing
+要求：以驗證過的
+offset-zero Open Barrier、Kafka stable committed-next C 及精確 [0,C) 重播為準。
+正常 StatefulSet/Kubelet lifecycle 與 Kafka producer fencing 取代 Lease；
+保留獨立 terminal local guards 與既有 business readiness。健康 owner replacement
+本身不撤銷 OPEN；實際 pause/interruption 或 Gateway restart 後須人工 OPEN。
+下文保留原設計記錄，不代表仍須保留 PVC、Lease 或測試專用 recovery API。
+
 ## 1. 範圍與不可變契約
 
 04A 是 behavior-preserving refactoring；04B 是獨立的 admission correctness 改善。
@@ -12,10 +21,10 @@
 
 維持 [ADR 0009](../adr/0009-kafka-journaled-lmax-matching.md)、
 [ADR 0010](../adr/0010-fixed-matching-fleet-and-admission.md)、
-[ADR 0011](../adr/0011-native-disruptor-sequencing.md) 與
+[ADR 0024](../adr/0024-native-disruptor-sequencing.md) 與
 [ADR 0012](../adr/0012-atomic-kafka-publication-with-downstream-convergence.md) 的既有邊界：
 
-- Kafka assigned partition 為權威 journal；遵守 ADR-0018 的五 owners／每 owner 400 books 及 pinned trading session identity。
+- Kafka assigned partition 為權威 journal；遵守 ADR-0022 的環境 topology 與 Artifact-derived Book count 及 pinned trading session identity。
 - 保留雙 SPSC Rings、單一 ingress producer、單一 Matching Writer、Core 的固定容量及無 I/O、無新增配置/鎖契約。
 - 保留命令級 Kafka atomic publication、contiguous completion、deterministic replay、wire bytes、event/trade identity、output ordering、PVC schema、readiness/status 與外部協定。
 - 不改 Gateway Operational Admission、Lease deadline、external-effect admission、broker fencing、
@@ -296,7 +305,7 @@ allocation exceptions 及 ACK/recovery 分別提供測試；只有具獨立 regr
 1. 保存各切片 task-start HEAD、working tree/source hashes、compiler/preset、實際 TU closure、diagnostic ledger。
    確認與其他工作不重疊，不重用過時結果，不覆寫並行 WIP。
 2. 04A characterization tests 先在基準通過；04B 先證明真實 RED，再最小修復 GREEN；不製造人工失敗。
-3. 執行 focused CTest、dev-debug、ci-fast、ci-sanitize (ASan/UBSan)、full-native-dev 與適用 selected TSan。
+3. 執行 focused CTest、dev、ci-fast、ci-sanitize (ASan/UBSan)、ci-messaging 與適用 selected TSan。
    記錄實際 PASS/FAIL/SKIP、skip 原因及 source alignment；無 broker 測試不能宣告已驗證 broker 契約。
 4. 比較等 workload 的 command/event bytes/order、allocation counts、Core/ingress latency/throughput 與 capacity。
    不以單次噪音宣告改善；報告量測環境、樣本與限制。04A 不得引入回歸；04B 只接受已批准的失敗路徑改善。

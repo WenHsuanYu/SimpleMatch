@@ -14,20 +14,20 @@ event-derived projection; they do not write the owner's database tables.
 | Canonical account identity                  | `account-service` | UUID-backed `AccountId`                           | Validated and propagated unchanged across boundaries       |
 | Account limits, positions, and reservations | `account-service` | Account state                                     | gRPC decision or a purpose-built projection                |
 | Order-book state and matching sequence      | `matching-engine` | Deterministic per-instrument matching state       | Execution events and rebuildable views                     |
-| Execution                                   | `matching-engine` | Execution result event                            | Persistence, client reporting, and Unified Market Data     |
-| Permanent trade/fill history and order projections | `persistence` | Immutable trade and both fill rows; separately rebuildable order views | Durable audit and read models; never Matching recovery |
-| Query API projections                       | `query-service`   | Query-owned rebuildable PostgreSQL read models    | Query API responses and replay                            |
-| Unified Market Data public snapshots        | Unified Market Data | Source-backed PostgreSQL Book and latest snapshots | Bounded gRPC streams                                     |
+| Execution                                   | `matching-engine` | Execution result event                            | Trade Ledger, client reporting, and Market Data     |
+| Permanent trade/fill history and order projections | `trade-ledger` | Immutable trade and both fill rows; separately rebuildable order views | Durable audit and read models; never Matching recovery |
+| Trading Query API projections                       | `trading-query`   | Trading Query-owned durable PostgreSQL read models        | Trading Query API responses and recovery                          |
+| Market Data public snapshots        | Market Data | Source-backed PostgreSQL Book and latest snapshots | Bounded gRPC streams                                     |
 
-`quickfix-gateway` owns FIX session context, client-message normalization, the ingress command WAL,
-and its local recovery-state sidecar. It does not become the authority for Risk outcomes, Account
+`quickfix-gateway` owns FIX session context, client-message normalization, transactional ingress
+intents and local outcomes. It does not become the authority for Risk outcomes, Account
 identity, account state, matching state, or execution state.
 
 ## Identity and lifecycle rules
 
 - A client order identity (`ClOrdID` / `cl_ord_id`) is preserved across the synchronous admission
   boundary. It is not silently repurposed as a database primary key or a Kafka offset.
-- FIX-facing and WAL-facing `OrderID(37)` remains `O-<ClOrdID>`. The Risk v2 boundary uses a separate
+- FIX-facing and intent-stored `OrderID(37)` remains `O-<ClOrdID>`. The Risk v2 boundary uses a separate
   deterministic opaque UUID for internal order identity so internal typing does not redefine the FIX
   protocol surface.
 - `command_id` identifies one admission attempt and is the idempotency and reconciliation identity.
@@ -51,8 +51,9 @@ that must be visible outside its owner is paired with an outbox record in the sa
 Kafka consumers may receive a record more than once, so each projection records enough identity or
 checkpoint state to make application idempotent.
 
-Risk admission is authoritative in the durable admission journal. Gateway WAL and recovery-sidecar
-state support ingress crash recovery but do not replace that Risk-owned business outcome.
+Risk admission is authoritative in the durable admission journal. Gateway transactional
+intent and outcome state support ingress crash recovery but do not replace that
+Risk-owned business outcome.
 
 ### Outbound integration-event rule
 

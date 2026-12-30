@@ -1,20 +1,20 @@
 # Deployment
 
 This document describes the accepted deployment target.
-[ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md)
+[ADR-0022](../../../docs/adr/0022-environment-topology-and-derived-capacity.md)
 defines the target topology. [ADR-0019](../../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md)
 defines database provisioning. Neither decision establishes a completed deployment.
 
 ## Local composition
 
 Provision PostgreSQL and Kafka before starting the application services.
-Start critical Risk, Account, Matching, Persistence, and FIX paths without requiring Market Data availability.
-The accepted topology has five fixed Matching owners, with up to 400 Order Books each.
-Run one Local application Pod each for Query, Risk, Account, Persistence, and Unified Market Data.
+Start critical Risk, Account, Matching, Trade Ledger, and FIX paths without requiring Market Data availability.
+Local has five fixed Matching owners, with Artifact-derived Book counts.
+Run one Local `Recreate` application Pod each for Risk, Account, Trade Ledger, and Market Data, and two `RollingUpdate` Pods for Trading Query (`maxUnavailable: 0`, `maxSurge: 1`).
 Retain the separate two-worker Kafka Connect group for critical Risk and Account outbox capture.
-Unified Market Data reads `matching.events` and commits its projection in PostgreSQL.
+Market Data reads `matching.events` and commits its projection in PostgreSQL.
 It does not require a second Market Data outbox, Connect group, or Streamer.
-See [ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md).
+See [ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-market-data-service.md).
 
 Use `./gradlew verifyOutboxPublicationAndRecovery` for current component-level CDC contract verification.
 It starts disposable PostgreSQL, Kafka, and Kafka Connect resources.
@@ -28,8 +28,8 @@ Use distinct runtime, migrator, and CDC identities. Verify authorization with au
 Do not expose passwords in SQL logs, process arguments, or published evidence.
 See [ADR-0019](../../../docs/adr/0019-postgresql-bootstrap-role-and-schema-ownership.md).
 The component-level [CDC verification](../../../docs/verification/cdc-publication-verification.md)
-covers Risk and Account publication. Use the [Unified Local runbook](unified-market-data-local.md)
-for Unified Market Data recovery.
+covers Risk and Account publication. Use the [Market Data Local runbook](market-data-service-local.md)
+for Market Data recovery.
 
 ## Kubernetes target
 
@@ -39,33 +39,32 @@ Matching shard ownership. Service discovery must not decide a shard owner implic
 
 ### Fixed Matching fleet
 
-The accepted Matching topology has five fixed owners. Ordinal `N` owns partition `N` for
-both `matching.commands` and `matching.events`. The target uses
-`matching-partition-00` through `matching-partition-04` Lease objects.
-A Kubernetes adapter converts the observed Lease holder, partition, and trading session
-into a native `PartitionOwnershipPermit`. Kubernetes types do not enter the single-writer core.
+The selected Matching topology has five Local or fifteen Staging/Production owners. Ordinal `N`
+owns partition `N` for both `matching.commands` and `matching.events`.
+[ADR-0023](../../../docs/adr/0023-native-matching-lifecycle-and-kafka-recovery.md)
+selects normal StatefulSet/Kubelet replacement, fixed manual assignment, and a stable
+transactional ID per source partition. Matching needs no Lease, ownership RBAC or
+Kubernetes API token. Local terminal failure controls remain independent of Kubernetes.
 
-The permit starts denied. It permits direct Kafka assignment, replay, matching, publication, and
-readiness only for the matching ordinal's current Lease holder. A missed renewal becomes uncertain
-immediately and self-fences after five seconds. The replacement waits for PVC attachment and Lease
-ownership, then replays from the Open Barrier before becoming Ready. The normal recovery
-procedure prohibits force deletion. See [Matching fleet recovery](matching-fleet-recovery.md).
-This sequence is **conditional**, not an automatic takeover guarantee.
-Without a separately certified safety margin, the current Native Lease
-adapter waits on a nonempty prior `holderIdentity` even after nominal expiry;
-the replacement can remain `NOT_READY`. The recovery runbook documents this
-availability gate and prohibits deleting the Lease or PVC to make it pass.
+The replacement initializes its Kafka producer, verifies the stable committed boundary
+and pinned source/session identities, and replays from offset zero before becoming Ready.
+SIGTERM stops intake and readiness; pending-command completion is not required for exit.
+Ordinary process termination is distinct from Trading Session Close.
+See [Matching fleet recovery](matching-fleet-recovery.md).
+Never force takeover while predecessor termination is unknown.
+Healthy replacement alone does not revoke Gateway OPEN; actual pause/interruption
+or Gateway restart requires manual OPEN after reconciliation and readiness.
+The target does not guarantee automatic cross-node takeover; R03 and complete
+Local deployment acceptance remain pending.
 
-Each ordinal owns a `ReadWriteOncePod` PVC that contains bounded baseline metadata only. The
-StorageClass must use a compatible CSI driver. Keep environment-specific CPU, memory,
-scheduling, and disruption policies distinct. ADR-0018 does not reduce Staging or Production
-security or resource requirements. The legacy 15-owner CPU and node counts do not define
-the accepted five-owner capacity.
+Matching owns no recovery PVC; preserve Kafka, PostgreSQL and other required durable volumes.
+Keep environment-specific CPU, memory, scheduling, and disruption policies distinct.
+Neither ADR-0018 nor ADR-0022 reduces Staging or
+Production security requirements; resource settings do not certify business capacity.
 
-The reviewed daily artifact is delivered only by an OCI data image. Its init container
-verifies the session's expected checksum before populating the read-only application mount.
-There is no size-based ConfigMap fallback.
-The artifact must not change while the market is open.
+The daily artifact is published once as a dated immutable ConfigMap and mounted
+read-only by Matching, Risk and Trading Query. Consumers derive its snapshot identity from
+the mounted bytes. The object must remain available throughout session recovery.
 
 ## Service discovery
 
@@ -80,7 +79,7 @@ the target architecture.
 Each connector reads only one service-owned outbox table. A future service receives an outbox
 connector only after it owns authoritative state and durable outbound events.
 Consuming an existing topic does not justify a connector. Connector lag, source outbox age, consumer lag,
-duplicates, retries, quarantine, and dead-letter counts are operational metrics rather than domain
+duplicates, retries, and quarantine counts are operational metrics rather than domain
 state.
 
-Query and Gateway use `spring.cloud.kubernetes.secrets.read-type=SINGLE` to preserve named Secret GET-only RBAC. Use the service-named properties keys for multi-key Secrets; do not grant Secret LIST or substitute ConfigMap read-type.
+Trading Query and Gateway use named Secret GET-only RBAC. Use the service-named properties keys for multi-key Secrets; do not grant Secret LIST or substitute ConfigMap read-type.

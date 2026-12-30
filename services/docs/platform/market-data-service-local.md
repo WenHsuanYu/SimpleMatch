@@ -1,4 +1,4 @@
-# Local Unified Market Data — source-backed operation and recovery
+# Local Market Data — source-backed operation and recovery
 
 This runbook describes the current Local five-owner source and ordinary
 recovery contract under ADR-0018/0019. Execution and acceptance are
@@ -6,12 +6,12 @@ controlled by owning Issues and the applicable Local runbook.
 
 ## Source and public contracts
 
-The Local manifest renders a single `unified-market-data` `Recreate`
+The Local manifest renders a single `market-data-service` `Recreate`
 Deployment and gRPC `MarketDataService` on port 50053 from the dedicated
-`:services:unified-market-data` Java 25 application and
-`simplematch/unified-market-data:local` image definition. It requires independently authenticated `unified_market_data_runtime`
+`:services:market-data-service` Java 25 Spring Boot application and
+`simplematch/market-data-service:base` (overridden to `:local` by `deploy/k8s/overlays/local/kustomization.yaml`) image definition. It requires independently authenticated `market_data_runtime`
 PostgreSQL access, an immutable operator-pinned source generation and mTLS.
-See the [owner README](../../unified-market-data/README.md) for exact env
+See the [owner README](../../market-data-service/README.md) for exact env
 and Secret/ConfigMap names.
 Before accepting a source record, startup proves that **both**
 `matching.commands` and `matching.events` retain all five physical partitions
@@ -22,12 +22,12 @@ command and does **not** emit a corresponding Matching Event. Consequently,
 The initial proof pins the trading session, market-reference artifact and
 routing version; a later identity mismatch fails closed for Market Data.
 
-The Unified Kafka consumer reads raw `byte[]` keys and values, preserves the
+The Market Data Kafka consumer reads raw `byte[]` keys and values, preserves the
 exact source event identity/hash, and seeks assigned partitions to the
 PostgreSQL **committed expected-next offset**, not their Kafka group offset.
 All accepted offsets, including no-visible-change records, advance the
-`unified_partition_progress` and `unified_source_inbox` rows in the same
-PostgreSQL transaction as the Book, durable latest complete five-level
+`market_data_partition_progress` and `market_data_source_inbox` rows in the same
+PostgreSQL transaction as the Book, durable latest complete public depth
 snapshot and internal generation. Only after the transaction physically
 commits may the source consumer ACK. Duplicate replay is idempotent; missing visible history, truncated retention or conflicting payload fails closed.
 
@@ -42,7 +42,8 @@ server-side execution, not database network failure or the entire source proof.
 Verify a bounded representative retained-history workload with the existing source and recovery tests. No production-sized 30-day replay is an additional Local gate.
 
 Each newly committed visible snapshot prompts a best-effort **complete**
-five-level protobuf notification, immediately and without a second Kafka
+protobuf notification with best five levels and full-depth totals, immediately
+and without a second Kafka
 publication. It does not guarantee delivery of every intermediate version.
 Every new subscription registers before loading latest PostgreSQL committed
 snapshots and suppresses duplicate/stale versions; slow subscribers use bounded
@@ -63,9 +64,7 @@ Book/inbox/latest/progress/generation. Preserve cooperating-runtime ownership
 through the dedicated PostgreSQL physical session. On incomplete source or
 irrecoverable projection, remain unavailable; never invent a baseline or
 reset authoritative shared state. Reconnect and bootstrap the latest
-committed full Snapshot. Same-session destructive offline rebuild is outside
-the current Local acceptance and operator procedure (#341). Its remaining
-source retirement is separately tracked; do not invoke it as recovery.
+committed full Snapshot. Same-session destructive offline rebuild is retired.
 A fresh isolated generation requires separate authorization.
 Market Data is optional to trading admission; critical Risk/Account CDC
 remains independent, with two workers, three Kafka brokers and RF3/minISR2.
@@ -86,4 +85,4 @@ configured requests/limits, actual workload completion, readiness, business
 fault/recovery assertions and run-owned cleanup. Memory diagnostics may help
 investigate failures; their absence alone is not an acceptance failure.
 
-Component tests do not substitute for the actual representative Local deployment, optional-service isolation and ordinary recovery required by the [UMD specification](../../../docs/plans/local-unified-market-data-spec.md).
+Component tests do not substitute for the actual representative Local deployment, optional-service isolation and ordinary recovery required by the [MDS specification](../../../docs/plans/local-market-data-service-spec.md).

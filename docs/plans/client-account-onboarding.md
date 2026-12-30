@@ -1,14 +1,14 @@
 # Client and Account Onboarding
 
 Status: **Q1–Q10 target contracts approved after review; implementation separately gated**.
-Client/Account opening is a separately authorized feature target, not a prerequisite of the selected Local acceptance or the synthetic Query fixtures. Existing Account reservation, Risk admission, fixture identity and access-control requirements remain applicable.
+Client/Account opening is a separately authorized feature target, not a prerequisite of the selected Local acceptance or the synthetic Trading Query fixtures. Existing Account reservation, Risk admission, fixture identity and access-control requirements remain applicable.
 
 ## Confirmed requirements
 
 - Represent different business Clients and their respective Accounts. Here, business Client
   means the institution/customer relationship being modeled, not a credential or an API process.
 - Accounts must be usable in a complete trading environment, rather than exist only as synthetic
-  Query read fixtures. Cover Account authority, Risk admission, FIX permissions and Query access.
+  Trading Query read fixtures. Cover Account authority, Risk admission, FIX permissions and Trading Query access.
 - Design the customer/account opening workflow for production as well as development/test.
   Approval to design production onboarding does not approve a production rollout, default test
   credentials, actual financial limits or automatic creation of production customers.
@@ -20,11 +20,19 @@ Client/Account opening is a separately authorized feature target, not a prerequi
 - A **business Client** is an organization with its own trading Accounts. It is distinct from
   an API process, FIX session or credential.
 - An **Account** belongs to one business Client. A Client may own multiple Accounts.
-- An **API Client** is a program making requests. Its registered Query identity is a
+- A **FIX Session** is a provisioned trading connection identity owned by one business
+  Client (securities firm). A Client may own multiple FIX Sessions; reconnecting with
+  the same identity does not create a new FIX Session. Authenticated sessions carry
+  the owning Client's orders; do not maintain a separate Session-to-Account grant
+  or Account allowlist for each FIX Session. See the
+  [FIX Gateway Contract](../../services/docs/contracts/fix-gateway.md#fix-session-identity).
+- An **API Client** is a program making requests. Its registered Trading Query identity is a
   **QueryPrincipal**; that identity does not itself establish business ownership.
-- **Account Grants** and FIX Account allowlists specify access by a program/session. Membership
-  in the owning Client does not automatically confer these permissions. Any delegated access
-  requires explicit authorization; no shared ownership or administrator privilege is implied.
+- **Account Grants** specify Trading Query access by an authenticated API principal.
+  They are independent of Client ownership and FIX connection authentication.
+  FIX admission instead verifies that the authenticated session, actual order
+  broker code and Account belong to the same Client. This does not grant trading
+  capacity, query access or cross-Client delegation.
 
 One approved onboarding workflow may configure ownership, trading authority and access together.
 Keeping those facts distinct does not require three independent administrative systems.
@@ -35,18 +43,18 @@ Keeping those facts distinct does not require three independent administrative s
 | --- | --- | --- |
 | Domain ownership | [Account aggregate ADR](../adr/0003-separate-account-authority-aggregate-roots.md) separates Reservation, limit and position roots; [Risk ADR](../adr/0004-risk-admission-aggregate-root.md) preserves Account RPC outside Risk transactions. | Do not introduce a second Risk account ledger or collapse Account state into a giant Client aggregate. |
 | Daily notional | [AccountLimitLedger](../../services/account-service/src/main/java/com/simplematch/accountservice/authority/AccountLimitLedger.java) enforces total, reserved, utilized and available authority. [Account V1](../../services/account-service/src/main/resources/db/migration/account-service/V1__create_account_service_tables.sql) defines the fresh Account schema constraints. | Initialization must respect the business day and must not reset existing reserved/utilized amounts. |
-| Provisioning | [AccountReservationApplicationService](../../services/account-service/src/main/java/com/simplematch/accountservice/reservation/AccountReservationApplicationService.java) exposes transactional limit/empty-position provisioning. [JdbcAccountAuthorityLifecycleWriter](../../services/account-service/src/main/java/com/simplematch/accountservice/store/JdbcAccountAuthorityLifecycleWriter.java) uses plain INSERT. | Existing methods are not a repeatable administration workflow. All observed callers are tests; retry/conflict behavior needs an approved contract. |
-| External entry | [Account v2 RPC](../../proto/account_v2.proto) currently exposes Reserve. | No verified customer/account-opening administration API or startup caller exists. The owner selected a future controlled CLI/Job. |
+| Provisioning | [ReservationService](../../services/account-service/src/main/java/com/simplematch/accountservice/reservation/ReservationService.java) exposes transactional limit/empty-position provisioning. [JdbcAccountAuthorityLifecycleWriter](../../services/account-service/src/main/java/com/simplematch/accountservice/store/JdbcAccountAuthorityLifecycleWriter.java) uses plain INSERT. | Existing methods are not a repeatable administration workflow. All observed callers are tests; retry/conflict behavior needs an approved contract. |
+| External entry | [Account v2 RPC](../../proto/simplematch/v1/account.proto) currently exposes Reserve. | No verified customer/account-opening administration API or startup caller exists. The owner selected a future controlled CLI/Job. |
 | Actual trading | [AccountAuthorityTransitions](../../services/account-service/src/main/java/com/simplematch/accountservice/reservation/AccountAuthorityTransitions.java) reserves daily available notional for BUY and available long inventory for SELL; BUY fills also require a position row. | A limit alone is insufficient for complete fill application. Empty positions enable neither arbitrary SELL nor invented holdings. |
-| Risk authority | [OrderAdmissionApplicationService](../../services/risk-service/src/main/java/com/simplematch/riskservice/admission/OrderAdmissionApplicationService.java) calls Account reservation, and [GrpcAccountReservationClient](../../services/risk-service/src/main/java/com/simplematch/riskservice/admission/GrpcAccountReservationClient.java) carries canonical account/instrument/day facts. | Provision the Account-owned authority that Risk consumes; no independent per-account Risk notional ledger was found in the active path. |
-| Business ownership | [AccountLimitIdentity](../../services/account-service/src/main/java/com/simplematch/accountservice/authority/AccountLimitIdentity.java) contains Account, trading day and currency. Account/Query/Risk main sources and migrations have no business Client ownership field. | Account-to-Client ownership is an additional domain contract. Query grants cannot stand in for it. |
-| Query identity | [QueryPrincipal](../../services/query-service/src/main/java/com/simplematch/queryservice/security/QueryPrincipal.java) represents an authenticated API caller with explicit account grants and operations permission. | Preserve business ownership, authentication and access authorization as separate facts. |
-| Query visibility | Provisioning methods insert Account authority without emitting Account lifecycle events. Query summaries are downstream reservation lifecycle projections. | An opened Account may never have a summary until reservation activity supplies an input event; this is not merely projection lag. |
-| Existing seed | [Disposable SQL fixture](../../scripts/end-to-end/critical-consumers/sql/account-limit-fixture.sql) and [KubernetesQueryExecution](../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/KubernetesQueryExecution.java) use test-only accounts and real FIX orders. | These are not production onboarding and must not become an unconditional startup reset. |
-| FIX identity | [FixCounterparty](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/FixCounterparty.java) and [FixSessionAccess](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/FixSessionAccess.java) bind credentials and explicit Account allowlists to complete FIX SessionIDs. | A business Client is not an existing SessionID record. Separate client sessions are needed to demonstrate isolation. |
-| FIX transport | [QuickFixAcceptorLifecycle](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/QuickFixAcceptorLifecycle.java) requires TLS/client authentication and readable key/trust stores; [Gateway StatefulSet](../../deploy/k8s/quickfix-gateway-statefulset.yaml) mounts a nonoptional TLS Secret. | Account onboarding cannot bypass mTLS or substitute network reachability for authentication. |
+| Risk authority | [OrderAdmissionService](../../services/risk-service/src/main/java/com/simplematch/riskservice/admission/OrderAdmissionService.java) calls Account reservation, and [GrpcAccountReservationClient](../../services/risk-service/src/main/java/com/simplematch/riskservice/admission/GrpcAccountReservationClient.java) carries canonical account/instrument/day facts. | Provision the Account-owned authority that Risk consumes; no independent per-account Risk notional ledger was found in the active path. |
+| Business ownership | [AccountLimitIdentity](../../services/account-service/src/main/java/com/simplematch/accountservice/authority/AccountLimitIdentity.java) contains Account, trading day and currency. Account/Trading Query/Risk main sources and migrations have no business Client ownership field. | Account-to-Client ownership is an additional domain contract. Trading Query grants cannot stand in for it. |
+| Trading Query identity | [QueryPrincipal](../../services/trading-query/src/main/java/com/simplematch/tradingquery/security/QueryPrincipal.java) represents an authenticated API caller with explicit account grants and operations permission. | Preserve business ownership, authentication and access authorization as separate facts. |
+| Trading Query visibility | Daily limit insertion emits an Account capacity snapshot. Trading Query summaries remain downstream reservation lifecycle projections. | A capacity snapshot is not an account-opening status. An opened Account may never have a summary until reservation activity supplies an input event. |
+| Existing seed | Test-only accounts and real FIX orders in `tests/kubernetes` are not production onboarding and must not become an unconditional startup reset. | These are not production onboarding and must not become an unconditional startup reset. |
+| FIX identity | [FixCounterparty](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/FixCounterparty.java) and [FixSessionAccess](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/FixSessionAccess.java) currently bind credentials and Account allowlists to complete FIX SessionIDs. | Replace per-session Account allowlists with the approved Client ownership check. Separate Client sessions must demonstrate same-Client admission and cross-Client denial; the existing allowlists do not establish business ownership. |
+| FIX transport | [QuickFixAcceptorLifecycle](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/QuickFixAcceptorLifecycle.java) requires TLS/client authentication and readable key/trust stores; [Gateway StatefulSet](../../deploy/k8s/base/apps/quickfix-gateway.yaml) mounts a nonoptional TLS Secret. | Account onboarding cannot bypass mTLS or substitute network reachability for authentication. |
 | Cancellation | [OrderSessionRegistry](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/OrderSessionRegistry.java) and [CancelOrderFixMessageHandler](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/fix/CancelOrderFixMessageHandler.java) enforce originating-session ownership. | Shared business Client membership or Account access must not implicitly authorize another session's cancellation. |
-| Full environment bootstrap | Current executable verification is owned by [Gradle/Jupiter Kubernetes tests](../../tools/kubernetes-tests/src/test/java/com/simplematch/tools/kubernetes/BackendAcceptanceKubernetesTest.java) and [Kubernetes deployment manifests](../../deploy/k8s/), not these deleted scripts. | Client/Account onboarding requires a separately approved provisioning stage with declared inputs and dependencies. |
+| Full environment bootstrap | Current executable verification is owned by [Gradle/Jupiter Kubernetes tests](../../tests/kubernetes/src/test/java/com/simplematch/tools/kubernetes/BackendAcceptanceKubernetesTest.java) and [Kubernetes deployment manifests](../../deploy/k8s/), not these deleted scripts. | Client/Account onboarding requires a separately approved provisioning stage with declared inputs and dependencies. |
 | Trading open | [GatewayOperationalController](../../services/quickfix-gateway/src/main/java/com/simplematch/quickfixgateway/operations/GatewayOperationalController.java) requires explicit operational opening and fresh eligible observations. | A provisioned Account is not permission to open the exchange/session; retain independent operator trust. |
 
 The source audit is complete for this decision round. No runtime execution or production-readiness
@@ -57,7 +65,7 @@ claim follows from the inspection. The two factual audits made no source/databas
 | ID | Decision | Status |
 | --- | --- | --- |
 | CA-Q1 | Include complete development/test environments and production onboarding design. | Owner confirmed. Production deployment and operational policy remain separately gated. |
-| CA-Q2 | Each Account belongs to one business Client; a Client may have multiple Accounts. Access grants are separate; delegated access requires explicit approval. | Owner approved. No ownership schema or access-policy change implemented. |
+| CA-Q2 | Each Account and each FIX Session belongs to one business Client; a Client may have multiple Accounts and multiple FIX Sessions. Authenticated FIX sessions carry their Client's orders; validate Client ownership of the actual broker and Account, without per-session Account grants. Trading Query grants remain independent. | Owner approved, FIX ownership and admission model clarified 2026-12-16. No ownership schema or access-policy change implemented. |
 | CA-Q3 | First administration entry is a controlled CLI/Job executed after manual approval. | Owner approved direction. Approval roles, credentials, audit/retry and deployment contracts remain undecided. |
 | CA-Q4 | Complete #194 first; separately plan and approve the Client/Account onboarding implementation. | Owner approved. Resume #194 without adding the new domain scope. |
 | CA-Q5 | Preserve Client/Account IDs across restarts, image updates and trading days. A destroyed, independently recreated test environment may use new identities. | Owner approved target contract; no persistent identity registry implemented. |
@@ -65,12 +73,12 @@ claim follows from the inspection. The two factual audits made no source/databas
 | CA-Q7 | Idempotent daily authority opening, independent controlled adjustment, explicit business day, TWD only and preserved Account/day uniqueness. | Owner approved with the operation-history, locking and day-boundary requirements below. |
 | CA-Q8 | Pre-provision necessary positions for a fixed test universe; dynamic first-BUY support needs atomic creation/application or a proven complete provisioning prerequisite. | Owner approved staged targets. Test-profile PASS does not prove dynamic production capability. |
 | CA-Q9 | The owner confirms exact opening content; the controlled tool applies that approved version and records verifiable outcomes. Preserve later allocation of approval responsibilities. | Owner approved the simplified model. Do not require four departments or treat deployment permission as business approval. |
-| CA-Q10 | Initial opening relies on authoritative operation receipts; no new Query opening projection. Add distinct opening events/projection only when a real query requirement justifies it. | Owner approved staged target; opening and reservation lifecycle semantics remain distinct. |
+| CA-Q10 | Initial opening relies on authoritative operation receipts; no new Trading Query opening projection. Add distinct opening events/projection only when a real query requirement justifies it. | Owner approved staged target; opening and reservation lifecycle semantics remain distinct. |
 
 These approvals establish target behavior, not runtime acceptance. Monetary amounts, holding
 inputs, actual production approvers/operators, trusted approval storage, credentials and transport
 remain explicit environment/implementation inputs. Their absence blocks production enablement;
-this document does not invent them or reopen already deferred Query IdP/PKI decisions.
+this document does not invent them or reopen already deferred Trading Query IdP/PKI decisions.
 
 ## Q7 — opening, adjustment and business day
 
@@ -132,15 +140,16 @@ establish external assets. A-profile evidence never certifies B's dynamic first-
 
 ## Q9 — verifiable opening receipts
 
-The minimum receipt distinguishes Approved, Provisioned, Query Access Verified and FIX Access
+The minimum receipt distinguishes Approved, Provisioned, Trading Query Access Verified and FIX Access
 Verified. These are individual observed outcomes for the approved request, not a new workflow engine.
 Account creation alone must not be reported as all requested access already effective.
 
-Record the intended accounts, Principal/complete FIX SessionID, effective policy identity/version,
-verification time and result, without credentials. Query uses a startup snapshot and FIX allowlist
-updates require Gateway restart; Secret changes or rollout success alone do not prove adoption.
+Record the intended Client, accounts, Principal/complete FIX SessionID, effective policy identity/version,
+verification time and result, without credentials. Trading Query uses a startup snapshot; the current
+FIX allowlist implementation requires Gateway restart for policy updates. The replacement ownership
+configuration must verify actual activation; Secret changes or rollout success alone do not prove adoption.
 Failed/partial activation must remain visible and must not restore old/revoked permissions.
-Existing Query and FIX operator credentials retain their independent trust purposes.
+Existing Trading Query and FIX operator credentials retain their independent trust purposes.
 
 The approved content must be bound to a trusted approval record. A digest proves content identity,
 not approver identity or authority; a caller-supplied `approved: true` is not approval evidence.
@@ -149,24 +158,25 @@ The production trust mechanism and staff assignments require separate approval b
 ## Q10 — opening visibility
 
 **Initial contract:** Account opening is established by Account Authority's durable operation record.
-Query Account Summary remains a reservation-related projection. It does not provide an opening
-status or complete Account-existence query. A newly opened Account may remain absent indefinitely
-until suitable reservation activity occurs; this is not an assertion of temporary Kafka lag.
-Query's concealed missing/unauthorized 404 must not trigger repeat opening or establish failure.
+Trading Query Account Summary remains a reservation-related projection. The separate daily capacity
+projection also does not establish opening status or complete Account existence. A newly opened
+Account may have no reservation summary until suitable reservation activity occurs.
+Trading Query's concealed missing/unauthorized 404 must not trigger repeat opening or establish failure.
 
 **Optional later contract:** when an explicit consumer requires opening visibility, persist the
-opening fact and its Outbox event in the owning local transaction. Query consumes a separate,
+opening fact and its Outbox event in the owning local transaction. Trading Query consumes a separate,
 idempotent, rebuildable opening projection. Define event identity, state/revision order and replay
 boundaries before implementation. Do not reuse reservation events or overwrite reservation summary
 semantics. Topic choice is unselected; a distinct business event does not automatically require a
-new Kafka topic. Query must not become an admission dependency or authoritative capacity ledger.
+new Kafka topic. Trading Query must not become an admission dependency or authoritative capacity ledger.
 
 ## Bounded delivery order
 
 1. Deliver Account Authority opening/retry, adjustment/day and first-BUY contracts in reviewed
    slices, with real PostgreSQL concurrency and affected trade-path evidence.
 2. Deliver durable Client/Account identity and unique ownership, approved CLI/Job operations,
-   receipts, then independent FIX/Query access configuration and activation verification.
+   receipts, FIX session-to-Client/broker registration and independent Trading Query grants,
+   with activation verification.
 3. Add opening-query events/projection only when an explicit consumer requirement justifies it.
 
 Steps 1/2 may share a design without becoming one large unreviewed implementation. Limit/Position
@@ -176,8 +186,9 @@ authorization service, distributed lock, cash ledger, currency or Kafka topic is
 ## Candidate execution responsibilities
 
 Subject to approval, evaluate a controlled workflow that records the approved Client/Account
-relationship, provisions Account-owned daily authority/positions, configures independent FIX
-and Query permissions, verifies the result, and only then declares the Account usable.
+relationship, provisions Account-owned daily authority/positions, registers the Client's FIX
+sessions and broker codes, configures independent Trading Query permissions, verifies the result,
+and only then declares the Account usable.
 
 Fresh environment initialization, restart of retained state, next-trading-day opening and
 intentional limit/holding changes require distinct semantics. A restart must not replenish

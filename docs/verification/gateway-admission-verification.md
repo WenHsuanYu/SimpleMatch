@@ -1,6 +1,6 @@
 # Gateway admission verification
 
-This page defines current Gateway operator admission, safety and verification boundaries. The accepted Local topology has five Matching owners. The current close-verification owner is Java/Jupiter `KubernetesTradingClose`; retired Shell runners are not executable certification entries.
+This page defines current Gateway operator admission, safety and verification boundaries. The accepted Local topology has five Matching owners. The current close-verification owner is Java/Jupiter `MarketDataAndCloseVerifier`; retired Shell runners are not executable certification entries.
 
 QuickFIX Gateway operational code owns admission state, readiness evaluation, operator commands, audit records, automatic safety actions, and trading-day close coordination. Focused tests do not establish complete Local verification.
 
@@ -28,16 +28,16 @@ and process-local offset caches are not progress authorities after a restart. Th
 those transport-specific facts before the Controller evaluates readiness and bounded progress;
 there is still only one admission state machine.
 
-The Matching status sidecar serves only an `emptyDir` observation volume mounted read-only, not the
-PVC that contains baseline metadata. The five `LOCAL_5_400` Matching requests and the remote
-critical-consumer requests run concurrently. ADR-0018 retired Standard; the application has no
-fallback to the old fifteen-owner topology. Default request and collection timeouts are one and
+The Matching status sidecar serves only an `emptyDir` observation volume mounted read-only.
+All selected Matching owner requests and the remote
+critical-consumer requests run concurrently. `FIVE_PARTITIONS` is the Local profile;
+`FIFTEEN_PARTITIONS` is supported for offline Staging/Production verification only. Default request and collection timeouts are one and
 three seconds respectively. The default freshness bound is five seconds; the Local profile
 uses eight seconds for freshness and stall, and twelve seconds for continuous backlog.
 The [runtime configuration contract](../reference/runtime-configuration.md)
 defines the accepted timing envelope and its component-evidence limitations.
 Collection and stale monitoring use separate scheduler threads. Missing, malformed, incomplete, or
-timed-out input invalidates the current collection and pauses new orders immediately; confirmed
+timed-out input invalidates the current collection and interrupts both ingress paths; confirmed
 durable quarantine still interrupts the market. A reporting gap independently triggers expiry.
 
 Trading identity comparison belongs to Risk and Matching: each Matching owner must report its
@@ -49,22 +49,21 @@ freshness, pending ages, and quarantine state. Existing event validation and con
 required. Consumer-detected processing conflicts surface through durable quarantine; the Kafka
 Admin API alone cannot prove that no event ID/payload conflict has ever occurred.
 
-Matching command progress comes from Kafka's acknowledged offsets for
-`matching-partition-consumer-0` through `matching-partition-consumer-4`. Native
+Matching command progress comes from Kafka's stable acknowledged offsets for the single
+`matching-partition-consumer` group, one offset per selected command partition. Native
 `next_commit_offset` is only a pending commit candidate: it legitimately becomes `null` after
-acknowledgement and must never stand in for the domain's `committedOffset`. All selected-profile group reads
-start before the adapter waits for results. Missing committed progress for a non-empty command log
-fails closed; neither a pending candidate nor the log end is substituted for missing evidence.
+acknowledgement and must never stand in for the domain's `committedOffset`. One group read must
+return the complete expected partition set. Missing committed progress, even on an empty command
+log, fails closed; only authorized fresh-session provisioning initializes explicit zero offsets.
 
-The local Kubernetes overlay uses a 23:59 lab session close time so a fresh admission smoke can run
-after the real-market 13:30 cutoff. Automatic close, the independent stale monitor, and all freshness
-limits remain enabled; other overlays keep the normal session policy. This local window does not
-certify the production close schedule or authorize automatic opening.
+Trading sessions close only through explicit authorized operator closure (`POST /operations/close-day`)
+rather than a wall-clock cutoff. The independent stale monitor, backlog/integrity protections, and
+explicit manual `OPEN` requirements remain enabled across all overlays.
 
 The older certification-side collector remains test infrastructure. It is not called by the
 production adapter and cannot publish on behalf of a running Gateway.
 
-### Live-enabled startup and ownership observations
+### Live-enabled startup and runtime observations
 
 The live status HTTP client owns its JSON-tree parser independently of Spring MVC's JSON binding.
 Its composition therefore does not require a framework-provided Jackson 2 `ObjectMapper` bean.
@@ -72,11 +71,13 @@ Its composition therefore does not require a framework-provided Jackson 2 `Objec
 with only polling and delivery-plane ports isolated; it does not substitute the document client or
 the deadline-bound collector.
 
-Matching's process `runtime_state` is not an admission permission. A previously confirmed owner
-can remain process-ready during the existing five-second lease-renewal uncertainty grace period,
-while its current `ownership_permitted` fact is false. The encoder preserves false ownership and
-recovery facts rather than throwing on that combination. The Gateway still rejects unsafe
-admission through its existing evaluator, and native self-fencing deadlines remain unchanged.
+Under [ADR-0023](../adr/0023-native-matching-lifecycle-and-kafka-recovery.md), Matching
+reports actual runtime and partition state, recovery completion and process identity.
+Process readiness alone cannot grant admission. Gateway admission requires fresh, consistent
+readiness and durable progress across the existing sources. A healthy replacement alone does
+not revoke OPEN (Q6); expired or unsafe evidence, regressed durable progress and source or
+trading identity conflicts still invoke the existing protective policy. The target lifecycle
+still requires integrated deployment verification.
 
 Current deployed-admission smoke requires a source-bound run with run-owned cleanup.
 
@@ -123,7 +124,7 @@ advance the retry state.
 
 A successful Risk close request means Risk accepted durable publication responsibility; it does not
 mean every downstream consumer has already drained. The current selected
-`KubernetesTradingClose` verifies the terminal event's durable business outcome,
+`MarketDataAndCloseVerifier` verifies the terminal event's durable business outcome,
 not a complete all-partition critical-consumer backlog drain. Publication,
 consumer drain and restart convergence require independently scoped evidence
 before any broader certification claim.
@@ -140,14 +141,18 @@ The admission contract remains:
   See the [source-aligned limitation](../../services/docs/platform/gateway-admission-operations.md).
 - `MARKET_INTERRUPTED` rejects both new orders and cancellations.
 - `CLOSED` rejects both and cannot reopen in the current Gateway process.
-- `open` requires three consecutive fresh `OPEN_ELIGIBLE` observations and an explicit operator
-  command.
+- `open` requires three consecutive fresh `OPEN_ELIGIBLE` observations, authoritative Risk
+  reconciliation, and an explicit operator command. Revalidate after the approval audit
+  commits; only an actual transition records completed OPEN. A failed attempt cannot grant
+  permission to resubmit the original command.
 - previous qualification is discarded when the preceding observation has become unsafe or expired,
   including a reporting gap with no monitor cycle; status queries do not create qualifying checks.
-- recovery never opens automatically.
+- a healthy Matching incarnation change alone preserves OPEN. After an actual pause or
+  interruption, recovery requires authoritative reconciliation, fresh qualifying observations
+  and explicit operator OPEN. A Gateway restart does not restore prior OPEN authorization.
 - status older than the configured freshness bound (five seconds by default, eight seconds
   in the Local profile) requires a
-  new-order pause; a failed live collection pauses immediately.
+  new-order pause; a failed live collection interrupts both ingress paths.
 - only during Local OPEN, Matching and critical-consumer backlog may remain OPEN within
   the eight-second stall and twelve-second continuous-backlog windows. The latter are
   conservative critical-consumer limits, not downstream latency measurements.
@@ -188,7 +193,7 @@ Tests verify behavior through stable interfaces rather than implementation detai
 - `TradingSessionCloseCoordinator` for identity pinning and bounded retry;
 - the Risk gRPC adapter for temporary versus permanent transport failure classification;
 - `TradingSessionBarrierService` for deterministic durable barrier insertion;
-- FIX ingress through `GatewayAdmissionGate` for state-dependent new-order and cancellation
+- FIX ingress through `AdmissionGate` for state-dependent new-order and cancellation
   admission; and
 - the selected Kubernetes trading-close verification for terminal outcome,
   plus independent Kafka publication, Matching closure and critical-consumer
@@ -201,7 +206,7 @@ end, close ordering, and side-effect-free status queries.
 
 ## Completion gate
 
-Use the selected five-partition `KubernetesTradingClose` scenario. Verify the
+Use the selected five-partition `MarketDataAndCloseVerifier` scenario. Verify the
 owned Risk transport without duplicate barrier logic, close barriers reaching
 all five Matching owners, and required critical consumer drain. Keep focused
 Gateway/Risk state-machine, stale-status, lag, mismatch, zero-activity, audit

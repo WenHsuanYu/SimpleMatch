@@ -8,8 +8,8 @@ own them.
 
 `quickfix-gateway` synchronously submits new and cancel commands to
 `risk-service`. The authoritative protobuf service is
-[`risk_v2.proto`](../../../proto/risk_v2.proto), using the command types in
-[`orders_v2.proto`](../../../proto/orders_v2.proto):
+[`risk.proto`](../../../proto/simplematch/v1/risk.proto), using the shared types in
+[`common.proto`](../../../proto/simplematch/v1/common.proto):
 
 | RPC              | Request              | Successful response meaning                                                                          |
 |------------------|----------------------|------------------------------------------------------------------------------------------------------|
@@ -32,7 +32,7 @@ owns the full state-transition rules.
 
 `quickfix-gateway` requests final trading-session closure from `risk-service` through
 `TradingSessionOperationsService.CloseTradingSession` in
-[`risk_v2.proto`](../../../proto/risk_v2.proto). The request carries the deterministic
+[`risk.proto`](../../../proto/simplematch/v1/risk.proto). The request carries the deterministic
 `trading_session_id`; Risk owns construction and durable outbox insertion of the complete Close
 Barrier set.
 
@@ -55,9 +55,13 @@ a bounded attempt count, while preserving the original trading-session identity.
   `RESOURCE_EXHAUSTED` failures with a small bounded exponential backoff and jitter.
 - Calls with a business side effect do not retry automatically unless their operation identity is
   supplied and the receiving service guarantees an idempotent result for it.
-- Callers isolate failing downstream dependencies with a circuit breaker and resource boundary. Risk
-  and reservation decisions fail closed; a caller must not invent an approval when the dependency is
-  unavailable.
+- Gateway Risk submission has one native method-scoped retry policy: two attempts on
+  `UNAVAILABLE` for `SubmitNewOrder` and `SubmitCancel`, with a 50 ms configured backoff
+  inside the original logical deadline (default 1,500 ms). Overload, deadline exhaustion, outcome
+  lookup and session Close have no configured retry under this policy. Existing Close-specific
+  orchestration is unchanged. There is no Gateway circuit breaker. Synchronous dispatch, bounded
+  calls and Risk admission backpressure remain the resource boundaries. Risk and reservation
+  decisions fail closed; a caller must not invent an approval when a dependency is unavailable.
 
 ## Idempotency and compatibility
 
@@ -71,13 +75,16 @@ preferred. Removed fields, changed field meanings, or a changed response outcome
 versioned RPC or a documented migration period; callers must not depend on unknown fields being
 present.
 
-The public [`marketdata_service.proto`](../../../proto/marketdata_service.proto)
+The public [`marketdata.proto`](../../../proto/simplematch/v1/marketdata.proto)
 defines `MarketDataService.SubscribeMarketDataSnapshots` and returns a stream
-of `MarketDataSnapshot` values. It defines no `SubscribeMarketData` RPC or
-`MarketDataEvent` response. The Local Unified Market Data implementation
+of `MarketDataSnapshot` values. Each displayed price level contains remaining
+shares and resident order count; full-depth shares and counts per side include
+undisplayed price levels, with explicit zero totals for an empty side.
+It defines no `SubscribeMarketData` RPC or
+`MarketDataEvent` response. The Local Market Data implementation
 retains the existing `SubscribeMarketDataSnapshots` wire contract while
 replacing the legacy Projection/Streamer runtime path. ADR-0018 accepts
-Unified Market Data as the sole target runtime. Global source retirement and
+Market Data as the sole target runtime. Global source retirement and
 complete Local certification remain separate work.
 
 The contract does not prescribe gRPC load-balancing or Kubernetes discovery configuration. Those are

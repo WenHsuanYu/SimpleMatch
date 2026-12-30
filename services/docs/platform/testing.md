@@ -15,7 +15,7 @@ This is the canonical target specification for SimpleMatch's verification layers
 ## Recovery and boundary verification
 
 Changes to admission or recovery behavior prove crash and ambiguity handling, not only happy-path
-success. Relevant tests cover the durable `WAL -> UNKNOWN -> Risk` ordering, every recovery-sidecar
+success. Relevant tests cover the atomic intent and claim before Risk, local write failure, every durable outcome
 state, `PENDING` without resubmission, reconciliation of terminal outcomes, and reuse of the original
 `command_id` when `UNKNOWN + NOT_FOUND` permits resubmission.
 

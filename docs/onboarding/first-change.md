@@ -33,7 +33,7 @@
 | 變更 | 驗證順序與預期 |
 | --- | --- |
 | Java 行為或 wiring | Focused tests → owning module/service suite → `./gradlew check -x test` → 適用的 service smoke 或 certification。Integration tests 所需 dependencies 應先準備完成。 |
-| Native 行為 | Focused target/tests → 正常 `dev-debug` build/CTest；重現 CI 或 sanitizer 問題時選對應 preset。 |
+| Native 行為 | Focused target/tests → 正常 `dev` build/CTest；重現 CI 或 sanitizer 問題時選對應 preset。 |
 | PostgreSQL schema 或 repository SQL | Migration-focused 與受影響的 tests、適用的 Flyway tasks，再檢查 SQL/index/query implications 和必要的 service verification。 |
 | Markdown 文件或導覽 | `git diff --check`，並比較規格含義與證據邊界。 |
 | 跨服務、messaging 或 deployment | 依契約選 integration/smoke/certification，先完成適用的 deployment preflight 和 planner/reuse 判定。 |

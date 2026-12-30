@@ -29,8 +29,7 @@ The current FIX new-order path is:
 ```text
 FIX client
   -> QuickFIX Gateway validation
-  -> force command WAL
-  -> force recovery sidecar UNKNOWN
+  -> commit original intent and UNKNOWN claim in PostgreSQL
   -> RiskCommandMapper
   -> Risk v2 SubmitNewOrder
   -> Risk admission journal PENDING
@@ -44,17 +43,24 @@ Client-shape validation that can be decided without authoritative service state 
 command enters durable admission. This includes required FIX fields and canonical UUID shape for
 `Account(1)`. Invalid client input is not recorded as transport uncertainty.
 
-The Gateway command WAL records what normalized command was durably received. The recovery sidecar
-records what the Gateway currently knows about Risk ownership or outcome. They have different
-responsibilities and neither replaces the Risk admission journal.
+The Gateway's PostgreSQL intent store atomically records normalized command facts
+and possible submission before calling Risk. It stores the latest known Risk
+outcome in the same database, but never replaces the authoritative Risk
+admission journal or spans the RPC with a local transaction. Outcome-write
+failure fences further local ingress until restart and reconciliation.
 
-The Gateway WAL is a Gateway-owned persistence model, not a serialized service contract. Its local
-`schemaVersion = v2` identifies the flat WAL encoding containing the complete authenticated FIX
-SessionID; this Gateway-local version is independent of the Risk wire-contract version. Only WAL v2
-is supported after the pre-release cutover with no legacy data. A v1 or unknown-version record stops
-recovery before remote work and leaves the original WAL unchanged. Live submission and restart
-resubmission both map the durable `WalRecord` directly into typed v2 `NewOrderCommand` or
-`CancelOrderCommand` messages.
+The Gateway uses native JdbcStore/JdbcLog and the existing delivery ledger
+with its Boot-managed PostgreSQL DataSource. PostgreSQL failure stops new
+order and cancellation admission and submission; no receipt-only mode or
+local deferred queue. A storage fault may require a fresh process.
+
+The intent schema is a Gateway-owned persistence model, not a serialized
+service contract. It retains the complete authenticated FIX SessionID and
+original trading identity. Live submission and restart resubmission both map
+the durable `WalRecord` value directly into typed v2 `NewOrderCommand` or
+`CancelOrderCommand` messages. Legacy JSON WAL and SQLite mechanisms are
+retired. Fresh isolated installations require no historical compatibility
+or data migration; existing data cannot be arbitrarily discarded.
 
 Risk writes `PENDING` before the remote Account call. The Account call remains outside the Risk
 database transaction. Risk later commits the terminal admission state and the required outbox event
@@ -70,7 +76,7 @@ The Gateway distinguishes three submission outcomes:
 | `REJECTED` | Risk explicitly returned an authoritative business rejection | The order was rejected for the reported business reason |
 | `UNKNOWN` | The Gateway cannot prove the authoritative Risk result | The system is responsible for resolving an indeterminate outcome |
 
-A deadline, connection loss, breaker-open condition, or other transport failure produces `UNKNOWN`,
+A deadline, connection loss, overload, or other transport failure produces `UNKNOWN`,
 not `REJECTED`.
 
 For a new order with an unknown Risk result, the current FIX behavior is non-terminal
@@ -134,27 +140,28 @@ A successful Account RPC's explicit business-rejection payload remains a separat
 is not implicitly certified safe by this transport-error mapping.
 The Java enforcement decisions and remaining review-only risks are recorded in
 `docs/reference/java-code-quality-rule-catalog.md`.
-The Gateway retries only `UNAVAILABLE`, `DEADLINE_EXCEEDED`, and `RESOURCE_EXHAUSTED` for a bounded
-number of attempts. Transport failures do not prove a terminal business rejection.
+The native gRPC policy retries only `UNAVAILABLE` for SubmitNewOrder and
+SubmitCancel, within the original logical deadline. Transport failures do not
+prove a terminal business rejection.
 
-## Gateway WAL and recovery sidecar
+## Gateway transactional intent recovery
 
 The write-before-submit ordering is a recovery invariant:
 
 ```text
-1. force command WAL
-2. force sidecar UNKNOWN
-3. map the durable WAL command to the typed v2 Risk command
-4. start the Risk RPC
+1. resolve the authenticated business key before allocating a new command ID
+2. commit original intent and UNKNOWN claim in PostgreSQL
+3. map the durable semantic command to the typed v2 Risk command
+4. start the Risk RPC outside the local transaction
 ```
 
-The repository is operated as a clean-install system with no historical production WAL migration
-requirement across this recovery design. Because Risk is never called before step 2, a WAL record
-with no sidecar entry means the process stopped after the command became durable and before Risk
-submission started. Startup may persist `UNKNOWN` and perform the first submission using the same
-`command_id`.
+There is no separate durable command record without a claim in the normal
+ingress path. A committed UNKNOWN claim must be reconciled against Risk before
+resubmission, even if the process stopped before the first RPC. The original
+command identity is retained across retries. No historical compatibility
+bridge or current-format recovery reset is needed.
 
-Sidecar states are:
+Local outcome states are:
 
 - `UNKNOWN`: Risk may have seen the command, but the Gateway cannot prove its outcome.
 - `PENDING`: reconciliation proved that Risk durably owns the command and has not finalized it.
@@ -165,7 +172,6 @@ Startup recovery follows these rules:
 
 | Local state | Startup action |
 |---|---|
-| no sidecar state | persist `UNKNOWN`, then perform the first Risk submission |
 | `UNKNOWN` | reconcile with Risk before deciding whether to resubmit |
 | `PENDING` | reconcile with Risk; never resubmit from local `PENDING` |
 | `ACCEPTED` | terminal; do not submit again |
@@ -176,32 +182,35 @@ After reconciliation:
 - Risk `ACCEPTED`: persist local `ACCEPTED`; do not resubmit.
 - Risk `REJECTED`: persist local `REJECTED`; do not resubmit.
 - Risk `PENDING`: persist local `PENDING`; leave completion to Risk recovery.
-- Risk `NOT_FOUND` after local `UNKNOWN`: resubmit with the original `command_id`.
+- Risk `NOT_FOUND` after local `UNKNOWN`: retain UNKNOWN while admission is
+  closed. Only a fresh explicit OPEN permits resubmission of an authorized
+  original command using the same `command_id` and trading day.
 - Risk `NOT_FOUND` after local `PENDING`: fail startup because local and authoritative ownership
   disagree.
-- An unresolved reconciliation failure prevents the Gateway from claiming readiness.
+- A failed reconciliation prevents readiness or OPEN; a failed recovery submission
+  interrupts admission. No automatic OPEN.
 
 Live submission and `NOT_FOUND` resubmission use the same `RiskCommandMapper` and
 `RiskCommandSubmitter`. Recovery therefore cannot manufacture a different internal order identity or
 field conversion from the original live path.
 
-This design turns restart recovery into state reconciliation rather than blind WAL replay.
+This design makes restart recovery state reconciliation rather than blind command replay.
 
 ## Crash windows
 
 The important crash windows are intentional and testable:
 
-- Crash after WAL force but before sidecar `UNKNOWN`: Risk was not called; startup performs the first
-  submission after restoring `UNKNOWN`.
-- Crash after sidecar `UNKNOWN` but before or during the Risk RPC: startup reconciles before any
+- Crash before the atomic intent and `UNKNOWN` claim commit: Risk was not called, and no
+  committed intent exists.
+- Crash after the claim commit but before or during the Risk RPC: startup reconciles before any
   retry decision.
-- Crash after Risk commits but before the Gateway records the terminal sidecar state: startup
+- Crash after Risk commits but before the Gateway records the terminal local outcome: startup
   recovers the authoritative Risk result through reconciliation.
-- Terminal sidecar state: startup does not repeat the Risk submission.
+- Terminal local outcome: startup does not repeat the Risk submission.
 
-A failure to persist a local terminal sidecar state after Risk has already returned a terminal
+A failure to persist a local terminal outcome after Risk has already returned a terminal
 answer does not rewrite the authoritative Risk decision into a client failure. Operators diagnose
-the local recovery-journal fault; later recovery can ask Risk again.
+the local persistence fault. Further admission is fenced until restart and reconciliation.
 
 ## Identity ownership
 
@@ -212,14 +221,15 @@ Retries and recovery reuse the original value; they do not manufacture a new com
 
 ### Client-facing and internal order identity
 
-FIX-facing and WAL-facing `OrderID(37)` remains `O-<ClOrdID>`. The Gateway does not expose the Risk
+FIX-facing and intent-stored `OrderID(37)` remains `O-<ClOrdID>`. The Gateway does not expose the Risk
 internal identifier as a replacement FIX order id.
 
-At the Risk v2 boundary, `RiskOrderIdentityDeriver` derives a deterministic opaque UUID for internal
-order identity from FIX session identity, the Asia/Taipei trading day, and the original client
-`ClOrdID`. New and cancel commands for the same FIX order on the same trading day therefore map to
-the same Risk order identity, while a later trading day may reuse the client `ClOrdID` without
-collision.
+At the Risk v2 boundary, a `NewOrder` uses its durable Gateway WAL UUIDv7 as the unified
+`command_id`, `order_id`, and Account reservation `request_id` (`CommandID = OrderID = RequestID`).
+Cancel commands carry their own UUIDv7 `command_id` while targeting the original durable `order_id`
+recorded in the Gateway WAL.
+The Gateway session registry uses the canonical UUID already committed in the durable
+intent, without a FIX-facing fallback key or receipt-timestamp-derived trading day.
 
 ### Canonical Account identity
 
@@ -303,9 +313,9 @@ external adapter explicitly maps internal state into an external protocol contra
 Changes to these boundaries require tests that prove the relevant invariant rather than only the
 happy path. Depending on the change, verification includes:
 
-- WAL is durable before sidecar `UNKNOWN`, and `UNKNOWN` is durable before Risk submission;
-- live submission and recovery map the same WAL intent to the same v2 command identity;
-- crash/restart recovery for each sidecar state;
+- the original intent and `UNKNOWN` claim commit atomically before Risk submission;
+- live submission and recovery preserve the same normalized intent and v2 command identity;
+- crash/restart recovery for each durable outcome and local write failure;
 - `PENDING` is never treated as retry permission;
 - `UNKNOWN + NOT_FOUND` reuses the original `command_id`;
 - terminal outcomes do not produce duplicate Account reservations or Risk outbox events;

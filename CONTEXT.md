@@ -6,7 +6,9 @@ downstream views. The codebase is a single repository, but each service owns a d
 capability and language. This document describes those responsibilities, their shared business
 language, and the rules that must remain true across requests, retries, and recovery.
 
-The context map follows the accepted ADR-0018 five-owner Unified Market Data target.
+The context map follows ADR-0018's single Market Data runtime, ADR-0022's
+environment-specific Matching topology and derived capacity, and ADR-0023's
+native Matching lifecycle and Kafka recovery.
 This is an intended business architecture, not evidence that the global cutover or Local
 certification has completed. ADR-0019 separately controls fresh PostgreSQL provisioning.
 
@@ -21,9 +23,11 @@ flowchart LR
     Artifact -->|same immutable daily artifact| Matching[Matching context]
     Risk -->|partitioned Matching Commands| Matching
     Matching -->|Matching Events| Account
-    Matching -->|Matching Events| Projection[Projection and Audit context]
+    Matching -->|Matching Events| TradeLedger[Trade Ledger context]
+    Matching -->|Matching Events| TradingQuery[Trading Query context]
+    Account -->|Account lifecycle| TradingQuery
     Matching -->|Matching Events| Gateway
-    Matching -->|Matching Events| MarketData[Unified Market Data context]
+    Matching -->|Matching Events| MarketData[Market Data context]
     MarketData -->|committed snapshots over gRPC| Clients[Market-data clients]
 ```
 
@@ -34,8 +38,9 @@ flowchart LR
 | Risk Admission   | Account Authority              | Risk requests idempotent reservation work; account-service owns balances, positions, reservations, and their transaction. |
 | Market Reference | Risk Admission / Matching      | Conformist startup boundary. Both consumers load the same approved daily artifact bytes and do not reinterpret official source rows independently. |
 | Risk Admission   | Matching                       | Published Matching Command language on one explicitly assigned partition. Admission success precedes asynchronous matching. |
-| Matching         | Account Authority / Projection / FIX Gateway | Published Matching Event language. Every critical consumer owns durable idempotency and its local state transition. |
-| Matching | Unified Market Data | Direct source-backed consumption and committed snapshots; market-data delivery never becomes a command path. |
+| Matching         | Account Authority / Trade Ledger / FIX Gateway | Published Matching Event language. Every critical consumer owns durable idempotency and its local state transition. |
+| Matching / Account Authority | Trading Query | Independent downstream event consumption for authorized read models. |
+| Matching | Market Data | Direct source-backed consumption and committed snapshots; market-data delivery never becomes a command path. |
 
 ## Bounded contexts and ownership
 
@@ -48,11 +53,13 @@ commands are recorded before downstream submission. Gateway-local order snapshot
 identities translate between FIX and the internal model. A FIX field may be preserved for audit
 without being promoted into the internal ubiquitous language.
 
-Durable Receipt is distinct from Risk Admission. The approved target permits
-bounded receipt-only operation for an explicitly authorized temporary PostgreSQL
-interruption, subject to the single Gateway operational authority. A possible
-submission requires authoritative reconciliation; only demonstrably unsent
-intent can be withdrawn locally. See the FIX Gateway Contract and #341.
+Durable Receipt is distinct from Risk Admission. The PostgreSQL-only Gateway
+retains the original intent and possible-submission claim
+before Risk RPC. PostgreSQL unavailability stops new durable admission and
+submission; a possible submission requires authoritative reconciliation.
+Recovery requires database recovery, authoritative reconciliation, fresh
+readiness and manual OPEN before trading resumes. See the FIX Gateway Contract
+and #341; #355 receipt-only operation is retired.
 
 ### Risk Admission
 
@@ -73,9 +80,13 @@ depend on the current account and reservation state.
 ### Matching
 
 Owns deterministic per-instrument order books, time/price priority, fill generation, cancellation,
-and expiry. Five fixed Matching owners, one per partition, each own at most 400 instrument
-order books. The ordered Matching Command journal is the authoritative input for
-processing and replay. Matching does not synchronously depend on projections, market-data clients,
+and expiry. Local has five fixed Matching owners; Staging and Production have fifteen.
+Each owner owns one partition and preallocates its assigned instrument order books from
+the approved daily Artifact. The ordered Matching Command journal is the authoritative input for
+processing and replay; the stable Kafka committed-next offset defines the replay boundary.
+Normal StatefulSet/Kubelet replacement and stable per-partition Kafka producer fencing
+protect the fixed partition, with independent terminal failure controls.
+Matching does not synchronously depend on projections, market-data clients,
 or account persistence after an order has been admitted.
 
 ### Market Reference
@@ -94,13 +105,15 @@ this boundary.
 ### Operational Coordination
 
 Owns the trading readiness and admission decision by composing independently owned facts: the
-approved artifact identity, Risk status, all five Matching ownership/recovery statuses, the required
+approved artifact identity, Risk status, all selected Matching recovery/readiness statuses, the required
 partition topology, and critical-consumer progress. In Phase 1 this capability lives inside the
 single FIX Gateway application boundary. If a required dependency fails after open, the Gateway
 pauses new admission or interrupts the market according to severity without
-mutating the artifact or reassigning a partition. Recovery never reopens admission automatically.
+mutating the artifact or reassigning a partition. Healthy owner replacement alone
+does not revoke OPEN. After actual pause/interruption or Gateway restart, only
+explicit operator OPEN after authoritative reconciliation and readiness restores admission.
 
-### Unified Market Data
+### Market Data
 
 Consumes contiguous `matching.events` records directly. Its own PostgreSQL state retains
 source identities, partition checkpoints, Book state, generations and committed snapshots.
@@ -109,21 +122,23 @@ Missing source history, offset gaps and identity conflicts fail closed within Ma
 The planned public view includes the last trade and top-five book for each instrument.
 Historical analytics and broader
 per-instrument metrics such as OHLCV, turnover, and VWAP require a separate specification and are
-outside this baseline. Unified Market Data does not own instrument reference facts,
+outside this baseline. Market Data does not own instrument reference facts,
 Routing Policies, order books, executions, or durable audit history.
 
-### Query
+### Trading Query
 
-Owns required Phase 1 read-only views for order state, executions, account summaries, and the active
-Market Reference Artifact. Its projections are rebuildable downstream views,
-never command authority. Query does not read another service's database, join service-owned schemas,
-or make admission, reservation, Matching, or delivery decisions. A Query outage degrades reads but
+Owns required Phase 1 read-only views for current-day orders, retained cross-day executions,
+reservation-related account summaries, daily buy capacity, and the active Market Reference
+Artifact. Its projections are durable downstream views,
+never command authority. Trading Query does not read another service's database, join service-owned schemas,
+or make admission, reservation, Matching, or delivery decisions. A Trading Query outage degrades reads but
 does not pause the trading path.
 
-### Projection and Audit
+### Trade Ledger
 
-Owns rebuildable query projections and audit integration. Projection state is downstream of
-authoritative lifecycle events and must not become a second command path.
+Owns permanent trades, both order-fill legs, order projections and the durable Matching Event
+inbox and progress. Its independent consumer is critical for admission; its stored facts
+are downstream of authoritative lifecycle events and never a second command path.
 
 ## Ubiquitous language
 
@@ -140,7 +155,7 @@ authoritative lifecycle events and must not become a second command path.
 | Resting order          | An order's unfilled remainder waiting in the order book for a compatible opposing order; prior partial fills are possible. | Matching                                    |
 | Release                | Terminal removal of remaining reserved authority.                                                     | Account Authority                            |
 | Market snapshot        | Versioned set of instrument eligibility and trading rules.                                            | Market Reference                             |
-| Routing policy         | Complete stable assignment of every eligible instrument to one of five fixed Matching partitions for one trading day. | Market Reference                             |
+| Routing policy         | Complete stable assignment of every eligible instrument to one of the selected fixed Matching partitions for one trading day. | Market Reference                             |
 | Market Reference Artifact | Immutable canonical JSON containing metadata, market rules, instrument facts, eligibility, and the Routing Policy; Risk and Matching load the exact same bytes. | Market Reference                             |
 | Artifact identity      | One trading day plus the SHA-256 of the exact final artifact UTF-8 bytes; it is supplied outside the JSON. | Market Reference                             |
 | Trading session        | One coordinated Phase 1 regular-board lifecycle from Open Barrier through Close Barrier for one Asia/Taipei trading day. | Operational Coordination                    |
@@ -159,17 +174,16 @@ authoritative lifecycle events and must not become a second command path.
 | Aggressor side         | The side of the incoming order that removes resting liquidity in one trade.                              | Matching                                    |
 | Critical consumer      | Consumer whose failed record cannot be skipped because it owns permanent trade, account, or FIX-delivery effects. | Consuming context                            |
 | Quarantine             | Durable evidence that a critical consumer stopped before a record whose identity, payload, sequence, or schema cannot be applied safely. | Consuming context                            |
-| Partition Ownership Permit | Permission for one Matching owner to process only its assigned partition. | Matching infrastructure                     |
-| Matching Fleet Status  | Operational status of all five Matching owners, including identity, permit, artifact, recovery, lag, and quarantine. | Matching infrastructure                     |
+| Matching Fleet Status  | Operational status of all selected Matching owners, including identity, artifact, recovery, readiness, lag, and quarantine. | Matching infrastructure                     |
 | Trading System Status  | Gateway-owned decision value combining Risk, Matching Fleet, partition topology, and critical-consumer readiness into open, pause, or interrupt eligibility. | Operational Coordination                    |
-| Trading readiness barrier | Operational boundary that opens only when the daily artifact identity, trading session, schemas, five-partition topology, Matching ownership, and critical-consumer health all agree. | Operational Coordination                    |
+| Trading readiness barrier | Operational boundary that opens only when the daily artifact identity, trading session, schemas, selected topology, Matching recovery/readiness, and critical-consumer health all agree. | Operational Coordination                    |
 | Regular trading session | Single continuous cash-equity trading period from market open to market close; it is not divided into morning and afternoon sessions. | Market Reference                             |
 | Market instrument      | Instrument known to a market snapshot, with complete trading rules and explicit eligibility. It may be known but ineligible. | Market Reference                             |
 | Eligibility reason     | Market Reference explanation of whether a known instrument is tradable. Unsupported is valid snapshot data; malformed is not. | Market Reference                             |
-| Instrument order book capacity | Maximum number of eligible market instruments whose order books one Matching route may own.     | Matching                                    |
-| Last-trade view        | Rebuildable per-instrument view of the latest published execution, with sequence metadata for consistent delivery. | Unified Market Data                         |
-| Top-five book view     | Rebuildable per-instrument view of the five best price levels on each side, derived from Matching book-change facts. | Unified Market Data                         |
-| WAL record             | Replay-safe gateway persistence representation of inbound FIX intent; not an aggregate.                | FIX Gateway                                  |
+| Assigned Order Book count | Number of eligible instrument assignments owned by one Matching partition in the immutable daily Artifact. | Matching                                    |
+| Last-trade view        | Rebuildable per-instrument view of the latest published execution, with sequence metadata for consistent delivery. | Market Data                         |
+| Top-five book view     | Rebuildable per-instrument view of the five best price levels on each side, derived from Matching book-change facts. | Market Data                         |
+| Command intent         | Durable, replay-safe gateway persistence representation of inbound FIX intent (`fix_command_intents`); not an aggregate. | FIX Gateway                                  |
 | Journal row            | Persistence representation of the Admission aggregate; not a transport-facing contract.              | Risk Admission                               |
 | Outbox record          | Infrastructure representation used to publish a domain/integration event atomically with local state. | Producing context                            |
 

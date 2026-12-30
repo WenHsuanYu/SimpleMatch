@@ -24,9 +24,9 @@ constraints, functions, indexes and per-service Flyway history are
 database/schema objects. Service migration must not create cluster-global roles or require a privileged migrator.
 
 Since SimpleMatch has no production data or historical migration upgrade
-obligation, establish the final state with fresh-service Flyway V1 migrations,
-not a chain of historical data backfills. During exploration each owner has
-exactly one V1, including its grants. Only disposable databases may be
+obligation, start from fresh-service Flyway V1 migrations (including runtime grants),
+not a chain of historical data backfills. Current owners have since added
+subsequent versioned migrations (`V2`–`V5`). Only disposable databases may be
 recreated; a durable deployment requires subsequent versioned migrations.
 
 An explicitly controlled **Database Bootstrap** phase establishes roles,

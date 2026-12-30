@@ -1,4 +1,4 @@
-# Query Security and External Access Specification
+# Trading Query Security and External Access Specification
 
 This document defines the current application security contract and separately gated external access design.
 
@@ -7,8 +7,7 @@ Companion documents:
 - [Open security decisions](security-decision-register.md).
 - [Account semantics and revision review](account-summary-semantics-review.md).
 - [Phased implementation and evidence plan](../../../docs/plans/query-security-cache-implementation.md).
-- [Current Query overview](README.md), [domain ownership](../../../CONTEXT.md), and
-  [current rebuild procedure](../platform/query-service-rebuild.md).
+- [Current Trading Query overview](README.md) and [domain ownership](../../../CONTEXT.md).
 
 ## 1. Scope, authority and evidence boundary
 
@@ -23,22 +22,22 @@ Gradle conventions, Flyway migrations and Kustomize overlays.
 
 | ID | Required property |
 | --- | --- |
-| INV-01 | Every protected read establishes a trusted Query principal. |
+| INV-01 | Every protected read establishes a trusted Trading Query principal. |
 | INV-02 | Account, Order and Execution reads are authorized using trusted resource account ownership. |
 | INV-03 | Missing, invalid, disabled, conflicting or ambiguous required security inputs default to denial. |
-| INV-05 | FIX, operator credentials, network reachability and resource IDs imply no Query read privilege. |
-| INV-06 | Direct Query access enforces the active mode, including binding evidence in final mode; only explicitly minimal health endpoints are exempt. |
+| INV-05 | FIX, operator credentials, network reachability and resource IDs imply no Trading Query read privilege. |
+| INV-06 | Direct Trading Query access enforces the active mode, including binding evidence in final mode; only explicitly minimal health endpoints are exempt. |
 | INV-07 | Once revocation is effective under the approved contract, old instances or rollback cannot restore access. |
-| INV-08 | Query security adds no synchronous dependency to matching, admission or other trading-critical execution. |
+| INV-08 | Trading Query security adds no synchronous dependency to matching, admission or other trading-critical execution. |
 | INV-09 | Final external certificate and OAuth identity have a verifiable binding; independently valid unrelated credentials are rejected. |
 | INV-10 | Only approved external host/method/path combinations are exposed; future routes and management paths default to denied. |
 
-Query remains a downstream read model. It MUST NOT read another service's schema or act as Account/Risk/Admission authority. Rebuild permission remains separate from read permission. Local/test/staging/production share sensitive-route
+Trading Query remains a downstream read model. It MUST NOT read another service's schema or act as Account/Risk/Admission authority. Local/test/staging/production share sensitive-route
 authorization semantics; lab-only transport is an explicit evidence boundary, not an auth bypass.
 
-## 3. D1 — Stable Query client principal
+## 3. D1 — Stable Trading Query client principal
 
-An immutable Query-specific principal represents an independently provisioned M2M/API client, without individual-user delegation. One
+An immutable Trading Query-specific principal represents an independently provisioned M2M/API client, without individual-user delegation. One
 institution may have multiple principals; one principal may have multiple grants; multiple
 principals may read the same account. Machine identity does not establish individual-user
 attribution. Account ID, FIX session, JWT bytes and certificate serial are not principal identity.
@@ -53,17 +52,17 @@ self-register principals or grant accounts.
 
 Authentication establishes the verified caller. Authorization decides which account resources
 that caller may read. A valid credential or OAuth scope alone does not confer account grants.
-Spring Security owns the HTTP filter chain and security context. Query owns principal mapping
+Spring Security owns the HTTP filter chain and security context. Trading Query owns principal mapping
 and account policy; do not build a custom OAuth server or JWT crypto framework.
 
 ### Initial mode and transport gate
 
-The Local mode uses independently generated high-entropy opaque credentials, protected provisioning, SHA-256 verifiers (not plaintext), bounded parsing, constant-time fixed-size digest comparison, disabled-state checks and bounded approved rotation overlap. OAuth requires an approved provider and separate implementation. Never reuse FIX passwords or rebuild tokens. Do not log tokens, secret policy material or authorization headers.
+The Local mode uses independently generated high-entropy opaque credentials, protected provisioning, SHA-256 verifiers (not plaintext), bounded parsing, constant-time fixed-size digest comparison, disabled-state checks and bounded approved rotation overlap. OAuth requires an approved provider and separate implementation. Never reuse FIX passwords. Do not log tokens, secret policy material or authorization headers.
 
 A controlled local security lab MAY use synthetic credentials over loopback/port-forward to
 prove application security. The tunnel/HTTP arrangement is not evidence of production transport
 security. Staging/production MUST use an approved encrypted, server-authenticated channel before
-real bearer credentials are used. Native Query HTTPS is a candidate; Envoy/client mTLS need not
+real bearer credentials are used. Native Trading Query HTTPS is a candidate; Envoy/client mTLS need not
 be introduced in Phase 1. An unprotected production listener carrying real credentials fails
 the transport gate. No production disable-auth flag is allowed.
 
@@ -105,7 +104,7 @@ are rejected. Certificate issuance, trust roots, renewal, revocation, emergency 
 active connections and session resumption require explicit operational and convergence contracts.
 Final external routes cannot retain opaque-only or JWT-only bypasses.
 
-## 5. D3 — Query-local account grants and revocation
+## 5. D3 — Trading Query-local account grants and revocation
 
 Approved in principle: validated, versioned, server-owned local policy snapshots mapping
 `principalId -> Set<CanonicalAccountUUID>`. No wildcard, implicit administrator, FIX or operator
@@ -113,20 +112,19 @@ grants. Reject invalid/ambiguous mappings. Missing mandatory policy prevents pro
 Choose one configuration authority and explicit Spring Environment precedence; do not introduce
 a second file-loader framework. Each request uses a consistent validated policy snapshot.
 
-Separate Grant Approval Authority, Provisioning Operator and Query Enforcement responsibilities.
+Separate Grant Approval Authority, Provisioning Operator and Trading Query Enforcement responsibilities.
 Kubernetes administration alone is not business approval to grant financial-account access.
 
 For external production use, define effective revocation, maximum request lifetime, in-flight completion, emergency disable/isolation, failed rollout and rollback protection. Verify actual policy adoption and old-instance, direct-path and existing-connection behavior.
 
-Local synthetic credentials are generated before deployment by the fixture provisioner, not by Query Pods. Every serving replica receives the same approved policy version and credential mappings. Protect credentials from source, logs, APIs and evidence; nonsecret fixture identities and grants may be versioned. Production grant governance, Secret management and emergency revocation responsibilities require independent approval.
+Local synthetic credentials are generated before deployment by the fixture provisioner, not by Trading Query Pods. Every serving replica receives the same approved policy version and credential mappings. Protect credentials from source, logs, APIs and evidence; nonsecret fixture identities and grants may be versioned. Production grant governance, Secret management and emergency revocation responsibilities require independent approval.
 
 The five-principal Lab matrix is approved in principle: A→X, B→Y, C→X/Y, Operations→operations-read
 only, D→no accounts/operations; all enabled principals may read Market Reference. Provide X/Y
 Orders with and without Executions and a verified missing parent. V2 removes only C→Y; prove
-C→Y denial plus C→X and B→Y success across the relevant routes. The rebuild operator remains
-outside this matrix, with negative tests for credential misuse in both directions.
+C→Y denial plus C→X and B→Y success across the relevant routes.
 
-The Local V1/V2/V3 policy replacement contract is defined in [Query verification](README.md#verification). Normal healthy-cluster Pod replacement is not emergency cutoff or network-partition fencing. Policy changes preserve projection data and consumer offsets. For future production revocation, define effective isolation separately from reopening: no old-policy response may be generated after effectiveness; already sent bytes cannot be recalled. Unsafe rollback leaves protected reads unavailable.
+The Local V1/V2/V3 policy replacement contract is defined in [Trading Query verification](README.md#verification). Normal healthy-cluster Pod replacement is not emergency cutoff or network-partition fencing. Policy changes preserve projection data and consumer offsets. For future production revocation, define effective isolation separately from reopening: no old-policy response may be generated after effectiveness; already sent bytes cannot be recalled. Unsafe rollback leaves protected reads unavailable.
 
 
 Five minutes is only an **operational SLO candidate**, not an approved SLA or hard guarantee.
@@ -153,11 +151,13 @@ GET /api/v1/orders/{orderId}/executions
 These are application templates, not literal HTTPRoute variable syntax. Verify exact/prefix/
 regex and method support, normalization, trailing/duplicate slashes, encoded separators,
 HEAD/OPTIONS and unknown child paths. Limit allowedRoutes, namespace attachment and modification
-RBAC. No broad `/api/v1/**` publication. Rebuild, Actuator and internal Freshness are not external
-routes. Market Reference requires its own approved disclosure policy. Query also defaults
+RBAC. No broad `/api/v1/**` publication. Actuator and internal Freshness are not external
+routes. Market Reference, account execution history and account capacity require separate
+external publication approval.
+Trading Query also defaults
 unknown/protected routes to denial independently of Gateway routing.
 
-Production backend transport must authenticate Query's TLS server identity. If Query trusts
+Production backend transport must authenticate Trading Query's TLS server identity. If Trading Query trusts
 forwarded certificate metadata, it must also authenticate the metadata sender as an explicitly
 authorized Gateway. Backend mTLS with Gateway-specific identity is the preferred candidate;
 trusting every certificate under a shared CA is insufficient. XFCC SanitizeSet is a candidate,
@@ -167,7 +167,7 @@ The backend peer certificate is Gateway identity, not the original external clie
 
 Before Phase 5, document who validates certificates/JWT/binding, the exact evidence transfer,
 how direct ingress is rejected and how forged headers are defeated. Capability spike must prove
-IdP binding plus Envoy forwarding plus Query backend identity verification. Without that proof,
+IdP binding plus Envoy forwarding plus Trading Query backend identity verification. Without that proof,
 do not claim RFC 8705 completion. No legacy direct path may bypass final binding requirements.
 
 NetworkPolicies are additive: remove/narrow applicable broad allows, not just add a restrictive
@@ -178,16 +178,17 @@ key. Limits, distributed enforcement and failure behavior remain decisions, not 
 
 ## 7. Authorized PostgreSQL read contract
 
-All four business routes read Query-owned PostgreSQL.
+Business routes read Trading Query-owned PostgreSQL.
 
 Authenticate first. Account Summary compares the requested canonical account to active grants,
-then reads Query PostgreSQL and validates returned identity. Order obtains trustworthy ownership
-from Query's durable projection and checks that account grant; subsequent data reads are scoped
-to authorized order/account identity. Executions first establishes parent existence/ownership,
-then validates every returned execution's parent and account. Inconsistent durable data fails
-closed; it is not silently filtered into apparent success. Do not assume order ownership is
-immutable: the current upsert can overwrite account_id. Resolve/check the read race or enforce
-an approved invariant before claiming correctness.
+then reads Trading Query PostgreSQL and validates returned identity. Account capacity applies the
+same grant check and validates the selected trading day. Order obtains trustworthy ownership
+from Trading Query's durable projection and checks that account grant and approved trading day.
+Nested executions establish current-day parent existence/ownership and validate every child's
+order, account and day. Account execution history checks its explicit grant before the snapshot,
+then validates the returned account and filters without a parent join. Inconsistent durable data
+fails closed, including unknown legacy day for an authorized order or account history. The order
+writer rejects changed immutable identity and known day; reads retain consistent snapshots.
 
 | Condition | HTTP contract |
 | --- | --- |
@@ -203,27 +204,24 @@ an approved invariant before claiming correctness.
 
 TLS rejection may occur before HTTP. Internal failure reasons remain observable without
 leaking resource existence. Protected responses/errors use appropriate `Cache-Control: no-store`.
-Minimal health routes must remain probe-compatible. Rebuild remains explicitly operator-token
-authorized; adding Spring Security must neither bypass nor accidentally disable its protection.
+Minimal health routes must remain probe-compatible.
 
-Market Reference requires an authenticated QueryPrincipal; public exposure requires separate approval. Operations-read is a Query-local permission independent of Account Grants and OAuth scopes. Principal credentials cannot replace the rebuild operator token or vice versa.
+Public market reference is owned by Market Data Service; Trading Query serves only private
+authenticated account/order/execution reads and restricted operational freshness. Operations-read
+is a Trading Query-local permission independent of Account Grants and OAuth scopes.
 
 | Route | Local Lab access |
 | --- | --- |
-| GET /api/v1/orders/{orderId} | QueryPrincipal, trusted ownership, Account Grant |
-| GET /api/v1/orders/{orderId}/executions | QueryPrincipal, existing parent ownership, Account Grant |
+| GET /api/v1/orders/{orderId} | QueryPrincipal, trusted current-day ownership, Account Grant |
+| GET /api/v1/orders/{orderId}/executions | QueryPrincipal, current-day parent ownership, Account Grant |
 | GET /api/v1/accounts/{accountId}/summary | QueryPrincipal, Account Grant |
-| GET /api/v1/market-reference/{tradingDay}/{venueMic}/{symbol} | Authenticated QueryPrincipal; no external publication approval |
+| GET /api/v1/accounts/{accountId}/capacity | QueryPrincipal, Account Grant, selected day; no external publication approval |
+| GET /api/v1/accounts/{accountId}/executions | QueryPrincipal, Account Grant; no external publication approval |
 | GET /api/v1/freshness | QueryPrincipal with explicit operations-read permission |
-| POST /internal/query/rebuild | Independent operator credential; opt-in route remains controlled |
 | Minimal liveness/readiness | Infrastructure probes, minimal disclosure |
 | Other management routes | Default deny |
 
 Match actual routes/methods; a family wildcard is not authorization for future children.
-An operations-only principal can also read Market Reference by the authenticated-client rule,
-but has no implicit account grants. Integrate rebuild with an exact security-chain boundary
-and route-specific CSRF review; no broad /internal/** exemption or Query bearer prerequisite.
-Test valid operator-only requests as well as read-token-only rejection through real HTTP filters.
 
 Ordinary response envelopes omit full checkpoints, retained on operations-read /freshness. Do not fabricate asOf, authority revision or zero-lag claims.
 The selected v1 envelope retains data and freshness.projectionState, including NO_GAP_RECORDED
@@ -235,7 +233,9 @@ Future supported external contracts require explicit migration before breaking r
 
 ## 8. Phase 2 consistency contracts
 
-Account Summary is a last-applied reservation lifecycle projection, not account balance aggregation; see [Account semantics](account-summary-semantics-review.md). Authoritative available trading capacity is a separate future domain objective requiring an Account/Risk-owned contract. Cash-balance engineering is excluded.
+Account Summary is a last-applied reservation lifecycle projection, not account balance
+aggregation. The separate daily buy capacity read projects Account-owned full ledger snapshots;
+see [Account semantics](account-summary-semantics-review.md). Cash-balance engineering is excluded.
 
 | ID | Required consistency property |
 | --- | --- |
@@ -245,7 +245,12 @@ Account Summary is a last-applied reservation lifecycle projection, not account 
 
 For future availability requirements, compare coordinated maintenance with durable generation fencing. Maintenance stops protected reads, drains requests and coordinates all writers before reset/replay; define failure/resume boundaries. Replica count alone is not a fence. Generation requires trusted authority, transactional reset and multi-replica visibility. Neither design is preselected.
 
-Establish a trustworthy comparable per-account revision. Timestamp, UUID event ID, reservation-local version and offsets from different partitions are not proven per-account revisions. Consider database reads, in-flight responses, projection restore and cross-replica reads; a local revision counter alone cannot guarantee business ordering. Assess a client minimum revision/consistency token with epoch and unavailable semantics if strict monotonic reads are required. Never advertise current Account/Matching authority state from this projection.
+Capacity revisions are comparable within one Account and trading day, not across days or aggregate
+roots. Timestamp, UUID event ID, reservation-local version and offsets from different partitions
+are not general per-account revisions. Consider in-flight responses, projection restore and
+cross-replica reads before claiming client-observed monotonicity. Assess a client minimum revision
+token with epoch and unavailable semantics if strict monotonic reads are required. Never advertise
+current Account/Matching authority state from this projection.
 
 Payload/freshness/generation must use an approved consistent snapshot, e.g. short PostgreSQL
 REPEATABLE READ for multiple SELECTs. Read-only transaction annotation alone is insufficient.
@@ -253,7 +258,7 @@ Verify projection data, inbox and checkpoint commit atomically: a correct read s
 
 ## 9. Threat model and observability requirements
 
-The external threat model covers unauthenticated and cross-account callers, unauthorized workloads, spoofed proxy metadata, stale policy replicas and corrupted durable data. Explicitly define trust in the Authorization Server, PKI, provisioning authority and Query-owned PostgreSQL. Cluster administration is not business grant approval.
+The external threat model covers unauthenticated and cross-account callers, unauthorized workloads, spoofed proxy metadata, stale policy replicas and corrupted durable data. Explicitly define trust in the Authorization Server, PKI, provisioning authority and Trading Query-owned PostgreSQL. Cluster administration is not business grant approval.
 
 Record authentication/authorization rejection categories, effective policy version, rollout state, JWKS/TLS failures, Gateway rate-limit events and ownership failures. Use approved principal and correlation identifiers for audit without tokens, private keys, raw authorization headers or
 entitlement registries. Avoid raw account/order/credential IDs as unbounded metric labels.
@@ -267,7 +272,7 @@ must remain redacted, including client scripts and TLS debugging output.
 Future external phases have independent approval and security gates; integrated acceptance does not defer phase-local tests. Use the current Local acceptance policy for applicable deployed evidence.
 
 Final completion requires approved external routes with both verified certificate and OAuth
-credentials, Query-enforced grants, no direct or legacy bypass, and reproducible rotation/revocation/transport/multi-replica evidence. Candidate SLOs and mechanisms require approval and evidence.
+credentials, Trading Query-enforced grants, no direct or legacy bypass, and reproducible rotation/revocation/transport/multi-replica evidence. Candidate SLOs and mechanisms require approval and evidence.
 
 ## 11. Authoritative reference entry points
 
@@ -319,14 +324,14 @@ validation alone cannot complete this gate; Phase 6 extends, not postpones, thes
 
 Principal IDs are immutable, unique and never reassigned after retirement. Document suspension,
 disablement, deletion, reactivation and retirement transitions. Disabled principals cannot
-establish an authorized Query identity under effective policy. Rotation preserves identity;
+establish an authorized Trading Query identity under effective policy. Rotation preserves identity;
 new registration receives no automatically transferred grants. An issuer/subject change cannot
 silently inherit grants; approved external mapping requires uniqueness/non-reuse and rejects
 duplicates/conflicts. Old credentials cannot recreate a disabled principal or restore a grant.
 
 Document credential issuance/distribution, verifier storage, rotation/overlap, expiry/disablement,
 emergency revocation, audit and legacy retirement. Distinguish Grant Approval Authority,
-Credential Provisioning Operator, Deployment Operator and Query Enforcement Service. Kubernetes
+Credential Provisioning Operator, Deployment Operator and Trading Query Enforcement Service. Kubernetes
 permission is not business account-access approval.
 
 Designate one authoritative security policy source per environment for principal registration/
@@ -353,16 +358,14 @@ restart/rollback using the approved authority mechanism; a version label alone i
 
 The actual version-compatible Spring Security chain authenticates before protected controller
 operations and establishes QueryPrincipal. No unintended anonymous, Basic, Form Login or session
-fallback. Direct Query access follows the same rules as Gateway-routed requests.
+fallback. Direct Trading Query access follows the same rules as Gateway-routed requests.
 
 | Route | Default application access rule |
 | --- | --- |
 | GET account summary | Authenticated principal plus account grant. |
 | GET order | Authentication, trusted order ownership and account grant. |
 | GET order executions | Authentication, existing parent ownership and account grant. |
-| GET market-reference | Explicit authenticated-client policy; public exposure separately approved. |
 | GET freshness | Internal-only operations policy, not automatic permission from any network location. |
-| POST internal/query/rebuild | Separate operator authentication and controlled deployment. |
 | Actuator liveness/readiness | Minimal health for approved infrastructure. |
 | Other Actuator routes | Explicit internal operations policy. |
 | Unknown routes/methods | Default denial or appropriate routing error; test generated HEAD/OPTIONS behavior. |
@@ -375,10 +378,9 @@ Do not expose tokens, verifier internals or confidential grants in challenges/er
 
 Sensitive Account/Order/Executions responses use no-store by default. Document ambient cookie credentials, if any. Stateless explicit-bearer chains
 MAY disable CSRF when justified; do not globally disable CSRF without reviewing every chain.
-Review the state-changing rebuild route separately and test its explicit operator credential/
-CSRF handling. Do not accidentally add session authentication.
+Do not accidentally add session authentication.
 
 Phase 1 requires compatible Spring Security MockMvc/real filter-chain integration (entry points,
 exceptions and route rules) plus PostgreSQL integration, not controller-only tests. Test credential
 and principal failures, spoofed headers, cross-account reads, authentication-before-UUID parsing,
-methods/routes, rebuild separation, challenges, cache headers and required dependency failure.
+methods/routes, challenges, cache headers and required dependency failure.

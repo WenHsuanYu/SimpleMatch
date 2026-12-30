@@ -5,24 +5,20 @@ This vocabulary distinguishes partition authority, publication consistency, and 
 ## Authority and publication
 
 **Matching Owner Authority (Strict P0)**:
-The stronger cross-owner safety target that, after a partition's authority passes to a successor, a superseded Matching owner cannot produce newly visible authoritative results, regress authoritative input progress, or reverse-fence the successor. It is **not an extra current Local verification gate** or a certified guarantee; the Local requirements, acceptance checks and current evidence are defined only in [Matching Local safety and verification](docs/plans/matching-local-safety-and-verification.md).
-_Avoid_: Lease ownership alone, Kafka group membership alone
+The stronger future cross-owner target that, after a partition's authority passes to a successor, a superseded Matching owner cannot produce newly visible authoritative results, regress authoritative input progress, or reverse-fence the successor. It is not a current Local acceptance gate or a certified guarantee. Normal lifecycle handling permits availability-only reverse fencing, never data loss, duplicate authoritative effects, or regressed progress.
+_Avoid_: Process exclusivity alone, consumer group membership alone
 
 **Matching Process Incarnation**:
-A single lifetime of a Matching process from creation until termination, including any pauses, distinct from both its hosting Pod identity and any generation of partition ownership it may acquire. Restarting the process creates a new incarnation even if it runs in the same Pod.
-_Avoid_: Pod UID, Partition Ownership Generation
+A single lifetime of a Matching process from creation until termination, including any pauses. Restarting creates a new incarnation even within the same Pod. Incarnation identifies process-local observations and diagnostics; a healthy change alone does not revoke Gateway OPEN.
+_Avoid_: Pod UID, Kafka producer epoch, trading session identity
 
-**Matching Lease Acquisition Eligibility**:
-The permission for a contender to attempt conditional acquisition of a Matching partition's Lease; eligibility does not itself authorize processing.
-_Avoid_: Confirmed ownership, successful acquisition
+**Reverse Fencing**:
+A superseded process's delayed or repeated producer initialization invalidates its successor's producer authority. Distinct from a loss of committed data or regression of source progress; it may cause temporary unavailability.
+_Avoid_: Duplicate business effect, ordinary producer fencing of a predecessor
 
-**Local Partition Ownership Permission**:
-The infrastructure-derived authority for a Matching runtime to admit local partition processing and external effects, distinct from **Matching Owner Authority** across old and new process incarnations.
-_Avoid_: Broker fencing, readiness
-
-**Lease Readiness Confirmation**:
-The confirmed Lease state required by Matching readiness, distinct from **Local Partition Ownership Permission** that may remain valid during bounded renewal uncertainty.
-_Avoid_: Overall runtime readiness, processing permission
+**Matching Terminal Stop**:
+The irreversible end of processing in the current incarnation on shutdown, producer fencing, unknown commit outcome or fatal failure. Intake stops and readiness is withdrawn; the next process recovers from Kafka. Shutdown does not require all pending commands to commit, and no terminal process may reinitialize its producer to resume processing.
+_Avoid_: Trading Session Close, temporary backpressure, Broker fencing proof
 
 **Atomic Matching Publication**:
 The requirement that all Kafka output events for one accepted Matching command and advancement of its source input progress become committed together, or neither becomes committed.
@@ -51,22 +47,37 @@ any downstream submission. It does not establish Risk acceptance, an
 Account reservation or Matching execution.
 _Avoid_: Risk admission, FIX execution acceptance
 
-**Receipt-only Permission**:
-Bounded permission from the existing Gateway operational authority to
-receive durable intent during a specifically authorized temporary database
-interruption, without granting trading submission permission.
-_Avoid_: OPEN, automatic recovery, second admission authority
-
 **Possible Submission**:
 An intent for which a downstream submission may already have occurred.
 Its outcome requires authoritative reconciliation rather than a local
 assumption that it was rejected, withdrawn or never submitted.
 _Avoid_: Unsent intent, terminal rejection, transport failure outcome
 
+## Account authority
+
+**Daily Trading Limit**:
+The approved per-account maximum buy notional for one trading day. Buy fills
+consume it; sell fills do not replenish it. Unfilled buy orders reserve part of
+the limit. Each new trading day starts with the approved limit fully available;
+ordinary recovery preserves the current day's usage.
+_Avoid_: Cash balance, sell proceeds
+
+**Reservation**:
+The trading authority held for one order: buy notional or sellable quantity.
+Fills consume the corresponding authority and cancellation or expiry releases
+only the unfilled remainder.
+_Avoid_: A second daily limit, a second deduction at session close
+
+**Trading Session Close**:
+The operator-requested end of trading, with admission stopped and outstanding
+accepted commands and required terminal business effects completed before the
+next trading day starts.
+_Avoid_: Admission closure alone, ordinary service restart
+
 ## Matching command processing
 
 **Matching Command Admission**:
-Acceptance of an assigned journal record for local Matching execution or recognition as a duplicate, subject to session, identity, ordering, capacity, and ownership requirements.
+Acceptance of an assigned journal record for local Matching execution or recognition as a duplicate, subject to session, identity, ordering, capacity, verified recovery and nonterminal runtime state.
 _Avoid_: Gateway operational admission, execution completion, Kafka offset commit
 
 **Duplicate Matching Command**:
@@ -84,16 +95,12 @@ _Avoid_: Execution completion alone, Produce ACK alone under atomic publication,
 ## Matching recovery
 
 **Committed Recovery Boundary**:
-Kafka's committed next input offset for the assigned partition, which is the exclusive end of suppressed recovery replay and the first offset eligible for normal live processing after verified recovery.
-_Avoid_: PVC watermark, Kafka log end offset, ownership permission
-
-**PVC Recovery Locator**:
-Persisted pinned session metadata and an Open Barrier coordinate with an inclusive last-known committed offset. The coordinate accelerates recovery; the persisted watermark is not the authoritative committed recovery boundary.
-_Avoid_: Order-book snapshot, authoritative input journal
+The stable, explicitly present committed-next offset C for the assigned partition in the shared Matching consumer group. C is the exclusive end of deterministic replay [0,C) with publication suppressed and the first offset eligible for live processing after verified recovery. Explicit C=0 is valid for a fresh initialized session; missing progress never means zero.
+_Avoid_: Local checkpoint, log end offset, pending commit candidate
 
 **Verified Recovery Completion**:
-Completion of the fixed recovery range with its expected Open Barrier, valid end-of-input processing and contiguous completed watermark restored locally before seek. A per-command writer step cannot certify full recovery.
-_Avoid_: Callback success, ownership permission, new broker commit
+Completion of the fixed committed prefix with the expected Open Barrier when C>0, pinned source and trading identity, valid end-of-input processing and contiguous completed watermark restored locally before seek to C. C=0 has an empty prefix and does not itself establish business readiness before Open Barrier. A per-command writer step cannot certify full recovery.
+_Avoid_: Callback success, process readiness alone, new broker commit
 
 ## Consumer contracts
 
@@ -119,36 +126,31 @@ _Avoid_: Market data delta, authoritative order book
 The ordered version number of a **Market Data Snapshot** for an instrument within its projection history, rather than its publication time or event identity.
 _Avoid_: Kafka offset, timestamp, event ID
 
-**Market Data Source Consumption Completeness (Local Unified)**:
-Every committed-visible `matching.events` source record in the complete retained source prefix, including one without a visible Snapshot change, is durably and atomically accounted for in PostgreSQL with inbox identity, Book transition, latest complete view, internal projection generation and exact per-partition progress before Kafka source ACK. Missing initial-book boundary, missing visible history and identity conflicts fail closed for Market Data alone. The contract does not require every intermediate version to reach a gRPC client.
-_Avoid_: Ignoring intermediate Matching records, gRPC every-version receipt
+**Market Data Source Consumption Completeness**:
+Every committed-visible Matching event record in the complete retained source prefix, including one without a visible Snapshot change, is durably and atomically accounted for with inbox identity, book transition, latest complete view, internal projection generation, and exact per-partition progress before source acknowledgment. Missing initial-book boundary, missing visible history, and identity conflicts fail closed for Market Data alone. The contract does not require every intermediate version to reach a subscriber.
+_Avoid_: Ignoring intermediate Matching records, every-version client receipt
 
-**Latest Committed Market Data Snapshot (Local Unified)**:
-The complete, latest per-instrument public view durably persisted in PostgreSQL with source progress; a new gRPC subscription bootstraps this state and joins newer live updates. Neither a Matching authority claim nor proof of a prior client receipt.
-_Avoid_: Raw Matching Book, last attempted network write
+**Latest Committed Market Data Snapshot**:
+The complete, latest per-instrument public view durably persisted with source progress; a new subscription bootstraps this state and joins newer live updates. Neither a Matching authority claim nor proof of a prior client receipt.
+_Avoid_: Raw Matching book, last attempted network write
 
-**Market Data Update Attempt (Local Unified)**:
-An immediate full five-level protobuf Snapshot notification attempt per newly accepted visible source change during healthy operation. Bounded queues, stale/duplicate filtering and subscriber isolation mean this is **not** guaranteed receipt of every intermediate version.
-_Avoid_: Timed coalescing, Delta, network exactly-once
+**Market Data Update Attempt**:
+An immediate full five-level Snapshot notification attempt per newly accepted visible source change during healthy operation. Bounded queues, stale/duplicate filtering, and subscriber isolation mean this is not guaranteed receipt of every intermediate version.
+_Avoid_: Timed coalescing, delta, network exactly-once
 
 **Monotonic Market Data Visibility**:
-Within one internal projection history and one active gRPC subscription, a newly delivered complete **Market Data Snapshot** cannot regress the accepted **Instrument Sequence** for that instrument; duplicate/stale versions do not become new visible updates. Reconnect bootstraps the latest PostgreSQL-committed version and starts a new subscription watermark. Cross-subscription numerical sequence comparison is **not guaranteed** across changed projection histories, including a fresh isolated generation.
-_Avoid_: Strictly increasing physical Kafka log, cross-subscription generation comparison, exactly-once delivery
+Within one internal projection history and one active subscription, a newly delivered complete **Market Data Snapshot** cannot regress the accepted **Instrument Sequence** for that instrument; duplicate/stale versions do not become new visible updates. Reconnect bootstraps the latest committed version and starts a new subscription watermark. Cross-subscription numerical sequence comparison is not guaranteed across changed projection histories, including a fresh isolated generation.
+_Avoid_: Strictly increasing physical log, cross-subscription generation comparison, exactly-once delivery
 
-**Market Data Projection Generation / Subscription Boundary (Local Unified)**:
-An internal durable generation identity distinguishes independent projection histories. Ordinary restart preserves that identity; a fresh isolated generation is distinct from ordinary recovery. Each new gRPC subscription resets its per-instrument version watermark; `trading_session_id` is not generation identity, and the existing public protobuf has no required generation field.
-_Avoid_: Trading Session identity, globally comparable Instrument Sequence
+**Market Data Projection Generation / Subscription Boundary**:
+An internal durable generation identity distinguishes independent projection histories. Ordinary restart preserves that identity; a fresh isolated generation is distinct from ordinary recovery. Each new subscription resets its per-instrument version watermark; trading session identity is not generation identity.
+_Avoid_: Trading session identity, globally comparable Instrument Sequence
 
 ## Local verification
 
 **Backend Acceptance**:
 The complete deployed Local business scenario that establishes the required
-cross-service correctness, security, recovery and diagnostic-isolation
+cross-service correctness, security, recovery, and diagnostic-isolation
 contracts for a Spec. It is not a product release or a substitute for the
 Spec's independent required verification.
 _Avoid_: Resting Buy scenario, global test aggregation
-
-**Focused Risk Command Verification**:
-The independent direct Risk Admission gRPC-to-durable-Outbox/Kafka witness
-with its authorization contract, rather than **Backend Acceptance**.
-_Avoid_: Complete backend verification

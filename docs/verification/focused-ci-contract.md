@@ -18,9 +18,9 @@ replace real integration behavior with a manifest-only assertion.
 
 | Workflow | Required proof |
 | --- | --- |
-| `ci-java.yml` | Java Verification / Java Quality and Integration: `check verifyOutboxPublicationAndRecovery` in one Gradle invocation: Java quality, Gateway protocol tests, database authority/integrity, Query JDBC and live Outbox CDC |
-| `ci-native.yml` | Native Verification / Native Runtime: SHA-verified vcpkg, `ci-messaging` builds the production Matching executable and its Messaging, Lease and telemetry adapters; CTest runs core, adapter, telemetry, startup and liveness tests without external services. Excludes the `kafka-integration` and `approved-local-artifact` labels; clang-tidy and sanitizers remain separate. |
-| `ci-kubernetes.yml` | Kubernetes Integration / Risk Command Integration: retained native image build selection contracts, manifest validation through `prepareKubernetesImageInputs` and disposable focused `risk-command` Kubernetes with original CNB images; Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
+| `ci-java.yml` | Java Verification / Java Quality and Integration: `check verifyOutboxPublicationAndRecovery` in one Gradle invocation: Java quality, Gateway protocol tests, database authority/integrity, Trading Query JDBC and live Outbox CDC |
+| `ci-native.yml` | Native Verification / Native Runtime: SHA-verified vcpkg, `ci-messaging` builds the production Matching executable and its Messaging and telemetry adapters; CTest runs core, adapter, telemetry, startup and liveness tests without external services. Excludes the `kafka-integration` and `approved-local-artifact` labels; clang-tidy and sanitizers remain separate. |
+| `ci-kubernetes.yml` | Kubernetes Integration / Risk Command Integration: runs manifest validation and disposable Kubernetes acceptance (`tests/kubernetes/build.gradle.kts` no longer defines `prepareKubernetesImageInputs` or `-PkubernetesScenario`; see workflow alignment note); Gradle/JUnit owns business assertions, safety and exact run-owned cleanup |
 | `dependency-submission.yml` | Dependency Graph Submission / Publish Gradle Dependency Graph; `contents: write` belongs only to its publication job |
 
 Push/PR source filters deliberately cover `services/**`, `proto/**`, shared configuration,
@@ -33,7 +33,7 @@ The Kubernetes workflow also selects the retained image build contracts through
 its existing script and deployment paths.
 
 Java and Kubernetes upload native JUnit evidence even after failure.
-The Java invocation shares the dependency, Query and recovery test graph.
+The Java invocation shares the dependency, Trading Query and recovery test graph.
 The separately registered PostgreSQL live, query-plan and transactional
 fencing tasks are not selected by the Hosted Java workflow.
 Clang-tidy is Local-only under the
@@ -60,7 +60,7 @@ CSV continuity parser or secondary JSON success verdict is maintained.
 The post-run native commands have bounded timeouts, and the filesystem
 containing Docker RootDir is measured separately from the workspace.
 These host snapshots are **not** time-correlated container memory peaks,
-image transfer bytes, Kafka durability, or business success. Separate cgroup/RSS/OOM observations and custom infrastructure identity checks are not acceptance gates. Business fault and durability assertions remain. The actual Gradle `:tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command` exit status and cleanup
+image transfer bytes, Kafka durability, or business success. Separate cgroup/RSS/OOM observations and custom infrastructure identity checks are not acceptance gates. Business fault and durability assertions remain. The actual Gradle `:tests:kubernetes:kubernetesTest` exit status and cleanup
 remain the required Hosted gate; the advisory diagnostics never override it.
 
 ## Verification authority

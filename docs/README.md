@@ -23,14 +23,14 @@
 
 ### 目前文件審查與驗收範圍：Local only
 
-目前只將 **Local** source、設定、單一五-owner／400-book topology、操作與驗收作為完整驗收目標。
+目前只將 **Local** 五-owner topology、依 Artifact 派生容量的 source／設定、操作與部署作為完整驗收目標。
 Staging／Production 的部署、憑證、HA、容量及 promotion-template 工作不構成目前 Local
 文件或 Local 驗收的完成前置條件。
 相同的核心身分、持久化、fencing、replay 與 fail-closed 規則若在 Local 生效，仍須驗證。
-`:tools:kubernetes-tests:manifestTest` 中的 `ManifestSchemaTest`
-正向驗證 Local render，並以負向測試明確拒絕
+`:tests:kubernetes:manifestTest` 中的 `ManifestSchemaTest`
+離線驗證 Local、Staging、Production render 的 topology／ownership，並以負向測試明確拒絕
 `test`、`staging`、`production` 作為驗證 profile，
-**並未**驗證那些環境的 manifest。這些是目前 source-selected
+**並未**部署或驗證外部環境的實際 broker、容量與恢復。這些是目前 source-selected
 的必要測試，不可為縮小 Local 範圍而跳過或改寫成 PASS。
 
 ADR／plan 的待辦適用性須依現行 source、有效決策和 Local 驗收契約判斷。已被取代或不再適用的義務直接移除，保留仍有效的契約與未完成事項；尚未授權的研究不構成 Local gate。
@@ -70,15 +70,15 @@ ADR／plan 的待辦適用性須依現行 source、有效決策和 Local 驗收�
 
 | 要驗證或查核的範圍 | 文件及角色 |
 | --- | --- |
-| Native build 與 CTest | [Native verification](verification/native-verification.md)：透過 `./gradlew nativeTest` 執行既有 CMake/CTest suite，並說明須獨立 Kafka Broker 的測試與其驗收邊界。 |
-| 靜態 Kubernetes manifest 契約 | [Manifest validation](verification/manifest-validation.md)：`:tools:kubernetes-tests:manifestTest` 驗證 Kustomize render 和 schema/probe 規則；不代表實際部署、資源或恢復行為已通過。 |
+| Native build 與 CTest | [Native verification](verification/native-verification.md)：透過 `cmake --preset` / `cmake --build --preset` / `ctest --preset` 執行既有 CMake/CTest suite，並說明須獨立 Kafka Broker 的測試與其驗收邊界。 |
+| 靜態 Kubernetes manifest 契約 | [Manifest validation](verification/manifest-validation.md)：`:tests:kubernetes:manifestTest` 驗證 Kustomize render 和 schema/probe 規則；不代表實際部署、資源或恢復行為已通過。 |
 | GitHub focused CI | [Focused CI contract](verification/focused-ci-contract.md)：各 workflow 的 source-filter、測試與 evidence 分工；hosted workflow PASS 不等於目前 clean-source 完整 Local 驗收。 |
 | Risk → Account reservation | [Account v2 live verification](verification/account-reservation-v2-live-verification.md)：跨 gRPC、Account、DB 與 outbox 的本機驗收程序。 |
 | Risk → Matching 命令 | [Risk-to-Matching deployed E2E](verification/risk-matching-command-e2e.md)：focused Kubernetes/Jupiter 命令鏈契約。 |
 | CDC publication | [Risk／Account CDC verification](verification/cdc-publication-verification.md)：應用交易與 Connect／Kafka 觀察的證據分層、retained evidence 與共用觀察介面。 |
-| Critical Matching Event consumers | [Critical consumer verification](verification/critical-matching-event-consumer-verification.md)：查閱 Persistence、Account、Gateway 的 durable consumption/restart 契約；對應實際測試與 Local 部署前提查核。 |
+| Critical Matching Event consumers | [Critical consumer verification](verification/critical-matching-event-consumer-verification.md)：查閱 Trade Ledger、Account、Gateway 的 durable consumption/restart 契約；對應實際測試與 Local 部署前提查核。 |
 | Gateway admission 與 FIX 整合 | [Gateway admission](verification/gateway-admission-verification.md)：目前的 admission/FIX 契約與驗證；測試以當前服務來源與 JUnit owner 為準。 |
-| Query 與 Unified Market Data | [Unified Market Data Local 契約](../services/docs/platform/unified-market-data-local.md)：五分區資料來源、PostgreSQL、gRPC；[Query service 契約](../services/docs/query-service/README.md)：現行查詢與授權邊界。Local 不執行已退役的 Streamer／Redis 測試。 |
+| Trading Query 與 Market Data | [Market Data Local 契約](../services/docs/platform/market-data-service-local.md)：五分區資料來源、PostgreSQL、gRPC；[Trading Query 契約](../services/docs/trading-query/README.md)：現行查詢與授權邊界。Local 不執行已退役的 Streamer／Redis 測試。 |
 
 ### AI 協作指引
 
@@ -99,7 +99,7 @@ AI 協作者先依根目錄 [AGENTS.md](../AGENTS.md) 執行 repository 工作�
 | FIX Gateway 與 admission | [Gateway 規格](../services/quickfix-gateway/docs/README.md)、[Gateway admission operations](../services/docs/platform/gateway-admission-operations.md) | [Admission 驗證](verification/gateway-admission-verification.md) |
 | Risk 與 Account | [Risk 現況契約](../services/risk-service/docs/README.md)、[Account 現況契約](../services/account-service/docs/README.md)、[v2 wire contracts](../services/docs/contracts/v2-domain-contracts.md) | [Reservation 驗證](verification/account-reservation-v2-live-verification.md) |
 | Native Matching、Kafka 與恢復 | [Matching Local 安全與驗收主文件](plans/matching-local-safety-and-verification.md)、[Matching ingress](../services/docs/architecture/matching-ingress.md)、[Kafka events](../services/docs/contracts/kafka-events.md) | [Matching fleet recovery](../services/docs/platform/matching-fleet-recovery.md)、[Kafka durability profile](reference/kafka-matching-durability-profile.md)、[Risk-to-Matching E2E](verification/risk-matching-command-e2e.md)、[Consumer durable restart 驗證](verification/critical-matching-event-consumer-verification.md) |
-| Projection、Query 與市場資料 | [Persistence 規格](../services/persistence/docs/README.md)、[Query 規格](../services/docs/query-service/README.md)、[Unified Market Data Local](../services/docs/platform/unified-market-data-local.md) | [Query rebuild](../services/docs/platform/query-service-rebuild.md)、[Local 驗證](verification/local-production-like-certification.md) |
+| Projection、Trading Query 與市場資料 | [Trade Ledger 規格](../services/trade-ledger/docs/README.md)、[Trading Query 規格](../services/docs/trading-query/README.md)、[Market Data Local](../services/docs/platform/market-data-service-local.md) | [Local 驗證](verification/local-production-like-certification.md) |
 | DB、交易與 CDC | [Database topology](../services/docs/platform/database-architecture.md)、[Consistency／recovery 契約](../services/docs/platform/consistency-recovery-identity-and-errors.md) | [交易政策](reference/transaction-and-consistency-policy.md)、[DB 實作指引](development/database-implementation-guide.md)、[CDC verification](verification/cdc-publication-verification.md) |
 | 本機環境、部署與驗證 | [開發流程](development/development-workflow.md)、[依賴與工具鏈](development/dependencies.md)、[Deployment](../services/docs/platform/deployment.md)、[Testing](../services/docs/platform/testing.md) | [最小本機開發](onboarding/local-development.md)、[操作手冊](operations/operation-manual.zh-TW.md)、[完整本機認證](verification/local-production-like-certification.md) |
 

@@ -1,8 +1,8 @@
 # Matching Kafka durability profile — Local
 
 The executable Local topic ownership is defined by
-[`deploy/k8s/kafka-kraft.yaml`](../../deploy/k8s/kafka-kraft.yaml)
-and the [Local platform overlay](../../deploy/k8s/overlays/local/platform-config-patch.yaml).
+[`deploy/k8s/components/local-infra/kafka-kraft.yaml`](../../deploy/k8s/components/local-infra/kafka-kraft.yaml)
+and the [base platform config](../../deploy/k8s/base/platform.yaml).
 The source topics `matching.commands` and `matching.events` each have **five
 partitions**, with Matching ordinal `N` owning physical partition `N`.
 The Kafka journal is not a local file or PVC fsync journal on the hot path.
@@ -23,7 +23,7 @@ replication factor and selected topic configuration. Effective broker-wide
 settings and actual ISR/leader availability require separate runtime evidence;
 source completeness, committed Kafka events, PostgreSQL consumer progress,
 replay, headroom and broker-loss recovery require their own real verification.
-Static `:tools:kubernetes-tests:manifestTest` does **not** certify ISR health, available capacity,
+Static `:tests:kubernetes:manifestTest` does **not** certify ISR health, available capacity,
 producer acknowledgements, durable persistence or a live outage scenario.
 If fewer than two in-sync replicas remain, writes must fail closed rather than
 silently weakening the durability contract.

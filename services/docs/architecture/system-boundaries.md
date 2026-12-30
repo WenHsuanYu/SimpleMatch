@@ -1,7 +1,7 @@
 # System Boundaries
 
 This is the specification for SimpleMatch topology, ownership, and the end-to-end
-trading flow under [ADR-0018](../../../docs/adr/0018-single-five-owner-topology-and-unified-market-data.md).
+trading flow under [ADR-0022](../../../docs/adr/0022-environment-topology-and-derived-capacity.md) and ADR-0018's retained Market Data decision.
 Check owning GitHub Issues and current-source evidence for execution state.
 
 ## Phase 1 Trading Release boundary
@@ -49,15 +49,16 @@ flowchart LR
   TPEx[TPEx official sources] --> Builder
   Rules[versioned Phase 1 rules] --> Builder
   Builder --> Final[one independent daily FINAL]
-  Final --> Delivery[immutable OCI data image]
+  Final --> Delivery[dated immutable ConfigMap]
   Delivery --> Risk[risk-service]
-  Delivery --> Matching[matching-0 through matching-4]
+  Delivery --> Matching[all selected Matching owners]
+  Delivery --> TradingQuery[trading-query]
 ```
 
 The final artifact contains `metadata`, normalized `marketRules`, `marketSnapshot`, and
 `routingPolicy`. It covers every Phase 1 eligible XTAI and ROCO regular-board common stock, assigns
 each eligible instrument exactly once, and identifies the exact file bytes by trading day and
-SHA-256. Risk and all Matching owners load the same mounted path at startup. Missing, stale,
+SHA-256. Risk, Trading Query and all Matching owners load the same mounted path at startup. Missing, stale,
 partial or mismatched artifacts fail closed.
 
 ## Runtime trading flow
@@ -66,14 +67,14 @@ partial or mismatched artifacts fail closed.
 flowchart LR
   Client[FIX client] --> Gateway[single quickfix-gateway]
   Gateway -. synchronous gRPC .-> Risk[risk-service]
-  Risk --> Commands[(matching.commands, five partitions)]
-  Commands --> Fleet[matching-0..4]
-  Fleet --> Events[(matching.events, five partitions)]
-  Events --> Persistence[persistence]
+  Risk --> Commands[(matching.commands, selected 5 or 15 partitions)]
+  Commands --> Fleet[all selected owners]
+  Fleet --> Events[(matching.events, selected 5 or 15 partitions)]
+  Events --> TradeLedger[trade-ledger]
   Events --> Account[account-service]
   Events --> Gateway
-  Events --> UMD[Unified Market Data]
-  UMD --> MarketClients[market-data gRPC clients]
+  Events --> MDS[Market Data]
+  MDS --> MarketClients[market-data gRPC clients]
 ```
 
 The Gateway normalizes FIX, durably records ingress intent, and submits synchronously to Risk. Risk
@@ -82,8 +83,8 @@ pair, and outbox publication. New-order and cancel commands enter the partition 
 artifact; Open and Close Barriers are written once to every partition.
 
 `matching-N` explicitly owns partition `N`; Kafka group rebalance never moves it elsewhere. The
-single-writer core owns at most 400 instrument order books and emits deterministic Matching Events.
-Persistence, Account, and QuickFIX are independent critical consumers. Unified Market Data is
+single-writer core owns its Artifact-assigned instrument order books and emits deterministic Matching Events.
+Trade Ledger, Account, and QuickFIX are independent critical consumers. Market Data is
 rebuildable, source-backed, and non-critical for trading admission.
 
 ## Runtime service landscape
@@ -94,10 +95,10 @@ rebuildable, source-backed, and non-critical for trading admission.
 | `quickfix-gateway` | Java, Spring, QuickFIX/J; one Phase 1 replica | FIX sessions, durable ingress, synchronous Risk submission, durable execution delivery, and operational admission |
 | `risk-service` | Java, Spring | Artifact validation, order/cancel admission, Account reservation orchestration, and `matching.commands` outbox |
 | `account-service` | Java, Spring | Daily notional-limit, position and reservation authority, with critical Matching Event application; not a general cash-ledger or settlement owner |
-| `matching-engine` | Native C++; five fixed owners | Partition-owned deterministic order books, replay, and Matching Event publication |
-| `persistence` | Java, Spring | Permanent immutable trades, order-fill legs, order projections, and critical inbox |
-| Unified Market Data | Java, Spring; one target replica | Source-backed snapshots in its own PostgreSQL schema and bounded gRPC publication |
-| `query-service` | Java, Spring | Required read-only PostgreSQL projection API for order, execution, account-summary, and active-market-reference views; no Redis response cache |
+| `matching-engine` | Native C++; five or fifteen fixed owners | Partition-owned deterministic order books, replay, and Matching Event publication |
+| `trade-ledger` | Java, Spring | Permanent immutable trades, order-fill legs, order projections, and critical inbox |
+| Market Data | Java, Spring; one target replica | Source-backed snapshots in its own PostgreSQL schema and bounded gRPC publication |
+| `trading-query` | Java, Spring | Required read-only PostgreSQL projection API for order, execution, account-summary, and active-market-reference views; no Redis response cache |
 
 Market Reference is not a target runtime service. The offline
 `tools/market-reference-builder` owns normalization and validation; Risk and Matching consume the
@@ -123,7 +124,7 @@ TradingSystemStatus
         +-- INTERRUPT_REQUIRED
 ```
 
-`open` requires all five Matching owners, the exact artifact/session/schema/algorithm identities,
+`open` requires all selected Matching owners, the exact artifact/session/schema/algorithm identities,
 complete recovery, no quarantine, and critical-consumer health. Ordinary unavailability or lag
 pauses new orders while Gateway cancellation ingress remains eligible
 (Risk CDC backpressure may still reject pre-journal cancellation; see
@@ -141,7 +142,7 @@ interrupts both. Recovery never reopens automatically.
 | Matching -> downstream | Kafka `matching.events` | Publish deterministic at-least-once results; consumers own durable idempotency. |
 | Risk <-> Account | gRPC unary | Use durable idempotency and never hold a cross-service database transaction. |
 | Gateway adapters -> operational APIs | Kubernetes, Kafka, internal status | Translate technical facts into domain status; do not create a second command path. |
-| Unified Market Data -> clients | gRPC streaming | Bootstrap from committed snapshots, then deliver bounded live updates without gating trading admission. |
+| Market Data -> clients | gRPC streaming | Bootstrap from committed snapshots, then deliver bounded live updates without gating trading admission. |
 
 Wire fields and topic rules belong in the [Kafka contract](../contracts/kafka-events.md), FIX
 semantics in the [FIX contract](../contracts/fix-gateway.md). Establish current

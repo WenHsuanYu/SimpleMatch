@@ -6,9 +6,14 @@ or checksum migration, are the installation target. Apply the current
 [L0–L3 policy](../verification/local-production-like-certification.md#spec-level-acceptance-policy)
 to implementation and deployed acceptance.
 Decision records:
-[ADR-0018 — single five-owner architecture](../adr/0018-single-five-owner-topology-and-unified-market-data.md)
+[ADR-0018 — single five-owner architecture](../adr/0018-single-five-owner-topology-and-market-data-service.md)
 and
 [ADR-0019 — PostgreSQL role and schema ownership](../adr/0019-postgresql-bootstrap-role-and-schema-ownership.md).
+
+[ADR-0022](../adr/0022-environment-topology-and-derived-capacity.md) supersedes
+the original topology and capacity provisions below, including T10's fixed Book
+limit and single-profile requirement. The PostgreSQL and Market Data ownership,
+durability, security and Local acceptance contracts remain applicable.
 
 ## Problem Statement
 
@@ -28,8 +33,8 @@ fail-closed, run-owned sequence for role/bootstrap, service Flyway, current
 object grants, publications, negative authorization checks and startup.
 Retire obsolete historical migration tests in favor of fresh-install and
 end-to-end operational contract tests. Standardize on **five fixed Matching
-owners / 400 Order Books per owner**, with the source-backed Unified Market
-Data service as the single Market Data implementation. Retire
+owners / 400 Order Books per owner**, with the source-backed Market Data
+Service as the single Market Data implementation. Retire
 `STANDARD_15_150`, legacy Market Data Projection, Streamer and their
 second-topic/CDC pipeline across active shared source and Local configuration.
 External templates are deferred. Preserve current Local security, capacity
@@ -57,15 +62,15 @@ and operational requirements; do not deploy externally.
 8. As an Account developer, I want canonical UUID, venue, trading-day and
    reservation constraints directly in the initial schema, so that no
    historical in-place type or data repair is necessary.
-9. As a Persistence developer, I want only the active Matching Event projections
+9. As a Trade Ledger developer, I want only the active Matching Event projections
    and consumer state created, so that retired projection tables never exist.
-10. As a Query developer, I want the current read-model types, indexes and
-    checkpoints installed directly, so that rebuild behavior is testable on a
+10. As a Trading Query developer, I want the current read-model types, indexes and
+    checkpoints installed directly, so that recovery is testable on a
     fresh database.
 11. As a QuickFIX developer, I want the final FIX session identity and durable
     delivery schema on first installation, so that restart and replay preserve
     the current FIX contract.
-12. As a Unified Market Data developer, I want the active source-backed Book,
+12. As a Market Data developer, I want the active source-backed Book,
     inbox and snapshot generation tables isolated from retired CDC,
     so that optional market data remains independent of admission.
 13. As a CDC operator, I want each connector to authenticate without the
@@ -82,7 +87,7 @@ and operational requirements; do not deploy externally.
     sequence is no longer needed for confidence.
 17. As a portfolio maintainer, I want one fixed five-owner Matching topology
     across active shared source and Local configuration.
-18. As a Local operator, I want only Unified Market Data, without the retired
+18. As a Local operator, I want only Market Data, without the retired
     second Kafka topic or legacy services.
 19. As a security reviewer, I want actual Local TLS/mTLS, credentials,
     network and workload security enforced.
@@ -156,7 +161,7 @@ https://www.postgresql.org/docs/18/logical-replication-security.html.
    publications/roles pass; verify WAL capture, replay, original publication and
    slot identity. Start business workloads only after their own schema and
    credential gates succeed.
-7. Standardize topology and Unified Market Data across active shared source,
+7. Standardize topology and Market Data across active shared source,
    test fixtures and the rendered Local overlay. Retain Local security and
    resource controls.
 8. Execute the applicable PostgreSQL, CDC, static and Local L0–L3 acceptance
@@ -182,16 +187,16 @@ No Kafka offset/slot/PVC resets or restoration of unrelated resources.
 | --- | --- |
 | Risk | Outbox, admission journal, CDC lag and immutable first observation (SHA-256); restricted append-only grants |
 | Account | Canonical UUID, venue/trading-day, reservation/outcome constraints, Outbox and critical consumer durability |
-| Persistence | Trades, order fills, Matching order projections, Event inbox/progress/quarantine |
-| Query | Read models, inbox/checkpoints, active reference constraints, independent rebuild |
+| Trade Ledger | Trades, order fills, Matching order projections, Event inbox/progress/quarantine |
+| Trading Query | Read models, inbox/checkpoints, active reference constraints, ordinary recovery |
 | QuickFIX Gateway | Durable FIX session/delivery/audit schemas and current identity sizes |
-| Unified Market Data | Independent schema and Flyway owner, generation, five-partition progress, inbox, Book and latest snapshots |
+| Market Data | Independent schema and Flyway owner, generation, five-partition progress, inbox, Book and latest snapshots |
 
 During exploration each owner has exactly one versioned V1, including runtime
 grants. No historical-data preservation/backfill is required. Once a durable
 database is deployed, changes require subsequent versioned migrations.
 The retired legacy schemas are not migrated or upgraded: their source and
-deployment callers are removed, and the active Unified service uses one
+deployment callers are removed, and the active Market Data service uses one
 independent owner. Only run-owned disposable databases are rebuilt.
 
 ## Testing Decisions and Reusable Acceptance Criteria
@@ -212,14 +217,14 @@ independent owner. Only run-owned disposable databases are rebuilt.
   falsely clear.
 - For Account, verify critical Outbox capture, final Matching consumer inbox,
   reservation authority and transaction rollback. For other services verify
-  source offsets/inbox, read models, FIX continuity or Unified Market Data
+  source offsets/inbox, read models, FIX continuity or Market Data
   history invariants relevant to the current owner.
 - For CDC, use real `pgoutput`, pre-created named publication, exact slot,
   restricted Debezium login, Kafka, normal and failure-path capture. Test that
   connector startup fails when publication/privileges are missing and does not
   grant itself schema or table ownership.
 - Render and statically validate Local with five Matching partitions and
-  only Unified Market Data, including required Local TLS/mTLS, Secret,
+  only Market Data, including required Local TLS/mTLS, Secret,
   NetworkPolicy, scheduling and publication-security policies. External
   template checks are not current acceptance criteria.
 - Existing schema contract, Plan/EXPLAIN, Kubernetes manifest, real CDC,
@@ -229,7 +234,7 @@ independent owner. Only run-owned disposable databases are rebuilt.
 
 ## Risks and Open Architecture Decisions
 
-- Keep one five-owner/UMD architecture and independent schema/runtime owners.
+- Keep one five-owner/MDS architecture and independent schema/runtime owners.
 - Privileged bootstrap, ownership, replication, publication creation and
   credential-safe logging require explicit role probes.
 - Use independently owned fresh databases; never disable Flyway validation
@@ -293,28 +298,28 @@ may be shared without duplicate full deployments.
   idempotency, Matching-event inbox/progress and transaction rollback
   through real JDBC tests; prove Runtime cannot mutate the source Outbox or
   alter its tables and the restricted Account CDC login publishes normally.
-- **T06** — Install only the current Persistence projection/event tables.
+- **T06** — Install only the current Trade Ledger projection/event tables.
   Run actual Matching Event consumer replay and conflict tests, including
   checkpoint and projection commit atomicity. Confirm `orders`,
   `executions` and obsolete `inbox` never exist in the new schema.
-- **T07** — Install final Query read models and required indexes from empty.
+- **T07** — Install final Trading Query read models and required indexes from empty.
   Run projection replay, reference-fact constraint, invalid-data SQLSTATE,
-  query-plan and authorized rebuild tests. Prove the runtime cannot perform
+  query-plan and authorized read tests. Prove the runtime cannot perform
   owner DDL or modify another service schema.
 - **T08** — Install final durable FIX delivery, session/log and audit tables
   with final ID ranges. Verify actual FIX session identity,
   committed-next and replay behavior, live JDBC insertion and least-privilege
   login and final-schema ID range checks.
-- **T09** — Dedicated Unified Market Data schema and Flyway owner.
+- **T09** — Dedicated Market Data schema and Flyway owner.
   Prove complete visible retained history, exact source identity, replay
   idempotency, PostgreSQL atomicity before Kafka ACK, latest Snapshot
   bootstrap, bounded gRPC delivery and ordinary restart preserving the
   committed generation. Source incompleteness fails closed. Apply
-  [UMD-06](local-unified-market-data-spec.md#2-acceptance-criteria-and-independent-oracles).
+  [MDS-06](local-market-data-service-spec.md#2-acceptance-criteria-and-independent-oracles).
   Same-session destructive offline rebuild and its deployed lifecycle
   are not required under #341. No new maintenance controller or SLA.
 - **T10** — Require five fixed partitions with up to 400 books per owner across native C++, Java, Market Reference, Kafka configuration and verification; preserve EventID/Offset/business semantics. No second profile.
-- **T11** — Render only Unified Market Data for Local with its required security; no separate Projection/Streamer runtime, schema, CDC or publication topic. External templates are deferred.
+- **T11** — Render only Market Data for Local with its required security; no separate Projection/Streamer runtime, schema, CDC or publication topic. External templates are deferred.
 - **T12** — A new Local run installs PostgreSQL, identities, schemas, grants
   and publications in a declared dependency order. Inject missing/mismatched
   credentials, role membership, publication, SQL migration failure and
@@ -327,7 +332,9 @@ may be shared without duplicate full deployments.
   standard connection/pool properties and only necessary connection-details
   adapters. Verify restricted logins, schema identity, TLS, configuration
   precedence, transaction/ACK ordering and fail-closed startup. Flyway remains
-  independently provisioned; preserve Unified physical ownership sessions.
+  independently provisioned; retain the Market Data restricted pooled principal
+  and transaction-level source serialization under the approved Local singleton
+  model (#351/#404).
 - **T13 / #286** — Complete applicable L3 backend acceptance, using compatible
   evidence of the selected real five-owner workload, public FIX, recovery,
   authorization, source identity, native task results and exact cleanup.
@@ -346,11 +353,11 @@ restricted PostgreSQL/Debezium/Kafka capture suite can establish both
 Risk and Account publication/slot continuity and missing-privilege/
 publication rejection for #276; #277/#278 retain their business assertions.
 #271 separately accepts the authorization contract without duplicate
-implementation or deployment. Query verifies correct indexes, constraints,
-representative reads and replay/rebuild; performance-sensitive EXPLAIN
+implementation or deployment. Trading Query verifies correct indexes, constraints,
+representative reads and ordinary recovery; performance-sensitive EXPLAIN
 requires a justified workload, not a fixed plan node, estimate or cost.
 
-UMD retained-source proof, ordinary recovery, source conflicts, rollback,
+MDS retained-source proof, ordinary recovery, source conflicts, rollback,
 slow-client isolation and reconnect require actual tests, but no exhaustive
 fault matrix, additional ledger, hash chain, 30-day replay or maintenance SLA.
 For #285 prove actual fresh dependency startup and representative missing

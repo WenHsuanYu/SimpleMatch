@@ -8,7 +8,7 @@ operator recovery procedures merely because they share PostgreSQL or Kafka.
 - [Data model](data-model.md) — target records, projections, identity ownership, and authority.
 - [Database architecture](database-architecture.md) — database topology and schema ownership.
 - [Consistency, recovery, identity, and error boundaries](consistency-recovery-identity-and-errors.md)
-  — synchronous admission semantics, WAL/sidecar recovery, reconciliation, canonical identity, and
+  — synchronous admission semantics, transactional intent recovery, reconciliation, canonical identity, and
   operator-versus-client error-message rules.
 - [Configuration](configuration.md) — configuration ownership and boundaries.
 - [Development workflow](../../../docs/development/development-workflow.md),
@@ -16,15 +16,14 @@ operator recovery procedures merely because they share PostgreSQL or Kafka.
   [local onboarding](../../../docs/onboarding/local-development.md) — maintained
   toolchain, build and repository workflow.
 - [Deployment](deployment.md) — local composition, Kubernetes deployment, and service discovery.
-- [Matching fleet recovery](matching-fleet-recovery.md) — partition ownership, Lease fencing, and
-  the normal no-force-delete recovery procedure.
+- [Matching fleet recovery](matching-fleet-recovery.md) — fixed partition ownership,
+  Kafka recovery and the normal no-force-delete recovery procedure.
 - [Gateway admission operations](gateway-admission-operations.md) — five-state admission control,
   operator commands, audit records, and operational-status boundaries.
-- [Query-service projection replay](query-service-rebuild.md) — authenticated reset, dual consumer
-  group replay and convergence; Query uses PostgreSQL directly.
-- [Unified Market Data Local recovery](unified-market-data-local.md) — five-partition
+- [Trading Query recovery](../trading-query/README.md) — durable checkpoints and ordinary restart.
+- [Market Data Local recovery](market-data-service-local.md) — five-partition
   source-completeness proof, PostgreSQL-before-ACK, bounded gRPC streams and
-  ordinary restart with durable generation continuity. Never reset critical offsets to repair Unified state.
+  ordinary restart with durable generation continuity. Never reset critical offsets to repair Market Data state.
 - [Observability](observability.md) — traces, logs, metrics, dashboards, and alerts.
 - [Testing](testing.md) — layered verification and certification posture.
 - [Troubleshooting](troubleshooting.md) — first diagnostic checks for common operating failures.
@@ -40,7 +39,7 @@ owns Local acceptance, disposable-resource lifecycle and cleanup evidence;
 and [manifest validation](../../../docs/verification/manifest-validation.md)
 provide narrower checks.
 
-Local five-owner and Unified Market Data recovery, ADR-0019 schema/role
+Local five-owner and Market Data recovery, ADR-0019 schema/role
 ownership, effective 30-day retention configuration and complete retained-history
 replay through the required consumer rebalance windows, CDC first-observation and
 provenance reconciliation, and run-owned Kubernetes cleanup are not certified

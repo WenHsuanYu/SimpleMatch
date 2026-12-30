@@ -6,7 +6,8 @@ Gradle and native components use CMake.
 
 This README describes the intended architecture only. It does not claim that every service,
 integration, or operational mechanism is already implemented.
-ADR-0018 selects one five-owner Matching topology and source-backed Unified Market Data.
+ADR-0018 selects source-backed Market Data; ADR-0022 selects five Local or fifteen
+Staging/Production Matching owners with Artifact-derived Order Book capacity.
 ADR-0019 selects separate PostgreSQL Bootstrap, owner-scoped Flyway V1 and runtime grants.
 Neither decision alone establishes deployment or complete Local certification.
 
@@ -29,10 +30,10 @@ flowchart LR
   Artifact[offline Market Reference builder] -->|daily artifact| Risk
   Artifact -->|same daily artifact| Engine[matching-engine fleet]
   Risk -->|partitioned Matching Commands| Engine
-  Engine -->|Matching Events| Critical[Persistence, Account, and Gateway]
-  Engine -->|Matching Events| Query[query projections]
-  Engine -->|Matching Events| UMD[Unified Market Data]
-  UMD -->|committed snapshots| Clients[market-data gRPC clients]
+  Engine -->|Matching Events| Critical[Trade Ledger, Account, and Gateway]
+  Engine -->|Matching Events| TradingQuery[trading-query]
+  Engine -->|Matching Events| MDS[Market Data]
+  MDS -->|committed snapshots| Clients[market-data gRPC clients]
 ```
 
 The first successful client acknowledgement follows durable admission at
@@ -48,10 +49,10 @@ ordering, eventing, and reliability decisions are in the
 | `quickfix-gateway` | Java, Spring, QuickFIX/J | FIX sessions, durable lifecycle delivery, and operational admission |
 | `account-service` | Java, Spring Cloud | Accounts, limits, positions, reservations, and Matching-event application |
 | `risk-service` | Java, Spring Cloud | Artifact validation, risk decisions, durable admission, and Matching-command publication |
-| `matching-engine` | Native C++; five fixed owners | Deterministic partition-owned order books, replay, and Matching-event publication |
-| `persistence` | Java, Spring Cloud | Permanent trades, fills, projections, and critical inbox |
-| Unified Market Data | Java, Spring Cloud | Source-backed committed snapshots, bounded public gRPC streams, and independent recovery |
-| `query-service` | Java, Spring Cloud | Required Phase 1 PostgreSQL-backed read API for order, execution, account-summary, and active-artifact views; no Redis cache dependency |
+| `matching-engine` | Native C++; five or fifteen fixed owners | Deterministic partition-owned order books, replay, and Matching-event publication |
+| `trade-ledger` | Java, Spring Cloud | Permanent trades, fills, projections, and critical inbox |
+| Market Data | Java, Spring Cloud | Source-backed committed snapshots, bounded public gRPC streams, and independent recovery |
+| `trading-query` | Java, Spring Cloud | Required Phase 1 PostgreSQL-backed read API for order, execution, account-summary, and active-artifact views; no Redis cache dependency |
 
 The former `marketdata-publisher` implementation is retired. Reusable pure Market Reference logic
 lives in the offline builder; its runtime database/outbox/Kafka stack is absent from the target
@@ -79,17 +80,17 @@ parameter-safe APIs are recorded in
 intentional exceptions are listed in
 the [domain parameter-safety refactor](docs/development/domain-parameter-safety-refactor.md).
 
-The `./gradlew :tools:kubernetes-tests:kubernetesTest` entry builds source-bound images
-and runs Backend Acceptance by default. The focused Risk witness is selected explicitly with
-`-PkubernetesScenario=risk-command`. The [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
+The `./gradlew :tests:kubernetes:kubernetesTest` entry builds source-bound images
+and runs Backend Acceptance (`BackendAcceptanceKubernetesTest`).
+The [accepted-command E2E runbook](docs/verification/risk-matching-command-e2e.md)
 defines the focused Risk-to-Matching scope. Risk and Account transactional-outbox publication,
 outage recovery, duplicate delivery, and exact Kafka-record evidence are mapped in the
 [CDC publication verification guide](docs/verification/cdc-publication-verification.md).
 
-The Query replay, PostgreSQL-backed reads, critical-path isolation during Query downtime,
+The Trading Query replay, PostgreSQL-backed reads, critical-path isolation during Trading Query downtime,
 and public IOC active-processing checks are documented in the
-[current Query service contract](services/docs/query-service/README.md) and its executable
-test owner. The Local overlay uses one `Recreate` Query Pod without Redis.
+[current Trading Query contract](services/docs/trading-query/README.md) and its executable
+test owner. Trading Query deploys two `RollingUpdate` Pods without Redis.
 
 The exact release scope is defined by the
 [Phase 1 Trading Release system boundary](services/docs/architecture/system-boundaries.md#phase-1-trading-release-boundary).

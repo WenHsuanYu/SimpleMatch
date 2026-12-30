@@ -2,12 +2,18 @@
 
 Status: accepted.
 
+[ADR-0023](0023-native-matching-lifecycle-and-kafka-recovery.md) supersedes the PVC
+baseline and mandatory process handover drain design. R02 (#423) is accepted;
+remaining R03 lifecycle and complete Local deployment acceptance are pending.
+Retain deterministic replay and atomic publication.
+
 Later publication requirement: ADR-0012 supersedes the Phase 1 decision
-below to defer Kafka transactions. The accepted target atomically publishes
-each command's complete output set and its source next-offset within Kafka.
-The existing ACK-before-input-commit publisher remains a non-transactional
-implementation, not proof of ADR-0012 acceptance. Single-writer Matching,
-dual SPSC, original source offsets and deterministic replay remain required.
+below to defer Kafka transactions. Matching atomically publishes each
+command's complete output set and its source next-offset within Kafka.
+Retire the non-transactional Matching publication mode under ADR-0007;
+test fixtures may independently seed the source journal, but are not
+Matching publication adapters. Single-writer Matching, dual SPSC, original
+source offsets and deterministic replay remain required.
 
 ## Context
 
@@ -25,7 +31,7 @@ outside the single-core Matching path.
 Each `matching-N` explicitly owns `matching.commands` partition `N`. That Kafka partition is the
 authoritative, durable, ordered input journal. A `TRADING_DAY_OPEN_BARRIER` defines the daily replay
 baseline. A `TRADING_DAY_CLOSE_BARRIER` deterministically expires ROD orders and closes the partition.
-A small PVC baseline serves as an acceleration index. Kafka remains authoritative.
+There is no local durable recovery locator. Kafka remains authoritative.
 
 The native C++ process uses an LMAX-style layout. Each preallocated ring has a single producer and
 a single consumer (SPSC):
@@ -37,7 +43,7 @@ Kafka ingress -> preallocated SPSC input ring -> single Matching core
 
 The two-direction topology remains unchanged. The production SPSC rings now
 use the C++20 Disruptor sequencer and ring implementation described in
-[ADR 0011](0011-native-disruptor-sequencing.md). The previous standalone
+[ADR 0024](0024-native-disruptor-sequencing.md). The previous standalone
 `BoundedSpscRing` implementation is retired.
 
 The core owns every mutable order book in its partition. It uses no locks, network I/O, disk I/O,
@@ -49,28 +55,32 @@ The threaded ingress driver retains at most one already-polled record that canno
 It retries that record before polling another one, while the publication side continues to drain
 and acknowledge accepted commands. A retained, unadmitted record does not advance the commit
 watermark and remains recoverable from Kafka after shutdown or ownership loss.
+Under ADR-0023, ordinary SIGTERM stops intake and readiness and terminates resources
+without requiring pending commands to commit. A later process recovers from Kafka
+after normal termination, SIGKILL or terminal producer failure. Trading Session
+Close remains a separate ordered business command with its completion guarantees.
 
-Output delivery is at least once. The publisher enables Kafka idempotence and `acks=all`. It tracks
-every output for each input command. It marks an input complete only after acknowledgments (ACKs)
-for all outputs. The offset coordinator commits only the highest contiguous completed input offset.
+The publisher enables Kafka idempotence and `acks=all`. Under ADR-0012,
+Produce ACKs alone do not complete a live command. The entire ordered
+output set (including zero outputs) and source next-offset commit in one
+transaction. Only confirmed commit advances local publication completion.
+An uncertain commit stops that incarnation; recovery uses the Broker's
+stable committed next-offset. Downstream inboxes remain required.
 
-A crash between output ACK and input commit may replay identical events. Downstream inboxes
-prevent duplicate business effects.
+After transaction initialization, Kafka's stable committed-next offset C defines the
+exclusive recovery range [0,C). Verify the retained Open Barrier at physical offset zero
+for C > 0, then replay exactly that range without republishing historical outputs. Later
+duplicate Open Barriers are not new replay anchors. Explicit C = 0 is an empty recovery
+range awaiting the Open Barrier, not readiness. Missing or invalid offsets, retained
+input, or pinned identity fail closed; no offset reset, fallback, local locator or
+checkpoint is allowed.
 
-Recovery replays from the Open Barrier through the committed boundary. It does not publish those
-completed effects again. It then processes uncommitted input normally. If the PVC baseline is
-unavailable, Matching locates the retained Open Barrier in Kafka. Missing retained input fails
-closed. Periodic order-book snapshots remain deferred unless full-day replay misses the accepted
-recovery service-level objective (SLO).
-
-Kafka's committed next offset is the exclusive end of the recovery range. A valid but stale PVC
-baseline supplies the Open Barrier locator, not the replay end. A baseline ahead of Kafka or with
-invalid identity or retention coordinates fails closed; no reset or fallback from an invalid
-persisted identity is permitted. The PVC schema remains unchanged. Recovery verifies the replayed
-Open Barrier, end-of-input processing and contiguous completion, restores the local committed
-watermark, then seeks to Kafka's committed next offset. A per-command writer callback reports
-completion or stop only; it cannot declare the entire recovery successful. The validated range
-does not change in response to callback or reader mutation of the caller's baseline.
+Recovery checks the stable boundary before replay, verifies end-of-input processing
+and contiguous completion, restores the local input ledger acknowledgment, then seeks
+to C and rechecks the stable boundary before live processing. A per-command writer
+callback reports completion or stop only; it cannot declare the entire recovery successful.
+Periodic order-book snapshots remain deferred unless full-day replay misses the
+accepted recovery service-level objective (SLO).
 
 Each command has a stable `commandId`. The core assigns `outputIndex` across all outputs and
 `matchIndex` across trade outputs. Event and trade identities derive deterministically from the
@@ -95,9 +105,9 @@ pass.
 
 - This decision rejects a local fsync journal for each command. It duplicates Kafka durability and
   adds storage I/O to the latency-sensitive path.
-- This decision defers Kafka transactions for Phase 1. Deterministic at-least-once replay and
-  downstream inboxes provide the required business idempotency with less coordination in the hot
-  path.
+- Phase 1 originally deferred Kafka transactions and used independent
+  output ACKs and contiguous source commits. ADR-0012 supersedes that
+  approach; it is not a second supported Matching publication mode.
 - This decision defers periodic order-book snapshots until full-day replay shows that they are
   necessary.
 - This decision rejects Java/JNI Matching. It selects a native C++ implementation with preallocated

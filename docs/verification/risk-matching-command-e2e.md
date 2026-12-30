@@ -1,6 +1,6 @@
 # RM-1 Risk-to-Matching deployed E2E verification
 
-The selected `./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command` scenario exercises a real BUY command
+The selected `./gradlew :tests:kubernetes:kubernetesTest` scenario exercises a real BUY command
 through Risk admission/outbox, Debezium and `matching.commands` on the
 five-partition Local topology. Its scope ends at the command topic; it does
 not certify Matching execution or HA. Use the authorized Local cluster and
@@ -8,16 +8,14 @@ run-owned namespace; the Hosted runner owns its disposable Kind lifecycle.
 
 ## Ownership and design
 
-`tools/kubernetes-tests` owns image preparation, cluster and namespace lifecycle,
+`tests/kubernetes` owns image preparation, cluster and namespace lifecycle,
 fixture provisioning, bounded diagnostics, evidence collection and cross-layer Jupiter assertions.
-The existing `tools/risk-matching-e2e-verifier` owns typed Market Reference validation, scenario
+The existing `tests/e2e` owns typed Market Reference validation, scenario
 selection, gRPC submission/reconciliation, Kafka observation, protobuf decoding and semantic checks.
 The host reuses that verifier rather than duplicating its protocol assertions.
 
-`deploy/k8s/verification/risk-matching-e2e-verifier-job.yaml` owns the verifier's execution policy,
-security, resource limits, mounts and CLI arguments. `matching-open-barrier-job.yaml` invokes the
-native fixture publisher before Risk starts. Run ConfigMaps are immutable and contain only test
-inputs. Versioned Account/Risk Flyway migrations and the Risk outbox connector
+`tests/kubernetes` and `tests/e2e` own the verifier execution and setup directly.
+Run ConfigMaps are immutable and contain only test inputs. Versioned Account/Risk Flyway migrations and the Risk outbox connector
 remain required. The command-topic Kafka observer and Native fixture publisher
 now select the five-owner Local profile; actual Local RF3 transport certification
 still requires a source-bound deployed run.
@@ -59,12 +57,12 @@ limits remain ordinary Kubernetes deployment configuration.
 Run the offline suite and static analysis before a deployment:
 
 ```bash
-./gradlew :tools:kubernetes-tests:check --no-daemon
-./gradlew :tools:kubernetes-tests:manifestTest
+./gradlew :tests:kubernetes:check --no-daemon
+./gradlew :tests:kubernetes:manifestTest
 ```
 
 The ordinary `test` task excludes the `kubernetes-live` tag. Its process, filesystem and real
-kubectl/API-fixture tests validate adapter behavior; only `:tools:kubernetes-tests:kubernetesTest` executes the deployed
+kubectl/API-fixture tests validate adapter behavior; only `:tests:kubernetes:kubernetesTest` executes the deployed
 business scenario.
 
 ## Run on the persistent Local cluster
@@ -88,7 +86,7 @@ native infrastructure creation before verification.
 Select the focused Risk scenario explicitly:
 
 ```bash
-./gradlew :tools:kubernetes-tests:kubernetesTest -PkubernetesScenario=risk-command
+./gradlew :tests:kubernetes:kubernetesTest
 ```
 
 The selected Local FINAL Artifact must
@@ -106,8 +104,8 @@ uses the same image cache policy. Keep the fixed
 `verification-local` tag and run serially; no lock is acquired. Do not
 modify these tags outside the verifier during a run.
 
-`prepareKubernetesImageInputs` builds the approved artifact image and pulls
-the platform prerequisites. Native BootBuildImage and Docker tasks build
+`buildKubernetesMatchingImage` and `:services:<service>:bootBuildKubernetesImage` build the required images after `manifestTest`. The run creates its immutable daily ConfigMap before
+starting consumers. Native BootBuildImage and Docker tasks build
 the application/helper images. The selected live test depends on its required
 image tasks. Local image producers retain native task ordering to respect the
 shared daemon capacity, without requiring unrelated image builds when one
@@ -121,8 +119,10 @@ business execution qualify each environment's transport separately.
 No build receipt or source attestation is maintained.
 Backend Acceptance submits independent owner migrations together after
 PostgreSQL bootstrap and starts Kafka topic provisioning as soon as Kafka is
-ready. The dependent publication and Open Barrier checks still join all
-required Jobs before writers start. Connect retains its immediate rollout
+ready. After the required Jobs, the fresh deployment checks empty business topics,
+initializes the shared Matching group to explicit zero, and reads the complete
+stable group positions before Open Barriers or writers start. Every Local broker
+must report effective 90-day offset retention. Connect retains its immediate rollout
 observation so the existing startup timeout is not extended. Nested Job
 timings measure creation to terminal observation, including overlapping work;
 they must not be added to the enclosing elapsed bootstrap phase.
@@ -133,7 +133,7 @@ other tagged images retain individual archives. Digest-only references
 retain exact node pulls. Kind imports one archive into one worker at a time
 to bound memory. Actual readiness, Job completion and business
 assertions establish execution, not per-worker probes or Pod image-ID checks.
-The mandatory Hosted `:tools:kubernetes-tests:kubernetesTest` entry point and failure propagation
+The mandatory Hosted `:tests:kubernetes:kubernetesTest` entry point and failure propagation
 remain unchanged, with advisory native host diagnostics.
 
 Formal verification assumes exclusive, unchanged committed source and
@@ -167,14 +167,15 @@ rollout is not sufficient proof that the management path is reachable.
 
 ## Business assertion
 
-After migrations, topic provisioning, native Open Barriers and service readiness, the adapter
+After migrations, topic provisioning, fresh Matching offsets, native Open Barriers
+and service readiness, the adapter
 registers the Risk outbox connector and requires its connector/tasks to be `RUNNING`. It provisions
 a fresh Account daily cash limit for the explicit trading day, then starts the verifier Job.
 
-The verifier validates the mounted artifact and checksum, selects an eligible instrument using
+The verifier validates the mounted artifact and derives its content identity, selects an eligible instrument using
 `RiskMatchingScenario`, and snapshots every selected-profile command-partition end offset
-before submission. The Kafka observer defaults to `LOCAL_5_400` and requires exactly five
-partitions (`0` through `4`) on the Matching command and event topics. This source-level
+before submission. The Kafka observer defaults to `FIVE_PARTITIONS` and requires the selected
+partition count on both Matching command and event topics (five in Local). This source-level
 correction does not establish a successful deployed RM-1 run. The verifier then submits one
 real BUY/LIMIT/ROD board-lot order through
 `simplematch.risk.v2.OrderAdmissionService/SubmitNewOrder`. One timeout budget covers submission,

@@ -11,10 +11,10 @@ Exactly one environment profile is active: `local`, `test`, `staging`, or
 `local`; deployments select another profile with
 `SPRING_PROFILES_ACTIVE`.
 
-The profile and `simplematch.environment` must agree. The same canonical property names bind in
-every profile. The base
-`application.yaml` supplies safe, non-secret defaults and the profile file supplies only the
-environment identity. Default Taiwan-market configuration is `TWD` and `Asia/Taipei`.
+The single active Spring profile is the sole environment identity authority (there is no duplicate
+`simplematch.environment` property). The same canonical property names bind in every profile; the
+base `application.yaml` supplies safe, non-secret defaults and profile files exist only when a
+profile genuinely overrides runtime behavior.
 
 ## Precedence
 
@@ -27,39 +27,31 @@ For one property, the effective order is:
 4. Profile-specific `application-{profile}.yaml`.
 5. Base `application.yaml` and typed-property defaults.
 
-Spring's normal Config Data rules apply within each source. Do not create two different deployment
-sources for the same key: the startup validator rejects any overlap between Kubernetes ConfigMap and
-Secret keys.
+Spring's normal Config Data rules apply within each source. Keep credential values in Secrets
+and non-sensitive deployment configuration in ConfigMaps.
 
 ## Typed Ownership
 
-`EnvironmentProperties`, `KafkaProperties`, `PostgresProperties`,
-`GrpcProperties`, `ObservabilityProperties`, and `MarketProperties` are the
-independently bindable capability owners under the existing `simplematch.*` namespace. The former
-shared root facade has been removed; these modules preserve the existing property keys and
-defaults.
-`QuickFixGatewayFileProperties` owns gateway paths, `QuickFixGatewayRuntimeProperties` owns owner
-identity and feature flags, and `QuickFixGatewayRiskClientProperties` owns risk-client policy under
+`EnvironmentProperties` (derived directly from the active Spring profile) and `KafkaProperties`
+provide the shared runtime identity and Kafka capabilities under the `simplematch.*` namespace.
+`GatewayFileProperties` owns gateway paths, `GatewayRuntimeProperties` owns owner
+identity and feature flags, and `GatewayRiskClientProperties` owns risk-client policy under
 the unchanged `simplematch.quickfix-gateway.*` namespace.
-Query Service owns the read-side PostgreSQL schema and consumes final Matching and Account lifecycle
-facts asynchronously. Its four current Local HTTP business reads use short, authorized PostgreSQL
-snapshots directly. Query has no Redis cache, configuration, or rebuild dependency.
-Account Authority consumes `GrpcProperties` for its account-service target and `PostgresProperties`
-for its datasource, so its runtime and persistence wiring depends only on the required capabilities.
-Account's datasource is created by the shared Boot auto-configuration from the canonical
-`simplematch.postgres.dsn`; Account supplies only its `account_service` schema and pool policy.
-The `spring.datasource.*` namespace is not a competing source for this service, and Flyway remains
-owned by the service's explicit migration configuration rather than datasource startup.
-The shared PostgreSQL URL adapter preserves TLS query parameters such as `sslmode=verify-full` and
-`sslrootcert` when a PostgreSQL URI is used. Account and Risk gRPC servers and the Risk v2 client
-default to local plaintext but require complete certificate, private-key, and trust-certificate
-paths before enabling mTLS in staging or production.
-Risk Admission consumes `GrpcProperties`, `KafkaProperties`, and `PostgresProperties` for its
-account client, policy-aware outbox, runtime, and datasource. The completed #126 cutover loads the
-approved startup Market Reference Artifact, persists its identity and explicit partition with the
-Admission, and removes production Risk fallback to runtime Market Reference topics or hashing.
-QuickFIX Gateway consumes `EnvironmentProperties` for its runtime identity, `GrpcProperties` for the
-risk-service channel, and `KafkaProperties` for final Matching Event consumption. The former
+Trading Query owns the read-side PostgreSQL schema and consumes final Matching and Account lifecycle
+facts asynchronously. Its Local HTTP business reads, including selected-day capacity, use short,
+authorized PostgreSQL snapshots directly. Trading Query has no Redis cache, configuration, or
+rebuild dependency.
+Each Boot runtime uses `spring.datasource.url`, `spring.datasource.username` and
+`spring.datasource.password` with its owner schema and a restricted runtime login. Flyway uses
+its independently provisioned owner connection. PostgreSQL JDBC handles TLS directly.
+Account and Risk use Boot-managed gRPC servers on ports 50051 and 50052.
+Risk and Gateway each use one factory-managed channel to Account and Risk respectively.
+Local uses plaintext; staging and production configure native gRPC TLS with a PEM SSL bundle
+containing the certificate, private key and trust certificate, and require client authentication.
+Risk Admission loads the approved startup Market Reference Artifact and persists its identity
+and explicit partition with the Admission.
+QuickFIX Gateway consumes `EnvironmentProperties` for its runtime identity and
+`KafkaProperties` for final Matching Event consumption. The former
 `orders.commands` compatibility publisher is retired. Gateway-local paths,
 features, and retry policy remain owned by its service-specific property modules. Its live admission
 collector uses the same Spring Kafka security properties as the service consumer, so SASL/TLS is
@@ -77,16 +69,19 @@ Useful canonical keys include:
 
 - `simplematch.kafka.brokers`
 - `simplematch.kafka.topics.*`
-- `simplematch.postgres.dsn`
-- `simplematch.grpc.targets.*`
-- `simplematch.market.currency` (`TWD`)
-- `simplematch.market.time-zone` (`Asia/Taipei`)
+- `spring.datasource.url`, `spring.datasource.username`, `spring.datasource.password`
+- `spring.grpc.server.port`, `spring.grpc.client.channel.account.target`,
+  `spring.grpc.client.channel.risk.target`
+- `spring.grpc.server.ssl.*`, `spring.grpc.client.channel.<name>.ssl.*`,
+  `spring.ssl.bundle.pem.grpc.*`
 - `simplematch.quickfix-gateway.owner-id`
 - `simplematch.quickfix-gateway.quickfix-config-path`
-- `simplematch.quickfix-gateway.wal-path`
 - `simplematch.quickfix-gateway.fix-security.counterparties` (defaults to an empty list, denying
-  every FIX Logon; each secret-provisioned entry requires complete acceptor-side `session-id`,
-  `username`, `password`, and an `account-ids` UUID allowlist)
+  every FIX Logon; each provisioned entry requires the short acceptor-side `session-id`,
+  `username`, `password`, and owning `client-id`).
+- `simplematch.quickfix-gateway.fix-security.clients` (trusted provisioned Client ownership:
+  `client-id`, `broker-codes`, `account-ids`; Accounts are canonical UUIDs, with no per-session
+  allowlist. See the [FIX identity contract](../../services/docs/contracts/fix-gateway.md#fix-session-identity)).
 - `simplematch.quickfix-gateway.fix-security.key-store-password` and
   `simplematch.quickfix-gateway.fix-security.trust-store-password` (secret-only values resolving
   `FIX_KEY_STORE_PASSWORD` and `FIX_TRUST_STORE_PASSWORD` in the QuickFIX configuration; mandatory
@@ -114,9 +109,15 @@ Useful canonical keys include:
   must remain strictly shorter than the configured freshness bound.
 - `simplematch.quickfix-gateway.live-observation.interval-millis` (defaults to `1000`; starts a new
   collection after the previous scheduled attempt completes)
-- `simplematch.quickfix-gateway.operations.stale-status-after` (defaults to `5s`, overridden to
+- `simplematch.quickfix-gateway.operations.admission.stale-status-after` (defaults to `5s`, overridden to
   `8s` by the Local Spring profile; a previously
   healthy fact older than this is no longer proof of current safety and requires a new-order pause)
+- `simplematch.account-service.trading-day` (`SIMPLEMATCH_TRADING_DAY`):
+  required approved trading day (no wall-clock fallback) for eager daily buy-limit initialization,
+  active-session reservation enforcement, and unsafe cross-day state gating before Gateway `OPEN`.
+- `TZ` (`Asia/Taipei` in `deploy/k8s/base/apps/*.yaml`):
+  wall-clock timezone applied across all Kubernetes environments (`local`, `staging`, and
+  `production`) for all six Java services and the C++ Matching Engine.
 - `simplematch.risk-service.scheduling-enabled` (defaults to `true`; set to `false` only when
   background admission recovery must be disabled, such as a narrow context test)
 - `simplematch.risk-service.cdc-delivery.enabled` (defaults to `false`; the local Kubernetes
@@ -141,83 +142,81 @@ Useful canonical keys include:
   freshness. Failed or deferred refreshes leave the previous metric to age out. This timestamp
   ordering assumes synchronized replica clocks; clock skew can defer a healthy replica's
   refresh until its clock catches up. Admission also rejects future-dated metric timestamps.
-- `simplematch.query-service.security.schema-version` (required for HTTP serving; only `1`)
-- `simplematch.query-service.security.policy-version` (required positive approved version)
-- `simplematch.query-service.security.principals` (nonempty immutable registration list; stable
+- `simplematch.trading-query.market-reference.trading-day` (`SIMPLEMATCH_TRADING_DAY`):
+  the approved day for current-order reads; no clock fallback. Missing day fails closed
+  for order reads; account execution history has its own explicit date range.
+- `simplematch.trading-query.security.schema-version` (required for HTTP serving; only `1`)
+- `simplematch.trading-query.security.policy-version` (required positive approved version)
+- `simplematch.trading-query.security.principals` (nonempty immutable registration list; stable
   `id`, `status` ACTIVE/DISABLED/RETIRED, canonical `account-grants`, explicit `operations-read`)
-- `simplematch.query-service.security.credentials` (nonempty list; independent `id`, `principal-id`,
+- `simplematch.trading-query.security.credentials` (nonempty list; independent `id`, `principal-id`,
   lowercase SHA-256 `sha256`, `enabled` and required `expires-at`; no plaintext credentials)
-  The complete security policy belongs to the existing Query Secret/import source in the Lab;
+  The complete security policy belongs to the existing Trading Query Secret/import source in the Lab;
   do not split competing mappings across ConfigMap and Secret. Spring Environment remains the
   resolution authority. HTTP startup rejects missing/invalid policy; updates require restart.
-  See [the current Query security contract](../../services/docs/query-service/README.md#current-http-security-boundary)
+  See [the current Trading Query security contract](../../services/docs/trading-query/README.md#current-http-security-boundary)
   for private fixture provisioning, stateless route rules and verification boundaries.
-- `simplematch.query-service.rebuild.http-enabled` (defaults to `false`; enables only the
-  authenticated operator reset seam)
-- `simplematch.query-service.rebuild.operator-token` (required when the reset seam is enabled;
-  never commit or persist the token)
-The query-service rebuild adapter is disabled by default. A bounded local or CI certification run
-may enable it with `SIMPLEMATCH_QUERY_SERVICE_REBUILD_HTTP_ENABLED=true` and supply the transient
-`SIMPLEMATCH_QUERY_SERVICE_REBUILD_OPERATOR_TOKEN`; both variables are Spring `Environment`
-overrides, and the token must be generated and removed by the run rather than stored in a manifest.
-
-The operator replay reset owns an eight-second PostgreSQL transaction timeout; a timeout rolls
-back the durable reset and the HTTP operation fails closed.
-
-The current `KubernetesQueryActiveProcessing` scales the singleton Query
+The current `KubernetesQueryActiveProcessing` scales the singleton Trading Query
 Deployment to zero, waits for normal Pod deletion through kubectl and
-confirms zero desired replicas and no Query Pods before and after releasing
+confirms zero desired replicas and no Trading Query Pods before and after releasing
 one public FIX IOC.
 It requires correlated matching,
-critical-consumer and independently live Unified Market Data observations
-before restoring the original Query deployment.
+critical-consumer and independently live Market Data observations
+before restoring the original Trading Query deployment.
 
 ## Java Matching topology selection
 
-The Java Risk, Gateway, and final Matching-event consumer boundaries use only
-`LOCAL_5_400` through the common Spring property
+The Java Risk, Gateway, and final Matching-event consumer boundaries use
+`FIVE_PARTITIONS` for Local/test and `FIFTEEN_PARTITIONS` for Staging/Production
+through the common Spring property
 `simplematch.matching.topology-profile` (`SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE`).
 A Local session must use the separately approved Local Market Reference Artifact;
 incompatible historical artifacts fail startup validation.
 
-The selected profile defines the expected Matching owner and Kafka partition set (0 through 4).
+The selected profile defines the expected Matching owner and both Kafka partition sets
+(0 through 4 or 0 through 14). The duplicate `simplematch.kafka.partitions.*` properties
+are retired; actual broker metadata must agree with the selected topology.
 The verified Artifact determines each instrument's command
 route and the matching trading-session barrier identity. Downstream transport checks enforce the
 selected physical partition range while preserving the existing wire schema,
 Event IDs, Kafka record keys, and existing consumer acknowledgment/progress semantics. Gateway
-admission continues to depend on Matching, Persistence, Account, and QuickFIX progress, not
-Query or Market Data. The five-owner Kafka/Kubernetes composition and live public FIX AC4 are
+admission continues to depend on Matching, Trade Ledger, Account, and QuickFIX progress, not
+Trading Query or Market Data. The five-owner Kafka/Kubernetes composition and live public FIX AC4 are
 separate later-gate certifications; no deployment result is implied by this Java contract.
 
 ## Native Matching capacity
 
 The C++ Matching executable uses `MATCHING_*` environment variables at startup. These variables
-are not Spring configuration properties. `MATCHING_TOPOLOGY_PROFILE` is required and accepts only
-`LOCAL_5_400`. The base Matching StatefulSet explicitly selects this profile.
+are not Spring configuration properties. `MATCHING_TOPOLOGY_PROFILE` is required:
+`FIVE_PARTITIONS` with `MATCHING_ENVIRONMENT=local`, or `FIFTEEN_PARTITIONS`
+with `staging` or `production`. The base selects five; external overlays select fifteen.
 
-The Gate 2 Native Local profile uses five partitions (`0` through `4`) with a maximum of 400
-assigned books per owner. The approved Local Artifact currently assigns `386/386/386/386/385`
-books, respectively; the 400-book limit is a capacity bound, not the actual allocation.
-`LOCAL_5_400` requires `MATCHING_ENVIRONMENT=local` and exactly 1,024 input slots, 1,048,576
-output slots, 819,201 pending publications, 1,000,000 distinct fingerprints, and 1,024 resting
-orders per side per book. The Native process validates the selected profile, partition, Artifact,
-Open Barrier, and capacities before accepting input. This is a Local Native implementation; Local
-deployment and certification belong to the later Gate, not this profile's unit-test evidence.
+Each owner derives its Book count from the approved Artifact. The independent
+capacity inputs are `MATCHING_INPUT_CAPACITY` (default 1,024),
+`MATCHING_MAX_RESTING_ORDERS_PER_INSTRUMENT` (default 1,024 per Book side), and
+`MATCHING_MAX_DISTINCT_COMMANDS` (default 1,000,000 Local; 10,000,000 external).
+The immutable session ConfigMap provides optional overrides. Core Event, Output Ring
+and pending publication capacities are derived from the assigned Books and complete
+command output bound, including Close Barrier. No independent fixed book or
+output/pending limit remains. The Native process validates topology, partition, Artifact,
+Open Barrier, arithmetic and initialization before accepting input.
 
-The Kubernetes base and the `local`, `staging`, and `production` overlays retain the same
-`LOCAL_5_400` topology and capacity parameters. The `local` overlay lowers CPU and memory
-requests and limits and removes the dedicated-CPU requirement. Staging and production apply a
-status-sidecar resource patch; neither enables a separate Standard or high-capacity Matching
-runtime profile. Their manifests are offline configuration templates, not deployed acceptance.
+The Local overlay relaxes dedicated-CPU placement and reduces CPU/memory resources.
+Staging and Production manifests are offline configuration targets, not deployed acceptance.
+Memory limits constrain resources; they do not select business capacity or certify
+production performance.
 
-Filling both sides of 400 books once requires `400 × 2 × 1,024 + 1 = 819,201` distinct
-commands, including the Open Barrier. The distinct-command limit counts command identities
-over the coordinator's lifetime, not the number of currently resting orders. An optional
-400-book Core-only fill-cancel-refill workload exceeds the Local daily distinct-command limit
-and cannot serve as a deployed acceptance test.
+For a representative 400-book Core-only workload, filling both sides once requires
+`400 × 2 × 1,024 + 1 = 819,201` distinct commands including Open Barrier.
+The distinct-command limit counts command identities over the session, not the number
+of currently resting orders. That optional fixture is not a fixed production book limit.
 
 These capacities do not expire fingerprints automatically. Changes to retention or memory policy
-must preserve Kafka replay, duplicate detection, publication-before-commit, and Lease fencing.
+must preserve Kafka replay, duplicate detection, publication-before-commit and atomic
+output/next-offset commitment.
+The [ADR-0023](../adr/0023-native-matching-lifecycle-and-kafka-recovery.md) target
+retains stable partition transactional identity and terminal producer fencing; integrated
+runtime acceptance remains pending.
 
 The Native diagnostic SDK accepts `MATCHING_OTLP_TRACE_ENDPOINT` and
 `MATCHING_OTLP_METRICS_ENDPOINT` as OTLP/HTTP URLs. A missing or empty value
@@ -236,93 +235,63 @@ being silently skipped. The configured sources are
 `simplematch-platform-config`, `{service}-config`, and `{service}-secrets`. The client uses named
 reads and least-privilege RBAC.
 
-`staging` and `production` fail startup unless a Kubernetes ConfigMap and a Kubernetes Secret are
-both present.
-`simplematch.postgres.dsn` must come from the Secret in those environments. The external service
-Secret uses the `postgres_dsn` key, which the workload maps through `SIMPLEMATCH_POSTGRES_DSN` to
-that canonical property. Startup compares the effective resolved property with the Secret value
-exactly, so a higher-precedence environment override cannot replace the Secret transport contract.
-Secrets are externally provisioned; no Secret value, DSN credential, token, or password is committed
-to this repository.
-`deploy/k8s/quickfix-gateway-configuration-rbac.yaml` is the reference RBAC shape, and
-`deploy/k8s/simplematch-platform-configmap.yaml`
+Each workload references its required `postgres_jdbc_url`, `postgres_user` and
+`postgres_password` Secret keys through Spring Boot's standard datasource environment variables.
+Secure overlays set the native PostgreSQL driver to `sslmode=verify-full` with the mounted CA;
+provision JDBC URLs without overriding those settings.
+Secrets are externally provisioned; no credential, token, or password is committed to this repository.
+`deploy/k8s/base/apps/quickfix-gateway.yaml` is the reference RBAC shape, and
+`deploy/k8s/base/platform.yaml`
 contains only non-sensitive data.
 The complete cross-service base/overlay contract and external Secret keys are documented in
 [`deploy/k8s/README.md`](../../deploy/k8s/README.md#cross-service-base-and-overlays), with a local
-rendering gate in [`:tools:kubernetes-tests:manifestTest`](../verification/manifest-validation.md).
+rendering gate in [`:tests:kubernetes:manifestTest`](../verification/manifest-validation.md).
 
 The Risk and Account Debezium connector templates resolve their database usernames and passwords
 from Kafka Connect environment variables. Those environment variables must be injected from a
 Kubernetes Secret, and the local production-like certification registers both owner-scoped
 connectors before declaring the Java workloads ready.
 
-The following ADR-0013 Market Data publication and Streamer settings describe the
-retained legacy path. The Local #270 Unified Market Data implementation instead
-consumes `matching.events` directly and publishes committed gRPC snapshots.
-ADR-0018 retires the legacy path from the accepted project-wide target, without
-claiming that all source and configuration retirement is complete.
-The legacy projection's
-`simplematch.market-data-projection.marketdata-events.topic` selects the durable intent's
-destination (default `marketdata.events`); the dedicated Debezium connector routes the original
-binary payload by that field. Application polling settings `marketdata-events.enabled`,
-`dispatch-batch-size` and `dispatch-interval` are retired from the projection runtime.
-The Local deployment must establish the capture boundary before enabling projection writes.
-No staging or production CDC configuration is certified by this change.
+### Market Data Local runtime
 
-### Unified Market Data Local runtime and offline rebuild (#282)
-
-The dedicated Java 25 `unified-market-data` application consumes the five retained
+The dedicated Java 25 `market-data-service` application consumes the five retained
 `matching.events` partitions directly and serves committed complete snapshots over
-client-authenticated gRPC. It is a separate runtime from the retired Projection and
-Streamer. Its standalone process requires `SPRING_PROFILES_ACTIVE=local` and the
+client-authenticated gRPC. It requires `SPRING_PROFILES_ACTIVE=local` and the
 following values; startup fails closed if the source identity or credentials are
 absent or inconsistent:
 
-- `SIMPLEMATCH_POSTGRES_DSN`: runtime-only Secret DSN authenticated as
-  `unified_market_data_runtime`, never the Flyway migrator or shared schema owner.
-- `SIMPLEMATCH_UNIFIED_KAFKA_BOOTSTRAP` and
-  `SIMPLEMATCH_UNIFIED_KAFKA_GROUP_ID`: retained Matching Kafka source and consumer
+- `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`: authenticate as
+  `market_data_runtime`, never the Flyway migrator or shared schema owner.
+- `SIMPLEMATCH_MDS_KAFKA_BOOTSTRAP` and
+  `SIMPLEMATCH_MDS_KAFKA_GROUP_ID`: retained Matching Kafka source and consumer
   group. A committed PostgreSQL next offset, not the group's offset, determines seek.
-- `SIMPLEMATCH_UNIFIED_GENERATION_ID`, `SIMPLEMATCH_TRADING_SESSION_ID`,
+- `SIMPLEMATCH_MDS_GENERATION_ID`, `SIMPLEMATCH_TRADING_SESSION_ID`,
   `SIMPLEMATCH_TRADING_DAY`, `SIMPLEMATCH_MARKET_REFERENCE_SHA256`,
   `SIMPLEMATCH_ROUTING_ALGORITHM_VERSION`, and `SIMPLEMATCH_MATCHING_IMAGE_DIGEST`:
   immutable, operator-pinned generation and source identity. The SHA-256 and Matching
   digest are not interchangeable.
-- `SIMPLEMATCH_UNIFIED_GRPC_PORT`, `SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED=true`,
+- `SIMPLEMATCH_MDS_GRPC_PORT`, `SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED=true`,
   `SIMPLEMATCH_GRPC_SECURITY_CERTIFICATE_PATH`,
   `SIMPLEMATCH_GRPC_SECURITY_PRIVATE_KEY_PATH`, and
   `SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH`: bounded mTLS listener and
   server/client-trust files. The certificate and key are mounted from a run-owned Secret.
 
-The standard Local deployment sets
-`SIMPLEMATCH_UMD_METRICS_PORT` (9108, native Prometheus `/metrics`) and
-`SIMPLEMATCH_UMD_OTLP_ENDPOINT` (OTLP/HTTP trace URL). Missing values disable
-the corresponding diagnostic. These settings do not govern source admission
-or gRPC readiness and are ignored by offline rebuild.
-
-The `unified-market-data rebuild` offline subcommand requires the existing Local
-source identity, but **replaces** the runtime DSN with the separate restricted
-`unified_market_data_migrator` Secret DSN. It additionally requires
-`SIMPLEMATCH_BOOTSTRAP_RUN_ID`, `SIMPLEMATCH_BOOTSTRAP_DATABASE`, and
-`SIMPLEMATCH_BOOTSTRAP_SYSTEM_IDENTIFIER` from an independently attested disposable
-Local run, not inferred from the DSN. It compares the actual PostgreSQL identity and
-persisted source generation before requiring a typed confirmation. This command
-does not stop a controller, prove termination of old processes and streams, publish
-a replacement ConfigMap, or restart a Pod; deployed exclusion and startup sequencing
-belong to #285/#268. These prerequisites may not be bypassed to make Local CI pass.
-See the [dedicated owner contract](../../services/unified-market-data/README.md)
-and [Local operation guide](../../services/docs/platform/unified-market-data-local.md).
+`SIMPLEMATCH_OTEL_ENABLED` (default `false`) controls OpenTelemetry tracing export.
+Actuator exposes `health,info,prometheus` on port `8080`. These settings do not govern source admission
+or gRPC readiness.
+See the [dedicated owner contract](../../services/market-data-service/README.md)
+and [Local operation guide](../../services/docs/platform/market-data-service-local.md).
 
 ## Local CDC verification harness
 
 The Testcontainers CDC test owns its worker configuration and registers the Risk and Account
-connector documents under [`deploy/cdc/`](../../deploy/cdc/). It verifies a source checkpoint
+connector documents under [`deploy/k8s/base/cdc/`](../../deploy/k8s/base/cdc/). It verifies a source checkpoint
 before publication, then confirms it remains unchanged before the controlled crash.
 Kubernetes deployment retains its own connector ConfigMaps and runtime configuration authority.
 
 ## Local Kubernetes verification lifecycle
 
-`kubernetesMode` and its values are retired and rejected if supplied to Gradle.
+`kubernetesMode` and its values are retired (no longer read by `tests/kubernetes/build.gradle.kts`).
 Local Kubernetes verification entry points require the authorized `simplematch-local` cluster and create
 fresh scenario-owned business state. They use the operator's
 `~/.kube/simplematch-local` kubeconfig and explicit context without changing
@@ -346,14 +315,14 @@ routing, session, or transport policy. Local and test changes take effect on pro
 
 ## Routing Policy
 
-The offline artifact contract requires one externally checksummed final
+The offline artifact contract requires one immutable final
 `market_reference.json` for each trading day and selected topology.
 Historical source artifacts remain under `config/market-reference/approved/YYYY-MM-DD/`.
-The current builder publishes the selected FINAL Local 5/400 bytes and checksum under
+The current builder publishes the selected FINAL Local 5/400 JSON bytes under
 `config/market-reference/approved/local/YYYY-MM-DD/`; historical human approval reports
 are not runtime prerequisites.
-The approved bytes are delivered through the OCI data image. Risk and Matching load and
-validate the same mounted file at startup through their owned artifact loaders.
+The approved bytes are delivered through a dated immutable ConfigMap. Risk, Matching
+and Trading Query validate the same mounted file at startup and derive its content identity.
 See the [artifact contract](market-reference-artifact-contract.md) for the shared input.
 Runtime startup properties select the mounted input; the artifact remains the immutable daily data
 authority. The offline capability has no runtime publication topic, outbox, or lookup API.

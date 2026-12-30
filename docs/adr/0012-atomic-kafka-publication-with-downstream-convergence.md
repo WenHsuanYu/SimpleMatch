@@ -4,7 +4,7 @@ Status: accepted design requirement.
 
 ## Context
 
-One Matching command may produce many business events that are consumed independently by Query, Account, Persistence, Market Data, and the FIX gateway. Requiring all external sinks to expose an entire command simultaneously would add distributed commit or visibility coordination, and FIX effects cannot simply be rolled back with a database transaction. The scope of a Kafka transaction ends at Kafka; it does not atomically commit those independent sinks.
+One Matching command may produce many business events that are consumed independently by Trading Query, Account, Trade Ledger, Market Data, and the FIX gateway. Requiring all external sinks to expose an entire command simultaneously would add distributed commit or visibility coordination, and FIX effects cannot simply be rolled back with a database transaction. The scope of a Kafka transaction ends at Kafka; it does not atomically commit those independent sinks.
 
 ## Decision
 

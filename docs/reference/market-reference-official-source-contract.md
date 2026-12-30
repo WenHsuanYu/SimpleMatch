@@ -60,10 +60,11 @@ requires a positive lower limit below the reference price and a positive upper l
 For a captured source set, run:
 
 ```bash
-./gradlew :tools:market-reference-builder:run --args='candidate \
+./gradlew :tools:market-reference-builder:run --args='build \
   --trading-day 2026-08-11 \
+  --partition-count 5 \
   --source-dir /secure/captures/2026-08-11 \
-  --output-dir /secure/market-reference-review'
+  --output-root /secure/market-reference-review'
 ```
 
 For an online acquisition, replace `--source-dir ...` with `--fetch-live`. The command is a

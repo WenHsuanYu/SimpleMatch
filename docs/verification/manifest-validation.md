@@ -1,23 +1,24 @@
 # Rendered manifest validation
 
-Scope: [ADR-0018](../adr/0018-single-five-owner-topology-and-unified-market-data.md) selects only Local development and acceptance.
-`:tools:kubernetes-tests:manifestTest` is static validation, not the complete Local runtime gate.
-Staging/Production templates are deferred; the renderer rejects those profiles.
+Scope: [ADR-0022](../adr/0022-environment-topology-and-derived-capacity.md) selects Local
+for live development and acceptance, and 5/15 topology validation offline.
+`:tests:kubernetes:manifestTest` is static validation, not the complete Local runtime gate.
+Staging/Production templates are rendered and validated offline; Local deployment still
+rejects those profiles.
 
 Run the shared local and CI check before deployment:
 
 ```shell
-./gradlew :tools:kubernetes-tests:manifestTest
+./gradlew :tests:kubernetes:manifestTest
 ```
 
-The task renders `local` with the pinned Kustomize binary.
-It also validates every YAML workload in `deploy/k8s/verification/`.
+The task renders Local, Staging and Production with the pinned Kustomize binary.
 Risk Command and Resting Buy select their resources through dedicated Kustomize
 overlays, not Java resource-name filtering. Manifest tests verify the complete
 Risk Command resource set and unchanged Local object policies, and verify
 Resting Buy renders the whole Local topology without modifications.
 It uses no Docker daemon or Kubernetes API.
-JUnit reports appear in `tools/kubernetes-tests/build/reports/tests/manifestTest/`.
+JUnit reports appear in `tests/kubernetes/build/reports/tests/manifestTest/`.
 
 ## Pinned inputs
 
@@ -30,7 +31,7 @@ JUnit reports appear in `tools/kubernetes-tests/build/reports/tests/manifestTest
 | Content verification | SHA-256 for each tool archive and each selected schema in [manifest-check.json](../../config/manifest-check.json) |
 
 The task requires the project JDK, `curl`, and `tar`.
-It downloads build inputs beneath `tools/kubernetes-tests/build/manifest-inputs/` and checks their content hashes.
+It downloads build inputs beneath `tests/kubernetes/build/manifest-inputs/` and checks their content hashes.
 It extracts executables again from verified archives, then uses local schemas during validation.
 Normal input downloads remain cached. The validation task executes on every invocation.
 Changing the pinned inputs selects a separate build cache directory.
@@ -48,13 +49,12 @@ Each Deployment and StatefulSet must contain a container with both startup and r
 Kubernetes schemas permit these probes to be absent, so the project checks this condition separately.
 Basic rejection examples cover invalid schema, an unknown resource schema, empty input, and missing workload probes.
 
-The Matching manifest test also checks rendered capacity values and their cross-field bounds.
-It requires an output ring large enough for the Local 400-book event burst
-plus its marker, a pending publication limit that covers the burst, and a
-deduplication cap for the Local fill-once command goal.
+The Matching manifest test checks the selected topology, replica counts,
+declared Kafka counts, broker agreement and immutable session capacity references.
+Derived output and publication capacities are verified at the Native calculation and runtime seams,
+not duplicated as fixed manifest values.
 It checks the CPU and memory requests and limits of every regular and init container to determine
-Local Matching Pod Burstable QoS, including the optional OCI
-artifact-data-image fallback. Local must not require a static CPU Manager node selector.
+Local Matching Pod Burstable QoS. Local must not require a static CPU Manager node selector.
 These assertions do not measure memory or transaction throughput.
 
 
@@ -62,13 +62,13 @@ Schema acceptance does not establish admission, storage, scheduling, networking,
 Those properties require their actual runtime interfaces and current evidence.
 The existing Kubernetes scenario and complete certification entry points retain their runtime checks.
 This offline task does not establish a deployment or aggregate certification PASS.
-No external template render or runtime acceptance is claimed.
+No external runtime acceptance is claimed.
 
 ## Callers and Helm
 
 Kubernetes Integration selects this Gradle validation task through
-`prepareKubernetesImageInputs`; it is also available directly for Local checks.
-A standalone `:tools:kubernetes-tests:manifestTest` is not a complete
+`buildKubernetesMatchingImage` (`dependsOn(manifestTest)`); it is also available directly for Local checks.
+A standalone `:tests:kubernetes:manifestTest` is not a complete
 Local deployment, readiness, or cleanup certification.
 
 Kustomize remains the rendering owner. The direct module task retains strict

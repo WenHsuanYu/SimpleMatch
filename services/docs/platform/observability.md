@@ -9,8 +9,9 @@ not telemetry availability.
 
 ## Integration and remaining qualification
 
-The expanded runtime scope in #341 is owned by the existing
-#319/#322/#323/#325 observability and shared acceptance issues.
+The expanded runtime scope in #341 reuses the completed
+#319/#322/#323/#325 observability and shared acceptance evidence.
+The later #388/#395 reduction retires custom positive qualification tools.
 
 The [December 8 Solution B design](../../../docs/plans/archive/gateway-progress-aware-admission-spec.md)
 records the earlier Local stack selection. The native instrumentation direction
@@ -25,18 +26,19 @@ dependency. Focused component fixtures are not alternative backend deployments.
 Verify diagnostic functionality separately from business correctness, using
 one shared deployed outage witness rather than a second backend topology.
 
-Use the existing complete backend scenario for positive metrics and trace
-qualification and the outage witness. Collect positive diagnostic evidence
-from the normal workload, Matching recovery, Query and Unified Market Data
-operations before stopping diagnostics. Then stop the run-owned diagnostic
+Use native Grafana/PromQL/TraceQL for positive diagnostic evidence from the
+normal workload, Matching recovery, Trading Query and Market Data operations
+where qualification of changed diagnostic contracts is required. The existing
+complete backend scenario retains the independent outage witness. Stop the run-owned diagnostic
 deployments once, while trading is still open, and prove a real FIX IOC's
 durable business outcome and unchanged admission audit. Preserve the final
 outage observation and existing close, replay and cleanup assertions.
-Report diagnostic qualification (#322/#323) independently of business
-correctness and outage isolation (#325). A failed diagnostic query must not
-prevent otherwise executable business assertions, but missing required
-diagnostic evidence still blocks closure of its owning issue, complete #325
-L3 acceptance and #319.
+Report diagnostic qualification independently of business correctness and
+outage isolation. The completed #322/#323/#325 and #319 evidence remains
+historical; do not reopen those issues or recreate retired qualification tools.
+A failed diagnostic query must not prevent otherwise executable business
+assertions. Missing required evidence for a changed diagnostic contract
+blocks that qualification, not the independent business verdict.
 Do not duplicate the workload or create a separate certification campaign.
 
 Keep Micrometer for Java metrics and the existing diagnostic stack. Retain ECS
@@ -50,18 +52,19 @@ trace identities. Diagnostics must not grant admission or replay authority
 or modify CDC, Matching fencing or atomic Kafka publication guarantees.
 
 Cover all seven Local business runtimes and minimal infrastructure diagnostics
-with maintained native instrumentation and the existing stack. Query
-metrics and tracing and standalone Unified Market Data diagnostics already
-have source and overlay wiring; expanded qualification remains open.
+with maintained native instrumentation and the existing stack. Trading Query
+metrics and tracing and standalone Market Data diagnostics have source and
+overlay wiring. The completed #319 and #388 evidence qualifies their recorded
+source and runs, not every subsequent integrated deployment.
 Matching initial recovery has native OTLP/HTTP trace wiring and
 Matching has a native OTLP/HTTP metrics module sourced from the same typed
 owner observation as safety JSON. The standard Local deployment routes
 Native metrics through the pinned Collector's Prometheus exporter. Component
 qualification used actual SDK export, Collector and Prometheus with five
-synthetic partition observations; deployed business workload, trace and
-failure isolation qualification remain open. Use
-native Spring instrumentation for all six Java runtimes, including Unified
-Market Data's target Spring Boot runtime. Keep Java metrics on the existing
+synthetic partition observations. Deployed workload, trace and failure
+isolation evidence is recorded in #319/#325 and #388/#395. Use
+native Spring instrumentation for all six Java runtimes, including Market
+Data's Spring Boot runtime. Keep Java metrics on the existing
 Micrometer Prometheus scrape path; do not migrate Java metrics to OTLP merely
 to standardize transport. Send traces from all seven runtimes through the
 existing OpenTelemetry Collector to Tempo.
@@ -156,7 +159,7 @@ message sequence information where it is safe to retain.
 
 Operator diagnostics and client-facing error text are different contracts. Internal logs should be
 specific enough to identify the failing operation, dependency, reason code/detail, deadline, retry
-or breaker state, and relevant correlation identities. External protocol adapters must not copy
+or overload outcome, and relevant correlation identities. External protocol adapters must not copy
 those internal details directly into client messages. The authoritative audience and mapping rules
 are defined by
 [Consistency, Recovery, Identity, and Error Boundaries](consistency-recovery-identity-and-errors.md).
@@ -166,24 +169,22 @@ tokens, secret configuration, and prohibited payload data remain excluded even f
 
 ## Metrics
 
-Minimum metrics cover Kafka consumer lag and producer failures, outbox or WAL backlog and
+Minimum metrics cover Kafka consumer lag and producer failures, outbox or durable intent backlog and
 oldest-event age, matching throughput and latency per shard or symbol, and gRPC success, error,
-latency, and breaker state. Gateway recovery monitoring should also make unresolved WAL/sidecar
+latency, and overload outcomes. Gateway recovery monitoring should also make unresolved intent and outcome
 state and reconciliation failure visible so an unready instance can be diagnosed without blind
 retries. Labels should be consistent across services so operators can correlate an incident rather
 than join incompatible metric vocabularies.
 
 The shared delivery port exposes stable `simplematch.delivery.events` counters for duplicates,
-retries, quarantine, and dead letters, plus `simplematch.delivery.observations` gauges for connector
+retries and quarantine, plus `simplematch.delivery.observations` gauges for connector
 lag, outbox age, and consumer lag. Component, topic, and partition labels identify the affected
 delivery boundary. Services without a registry use the no-op port; they do not change business
 delivery semantics when telemetry is unavailable.
 
-Persistence exposes the native Micrometer Prometheus registry at
-`/actuator/prometheus`. Query uses the same registry but does not expose the
-scrape endpoint by default. The standard Local deployment must
-explicitly expose the Prometheus endpoint and restrict its network reach.
-Query's security chain permits only an exact GET of that exposed endpoint;
+Trade Ledger and Trading Query both expose the native Micrometer Prometheus registry at
+`/actuator/prometheus` by default in `application.yaml`.
+Trading Query's security chain permits only an exact GET of that exposed endpoint;
 other management routes and business authorization retain their existing
 rules. Metrics are diagnostics, never a replacement for durable source or
 admission authority.
@@ -226,7 +227,8 @@ skipped by the default handler. The last safe group offset must not advance past
 record; an operator can diagnose and recover without silently treating it as delivered.
 
 Kubernetes Java workloads use Spring Boot's ECS console format. `spring.application.name` supplies
-the service identity and `simplematch.environment` supplies the ECS service environment. Runtime
+the service identity and the active Spring profile (`SPRING_PROFILES_ACTIVE`) supplies the ECS
+service environment. Runtime
 events add safe structured operation/outcome fields; command or correlation identities may be
 added when required, but Secrets, full account payloads, and raw FIX payloads remain prohibited.
 

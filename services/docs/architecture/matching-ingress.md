@@ -1,23 +1,28 @@
 # Matching ingress and recovery boundary
 
-ADR-0018 accepts five fixed Matching owners, each with up to 400 Order Books.
-This describes the target, not evidence of completed global retirement or certification.
+ADR-0022 selects five Local or fifteen Staging/Production Matching owners, with Artifact-derived Book counts.
+[ADR-0023](../../../docs/adr/0023-native-matching-lifecycle-and-kafka-recovery.md) defines
+the target lifecycle and recovery design; integrated acceptance remains pending.
 StatefulSet ordinal N owns
 `matching.commands` partition N and publishes to `matching.events` partition N. Kubernetes
-configuration supplies the ordinal/partition, but the native domain boundary accepts only a valid
-`PartitionOwnershipPermit`; it does not depend on Kubernetes API types.
+configuration supplies the ordinal/partition. Normal StatefulSet/Kubelet lifecycle provides
+process exclusivity; Kafka transactions provide a separate producer fencing boundary.
+Manual partition assignment is not an exclusive lock.
 
-Before polling, replaying, or publishing, a pod must:
+Before processing live commands, a pod must:
 
 1. load and validate the final daily Market Reference Artifact;
-2. acquire its partition Lease and obtain an ownership permit;
-3. locate and replay the retained Open Barrier for the same trading session; and
-4. catch up to an acceptable contiguous Kafka watermark before becoming Ready.
+2. initialize transactions using the stable per-partition transactional ID;
+3. verify stable committed-next, retained history and source identity, then replay the
+   committed prefix from the offset-zero Open Barrier without republishing outputs
+   (an explicitly initialized zero boundary has no committed prefix); and
+4. seek to committed-next and become Ready only when business prerequisites hold.
 
-The pod self-fences ingress, the single-writer core, and the publisher when Lease renewal cannot be
-confirmed for five seconds. A replacement must wait for ownership, replay the same ordered command
-stream, and reach the accepted lag/readiness gate. Commands and cancellations remain retained in
-Kafka while that partition is unavailable; they are never rerouted to another Matching instance.
+Do not force-delete a Pod, delete a Node or apply out-of-service fencing while a predecessor
+may still be alive. A fenced producer, unknown commit outcome or fatal error stops the process
+irreversibly; the next process recovers through the same Kafka path. Commands and cancellations
+remain retained in Kafka while that partition is unavailable; they are never rerouted to another
+Matching instance.
 
 ## Hot-path shape
 
@@ -36,26 +41,24 @@ Downstream durable inboxes remain independently idempotent.
 ## Native runtime boundary
 
 The native runtime uses preallocated rings, deterministic order-book processing, command
-decoding, event encoding, direct-partition replay coordination, and the ownership-permit seam.
-`LeaseFencedPartitionOwnershipPermit` contains only holder identity, partition, trading-session,
-and monotonic-time facts. An infrastructure adapter supplies those facts from Kubernetes Lease
-observations; the core remains unaware of Kubernetes API types. Once Lease renewal is uncertain for
-five seconds, the permit self-fences and the runtime leaves queued input and pending output intact
-for a replacement replay.
+decoding, event encoding and direct-partition replay coordination. SIGTERM stops intake and
+withdraws readiness before terminating resources; pending commands need not commit before exit.
+Ordinary restart recovers from Kafka's confirmed progress, without local durable recovery metadata.
+Trading Session Close retains its separate business finalization contract.
 
-Require current-source runtime, readiness, Lease, replay, Kafka, and run-owned
+Require current-source runtime, readiness, terminal producer behavior, replay, Kafka, and run-owned
 cleanup evidence before claiming complete Local certification.
 
 ## Ownership and durability
 
 每個 ordinal 只處理其固定
-`matching.commands` partition；Lease permit、Open Barrier、
+`matching.commands` partition；固定 transactional ID、Open Barrier、
 兩條 SPSC、單 writer、確定性輸出及連續 input completion 是核心契約。
 Matching 將完整 outputs 與 source next offset 原子提交於同一 Kafka transaction，與 downstream
 「PostgreSQL commit 先於來源 Kafka ACK」是不同的持久化順序，不可混用。
 
-C++、Java caller、每日 Artifact 與測試須使用 5 owners × 400 books。
-Local 驗收須證明 Lease fencing、Kafka 重播、source identity、故障恢復與 cleanup。
+C++、Java caller、每日 Artifact 與測試須使用一致的環境 topology；Book count 由 Artifact 決定。
+Local 驗收須證明 terminal producer fencing、Kafka 重播、source identity、故障恢復與 cleanup。
 ADR-0019 的 PG fresh install 不取代 Kafka Matching command journal。
 權威來源：`matching-engine/src/`、`deploy/k8s/overlays/local/`、
-[Local runbook](../../../docs/verification/local-production-like-certification.md)、ADR-0018/0019。
+[Local runbook](../../../docs/verification/local-production-like-certification.md)、ADR-0018/0019/0022/0023。

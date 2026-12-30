@@ -4,10 +4,12 @@ Status: accepted for the two-ring Native transport. Generic Disruptor
 feature parity is optional research, **not** a Local acceptance gate.
 Supplements ADR 0009.
 
-Identifier notice: the repository also retains
-[`0011-local-production-like-certification-boundary.md`](0011-local-production-like-certification-boundary.md).
-Both files use ADR number 0011. Refer to this Native sequencing
-decision by its full filename or title, not the ambiguous bare identifier.
+[ADR-0023](0023-native-matching-lifecycle-and-kafka-recovery.md) supersedes
+the historical Lease fencing requirement below; the transport invariants,
+terminal failure controls and Kafka publication contracts remain.
+
+(Renumbered from `0011` to `0024` to resolve the duplicate ADR number with
+[`0011-local-production-like-certification-boundary.md`](0011-local-production-like-certification-boundary.md).)
 
 ## Problem and scope
 
@@ -43,7 +45,7 @@ its failure, shutdown, and backpressure transitions.
    ownership and exception guarantees are stricter than a Java object ring.
 8. Kafka remains the authoritative ordered journal. Input sequence and
    output sequence are local, volatile transport cursors, not Kafka offsets
-   or durable publication ACKs. No event byte, identity, replay, Lease fencing,
+   or durable publication ACKs. No event byte, identity, replay,
    or publication-before-commit contract may change.
 
 ## Matching graph
@@ -58,8 +60,6 @@ single Matching writer -> output sequencer -> publisher/coordinator
 consumer `Sequence`. The consumer moves an event from the ring before it
 releases that slot. `MatchingRuntime` preserves its public command, output,
 and metrics interfaces without exposing a mutable raw ring to callers.
-The librdkafka delivery-completion channel also uses the same Disruptor
-channel. That callback channel is separate from the two Matching data rings.
 
 The two directional rings are a **Matching-specific topology**, not a
 requirement of the Disruptor algorithm. For the existing single-ingress and
@@ -109,12 +109,13 @@ The C++20 Disruptor implementation provides single- and multi-producer
 sequencers, fixed rings, RAII claims, barriers, three wait modes, shared
 failure state, and batch event processors. Focused tests exercise sequencing,
 gating, fan-out, failure, and two-direction Matching. The production runtime
-and Kafka callback completion transport now use Disruptor SPSC channels.
+uses the two Disruptor SPSC channels (`input_ring_` and `output_ring_`).
 
 The production Matching loop does not use the generic `BatchEventProcessor`
 or `SequenceBarrier`. `MatchingRuntime::process_one()` owns Core execution
 and frame admission. `MatchingRuntimeSupervisor` owns writer lifecycle and
-failure handling. The generic Disruptor graph functions remain available
+failure handling without mirroring the Driver's data-plane backpressure.
+The generic Disruptor graph functions remain available
 for other topologies, but they do not replace these application contracts.
 The Java Disruptor DSL is not part of the current Native runtime.
 
@@ -124,8 +125,9 @@ finish. `RingBuffer::at()`, `at_for_stage()`, and `has_event()` do not synchroni
 reader. A caller must first observe publication with acquire semantics and
 must hold a live consumer gate until it finishes reading that slot.
 
-All dependent barriers and processors must share one `PipelineFailure` object.
-The current constructors permit omission for independent pipelines. A shared
+All dependent barriers must share one `PipelineFailure` object. Each processor
+reports failure through its own barrier, without a separate failure binding.
+The barrier constructor permits omission for independent pipelines. A shared
 failure stops subsequent event processing when a processor observes it. A
 failure can race with an acknowledgement already in progress. This module
 does not provide a global atomic failure-and-acknowledgement transaction.
@@ -145,8 +147,8 @@ Capacity checks also stop at the final signed 64-bit sequence number. The
 sequencer does not wrap its absolute sequence ID or reuse a negative ID.
 
 Preserve `RuntimeEndOfInput`, pre-mutation burst admission, one producer per
-direction, Kafka publication, deterministic event bytes, replay, ownership
-fencing and recovery. Generic Disruptor parity research (batch claims,
+direction, Kafka publication, deterministic event bytes, replay,
+and recovery. Generic Disruptor parity research (batch claims,
 dependency graph lifecycle, consumer-access guarantees and bounded TSan
 stress) is not a prerequisite for five-owner Local certification.
 
@@ -158,7 +160,7 @@ stress) is not a prerequisite for five-owner Local certification.
 - Native and sanitizer CTest; bounded concurrency stress and ThreadSanitizer
   when a compatible build is available. Do not infer absence of data races
   from ASan/UBSan alone.
-- Verify current Local 400-book capacity independently. Preserve deterministic
+- Verify Artifact-derived Order Book capacity independently (see [ADR-0022](0022-environment-topology-and-derived-capacity.md)). Preserve deterministic
   event bytes, replay and the atomic Kafka publication contract in ADR-0012.
 - Production uses two Disruptor SPSC rings. Performance parity requires
   actual benchmarks; applicable Local acceptance follows the
@@ -172,10 +174,10 @@ graph requires a separate design decision on terminal consumer gates.
 The generic primitives must not silently introduce a new Kafka delivery or
 transactional boundary.
 
-## Callback channel ownership
-The callback channel remains single-producer. The driver services the
-librdkafka producer from one caller thread. If a delivery callback cannot
-enqueue a completion, it records the missing context. The publisher reports
-that publication as fatal without acknowledging it. Do not call `service()`
-or `publish()` concurrently from unrelated threads without a new ownership
-model. Kafka delivery ACKs remain separate from ring consumer sequences.
+## Kafka publication ownership
+The Driver services the transactional librdkafka producer from one caller
+thread. The atomic publisher verifies delivery count and errors for the
+complete command; it does not maintain a per-event completion channel.
+Delivery ACKs and ring consumer sequences are not transaction confirmation.
+The former per-event callback channel belongs to the retired Phase 1
+publication model.

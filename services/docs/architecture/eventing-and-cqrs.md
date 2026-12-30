@@ -7,7 +7,7 @@ The accepted target is not yet fully implemented or certified.
 ## CQRS posture
 
 SimpleMatch uses lightweight CQRS: commands and business state transitions use the write path, while
-service-owned PostgreSQL projections serve reads. Current Query business HTTP reads
+service-owned PostgreSQL projections serve reads. Current Trading Query business HTTP reads
 use PostgreSQL only; an optional response cache is a separately gated later
 target, not a currently serving Redis-first path. This posture does not require
 every domain to have separate databases or independently deployed read and
@@ -17,8 +17,8 @@ write models.
   admission publishes a command to the artifact-assigned `matching.commands` partition.
 - `matching-engine` replays that authoritative command journal, owns in-memory order-book state,
   and produces deterministic `matching.events`.
-- `persistence`, `query-service`, and Unified Market Data build independent read-oriented views
-  from the authoritative events. Unified Market Data consumes `matching.events` directly,
+- `trade-ledger`, `trading-query`, and Market Data build independent read-oriented views
+  from the authoritative events. Market Data consumes `matching.events` directly,
   commits its own PostgreSQL projection, and streams committed snapshots over gRPC.
 - Read models are rebuildable and may be eventually consistent. They do not decide whether an order
   is admitted or matched.
@@ -31,7 +31,7 @@ publish later events. Consumers are designed for at-least-once delivery and repl
 That does not make every service fully event-sourced. Account and Risk remain service-owned
 PostgreSQL state, while outbox records carry their integration events. Matching is the deliberate
 exception: retained `matching.commands`, beginning with the trading session's Open Barrier, is its
-authoritative recovery journal. Persistence stores permanent trades and fills but is never used to
+authoritative recovery journal. Trade Ledger stores permanent trades and fills but is never used to
 rebuild an order book.
 
 ## Event-authoritative aggregates
@@ -72,14 +72,14 @@ retention, identity, and fail-closed contracts.
 
 ## Delivery policy boundary
 
-Matching ingress and the Persistence, Account, and QuickFIX consumer groups are critical. They
+Matching ingress and the Trade Ledger, Account, and QuickFIX consumer groups are critical. They
 retry in partition order, persist inbox/quarantine evidence, and cannot skip an unparseable event or
 same-ID/different-payload violation. The affected component blocks until the exact record is
 resolved; an invariant violation can interrupt the market and is never rerouted.
 
-Unified Market Data is rebuildable and non-critical for trading admission. It must fail closed
+Market Data is rebuildable and non-critical for trading admission. It must fail closed
 on missing source history, offset gaps, or payload-identity conflicts. Its failure does not
-block Persistence, Account, QuickFIX, or trading admission. Critical Risk/Account CDC metrics
+block Trade Ledger, Account, QuickFIX, or trading admission. Critical Risk/Account CDC metrics
 expose connector lag and outbox age. Each independent event consumer reports its own progress
 and recovery state.
 
