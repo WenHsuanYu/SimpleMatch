@@ -18,21 +18,20 @@ on:
       - 'shared-java/**'
       - 'services/**'
       - 'tools/**'
+      - 'tests/**'
       - 'gradle/**'
       - 'build-logic/**'
-      - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'settings-gradle.lockfile'
       - 'gradle.properties'
       - 'gradlew'
       - 'gradlew.bat'
       - 'config/**'
+      - '!config/ast-grep/**'
       - 'deploy/k8s/**'
       - 'deploy/kind/**'
-      - 'deploy/cdc/**'
       - 'deploy/docker/**'
       - 'scripts/**'
-      # Documentation with no selected build or verification inputs.
       - '!services/docs/**/*.md'
       - '!services/*/docs/**/*.md'
   pull_request:
@@ -43,16 +42,65 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
   contents: read
 
 jobs:
-  risk-command:
-    name: Risk Command Integration
+  manifests:
+    name: Kubernetes Manifest Validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Configure Java and Gradle
+        uses: ./.github/actions/setup-java-gradle
+      - name: Install pinned kustomize and kubeconform from manifest-check.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in kustomize kubeconform; do
+            url="$(jq -er ".tools.${tool}[\"linux-amd64\"].url" config/manifest-check.json)"
+            sha="$(jq -er ".tools.${tool}[\"linux-amd64\"].sha256" config/manifest-check.json)"
+            archive="/tmp/${tool}.tar.gz"
+            curl --fail --silent --show-error --location --output "${archive}" "${url}"
+            printf '%s  %s\n' "${sha}" "${archive}" | sha256sum --check -
+            tar -xzf "${archive}" -C /tmp "${tool}"
+            sudo install -m 0755 "/tmp/${tool}" "/usr/local/bin/${tool}"
+          done
+          kustomize version
+          kubeconform -v
+      - name: Validate Kubernetes manifests across all overlays
+        run: ./gradlew --no-daemon --console=plain --stacktrace :tests:kubernetes:manifestTest
+      - name: Upload manifest validation reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kubernetes-manifest-reports
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            tests/kubernetes/build/reports/tests/manifestTest/**
+            tests/kubernetes/build/test-results/manifestTest/**
+            **/build/reports/problems/**
+
+  backend-acceptance:
+    name: Two-Session Backend Acceptance (kind)
+    needs: manifests
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/master' ||
+      contains(github.event.pull_request.labels.*.name, 'run-k8s-acceptance')
     runs-on: ubuntu-24.04
     timeout-minutes: 80
+    env:
+      SIMPLEMATCH_KIND_CLUSTER: simplematch-local
+      SIMPLEMATCH_K8S_NAMESPACE: simplematch-ci
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          k8s_version="$(jq -er '.kubernetesVersion' config/manifest-check.json)"
           curl --fail --silent --show-error --location \
             --output /tmp/kind-linux-amd64 \
             https://kind.sigs.k8s.io/dl/v0.32.0/kind-linux-amd64
@@ -75,85 +124,72 @@ jobs:
           sudo install -m 0755 /tmp/kind-linux-amd64 /usr/local/bin/kind
           curl --fail --silent --show-error --location \
             --output /tmp/kubectl \
-            https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl
+            "https://dl.k8s.io/release/v${k8s_version}/bin/linux/amd64/kubectl"
           curl --fail --silent --show-error --location \
             --output /tmp/kubectl.sha256 \
-            https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl.sha256
+            "https://dl.k8s.io/release/v${k8s_version}/bin/linux/amd64/kubectl.sha256"
           printf '%s  %s\n' "$(cat /tmp/kubectl.sha256)" /tmp/kubectl | sha256sum --check -
           sudo install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
           kind version
           kubectl version --client
-      - name: Verify local image build contracts
-        shell: bash
-        run: bash scripts/test-local-image-build.sh
-      - name: Validate manifests and verify risk command in run-owned kind
+      - name: Build local Kubernetes images
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=TERM --kill-after=240s 65m \
-            ./gradlew :tools:kubernetes-tests:kubernetesTest --no-daemon --console=plain --stacktrace --max-workers=2 \
-              -PkubernetesScenario=risk-command \
-              -PkubernetesEvidence=out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Upload manifest and Kubernetes test reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: kubernetes-test-reports
-          if-no-files-found: warn
-          path: |
-            tools/kubernetes-tests/build/reports/tests/**
-            tools/kubernetes-tests/build/test-results/**
-            **/build/reports/problems/**
-      - name: Record advisory host diagnostics
-        if: always()
+          docker build --platform linux/amd64 \
+            -f deploy/docker/Dockerfile.flyway-runner \
+            -t simplematch/flyway-runner:local .
+          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+            :tests:kubernetes:buildKubernetesMatchingImage \
+            :services:account-service:bootBuildKubernetesImage \
+            :services:market-data-service:bootBuildKubernetesImage \
+            :services:quickfix-gateway:bootBuildKubernetesImage \
+            :services:risk-service:bootBuildKubernetesImage \
+            :services:trade-ledger:bootBuildKubernetesImage \
+            :services:trading-query:bootBuildKubernetesImage \
+            -x manifestTest
+      - name: Bootstrap kind cluster and deploy local overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=60s 25m \
+            scripts/k8s-dev-up.sh "${SIMPLEMATCH_K8S_NAMESPACE}"
+      - name: Run two-session Kubernetes backend acceptance tests
+        shell: bash
+        env:
+          KUBECONFIG: ${{ runner.temp }}/simplematch-local.kubeconfig
+        run: |
+          set -euo pipefail
+          cp "${HOME}/.kube/${SIMPLEMATCH_KIND_CLUSTER}" "${KUBECONFIG}"
+          timeout --signal=TERM --kill-after=120s 30m \
+            ./gradlew --no-daemon --no-configuration-cache --console=plain --stacktrace \
+              :tests:kubernetes:kubernetesTest \
+              -x buildKubernetesMatchingImage \
+              -x bootBuildKubernetesImage
+      - name: Capture cluster diagnostics on failure
+        if: failure()
         shell: bash
         run: |
           set -uo pipefail
+          export KUBECONFIG="${HOME}/.kube/${SIMPLEMATCH_KIND_CLUSTER}"
+          diag_file="${RUNNER_TEMP}/k8s-diagnostics-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.txt"
           {
             printf 'source_sha=%s run_id=%s attempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             date -u
-            printf '\nDocker host:\n'
-            if docker_root=$(timeout --signal=TERM --kill-after=5s 15s \
-                docker info --format '{{.DockerRootDir}}'); then
-              printf 'DockerRootDir=%s\n' "$docker_root"
-              timeout --signal=TERM --kill-after=5s 10s df -h "$docker_root" ||
-                printf 'Docker root filesystem unavailable or timed out\n'
-            else
-              printf 'Docker RootDir unavailable or timed out\n'
-            fi
-            timeout --signal=TERM --kill-after=5s 15s docker system df ||
-              printf 'Docker storage summary unavailable or timed out\n'
-            printf '\nWorkspace filesystem:\n'
-            timeout --signal=TERM --kill-after=5s 10s df -h "$GITHUB_WORKSPACE" ||
-              printf 'Workspace filesystem unavailable or timed out\n'
-            timeout --signal=TERM --kill-after=5s 10s df -i "$GITHUB_WORKSPACE" ||
-              printf 'Workspace inode report unavailable or timed out\n'
-            printf '\nHost memory and load:\n'
-            timeout --signal=TERM --kill-after=5s 10s free -h ||
-              printf 'Host memory report unavailable or timed out\n'
-            timeout --signal=TERM --kill-after=5s 10s uptime ||
-              printf 'Host load report unavailable or timed out\n'
-            timeout --signal=TERM --kill-after=5s 10s vmstat 1 2 ||
-              printf 'Host CPU report unavailable or timed out\n'
-          } 2>&1 | tee "$RUNNER_TEMP/host-capacity-${{ github.run_id }}-${{ github.run_attempt }}.txt"
-      - name: Upload selected-run reports and redacted diagnostics
+            kubectl -n "${SIMPLEMATCH_K8S_NAMESPACE}" get pods,jobs,svc -o wide || true
+            kubectl -n "${SIMPLEMATCH_K8S_NAMESPACE}" get events --sort-by=.lastTimestamp | tail -n 50 || true
+            df -h "$GITHUB_WORKSPACE" || true
+            free -h || true
+          } 2>&1 | tee "${diag_file}"
+      - name: Upload Kubernetes acceptance reports and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: risk-command-${{ github.run_id }}-${{ github.run_attempt }}
+          name: kubernetes-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 14
           path: |
-            ${{ runner.temp }}/host-capacity-${{ github.run_id }}-${{ github.run_attempt }}.txt
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/image-import.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/postgres-bootstrap-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/account-service-flyway-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/risk-service-flyway-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/postgres-publications-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/postgres-publication-readiness-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/kafka-topic-provisioning-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/matching-open-barrier-fixture-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/risk-matching-e2e-verifier-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics-*.log
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/diagnostics-setup.txt
-            out/verification/kubernetes/ci-${{ github.run_id }}-${{ github.run_attempt }}/setup-node-*.log
+            tests/kubernetes/build/reports/tests/kubernetesTest/**
+            tests/kubernetes/build/test-results/kubernetesTest/**
+            **/build/reports/problems/**
+            ${{ runner.temp }}/k8s-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}.txt

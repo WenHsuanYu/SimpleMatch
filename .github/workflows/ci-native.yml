@@ -30,25 +30,32 @@ env:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
   contents: read
 
 jobs:
   native:
-    name: Native Runtime
+    name: Native Runtime (${{ matrix.preset }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        preset:
+          - ci-messaging
+          - ci-sanitize
     env:
       VCPKG_ROOT: ${{ github.workspace }}/.vcpkg
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.cache/vcpkg/binaries
       VCPKG_DOWNLOADS: ${{ github.workspace }}/.cache/vcpkg/downloads
-      NATIVE_PRESET: ci-messaging
+      NATIVE_PRESET: ${{ matrix.preset }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 1
           persist-credentials: false
       - name: Prepare vcpkg caches
         run: mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE" "$VCPKG_DOWNLOADS"
@@ -56,9 +63,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ env.VCPKG_VERSION }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'triplets/**/*.cmake') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ matrix.preset }}-${{ env.VCPKG_VERSION }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'CMakePresets.json', 'triplets/**/*.cmake') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ env.VCPKG_VERSION }}-
+            ${{ runner.os }}-${{ runner.arch }}-vcpkg-binary-${{ matrix.preset }}-${{ env.VCPKG_VERSION }}-
       - name: Cache vcpkg source downloads
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -75,15 +82,16 @@ jobs:
       - name: Configure Native Runtime
         run: cmake --preset "$NATIVE_PRESET"
       - name: Build Native Runtime
-        run: cmake --build --preset "$NATIVE_PRESET" --parallel 2
+        run: cmake --build --preset "$NATIVE_PRESET" --parallel "$(nproc)"
       - name: Test Native Runtime
         run: ctest --preset "$NATIVE_PRESET"
       - name: Upload Native Runtime build and test logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-build-logs
+          name: native-build-logs-${{ matrix.preset }}
           if-no-files-found: ignore
+          retention-days: 14
           path: |
             out/build/**/CMakeCache.txt
             out/build/**/Testing/**

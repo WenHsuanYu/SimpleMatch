@@ -7,7 +7,6 @@ on:
     paths: &java_paths
       - '.github/workflows/ci-java.yml'
       - '.github/actions/setup-java-gradle/**'
-      - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'settings-gradle.lockfile'
       - 'gradle.properties'
@@ -18,13 +17,14 @@ on:
       - 'build-logic/**'
       - 'shared-java/**'
       - 'tools/**'
+      - 'tests/**'
       - 'proto/**'
       - 'services/**'
       - 'deploy/docker/**'
-      - 'deploy/cdc/**'
       - 'deploy/k8s/**'
       - 'scripts/**'
       - 'config/**'
+      - '!config/ast-grep/**'
       - '!services/docs/**/*.md'
       - '!services/*/docs/**/*.md'
   pull_request:
@@ -35,14 +35,14 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions:
   contents: read
 
 jobs:
-  java:
-    name: Java Quality and Integration
+  quality-and-unit:
+    name: Java Quality, Unit and E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -54,13 +54,13 @@ jobs:
       - name: Configure Java and Gradle
         id: java-gradle
         uses: ./.github/actions/setup-java-gradle
-      - name: Verify Java quality, database contracts and live outbox recovery
-        run: ./gradlew --no-daemon --stacktrace check verifyOutboxPublicationAndRecovery
-      - name: Upload Java reports
+      - name: Run quality gates, unit tests, and E2E suites
+        run: ./gradlew --no-daemon --stacktrace check
+      - name: Upload quality and unit reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: java-build-reports
+          name: java-quality-reports
           if-no-files-found: warn
           retention-days: 14
           path: |
@@ -69,5 +69,73 @@ jobs:
             **/build/reports/spotbugs/**
             **/build/reports/tests/**
             **/build/test-results/**
+            **/build/reports/problems/**
+            ${{ steps.java-gradle.outputs.build-results-json }}
+
+  service-integration:
+    name: Service Integration (${{ matrix.service }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - account-service
+          - market-data-service
+          - quickfix-gateway
+          - risk-service
+          - trade-ledger
+          - trading-query
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Configure Java and Gradle
+        id: java-gradle
+        uses: ./.github/actions/setup-java-gradle
+      - name: Run service integration tests
+        run: ./gradlew --no-daemon --stacktrace ":services:${{ matrix.service }}:integrationTest"
+      - name: Upload integration test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-integration-${{ matrix.service }}-reports
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            services/${{ matrix.service }}/build/reports/tests/integrationTest/**
+            services/${{ matrix.service }}/build/test-results/integrationTest/**
+            **/build/reports/problems/**
+            ${{ steps.java-gradle.outputs.build-results-json }}
+
+  cdc-outbox:
+    name: Live Outbox CDC Publication and Recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Configure Java and Gradle
+        id: java-gradle
+        uses: ./.github/actions/setup-java-gradle
+      - name: Verify live outbox publication and recovery
+        run: ./gradlew --no-daemon --stacktrace verifyOutboxPublicationAndRecovery
+      - name: Upload CDC verification reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-cdc-outbox-reports
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            tests/architecture/build/reports/tests/**
+            tests/architecture/build/test-results/**
+            tools/recovery-evidence-verifier/build/reports/tests/**
+            tools/recovery-evidence-verifier/build/test-results/**
             **/build/reports/problems/**
             ${{ steps.java-gradle.outputs.build-results-json }}
