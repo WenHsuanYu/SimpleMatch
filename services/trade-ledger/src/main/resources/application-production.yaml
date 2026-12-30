@@ -1,0 +1,4 @@
+simplematch:
+  trade-ledger:
+    matching-events:
+      enabled: true

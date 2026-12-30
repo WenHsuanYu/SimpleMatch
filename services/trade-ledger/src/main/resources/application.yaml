@@ -1,0 +1,59 @@
+spring:
+  application:
+    name: trade-ledger
+  profiles:
+    default: local
+  datasource:
+    hikari:
+      schema: persistence
+  transaction:
+    default-timeout: 8s
+  flyway:
+    enabled: false
+  kafka:
+    bootstrap-servers: ${simplematch.kafka.brokers:localhost:9092}
+    consumer:
+      group-id: persistence-matching-events
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        isolation.level: read_committed
+    listener:
+      ack-mode: manual_immediate
+      observation-enabled: true
+
+server:
+  port: -1
+
+management:
+  server:
+    port: 8080
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  opentelemetry:
+    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+simplematch:
+  matching:
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:FIVE_PARTITIONS}
+  trade-ledger:
+    matching-events:
+      enabled: false
+      topic: matching.events
+      maximum-attempts: 3
+      cursor-verification-timeout: 15s
