@@ -1,0 +1,76 @@
+---
+id: no-raw-jdbc-statement-calls
+valid:
+  - |
+    class Example {
+      long count(JdbcClient db, String id) {
+        return db.sql("SELECT COUNT(*) FROM t WHERE id = ?").param(id).query(Long.class).single();
+      }
+    }
+  - |
+    class Example {
+      void run(JdbcTemplate jdbc) {
+        jdbc.execute("LOCK TABLE t IN SHARE MODE");
+      }
+    }
+  - |
+    class Example {
+      int count(JdbcTemplate jdbc) {
+        return JdbcTestUtils.countRowsInTable(jdbc, "t");
+      }
+    }
+invalid:
+  - |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var ps = pg.prepareStatement("SELECT 1")) {
+          ps.executeQuery();
+        }
+      }
+    }
+  - |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var ps = pg.prepareStatement("INSERT INTO t VALUES (?)", Statement.RETURN_GENERATED_KEYS)) {
+          ps.executeUpdate();
+        }
+      }
+    }
+  - |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var st = pg.createStatement()) {
+          st.execute("SELECT 1");
+        }
+      }
+    }
+  - |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var cs = pg.prepareCall("{call my_proc(?)}")) {
+          cs.execute();
+        }
+      }
+    }
+---
+id: no-raw-jdbc-wildcard-import
+valid:
+  - 'import java.sql.Connection;'
+  - 'import java.sql.SQLException;'
+invalid:
+  - 'import java.sql.*;'
+---
+id: no-direct-jdbc-driver-manager-in-main
+valid:
+  - 'class Example { JdbcClient client(DataSource ds) { return JdbcClient.create(ds); } }'
+invalid:
+  - 'class Example { Object open() throws Exception { return DriverManager.getConnection(url, user, pass); } }'
+  - 'class Example { Object open() throws Exception { return java.sql.DriverManager.getConnection(url); } }'
+---
+id: no-manual-jdbc-autocommit-in-main
+valid:
+  - 'class Example { void run(TransactionTemplate tx) { tx.executeWithoutResult(s -> {}); } }'
+  - 'class Example { void check(Connection c) throws Exception { if (c.getAutoCommit()) throw new IllegalArgumentException(); } }'
+invalid:
+  - 'class Example { void run(Connection c) throws Exception { c.setAutoCommit(false); } }'
+  - 'class Example { void run(Connection c) throws Exception { c.setAutoCommit(true); } }'

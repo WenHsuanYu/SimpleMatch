@@ -1,9 +1,9 @@
 {
-  "version": 3,
+  "version": 12,
   "cmakeMinimumRequired": {
-    "major": 3,
-    "minor": 28,
-    "patch": 0
+    "major": 4,
+    "minor": 4,
+    "patch": 4
   },
   "configurePresets": [
     {
@@ -11,28 +11,47 @@
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "warnings": {
+        "author": true,
+        "deprecated": true
+      },
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
       }
     },
     {
-      "name": "dev-debug",
+      "name": "dev",
       "displayName": "Development Debug",
       "inherits": "vcpkg-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "BUILD_TESTING": "ON",
-        "VCPKG_MANIFEST_FEATURES": "tests;json-config"
+        "VCPKG_MANIFEST_FEATURES": "tests"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Production Release (Local Native)",
+      "inherits": "vcpkg-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "SIMPLEMATCH_ENABLE_MESSAGING": "ON",
+        "VCPKG_MANIFEST_FEATURES": "messaging;json-config",
+        "VCPKG_TARGET_TRIPLET": "x64-linux-ci",
+        "VCPKG_HOST_TRIPLET": "x64-linux-ci",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": "ON",
+        "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG -march=native -fno-omit-frame-pointer"
       }
     },
     {
       "name": "ci-fast",
       "displayName": "CI Fast Native Validation",
-      "inherits": "vcpkg-base",
+      "inherits": "dev",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "BUILD_TESTING": "ON",
-        "VCPKG_MANIFEST_FEATURES": "tests;json-config",
+        "CMAKE_VERIFY_INTERFACE_HEADER_SETS": "ON",
         "VCPKG_TARGET_TRIPLET": "x64-linux-ci",
         "VCPKG_HOST_TRIPLET": "x64-linux-ci",
         "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets"
@@ -43,7 +62,7 @@
       "displayName": "CI Native Runtime Validation",
       "inherits": "ci-fast",
       "cacheVariables": {
-        "VCPKG_MANIFEST_FEATURES": "tests;messaging;json-config",
+        "VCPKG_MANIFEST_FEATURES": "tests;messaging",
         "SIMPLEMATCH_ENABLE_MESSAGING": "ON"
       }
     },
@@ -52,34 +71,18 @@
       "displayName": "CI ASan + UBSan",
       "inherits": "ci-fast",
       "cacheVariables": {
-        "SIMPLEMATCH_ENABLE_SANITIZERS": "ON"
+        "CMAKE_VERIFY_INTERFACE_HEADER_SETS": "OFF",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_CXX_LINK_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer"
       }
     },
     {
-      "name": "clang-tidy-report",
-      "displayName": "Google-style clang-tidy baseline (report-only)",
+      "name": "clang-tidy",
+      "displayName": "Local clang-tidy analysis",
       "inherits": "ci-fast",
       "cacheVariables": {
-        "SIMPLEMATCH_ENABLE_CLANG_TIDY": "ON",
-        "CMAKE_CXX_SCAN_FOR_MODULES": "OFF"
-      }
-    },
-    {
-      "name": "full-native-dev",
-      "displayName": "Full Native Development Environment",
-      "inherits": "vcpkg-base",
-      "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "BUILD_TESTING": "ON",
-        "VCPKG_MANIFEST_FEATURES": "tests;messaging;json-config",
-        "SIMPLEMATCH_ENABLE_MESSAGING": "ON"
-      }
-    },
-    {
-      "name": "full-clang-tidy-report",
-      "displayName": "Full Native Kafka / Google-style clang-tidy baseline",
-      "inherits": "full-native-dev",
-      "cacheVariables": {
+        "CMAKE_VERIFY_INTERFACE_HEADER_SETS": "OFF",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": "ON",
         "SIMPLEMATCH_ENABLE_CLANG_TIDY": "ON",
         "CMAKE_CXX_SCAN_FOR_MODULES": "OFF"
       }
@@ -87,100 +90,58 @@
   ],
   "buildPresets": [
     {
-      "name": "dev-debug",
-      "configurePreset": "dev-debug"
+      "name": "dev",
+      "configurePreset": "dev"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "targets": ["simplematch-matching"]
     },
     {
       "name": "ci-fast",
-      "configurePreset": "ci-fast"
+      "configurePreset": "ci-fast",
+      "targets": ["all", "all_verify_header_sets"]
     },
     {
       "name": "ci-messaging",
-      "configurePreset": "ci-messaging"
+      "configurePreset": "ci-messaging",
+      "targets": ["all", "all_verify_header_sets"]
     },
     {
       "name": "ci-sanitize",
       "configurePreset": "ci-sanitize"
     },
     {
-      "name": "clang-tidy-report",
-      "configurePreset": "clang-tidy-report",
-      "targets": [
-        "simplematch_clang_tidy_report"
-      ]
-    },
-    {
-      "name": "full-native-dev",
-      "configurePreset": "full-native-dev"
-    },
-    {
-      "name": "full-clang-tidy-report",
-      "configurePreset": "full-clang-tidy-report",
-      "targets": [
-        "simplematch_clang_tidy_report"
-      ]
+      "name": "clang-tidy",
+      "configurePreset": "clang-tidy",
+      "targets": ["simplematch_clang_tidy_report"]
     }
   ],
   "testPresets": [
     {
-      "name": "dev-debug",
-      "configurePreset": "dev-debug",
-      "filter": {
-        "exclude": {
-          "label": "approved-local-artifact"
-        }
-      },
-      "output": {
-        "verbosity": "verbose",
-        "outputOnFailure": true
-      }
+      "name": "dev",
+      "configurePreset": "dev",
+      "filter": { "exclude": { "label": "approved-local-artifact" } },
+      "output": { "verbosity": "default", "outputOnFailure": true }
     },
     {
       "name": "ci-fast",
       "configurePreset": "ci-fast",
-      "filter": {
-        "exclude": {
-          "label": "approved-local-artifact"
-        }
-      },
-      "output": {
-        "verbosity": "verbose",
-        "outputOnFailure": true
-      }
+      "filter": { "exclude": { "label": "approved-local-artifact" } },
+      "output": { "verbosity": "default", "outputOnFailure": true }
     },
     {
       "name": "ci-messaging",
       "configurePreset": "ci-messaging",
-      "filter": {
-        "exclude": {
-          "label": "approved-local-artifact|kafka-integration"
-        }
-      },
-      "output": {
-        "verbosity": "verbose",
-        "outputOnFailure": true
-      }
+      "filter": { "exclude": { "label": "approved-local-artifact|kafka-integration" } },
+      "output": { "verbosity": "verbose", "outputOnFailure": true }
     },
     {
       "name": "ci-sanitize",
       "configurePreset": "ci-sanitize",
-      "filter": {
-        "exclude": {
-          "label": "approved-local-artifact"
-        }
-      },
-      "output": {
-        "verbosity": "verbose",
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "full-native-dev",
-      "configurePreset": "full-native-dev",
-      "output": {
-        "verbosity": "verbose",
-        "outputOnFailure": true
-      }
+      "filter": { "exclude": { "label": "approved-local-artifact" } },
+      "output": { "verbosity": "verbose", "outputOnFailure": true }
     }
   ]
 }

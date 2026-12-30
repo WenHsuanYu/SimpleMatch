@@ -6,6 +6,16 @@ pluginManagement {
     }
 }
 
+
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        mavenCentral()
+    }
+}
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+
 rootProject.name = "SimpleMatch"
 
 include(
@@ -13,33 +23,15 @@ include(
     ":shared-java:simplematch-contracts",
     ":shared-java:market-reference-contract",
     ":services:account-service",
-    ":services:unified-market-data",
-    ":services:query-service",
-    ":services:persistence",
+    ":services:market-data-service",
+    ":services:trading-query",
+    ":services:trade-ledger",
     ":services:quickfix-gateway",
     ":services:risk-service",
-    ":tools:market-reference-builder",
-    ":tools:risk-matching-e2e-verifier",
-    ":tools:recovery-evidence-verifier",
-    ":tools:dependency-tests",
     ":tools:postgresql-bootstrap",
-    ":tools:kubernetes-tests",
+    ":tools:market-reference-builder",
+    ":tools:recovery-evidence-verifier",
+    ":tests:e2e",
+    ":tests:kubernetes",
+    ":tests:architecture",
 )
-
-project(":shared-java:simplematch-config").projectDir = file("shared-java/simplematch-config")
-project(":shared-java:simplematch-contracts").projectDir = file("shared-java/simplematch-contracts")
-project(":shared-java:market-reference-contract").projectDir = file("shared-java/market-reference-contract")
-project(":services:account-service").projectDir = file("services/account-service")
-project(":services:unified-market-data").projectDir = file("services/unified-market-data")
-project(":services:query-service").projectDir = file("services/query-service")
-project(":services:persistence").projectDir = file("services/persistence")
-project(":services:quickfix-gateway").projectDir = file("services/quickfix-gateway")
-project(":services:risk-service").projectDir = file("services/risk-service")
-project(":tools:market-reference-builder").projectDir = file("tools/market-reference-builder")
-project(":tools:risk-matching-e2e-verifier").projectDir = file("tools/risk-matching-e2e-verifier")
-project(":tools:recovery-evidence-verifier").projectDir = file("tools/recovery-evidence-verifier")
-
-project(":tools:dependency-tests").projectDir = file("tools/dependency-tests")
-project(":tools:postgresql-bootstrap").projectDir = file("tools/postgresql-bootstrap")
-
-project(":tools:kubernetes-tests").projectDir = file("tools/kubernetes-tests")

@@ -1,0 +1,19 @@
+{
+  "version": 12,
+  "configurePresets": [
+    {
+      "name": "clang-tidy-local",
+      "inherits": "clang-tidy",
+      "cacheVariables": {
+        "SIMPLEMATCH_CLANG_TIDY_JOBS": "10"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "clang-tidy-local",
+      "configurePreset": "clang-tidy-local",
+      "targets": ["simplematch_clang_tidy_report"]
+    }
+  ]
+}

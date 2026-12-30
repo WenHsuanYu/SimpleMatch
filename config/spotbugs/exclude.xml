@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <FindBugsFilter>
+  <!-- Protobuf / gRPC generated packages (no handwritten classes live here). -->
+  <Match>
+    <Package name="~com\.simplematch\.proto(\..*)?"/>
+  </Match>
   <!-- Owner: risk persistence. Private Spring collaborator, not a domain payload. Retire when an immutable JDBC executor exists. -->
   <Match>
     <Bug pattern="EI_EXPOSE_REP2"/>
@@ -23,11 +27,5 @@
     <Bug pattern="EI_EXPOSE_REP2"/>
     <Class name="com.simplematch.riskservice.submission.TransactionalSubmissionService"/>
     <Field name="transactionTemplate"/>
-  </Match>
-  <!-- Owner: gateway recovery. Private WAL file-handle collaborator has no accessor. Retire when WAL reads use an immutable port. -->
-  <Match>
-    <Bug pattern="EI_EXPOSE_REP2"/>
-    <Class name="com.simplematch.quickfixgateway.wal.WalReplayService"/>
-    <Field name="walAppender"/>
   </Match>
 </FindBugsFilter>

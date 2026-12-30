@@ -1,0 +1,23 @@
+---
+id: no-wall-clock-local-date-now
+language: Java
+severity: error
+message: Do not call LocalDate.now(); trading days must come from explicit configuration (SIMPLEMATCH_TRADING_DAY) or request/event payloads, and tests must use deterministic dates.
+note: |
+  Spec #386 forbids clock-driven trading day selection or automatic midnight rollover.
+  Wall-clock timestamps should come from an injected java.time.Clock, never LocalDate.now().
+rule:
+  any:
+    - pattern: LocalDate.now($$$ARGS)
+    - pattern: java.time.LocalDate.now($$$ARGS)
+---
+id: no-kafka-describe-consumer-groups-all
+language: Java
+severity: error
+message: Do not call describeConsumerGroups(...).all(); use .describedGroups() and handle GroupIdNotFoundException per group.
+note: |
+  Admin.describeConsumerGroups(ids).all() fails the entire batch with GroupIdNotFoundException
+  when any listed consumer group has not yet been created or committed offsets (e.g., fresh
+  daily topics). Inspect per-group futures from .describedGroups() instead.
+rule:
+  pattern: $ADMIN.describeConsumerGroups($$$ARGS).all()

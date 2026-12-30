@@ -1,7 +1,8 @@
-# Daily Local Market Reference artifacts
+# Daily Market Reference artifacts
 
 The sole current builder command is `build`. Each trading day is independently routed to
-exactly five Matching owners, each with at most 400 eligible symbol books. The builder does
+the selected five (Local) or fifteen (Staging/Production) Matching owners, without a
+fixed per-owner instrument limit. The builder does
 not read an earlier trading day's artifact, require a human approval, or accept an externally
 approved SHA-256 value. A symbol's owner may change between trading sessions, never during
 one session.
@@ -29,34 +30,33 @@ output root. The latter must correspond to the Kubernetes delivery setting
 
 ```bash
 ./gradlew :tools:market-reference-builder:run \
-  --args='build --trading-day YYYY-MM-DD \
+  --args='build --trading-day YYYY-MM-DD --partition-count 5 \
     --source-dir /absolute/path/to/daily-source-capture \
     --output-root /absolute/path/to/SimpleMatch/config/market-reference/approved/local'
 ```
 
 For a live capture, replace `--source-dir DIR` with `--fetch-live`, using the
 actual current trading day. The builder validates official source dates, instrument
-eligibility, routing uniqueness, five-partition topology and capacity.
+eligibility, routing uniqueness and the selected topology. Use `--partition-count 15`
+and a separate environment-specific output root for Staging/Production artifacts.
+Fifteen-owner runtime deployment is outside this builder change and remains unverified.
 
 Output is immutable within that day:
 
 ```text
 config/market-reference/approved/local/YYYY-MM-DD/
-├── market_reference.json
-└── market_reference.sha256
+└── market_reference.json
 ```
 
-The checksum is **computed automatically**, solely to identify exact bytes across
-Risk, Matching, Kafka command headers and replay. It is not an operator approval or
-source-authority claim. The builder refuses to overwrite an existing day, including
+Consumers compute SHA-256 from the actual bytes to identify the snapshot across
+Risk, Matching, Query, Kafka command headers and replay.
+The builder refuses to overwrite an existing day, including
 when the official inputs have changed. The deployment must use the same artifact for
 every service in that trading session.
 
-Local verification selects the JSON and its sibling checksum, validates both files,
-and builds the OCI data image from the captured bytes using
-`deploy/docker/market-reference-data.Dockerfile`. This is the only delivery path,
-regardless of artifact size. Historical delivery manifests remain archival inputs,
-not supported deployment inputs.
+Local verification validates the selected JSON and publishes it as a dated immutable
+ConfigMap. Every consumer mounts that version read-only. Publication uses Kubernetes'
+native 1 MiB limit; a larger artifact fails rather than switching delivery mechanisms.
 
 The builder prepares all files in a hidden `.YYYY-MM-DD.staging` directory under the
 same output root, then atomically publishes the complete day directory. An interrupted
@@ -65,8 +65,9 @@ If staging already exists, the next build fails closed: verify that no builder i
 still active, inspect the incomplete files, and only then remove that staging
 directory before retrying. Never remove or replace the published day directory.
 
-The builder does not generate deployment manifests, build images, apply Kubernetes
-resources, or open a trading session. Deployment owns the OCI image and init container.
+The offline builder produces the daily snapshot. Deployment publishes the same bytes
+using [native ConfigMap creation](../../deploy/k8s/README.md#daily-market-reference)
+before starting consumers.
 
 ## Verify
 

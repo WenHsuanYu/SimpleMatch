@@ -5,7 +5,9 @@
   "dependencies": [
     "protobuf",
     "openssl",
-    "spdlog"
+    "spdlog",
+    "nlohmann-json",
+    "fmt"
   ],
   "features": {
     "tests": {
@@ -23,7 +25,6 @@
     "messaging": {
       "description": "Native Kafka messaging capabilities",
       "dependencies": [
-        "curl",
         "librdkafka",
         {
           "name": "opentelemetry-cpp",

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+if command -v commitlint >/dev/null 2>&1; then
+    exec commitlint --edit "$1"
+fi
+exec npx --offline --no --prefix "$HOME/.config/commitlint" commitlint --edit "$1"

@@ -1,0 +1,44 @@
+---
+id: no-raw-jdbc-statement-calls
+language: Java
+severity: error
+message: Do not call raw JDBC Statement/PreparedStatement/CallableStatement methods; use Spring JdbcClient, JdbcTemplate, or TransactionTemplate instead.
+note: |
+  SimpleMatch standardizes PostgreSQL access on Spring JDBC (JdbcClient, JdbcTemplate,
+  TransactionTemplate, and JdbcTestUtils in tests). Direct Connection.prepareStatement(),
+  createStatement(), and prepareCall() bypass Spring's resource lifecycle, exception
+  translation, and parameter binding contracts.
+rule:
+  any:
+    - pattern: $CONN.prepareStatement($$$ARGS)
+    - pattern: $CONN.createStatement($$$ARGS)
+    - pattern: $CONN.prepareCall($$$ARGS)
+---
+id: no-raw-jdbc-wildcard-import
+language: Java
+severity: error
+message: Do not use wildcard import java.sql.*; import only explicit JDBC types when needed and use Spring JdbcClient/JdbcTemplate for SQL execution.
+rule:
+  pattern: import java.sql.*;
+---
+id: no-direct-jdbc-driver-manager-in-main
+language: Java
+severity: error
+files:
+  - services/**/src/main/**/*.java
+  - shared-java/**/src/main/**/*.java
+message: Do not call DriverManager.getConnection() in production code; inject Spring DataSource, JdbcClient, or JdbcTemplate instead.
+rule:
+  any:
+    - pattern: DriverManager.getConnection($$$ARGS)
+    - pattern: java.sql.DriverManager.getConnection($$$ARGS)
+---
+id: no-manual-jdbc-autocommit-in-main
+language: Java
+severity: error
+files:
+  - services/**/src/main/**/*.java
+  - shared-java/**/src/main/**/*.java
+message: Do not toggle Connection.setAutoCommit() manually in production code; use @Transactional or Spring TransactionTemplate instead.
+rule:
+  pattern: $CONN.setAutoCommit($$$ARGS)

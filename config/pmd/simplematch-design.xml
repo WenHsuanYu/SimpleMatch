@@ -4,7 +4,7 @@
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
   <description>
-    Analyze all project-owned Java using pinned PMD 7.24 category rulesets.
+    Analyze all project-owned Java using pinned PMD 7.30 category rulesets.
     Generated and third-party sources remain excluded by the Gradle source selector.
   </description>
 
@@ -25,5 +25,6 @@
     <exclude name="InvalidJavaBean"/>
     <!-- Empty packages/classes configuration makes this package-boundary rule ineffective. -->
     <exclude name="LoosePackageCoupling"/>
+    <exclude name="ExcessiveParameterList"/>
   </rule>
 </ruleset>

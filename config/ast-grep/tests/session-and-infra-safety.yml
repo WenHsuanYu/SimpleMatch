@@ -1,0 +1,17 @@
+---
+id: no-wall-clock-local-date-now
+valid:
+  - 'class Example { LocalDate day() { return LocalDate.of(2026, 8, 17); } }'
+  - 'class Example { LocalDate day(AccountServiceProperties props) { return props.tradingDay(); } }'
+  - 'class Example { long now(Clock clock) { return clock.millis(); } }'
+invalid:
+  - 'class Example { LocalDate day() { return LocalDate.now(); } }'
+  - 'class Example { LocalDate day(ZoneId zone) { return LocalDate.now(zone); } }'
+  - 'class Example { LocalDate day(Clock clock) { return java.time.LocalDate.now(clock); } }'
+---
+id: no-kafka-describe-consumer-groups-all
+valid:
+  - 'class Example { Object check(Admin admin, List<String> groups) { return admin.describeConsumerGroups(groups).describedGroups(); } }'
+invalid:
+  - 'class Example { Object check(Admin admin, List<String> groups) { return admin.describeConsumerGroups(groups).all(); } }'
+  - 'class Example { Object check(Admin admin, List<String> groups, DescribeConsumerGroupsOptions opts) { return admin.describeConsumerGroups(groups, opts).all(); } }'
