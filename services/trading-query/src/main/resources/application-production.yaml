@@ -1,0 +1,6 @@
+simplematch:
+  trading-query:
+    matching-events:
+      enabled: true
+    account-lifecycle:
+      enabled: true

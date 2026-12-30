@@ -1,0 +1,21 @@
+simplematch:
+  trading-query:
+    matching-events:
+      enabled: false
+    account-lifecycle:
+      enabled: false
+
+spring:
+  flyway:
+    enabled: false
+
+  main:
+    web-application-type: none
+
+  cloud:
+    kubernetes:
+      enabled: false
+      config:
+        enabled: false
+      secrets:
+        enabled: false

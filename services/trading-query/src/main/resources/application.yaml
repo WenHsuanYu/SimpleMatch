@@ -1,0 +1,73 @@
+spring:
+  application:
+    name: trading-query
+  profiles:
+    default: local
+  flyway:
+    enabled: false
+  datasource:
+    hikari:
+      schema: query_service
+  transaction:
+    default-timeout: 8s
+  grpc:
+    server:
+      port: 50054
+      reflection:
+        enabled: false
+      shutdown:
+        grace-period: 10s
+  kafka:
+    bootstrap-servers: ${simplematch.kafka.brokers:localhost:9092}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        isolation.level: read_committed
+    listener:
+      ack-mode: manual_immediate
+      observation-enabled: true
+
+server:
+  port: -1
+
+management:
+  server:
+    port: 8080
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    export:
+      enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  opentelemetry:
+    enabled: ${SIMPLEMATCH_OTEL_ENABLED:false}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+
+simplematch:
+  matching:
+    topology-profile: ${SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE:FIVE_PARTITIONS}
+  trading-query:
+    trading-day: ${SIMPLEMATCH_TRADING_DAY:}
+    read-transaction-timeout-seconds: 5
+    matching-events:
+      enabled: false
+      topic: matching.events
+      consumer-group: query-service-matching-events
+      cursor-verification-timeout: 15s
+    account-lifecycle:
+      enabled: false
+      topic: account.lifecycle
+      consumer-group: query-service-account-lifecycle
