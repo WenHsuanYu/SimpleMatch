@@ -1,0 +1,240 @@
+# Local-only, fixed three-broker Kafka KRaft lab.
+#
+# The resource is intentionally not wired into a shared Kustomization by this slice. The local
+# overlay should opt in explicitly so staging and production continue to use their external Kafka
+# templates.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-headless
+  labels:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/part-of: simplematch
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: internal
+      port: 9092
+      targetPort: internal
+    - name: controller
+      port: 9093
+      targetPort: controller
+  selector:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/component: broker
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  labels:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/component: bootstrap
+    app.kubernetes.io/part-of: simplematch
+spec:
+  ports:
+    - name: internal
+      port: 9092
+      targetPort: internal
+  selector:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/component: broker
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  labels:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/part-of: simplematch
+spec:
+  serviceName: kafka-headless
+  replicas: 3
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: OnDelete
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka
+      app.kubernetes.io/component: broker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka
+        app.kubernetes.io/component: broker
+        app.kubernetes.io/part-of: simplematch
+    spec:
+      nodeSelector:
+        simplematch.io/node-pool: local-resilience
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: kafka
+                  app.kubernetes.io/component: broker
+              topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: simplematch.io/worker-slot
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka
+              app.kubernetes.io/component: broker
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: kafka-kraft-init
+          image: apache/kafka:4.4.0
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/opt/kafka/scripts/broker-init.sh"]
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+            - name: KAFKA_CLUSTER_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: kafka-cluster-id
+                  key: cluster_id
+            - name: KAFKA_DATA_DIR
+              value: /var/lib/kafka/data
+            - name: KAFKA_CONFIG_DIR
+              value: /etc/kafka/generated
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: kafka-data
+              mountPath: /var/lib/kafka/data
+            - name: kafka-generated-config
+              mountPath: /etc/kafka/generated
+            - name: kafka-scripts
+              mountPath: /opt/kafka/scripts
+              readOnly: true
+      containers:
+        - name: kafka
+          image: apache/kafka:4.4.0
+          imagePullPolicy: IfNotPresent
+          command: ["/opt/kafka/bin/kafka-server-start.sh"]
+          args: ["/etc/kafka/generated/server.properties"]
+          ports:
+            - name: internal
+              containerPort: 9092
+            - name: controller
+              containerPort: 9093
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          startupProbe:
+            exec:
+              command:
+                - /opt/kafka/bin/kafka-broker-api-versions.sh
+                - --bootstrap-server
+                - 127.0.0.1:9092
+            periodSeconds: 10
+            failureThreshold: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            tcpSocket:
+              port: internal
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: internal
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: kafka-data
+              mountPath: /var/lib/kafka/data
+            - name: kafka-generated-config
+              mountPath: /etc/kafka/generated
+              readOnly: true
+            - name: kafka-scripts
+              mountPath: /opt/kafka/scripts
+              readOnly: true
+            - name: kafka-tmp
+              mountPath: /tmp
+            - name: kafka-logs
+              mountPath: /opt/kafka/logs
+      volumes:
+        - name: kafka-generated-config
+          emptyDir: {}
+        - name: kafka-scripts
+          configMap:
+            name: kafka-kraft-config
+            defaultMode: 0555
+            items:
+              - key: broker-init.sh
+                path: broker-init.sh
+        - name: kafka-tmp
+          emptyDir: {}
+        - name: kafka-logs
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: kafka-data
+        labels:
+          app.kubernetes.io/name: kafka
+          app.kubernetes.io/component: broker
+          app.kubernetes.io/part-of: simplematch
+      spec:
+        accessModes: ["ReadWriteOncePod"]
+        storageClassName: simplematch-rwo-pod
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka
+  labels:
+    app.kubernetes.io/name: kafka
+    app.kubernetes.io/component: broker
+    app.kubernetes.io/part-of: simplematch
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka
+      app.kubernetes.io/component: broker

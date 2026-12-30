@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 FROM redgate/flyway:12.4.0@sha256:e905557bd105354393cd9cb7c4bc0f3709ef3b643c3cdca79a77416489696728
-COPY services/account-service/src/main/resources/db/ /flyway/sql/account-service/
-COPY services/risk-service/src/main/resources/db/ /flyway/sql/risk-service/
-COPY services/persistence/src/main/resources/db/ /flyway/sql/persistence/
-COPY services/query-service/src/main/resources/db/ /flyway/sql/query-service/
-COPY services/quickfix-gateway/src/main/resources/db/ /flyway/sql/quickfix-gateway/
-COPY services/unified-market-data/src/main/resources/db/ /flyway/sql/unified-market-data/
-COPY deploy/docker/flyway-common/ /flyway/common/
-COPY deploy/docker/flyway-local/ /flyway/local/
+COPY --link services/account-service/src/main/resources/db/ /flyway/sql/account-service/
+COPY --link services/risk-service/src/main/resources/db/ /flyway/sql/risk-service/
+COPY --link services/trade-ledger/src/main/resources/db/ /flyway/sql/trade-ledger/
+COPY --link services/trading-query/src/main/resources/db/ /flyway/sql/trading-query/
+COPY --link services/quickfix-gateway/src/main/resources/db/ /flyway/sql/quickfix-gateway/
+COPY --link services/market-data-service/src/main/resources/db/ /flyway/sql/market-data-service/
+COPY --link deploy/docker/flyway-common/ /flyway/common/
+COPY --link deploy/docker/flyway-local/ /flyway/local/
 ENV HOME=/tmp
 WORKDIR /flyway
 USER 10001:10001

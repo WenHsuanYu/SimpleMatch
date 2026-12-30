@@ -1,0 +1,339 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: account-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: account-service
+          env:
+            - name: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: sasl_jaas_config
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/simplematch/kafka-tls/ca.p12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: truststore_password
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PKCS12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM
+              value: HTTPS
+            - name: SPRING_GRPC_SERVER_SSL_ENABLED
+              value: "true"
+            - name: SPRING_GRPC_SERVER_SSL_BUNDLE
+              value: grpc
+            - name: SPRING_GRPC_SERVER_SSL_CLIENTAUTH
+              value: require
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_KEYSTORE_CERTIFICATE
+              value: file:/etc/simplematch/grpc-tls/tls.crt
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_KEYSTORE_PRIVATEKEY
+              value: file:/etc/simplematch/grpc-tls/tls.key
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_TRUSTSTORE_CERTIFICATE
+              value: file:/etc/simplematch/grpc-tls/ca.crt
+          volumeMounts:
+            - name: postgres-tls
+              mountPath: /etc/simplematch/postgres-tls
+              readOnly: true
+      volumes:
+        - name: postgres-tls
+          secret:
+            secretName: simplematch-postgres-tls
+            optional: false
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: grpc-tls
+          secret:
+            secretName: account-service-tls
+            optional: false
+        - name: kafka-tls
+          secret:
+            secretName: simplematch-kafka-tls
+            optional: false
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: quickfix-gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: quickfix-gateway
+          env:
+            - name: SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_HTTP_ENABLED
+              value: "true"
+            - name: SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_HTTP_READ_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-gateway-operations-secrets
+                  key: read_token
+            - name: SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_HTTP_CONTROL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-gateway-operations-secrets
+                  key: control_token
+            - name: SERVER_SSL_ENABLED
+              value: "true"
+            - name: SERVER_SSL_CERTIFICATE
+              value: /etc/simplematch/http-tls/tls.crt
+            - name: SERVER_SSL_CERTIFICATE_PRIVATE_KEY
+              value: /etc/simplematch/http-tls/tls.key
+            - name: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: sasl_jaas_config
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/simplematch/kafka-tls/ca.p12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: truststore_password
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PKCS12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM
+              value: HTTPS
+            - name: SPRING_GRPC_CLIENT_CHANNEL_RISK_SSL_ENABLED
+              value: "true"
+            - name: SPRING_GRPC_CLIENT_CHANNEL_RISK_SSL_BUNDLE
+              value: grpc
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_KEYSTORE_CERTIFICATE
+              value: file:/etc/simplematch/grpc-tls/tls.crt
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_KEYSTORE_PRIVATEKEY
+              value: file:/etc/simplematch/grpc-tls/tls.key
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_TRUSTSTORE_CERTIFICATE
+              value: file:/etc/simplematch/grpc-tls/ca.crt
+          volumeMounts:
+            - name: kafka-tls
+              mountPath: /etc/simplematch/kafka-tls
+              readOnly: true
+            - name: http-tls
+              mountPath: /etc/simplematch/http-tls
+              readOnly: true
+            - name: postgres-tls
+              mountPath: /etc/simplematch/postgres-tls
+              readOnly: true
+            - name: grpc-tls
+              mountPath: /etc/simplematch/grpc-tls
+              readOnly: true
+          startupProbe:
+            httpGet:
+              scheme: HTTPS
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+      volumes:
+        - name: kafka-tls
+          secret:
+            secretName: simplematch-kafka-tls
+            optional: false
+        - name: http-tls
+          secret:
+            secretName: quickfix-gateway-http-tls
+            optional: false
+        - name: postgres-tls
+          secret:
+            secretName: simplematch-postgres-tls
+            optional: false
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: grpc-tls
+          secret:
+            secretName: quickfix-gateway-tls
+            optional: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: risk-service
+          env:
+            - name: SIMPLEMATCH_TRADING_DAY
+              valueFrom:
+                secretKeyRef:
+                  name: risk-service-secrets
+                  key: trading_day
+            - name: SIMPLEMATCH_MATCHING_IMAGE_DIGEST
+              valueFrom:
+                secretKeyRef:
+                  name: risk-service-secrets
+                  key: matching_image_digest
+            - name: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: sasl_jaas_config
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/simplematch/kafka-tls/ca.p12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: truststore_password
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PKCS12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM
+              value: HTTPS
+            - name: SPRING_GRPC_SERVER_SSL_ENABLED
+              value: "true"
+            - name: SPRING_GRPC_SERVER_SSL_BUNDLE
+              value: grpc
+            - name: SPRING_GRPC_SERVER_SSL_CLIENTAUTH
+              value: require
+            - name: SPRING_GRPC_CLIENT_CHANNEL_ACCOUNT_SSL_ENABLED
+              value: "true"
+            - name: SPRING_GRPC_CLIENT_CHANNEL_ACCOUNT_SSL_BUNDLE
+              value: grpc
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_KEYSTORE_CERTIFICATE
+              value: file:/etc/simplematch/grpc-tls/tls.crt
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_KEYSTORE_PRIVATEKEY
+              value: file:/etc/simplematch/grpc-tls/tls.key
+            - name: SPRING_SSL_BUNDLE_PEM_GRPC_TRUSTSTORE_CERTIFICATE
+              value: file:/etc/simplematch/grpc-tls/ca.crt
+          volumeMounts:
+            - name: postgres-tls
+              mountPath: /etc/simplematch/postgres-tls
+              readOnly: true
+      volumes:
+        - name: postgres-tls
+          secret:
+            secretName: simplematch-postgres-tls
+            optional: false
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: grpc-tls
+          secret:
+            secretName: risk-service-tls
+            optional: false
+        - name: kafka-tls
+          secret:
+            secretName: simplematch-kafka-tls
+            optional: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trade-ledger
+spec:
+  template:
+    spec:
+      containers:
+        - name: trade-ledger
+          env:
+            - name: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: sasl_jaas_config
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/simplematch/kafka-tls/ca.p12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: truststore_password
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PKCS12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM
+              value: HTTPS
+          volumeMounts:
+            - name: postgres-tls
+              mountPath: /etc/simplematch/postgres-tls
+              readOnly: true
+      volumes:
+        - name: postgres-tls
+          secret:
+            secretName: simplematch-postgres-tls
+            optional: false
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: kafka-tls
+          secret:
+            secretName: simplematch-kafka-tls
+            optional: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trading-query
+spec:
+  template:
+    spec:
+      containers:
+        - name: trading-query
+          env:
+            - name: SIMPLEMATCH_TRADING_DAY
+              valueFrom:
+                secretKeyRef:
+                  name: trading-query-secrets
+                  key: trading_day
+            - name: SPRING_KAFKA_PROPERTIES_SECURITY_PROTOCOL
+              value: SASL_SSL
+            - name: SPRING_KAFKA_PROPERTIES_SASL_MECHANISM
+              value: SCRAM-SHA-512
+            - name: SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: sasl_jaas_config
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_LOCATION
+              value: /etc/simplematch/kafka-tls/ca.p12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: simplematch-kafka-secrets
+                  key: truststore_password
+            - name: SPRING_KAFKA_PROPERTIES_SSL_TRUSTSTORE_TYPE
+              value: PKCS12
+            - name: SPRING_KAFKA_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM
+              value: HTTPS
+          volumeMounts:
+            - name: postgres-tls
+              mountPath: /etc/simplematch/postgres-tls
+              readOnly: true
+      volumes:
+        - name: postgres-tls
+          secret:
+            secretName: simplematch-postgres-tls
+            optional: false
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: kafka-tls
+          secret:
+            secretName: simplematch-kafka-tls
+            optional: false

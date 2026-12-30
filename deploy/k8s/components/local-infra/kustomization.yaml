@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - postgresql.yaml
+  - postgres-owned-initialization.yaml
+  - kafka-kraft.yaml
+  - kafka-topics-init.yaml
+  - debezium-kafka-connect-local.yaml
+  - debezium-connectors-register.yaml
+  - kafka-connect-network-policy.yaml
+configMapGenerator:
+  - name: postgres-native-sql
+    files:
+      - postgresql/owned-database.sql
+      - postgresql/verify-identity.sql
+      - postgresql/verify-authority.sql
+      - postgresql/bootstrap.sql
+      - postgresql/publications.sql
+      - postgresql/publication-readiness.sql
+      - postgresql/cdc-login.sql
+  - name: kafka-kraft-config
+    files:
+      - kafka/broker-init.sh
+  - name: debezium-connector-configs
+    files:
+      - ../../base/cdc/risk-service-outbox-connector.json
+      - ../../base/cdc/account-service-outbox-connector.json
+generatorOptions:
+  disableNameSuffixHash: true

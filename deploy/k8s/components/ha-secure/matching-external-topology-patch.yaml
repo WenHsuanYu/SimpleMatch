@@ -1,0 +1,13 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: matching
+spec:
+  replicas: 15
+  template:
+    spec:
+      containers:
+        - name: matching
+          env:
+            - name: MATCHING_TOPOLOGY_PROFILE
+              value: FIFTEEN_PARTITIONS

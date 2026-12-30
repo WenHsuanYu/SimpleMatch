@@ -1,70 +1,145 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: simplematch-local
 resources:
   - ../../base
-  - ../../postgresql.yaml
-  - ../../kafka-kraft.yaml
-  - ../../debezium-kafka-connect-local.yaml
-  - kubernetes-api-network-policy.yaml
-  - kafka-connect-network-policy.yaml
-  - postgres-owned-initialization.yaml
-  - unified-market-data.yaml
-  - unified-market-data-flyway.yaml
-  - diagnostics
 components:
-  - ../../components/market-reference-oci
+  - ../../components/local-infra
+  - ../../components/local-observability
+generatorOptions:
+  disableNameSuffixHash: true
 configMapGenerator:
-  - name: postgres-native-sql
-    files:
-      - postgresql/owned-database.sql
-      - postgresql/verify-identity.sql
-      - postgresql/verify-authority.sql
-      - postgresql/bootstrap.sql
-      - postgresql/publications.sql
-      - postgresql/publication-readiness.sql
-      - postgresql/cdc-login.sql
-    options:
-      disableNameSuffixHash: true
   - name: quickfix-gateway-fix-spec
     files:
       - FIX44.xml=../../../../config/quickfix/fix-spec/FIX44.xml
-    options:
-      disableNameSuffixHash: true
+  - name: postgres-run-config
+    literals:
+      - database=simplematch
+secretGenerator:
+  # Local-only dev credentials preserving per-schema migrator/runtime least privilege.
+  # Staging and production overlays never include secretGenerator.
+  - name: simplematch-postgres-secrets
+    literals:
+      - postgres_user=simplematch
+      - postgres_password=local-pg-admin
+      - SIMPLEMATCH_PG_RISK_MIGRATOR_PASSWORD=local-risk-migrator
+      - SIMPLEMATCH_PG_RISK_RUNTIME_PASSWORD=local-risk-runtime
+      - SIMPLEMATCH_PG_ACCOUNT_MIGRATOR_PASSWORD=local-account-migrator
+      - SIMPLEMATCH_PG_ACCOUNT_RUNTIME_PASSWORD=local-account-runtime
+      - SIMPLEMATCH_PG_PERSISTENCE_MIGRATOR_PASSWORD=local-persistence-migrator
+      - SIMPLEMATCH_PG_PERSISTENCE_RUNTIME_PASSWORD=local-persistence-runtime
+      - SIMPLEMATCH_PG_QUERY_MIGRATOR_PASSWORD=local-query-migrator
+      - SIMPLEMATCH_PG_QUERY_RUNTIME_PASSWORD=local-query-runtime
+      - SIMPLEMATCH_PG_QUICKFIX_MIGRATOR_PASSWORD=local-quickfix-migrator
+      - SIMPLEMATCH_PG_QUICKFIX_RUNTIME_PASSWORD=local-quickfix-runtime
+      - SIMPLEMATCH_PG_MARKET_DATA_MIGRATOR_PASSWORD=local-market-data-migrator
+      - SIMPLEMATCH_PG_MARKET_DATA_RUNTIME_PASSWORD=local-market-data-runtime
+      - SIMPLEMATCH_PG_RISK_CDC_PASSWORD=local-risk-cdc
+      - SIMPLEMATCH_PG_ACCOUNT_CDC_PASSWORD=local-account-cdc
+  - name: simplematch-kafka-connect-secrets
+    literals:
+      - risk_service_postgres_user=risk_service_cdc
+      - risk_service_postgres_password=local-risk-cdc
+      - account_service_postgres_user=account_service_cdc
+      - account_service_postgres_password=local-account-cdc
+  - name: account-service-secrets
+    literals:
+      - postgres_jdbc_url=jdbc:postgresql://postgres:5432/simplematch?currentSchema=account_service
+      - postgres_user=account_service_runtime
+      - postgres_password=local-account-runtime
+  - name: account-service-owner-migration-secrets
+    literals:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/simplematch
+      - FLYWAY_PASSWORD=local-account-migrator
+  - name: risk-service-secrets
+    literals:
+      - postgres_jdbc_url=jdbc:postgresql://postgres:5432/simplematch?currentSchema=risk_service
+      - postgres_user=risk_service_runtime
+      - postgres_password=local-risk-runtime
+  - name: risk-service-owner-migration-secrets
+    literals:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/simplematch
+      - FLYWAY_PASSWORD=local-risk-migrator
+  - name: trade-ledger-secrets
+    literals:
+      - postgres_jdbc_url=jdbc:postgresql://postgres:5432/simplematch?currentSchema=persistence
+      - postgres_user=persistence_runtime
+      - postgres_password=local-persistence-runtime
+  - name: trade-ledger-owner-migration-secrets
+    literals:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/simplematch
+      - FLYWAY_PASSWORD=local-persistence-migrator
+  - name: trading-query-secrets
+    literals:
+      - postgres_jdbc_url=jdbc:postgresql://postgres:5432/simplematch?currentSchema=query_service
+      - postgres_user=query_service_runtime
+      - postgres_password=local-query-runtime
+  - name: trading-query-owner-migration-secrets
+    literals:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/simplematch
+      - FLYWAY_PASSWORD=local-query-migrator
+  - name: quickfix-gateway-secrets
+    literals:
+      - postgres_jdbc_url=jdbc:postgresql://postgres:5432/simplematch?currentSchema=quickfix_gateway
+      - postgres_user=quickfix_gateway_runtime
+      - postgres_password=local-quickfix-runtime
+  - name: quickfix-gateway-owner-migration-secrets
+    literals:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/simplematch
+      - FLYWAY_PASSWORD=local-quickfix-migrator
+  - name: market-data-service-secrets
+    literals:
+      - postgres_jdbc_url=jdbc:postgresql://postgres:5432/simplematch?currentSchema=market_data
+      - postgres_user=market_data_runtime
+      - postgres_password=local-market-data-runtime
+  - name: market-data-service-owner-migration-secrets
+    literals:
+      - FLYWAY_URL=jdbc:postgresql://postgres:5432/simplematch
+      - FLYWAY_PASSWORD=local-market-data-migrator
+  - name: trading-query-operator-secret
+    literals:
+      - operator_token=local-query-operator-token
+  - name: quickfix-gateway-operator-secret
+    literals:
+      - read_token=local-gateway-read-token
+      - control_token=local-gateway-control-token
 patches:
-  - path: diagnostics/query-metrics-patch.yaml
-  - path: diagnostics/unified-market-data-metrics-patch.yaml
-  - path: diagnostics/java-tracing-patch.yaml
-  - path: diagnostics/matching-tracing-patch.yaml
-  - path: local-singleton-recreate-patch.yaml
   - path: java-services-scheduling-patch.yaml
   - path: matching-scheduling-patch.yaml
-  - path: matching-lease-rbac-patch.yaml
-  - path: platform-config-patch.yaml
-  - path: postgres-run-database-patch.yaml
-  - path: owner-flyway-credentials-patch.yaml
   - path: local-runtime-patch.yaml
-  - path: local-flyway-dependency-gates-patch.yaml
-    target:
-      group: batch
-      version: v1
+  - target:
       kind: Job
       name: .*-flyway
-  - path: local-java-service-pdbs-patch.yaml
+    patch: |-
+      - op: add
+        path: /spec/template/spec/initContainers
+        value:
+          - name: wait-bootstrap
+            image: postgres:18.4
+            imagePullPolicy: IfNotPresent
+            command: ["sh", "-eu", "-c"]
+            args:
+              - |
+                until pg_isready -h postgres -p 5432 -q && psql -h postgres -p 5432 -U simplematch -d simplematch -Atc "SELECT 1 FROM simplematch_bootstrap.identity" 2>/dev/null | grep -qx 1; do
+                  sleep 2
+                done
+            env:
+              - name: PGPASSWORD
+                valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: postgres_password } }
+            resources:
+              requests: { cpu: 50m, memory: 64Mi }
+              limits: { cpu: 200m, memory: 128Mi }
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: ["ALL"] }
+              readOnlyRootFilesystem: true
+              runAsNonRoot: true
+              runAsUser: 999
 images:
-  - name: simplematch/account-service
-    newTag: local
-  - name: simplematch/risk-service
-    newTag: local
-  - name: simplematch/persistence
-    newTag: local
-  - name: simplematch/unified-market-data
-    newTag: local
-  - name: simplematch/query-service
-    newTag: local
-  - name: simplematch/flyway-runner
-    newTag: local
-  - name: simplematch-matching
-    newTag: local
-  - name: quickfix-gateway
-    newTag: local
+  - { name: simplematch/account-service, newTag: local }
+  - { name: simplematch/risk-service, newTag: local }
+  - { name: simplematch/trade-ledger, newTag: local }
+  - { name: simplematch/market-data-service, newTag: local }
+  - { name: simplematch/trading-query, newTag: local }
+  - { name: simplematch/flyway-runner, newTag: local }
+  - { name: simplematch-matching, newTag: local }
+  - { name: quickfix-gateway, newName: simplematch/quickfix-gateway, newTag: local }

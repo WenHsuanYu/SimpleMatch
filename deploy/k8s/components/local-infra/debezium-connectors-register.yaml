@@ -1,0 +1,89 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: debezium-connectors-register
+  labels:
+    app.kubernetes.io/name: debezium-connectors-register
+    app.kubernetes.io/component: connector-init
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 360
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: debezium-connectors-register
+        app.kubernetes.io/component: connector-init
+        app.kubernetes.io/part-of: simplematch
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: wait-publications
+          image: postgres:18.4
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              until psql -X -q --no-password -Atc "SELECT count(*) = 2 FROM pg_publication" 2>/dev/null | grep -qx t; do
+                sleep 2
+              done
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: simplematch }
+            - { name: PGUSER, value: risk_service_cdc }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: SIMPLEMATCH_PG_RISK_CDC_PASSWORD } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+      containers:
+        - name: register-connectors
+          image: quay.io/debezium/connect:3.6.0.Final
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              url="http://kafka-connect:8083/connectors"
+              until curl -fsS "$url" >/dev/null 2>&1; do sleep 2; done
+              for f in /connectors/*.json; do
+                name="$(basename "$f" -connector.json)"
+                code="$(curl -sS -o /tmp/resp -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @"$f" "$url")"
+                case "$code" in 200|201|409) ;; *) cat /tmp/resp >&2; exit 1 ;; esac
+                ok=false
+                for _ in $(seq 1 60); do
+                  st="$(curl -fsS "$url/$name/status" 2>/dev/null || true)"
+                  case "$st" in *'"state":"FAILED"'*) echo "$st" >&2; exit 1 ;; esac
+                  if [ "$(printf '%s' "$st" | grep -o '"state":"RUNNING"' | wc -l)" -ge 2 ]; then
+                    echo "Connector $name: RUNNING"; ok=true; break
+                  fi
+                  sleep 1
+                done
+                [ "$ok" = true ] || { echo "Timed out waiting for $name: $st" >&2; exit 1; }
+              done
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: connector-configs, mountPath: /connectors, readOnly: true }
+            - { name: runtime-tmp, mountPath: /tmp }
+      volumes:
+        - { name: connector-configs, configMap: { name: debezium-connector-configs } }
+        - { name: runtime-tmp, emptyDir: {} }

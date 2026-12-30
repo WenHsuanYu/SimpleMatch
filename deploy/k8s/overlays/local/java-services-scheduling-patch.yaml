@@ -65,7 +65,7 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: persistence
+  name: trade-ledger
 spec:
   template:
     spec:
@@ -90,13 +90,13 @@ spec:
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
-              app.kubernetes.io/name: persistence
+              app.kubernetes.io/name: trade-ledger
               app.kubernetes.io/component: java-service
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: query-service
+  name: trading-query
 spec:
   template:
     spec:
@@ -121,5 +121,5 @@ spec:
           whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
-              app.kubernetes.io/name: query-service
+              app.kubernetes.io/name: trading-query
               app.kubernetes.io/component: java-service

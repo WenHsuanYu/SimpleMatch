@@ -8,11 +8,6 @@ spec:
       containers:
         - name: risk-service
           env:
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: risk-service-secrets
-                  key: postgres_dsn
             - name: SIMPLEMATCH_TRADING_DAY
               valueFrom:
                 configMapKeyRef:
@@ -29,41 +24,26 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: query-service
+  name: trading-query
 spec:
   template:
     spec:
       containers:
-        - name: query-service
+        - name: trading-query
           env:
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: query-service-secrets
-                  key: postgres_dsn
             - name: SIMPLEMATCH_TRADING_DAY
               valueFrom:
                 configMapKeyRef:
                   name: matching-session-config
                   key: trading_day
             - name: SIMPLEMATCH_MATCHING_TOPOLOGY_PROFILE
-              value: LOCAL_5_400
+              value: FIVE_PARTITIONS
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: quickfix-gateway
 spec:
-  volumeClaimTemplates:
-    - metadata:
-        name: quickfix-data
-      spec:
-        storageClassName: simplematch-rwo-pod
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: 2Gi
   template:
     spec:
       nodeSelector:
@@ -74,20 +54,15 @@ spec:
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: local
-            - name: SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_SESSION_CLOSE_TIME
-              value: "23:59"
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: quickfix-gateway-secrets
-                  key: postgres_dsn
+            - name: SIMPLEMATCH_QUICKFIX_GATEWAY_OPERATIONS_HTTP_ENABLED
+              value: "true"
           resources:
             requests:
-              cpu: 100m
-              memory: 256Mi
+              cpu: 250m
+              memory: 512Mi
             limits:
-              cpu: 500m
-              memory: 768Mi
+              cpu: "1"
+              memory: 1Gi
           volumeMounts:
             - name: quickfix-fix-spec
               mountPath: /workspace/fix-spec
@@ -100,34 +75,39 @@ spec:
               - key: FIX44.xml
                 path: FIX44.xml
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: v1
+kind: ConfigMap
 metadata:
-  name: account-service
-spec:
-  template:
-    spec:
-      containers:
-        - name: account-service
-          env:
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: account-service-secrets
-                  key: postgres_dsn
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: persistence
-spec:
-  template:
-    spec:
-      containers:
-        - name: persistence
-          env:
-            - name: SIMPLEMATCH_POSTGRES_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: persistence-secrets
-                  key: postgres_dsn
+  name: quickfix-gateway-quickfix-config
+data:
+  acceptor-continuity.cfg: |
+    [DEFAULT]
+    ConnectionType=acceptor
+    BeginString=FIX.4.4
+    UseDataDictionary=Y
+    DataDictionary=fix-spec/FIX44.xml
+    HeartBtInt=30
+    StartTime=00:00:00
+    EndTime=23:59:59
+    SocketAcceptPort=5001
+    SocketReuseAddress=Y
+    SocketUseSSL=Y
+    NeedClientAuth=Y
+    KeyStoreType=PKCS12
+    TrustStoreType=PKCS12
+    SocketKeyStore=/etc/simplematch/fix-tls/server.p12
+    SocketKeyStorePassword=${FIX_KEY_STORE_PASSWORD}
+    SocketTrustStore=/etc/simplematch/fix-tls/clients.p12
+    SocketTrustStorePassword=${FIX_TRUST_STORE_PASSWORD}
+    LogMessageWhenSessionNotFound=N
+    ResetOnLogon=N
+    ResetOnLogout=N
+    ResetOnDisconnect=N
+
+    [SESSION]
+    SenderCompID=XTAI
+    TargetCompID=T123401
+
+    [SESSION]
+    SenderCompID=XTAI
+    TargetCompID=T123402

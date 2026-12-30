@@ -1,0 +1,90 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: account-service
+  labels:
+    app.kubernetes.io/name: account-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: account-service
+      app.kubernetes.io/component: java-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: risk-service
+  labels:
+    app.kubernetes.io/name: risk-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: risk-service
+      app.kubernetes.io/component: java-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: trade-ledger
+  labels:
+    app.kubernetes.io/name: trade-ledger
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trade-ledger
+      app.kubernetes.io/component: java-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: trading-query
+  labels:
+    app.kubernetes.io/name: trading-query
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: trading-query
+      app.kubernetes.io/component: java-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka-connect
+  labels:
+    app.kubernetes.io/name: kafka-connect
+    app.kubernetes.io/component: connector
+    app.kubernetes.io/part-of: simplematch
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kafka-connect
+      app.kubernetes.io/component: connector
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: matching
+  labels:
+    app.kubernetes.io/name: matching
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: matching
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: quickfix-gateway
+  labels:
+    app.kubernetes.io/name: quickfix-gateway
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: quickfix-gateway

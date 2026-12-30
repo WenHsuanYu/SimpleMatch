@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: quickfix-gateway }
+spec:
+  template:
+    spec:
+      containers:
+        - name: quickfix-gateway
+          envFrom:
+            - configMapRef: { name: simplematch-otel-tracing-env }
+          env:
+            - { name: OTEL_SERVICE_NAME, value: quickfix-gateway }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: risk-service }
+spec:
+  template:
+    spec:
+      containers:
+        - name: risk-service
+          envFrom:
+            - configMapRef: { name: simplematch-otel-tracing-env }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: account-service }
+spec:
+  template:
+    spec:
+      containers:
+        - name: account-service
+          envFrom:
+            - configMapRef: { name: simplematch-otel-tracing-env }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: trade-ledger }
+spec:
+  template:
+    spec:
+      containers:
+        - name: trade-ledger
+          envFrom:
+            - configMapRef: { name: simplematch-otel-tracing-env }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: trading-query }
+spec:
+  template:
+    spec:
+      containers:
+        - name: trading-query
+          envFrom:
+            - configMapRef: { name: simplematch-otel-tracing-env }
+          env:
+            - { name: MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE, value: "health,info,metrics,prometheus" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: market-data-service }
+spec:
+  template:
+    spec:
+      containers:
+        - name: market-data-service
+          envFrom:
+            - configMapRef: { name: simplematch-otel-tracing-env }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: matching }
+spec:
+  template:
+    spec:
+      containers:
+        - name: matching
+          env:
+            - { name: MATCHING_OTLP_TRACE_ENDPOINT, value: "http://simplematch-otel-collector:4318/v1/traces" }
+            - { name: MATCHING_OTLP_METRICS_ENDPOINT, value: "http://simplematch-otel-collector:4318/v1/metrics" }

@@ -2,16 +2,13 @@
 # Host-side test orchestration edits must not invalidate the native compiler layers.
 **
 !CMakeLists.txt
-!CMakePresets.json
 !vcpkg.json
 !vcpkg-configuration.json
 !triplets/
 !triplets/**
-!matching-engine/
-!matching-engine/**
+!matching-engine/include/
+!matching-engine/include/**
+!matching-engine/src/
+!matching-engine/src/**
 !proto/
 !proto/**
-!cmake/
-!cmake/**
-!config/
-!config/**

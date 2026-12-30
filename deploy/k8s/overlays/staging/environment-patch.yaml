@@ -12,6 +12,21 @@ spec:
               value: staging
 ---
 apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: matching
+spec:
+  template:
+    spec:
+      containers:
+        - name: matching
+          env:
+            - name: MATCHING_ENVIRONMENT
+              value: staging
+            - name: MATCHING_KAFKA_BROKERS
+              value: kafka.staging.example.invalid:9093
+---
+apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: risk-service
@@ -27,12 +42,12 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: persistence
+  name: trade-ledger
 spec:
   template:
     spec:
       containers:
-        - name: persistence
+        - name: trade-ledger
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: staging
@@ -40,38 +55,12 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: market-data-projection
+  name: trading-query
 spec:
   template:
     spec:
       containers:
-        - name: market-data-projection
-          env:
-            - name: SPRING_PROFILES_ACTIVE
-              value: staging
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: marketdata-streamer
-spec:
-  template:
-    spec:
-      containers:
-        - name: marketdata-streamer
-          env:
-            - name: SPRING_PROFILES_ACTIVE
-              value: staging
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: query-service
-spec:
-  template:
-    spec:
-      containers:
-        - name: query-service
+        - name: trading-query
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: staging

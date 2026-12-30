@@ -1,0 +1,226 @@
+# Local PostgreSQL bootstrap, publication, and CDC verification Jobs.
+# Each Job waits natively for its prerequisite inside the cluster, enabling a single kubectl apply -k.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-bootstrap
+  labels:
+    app.kubernetes.io/name: postgres-bootstrap
+    app.kubernetes.io/component: local-database-bootstrap
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: bootstrap
+          image: postgres:18.4
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              until pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q; do sleep 2; done
+              sys_id="$(psql -X -q --no-password -Atc 'SELECT system_identifier FROM pg_control_system()')"
+              run_id="$(psql -X -q --no-password -Atc "SELECT run_id FROM simplematch_bootstrap.identity" 2>/dev/null || true)"
+              [ -n "$run_id" ] || run_id="$(cat /proc/sys/kernel/random/uuid)"
+              exec psql -X -q --no-password -v ON_ERROR_STOP=1 --single-transaction \
+                -v "run_id=$run_id" -v "database=$PGDATABASE" -v "system_identifier=$sys_id" \
+                --file=/sql/bootstrap.sql
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: simplematch }
+            - { name: PGUSER, value: simplematch }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: postgres_password } }
+          envFrom:
+            - secretRef: { name: simplematch-postgres-secrets }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - { name: runtime-tmp, mountPath: /tmp }
+            - { name: native-sql, mountPath: /sql, readOnly: true }
+      volumes:
+        - { name: runtime-tmp, emptyDir: {} }
+        - { name: native-sql, configMap: { name: postgres-native-sql } }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-publications
+  labels:
+    app.kubernetes.io/name: postgres-publications
+    app.kubernetes.io/component: local-database-publications
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: publications
+          image: postgres:18.4
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              until psql -X -q --no-password -Atc "SELECT to_regclass('risk_service.outbox') IS NOT NULL AND to_regclass('account_service.outbox') IS NOT NULL" 2>/dev/null | grep -qx t; do
+                sleep 2
+              done
+              IFS='|' read -r run_id sys_id <<EOF
+              $(psql -X -q --no-password -Atc "SELECT run_id || '|' || system_identifier FROM simplematch_bootstrap.identity")
+              EOF
+              exec psql -X -q --no-password -v ON_ERROR_STOP=1 --single-transaction \
+                -v "run_id=$run_id" -v "database=$PGDATABASE" -v "system_identifier=$sys_id" \
+                --file=/sql/publications.sql
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: simplematch }
+            - { name: PGUSER, value: simplematch }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: postgres_password } }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - { name: runtime-tmp, mountPath: /tmp }
+            - { name: native-sql, mountPath: /sql, readOnly: true }
+      volumes:
+        - { name: runtime-tmp, emptyDir: {} }
+        - { name: native-sql, configMap: { name: postgres-native-sql } }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-publication-readiness
+  labels:
+    app.kubernetes.io/name: postgres-publication-readiness
+    app.kubernetes.io/component: local-database-readiness
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: risk-cdc
+          image: postgres:18.4
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              until psql -X -q --no-password -Atc "SELECT count(*) = 2 FROM pg_publication" 2>/dev/null | grep -qx t; do sleep 2; done
+              sys_id="$(psql -X -q --no-password -Atc 'SELECT system_identifier FROM pg_control_system()')"
+              exec psql -X -q --no-password -v ON_ERROR_STOP=1 --single-transaction \
+                -v "database=$PGDATABASE" -v "system_identifier=$sys_id" \
+                -v role=risk_service_cdc -v schema=risk_service --file=/sql/cdc-login.sql
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: simplematch }
+            - { name: PGUSER, value: risk_service_cdc }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: SIMPLEMATCH_PG_RISK_CDC_PASSWORD } }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - { name: runtime-tmp, mountPath: /tmp }
+            - { name: native-sql, mountPath: /sql, readOnly: true }
+        - name: account-cdc
+          image: postgres:18.4
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              sys_id="$(psql -X -q --no-password -Atc 'SELECT system_identifier FROM pg_control_system()')"
+              exec psql -X -q --no-password -v ON_ERROR_STOP=1 --single-transaction \
+                -v "database=$PGDATABASE" -v "system_identifier=$sys_id" \
+                -v role=account_service_cdc -v schema=account_service --file=/sql/cdc-login.sql
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: simplematch }
+            - { name: PGUSER, value: account_service_cdc }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: SIMPLEMATCH_PG_ACCOUNT_CDC_PASSWORD } }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - { name: runtime-tmp, mountPath: /tmp }
+            - { name: native-sql, mountPath: /sql, readOnly: true }
+      containers:
+        - name: readiness
+          image: postgres:18.4
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              IFS='|' read -r run_id sys_id <<EOF
+              $(psql -X -q --no-password -Atc "SELECT run_id || '|' || system_identifier FROM simplematch_bootstrap.identity")
+              EOF
+              exec psql -X -q --no-password -v ON_ERROR_STOP=1 --single-transaction \
+                -v "run_id=$run_id" -v "database=$PGDATABASE" -v "system_identifier=$sys_id" \
+                --file=/sql/publication-readiness.sql
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: simplematch }
+            - { name: PGUSER, value: simplematch }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simplematch-postgres-secrets, key: postgres_password } }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 999
+          volumeMounts:
+            - { name: runtime-tmp, mountPath: /tmp }
+            - { name: native-sql, mountPath: /sql, readOnly: true }
+      volumes:
+        - { name: runtime-tmp, emptyDir: {} }
+        - { name: native-sql, configMap: { name: postgres-native-sql } }

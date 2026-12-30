@@ -1,0 +1,77 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-topics-init
+  labels:
+    app.kubernetes.io/name: kafka-topics-init
+    app.kubernetes.io/component: local-kafka-bootstrap
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kafka-topics-init
+        app.kubernetes.io/component: local-kafka-bootstrap
+        app.kubernetes.io/part-of: simplematch
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: init-topics
+          image: apache/kafka:4.4.0
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-euo", "pipefail", "-c"]
+          args:
+            - |
+              kafka=/opt/kafka/bin
+              create_topic() {
+                local topic="$1" partitions="$2" policy="$3"
+                until "$kafka/kafka-topics.sh" --bootstrap-server kafka:9092 \
+                  --create --if-not-exists --topic "$topic" \
+                  --partitions "$partitions" --replication-factor 3 \
+                  --config "cleanup.policy=$policy" --config min.insync.replicas=2; do
+                  sleep 3
+                done
+              }
+              for topic in matching.commands matching.events account.lifecycle; do
+                create_topic "$topic" 5 delete
+              done
+              for topic in simplematch-connect-configs simplematch-connect-offsets simplematch-connect-status; do
+                create_topic "$topic" 1 compact
+              done
+              "$kafka/kafka-consumer-groups.sh" --bootstrap-server kafka:9092 --list \
+                | grep -Fxq matching-partition-consumer \
+                || "$kafka/kafka-consumer-groups.sh" --bootstrap-server kafka:9092 \
+                     --group matching-partition-consumer --topic matching.commands \
+                     --reset-offsets --to-offset 0 --execute
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: kafka-tmp
+              mountPath: /tmp
+            - name: kafka-logs
+              mountPath: /opt/kafka/logs
+      volumes:
+        - name: kafka-tmp
+          emptyDir: {}
+        - name: kafka-logs
+          emptyDir: {}

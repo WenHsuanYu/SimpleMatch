@@ -1,28 +1,26 @@
 # The minimal Ubuntu image has no CA bundle; seed verified HTTPS APT bootstrap.
 FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS ca-bundle
-FROM ubuntu:26.04 AS builder
 
+FROM ubuntu:26.04 AS ubuntu-base
 COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ENV DEBIAN_FRONTEND=noninteractive
+RUN sed -i \
+      -e 's@http://archive.ubuntu.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
+      -e 's@http://security.ubuntu.com/ubuntu@https://security.ubuntu.com/ubuntu@g' \
+      /etc/apt/sources.list.d/ubuntu.sources
+
+FROM ubuntu-base AS builder
 
 ARG VCPKG_VERSION=2026.07.29
 ARG VCPKG_COMMIT_SHA=9e593bb18ea69cc5095e012465dcd675a822ed0d
 ARG VCPKG_GLIBC_SHA512=be59d1fdf3725d2fb4bd1c0b435266726aaff2f87cb2503b775f44fb9b392ab474e6370d7e90e9d07b2c584b7deacc0670f98b477905c2e0d5cba5e01cee93dc
-ARG SIMPLEMATCH_BUILD_FIXTURE_TOOLS=OFF
-ARG SIMPLEMATCH_BUILD_PARALLELISM=2
-ENV VCPKG_MAX_CONCURRENCY=$SIMPLEMATCH_BUILD_PARALLELISM
-
-ENV DEBIAN_FRONTEND=noninteractive
 ENV VCPKG_ROOT=/opt/vcpkg
 
-RUN sed -i \
-      -e 's@http://archive.ubuntu.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
-      -e 's@http://security.ubuntu.com/ubuntu@https://security.ubuntu.com/ubuntu@g' \
-      /etc/apt/sources.list.d/ubuntu.sources \
-    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
+RUN apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
        -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
        install --no-install-recommends --yes \
-       build-essential ca-certificates cmake curl git ninja-build pkg-config \
+       build-essential ca-certificates ccache cmake curl git ninja-build pkg-config \
        python3 unzip zip \
     && rm -rf /var/lib/apt/lists/* \
     && git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
@@ -37,34 +35,40 @@ RUN sed -i \
     && grep -Fqx "VCPKG_GLIBC_SHA=$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/scripts/vcpkg-tool-metadata.txt" \
     && printf '%s  %s\n' "$VCPKG_GLIBC_SHA512" "$VCPKG_ROOT/vcpkg" | sha512sum --check -
 
+ARG SIMPLEMATCH_BUILD_PARALLELISM=2
+ENV VCPKG_MAX_CONCURRENCY=$SIMPLEMATCH_BUILD_PARALLELISM
+
 WORKDIR /src
+COPY vcpkg.json vcpkg-configuration.json ./
+COPY triplets/ ./triplets/
+
+RUN --mount=type=cache,target=/root/.cache/vcpkg/archives,sharing=locked \
+    "$VCPKG_ROOT/vcpkg" install \
+      --triplet=x64-linux-ci \
+      --overlay-triplets=/src/triplets \
+      --x-feature=messaging \
+      --x-feature=json-config \
+      --x-install-root=/opt/vcpkg_installed
+
 COPY . /src/
 
-# Cache binary packages, not the mutable Git registry checkout.
-RUN --mount=type=cache,target=/root/.cache/vcpkg/archives,sharing=locked \
+# Matching uses headers, not named modules; module scanning prevents ccache reuse.
+RUN --mount=type=cache,target=/root/.cache/ccache,sharing=locked \
     cmake -S . -B out/build/container-native -G Ninja \
       -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
       -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
-      -DVCPKG_MANIFEST_FEATURES='messaging;json-config' \
+      -DVCPKG_MANIFEST_MODE=OFF \
+      -DVCPKG_INSTALLED_DIR=/opt/vcpkg_installed \
+      -DVCPKG_TARGET_TRIPLET=x64-linux-ci \
       -DSIMPLEMATCH_ENABLE_MESSAGING=ON \
       -DBUILD_TESTING=OFF \
-      -DSIMPLEMATCH_BUILD_FIXTURE_TOOLS="$SIMPLEMATCH_BUILD_FIXTURE_TOOLS" \
-    && cmake --build out/build/container-native --target simplematch-matching --parallel "$SIMPLEMATCH_BUILD_PARALLELISM" \
-    && if [ "$SIMPLEMATCH_BUILD_FIXTURE_TOOLS" = ON ]; then \
-         cmake --build out/build/container-native --target simplematch-matching-kafka-fixture-publisher --parallel "$SIMPLEMATCH_BUILD_PARALLELISM"; \
-       fi
+    && cmake --build out/build/container-native --target simplematch-matching --parallel "$SIMPLEMATCH_BUILD_PARALLELISM"
 
-FROM ubuntu:26.04 AS runtime
+FROM ubuntu-base AS runtime
 
-COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN sed -i \
-      -e 's@http://archive.ubuntu.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
-      -e 's@http://security.ubuntu.com/ubuntu@https://security.ubuntu.com/ubuntu@g' \
-      /etc/apt/sources.list.d/ubuntu.sources \
-    && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
+RUN apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
        -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update \
     && apt-get -o Acquire::https::CaInfo=/etc/ssl/certs/ca-certificates.crt \
        install --no-install-recommends --yes \
@@ -74,15 +78,8 @@ RUN sed -i \
     && mkdir -p /app /var/lib/simplematch/matching /tmp \
     && chown -R 10001:10001 /app /var/lib/simplematch /tmp
 
-COPY --from=builder /src/out/build/container-native/vcpkg_installed/x64-linux/lib/ /usr/local/lib/
-
-RUN ldconfig
-
 USER 10001:10001
 WORKDIR /app
-FROM runtime AS fixture-publisher
-COPY --from=builder /src/out/build/container-native/simplematch-matching-kafka-fixture-publisher /app/fixture-publisher
-ENTRYPOINT ["/app/fixture-publisher"]
 
 FROM runtime AS matching
 COPY --from=builder /src/out/build/container-native/simplematch-matching /app/simplematch-matching

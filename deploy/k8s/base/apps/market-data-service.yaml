@@ -1,0 +1,175 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: market-data-service
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: market-data-service
+  labels:
+    app.kubernetes.io/name: market-data-service
+    app.kubernetes.io/component: java-service
+    app.kubernetes.io/part-of: simplematch
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: market-data-service
+      app.kubernetes.io/component: java-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: market-data-service
+        app.kubernetes.io/component: java-service
+        app.kubernetes.io/part-of: simplematch
+    spec:
+      serviceAccountName: market-data-service
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: market-data-service
+          image: simplematch/market-data-service:base
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: TZ, value: Asia/Taipei }
+            - { name: SPRING_PROFILES_ACTIVE, value: local }
+            - { name: MANAGEMENT_SERVER_PORT, value: "8080" }
+            - { name: OTEL_SERVICE_NAME, value: market-data-service }
+            - name: SPRING_DATASOURCE_URL
+              valueFrom: { secretKeyRef: { name: market-data-service-secrets, key: postgres_jdbc_url } }
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: { secretKeyRef: { name: market-data-service-secrets, key: postgres_user } }
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: { secretKeyRef: { name: market-data-service-secrets, key: postgres_password } }
+            - { name: SIMPLEMATCH_MDS_KAFKA_BOOTSTRAP, value: "kafka:9092" }
+            - { name: SIMPLEMATCH_MDS_KAFKA_GROUP_ID, value: market-data-service }
+            - { name: SIMPLEMATCH_MDS_GRPC_PORT, value: "50053" }
+            - name: SIMPLEMATCH_MDS_GENERATION_ID
+              valueFrom: { configMapKeyRef: { name: market-data-service-source-config, key: generation_id } }
+            - name: SIMPLEMATCH_TRADING_SESSION_ID
+              valueFrom: { configMapKeyRef: { name: matching-session-config, key: trading_session_id } }
+            - name: SIMPLEMATCH_TRADING_DAY
+              valueFrom: { configMapKeyRef: { name: matching-session-config, key: trading_day } }
+            - name: SIMPLEMATCH_MATCHING_IMAGE_DIGEST
+              valueFrom: { configMapKeyRef: { name: matching-session-config, key: matching_image_digest } }
+            - name: SIMPLEMATCH_MARKET_REFERENCE_SHA256
+              valueFrom: { configMapKeyRef: { name: market-data-service-source-config, key: market_reference_sha256 } }
+            - name: SIMPLEMATCH_ROUTING_ALGORITHM_VERSION
+              valueFrom: { configMapKeyRef: { name: market-data-service-source-config, key: routing_algorithm_version } }
+            - { name: SIMPLEMATCH_MDS_MARKET_REFERENCE_PATH, value: /etc/simplematch/market-reference/market_reference.json }
+            - { name: SIMPLEMATCH_GRPC_SECURITY_TLS_ENABLED, value: "true" }
+            - { name: SIMPLEMATCH_GRPC_SECURITY_CERTIFICATE_PATH, value: /etc/simplematch/grpc-tls/tls.crt }
+            - { name: SIMPLEMATCH_GRPC_SECURITY_PRIVATE_KEY_PATH, value: /etc/simplematch/grpc-tls/tls.key }
+            - { name: SIMPLEMATCH_GRPC_SECURITY_TRUST_CERTIFICATE_PATH, value: /etc/simplematch/grpc-tls/ca.crt }
+          ports:
+            - { name: grpc, containerPort: 50053 }
+            - { name: management, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: management }
+            periodSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            httpGet: { path: /actuator/health/readiness, port: management }
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: management }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+          volumeMounts:
+            - { name: grpc-tls, mountPath: /etc/simplematch/grpc-tls, readOnly: true }
+            - { name: market-reference, mountPath: /etc/simplematch/market-reference, readOnly: true }
+            - { name: runtime-tmp, mountPath: /tmp }
+      volumes:
+        - { name: grpc-tls, secret: { secretName: market-data-service-grpc-tls, optional: false } }
+        - name: market-reference
+          configMap:
+            name: matching-daily-artifact
+            items:
+              - key: market_reference.json
+                path: market_reference.json
+        - { name: runtime-tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: market-data-service
+  labels:
+    app.kubernetes.io/name: market-data-service
+    app.kubernetes.io/part-of: simplematch
+spec:
+  selector:
+    app.kubernetes.io/name: market-data-service
+    app.kubernetes.io/component: java-service
+  ports:
+    - { name: grpc, port: 50053, targetPort: grpc }
+    - { name: management, port: 8080, targetPort: management }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: market-data-service-flyway
+  labels:
+    app.kubernetes.io/name: market-data-service-flyway
+    app.kubernetes.io/component: migration
+    app.kubernetes.io/part-of: simplematch
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: market-data-service-flyway
+        app.kubernetes.io/component: migration
+    spec:
+      serviceAccountName: market-data-service
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: flyway
+          image: simplematch/flyway-runner:base
+          imagePullPolicy: IfNotPresent
+          command: ["/flyway/flyway"]
+          args: ["migrate"]
+          env:
+            - { name: FLYWAY_USER, value: market_data_migrator }
+            - { name: FLYWAY_SCHEMAS, value: market_data }
+            - { name: FLYWAY_DEFAULT_SCHEMA, value: market_data }
+            - { name: FLYWAY_LOCATIONS, value: "filesystem:/flyway/sql/market-data-service/migration/market-data-service,filesystem:/flyway/common" }
+            - { name: FLYWAY_CREATE_SCHEMAS, value: "false" }
+            - { name: FLYWAY_FAIL_ON_MISSING_LOCATIONS, value: "true" }
+            - name: FLYWAY_URL
+              valueFrom: { secretKeyRef: { name: market-data-service-owner-migration-secrets, key: FLYWAY_URL } }
+            - name: FLYWAY_PASSWORD
+              valueFrom: { secretKeyRef: { name: market-data-service-owner-migration-secrets, key: FLYWAY_PASSWORD } }
+          resources:
+            requests: { cpu: 500m, memory: 1Gi }
+            limits: { cpu: "2", memory: 2Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          volumeMounts:
+            - { name: runtime-tmp, mountPath: /tmp }
+      volumes:
+        - { name: runtime-tmp, emptyDir: {} }

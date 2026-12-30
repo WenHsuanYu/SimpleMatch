@@ -1,0 +1,107 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-prometheus-access
+  labels: { app.kubernetes.io/part-of: simplematch }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: simplematch-prometheus }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-grafana } }
+      ports: [{ protocol: TCP, port: 9090 }]
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - quickfix-gateway
+                  - risk-service
+                  - account-service
+                  - trade-ledger
+                  - trading-query
+                  - market-data-service
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-otel-collector } }
+      ports: [{ protocol: TCP, port: 8889 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-grafana-access
+  labels: { app.kubernetes.io/part-of: simplematch }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: simplematch-grafana }
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-prometheus } }
+      ports: [{ protocol: TCP, port: 9090 }]
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-tempo } }
+      ports: [{ protocol: TCP, port: 3200 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-otel-collector-access
+  labels: { app.kubernetes.io/part-of: simplematch }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: simplematch-otel-collector }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values:
+                  - account-service
+                  - trade-ledger
+                  - trading-query
+                  - quickfix-gateway
+                  - risk-service
+                  - market-data-service
+                  - matching
+      ports: [{ protocol: TCP, port: 4318 }]
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-prometheus } }
+      ports: [{ protocol: TCP, port: 8889 }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-tempo } }
+      ports: [{ protocol: TCP, port: 4317 }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: simplematch-tempo-access
+  labels: { app.kubernetes.io/part-of: simplematch }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: simplematch-tempo }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-otel-collector } }
+      ports: [{ protocol: TCP, port: 4317 }]
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: simplematch-grafana } }
+      ports: [{ protocol: TCP, port: 3200 }]
+  egress: []

@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - debezium-kafka-connect.yaml
+  - network-policy-external.yaml
+  - pdbs.yaml
+patches:
+  - path: ha-replicas-patch.yaml
+  - path: matching-external-topology-patch.yaml
+  - path: matching-status-resources-patch.yaml
+  - path: secure-java-services-patch.yaml
+  - path: secure-flyway-jobs-patch.yaml
+    target:
+      group: batch
+      version: v1
+      kind: Job
+      name: .*-flyway

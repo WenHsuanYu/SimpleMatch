@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - prometheus.yaml
+  - grafana.yaml
+  - collector.yaml
+  - tempo.yaml
+  - network-policy.yaml
+patches:
+  - path: service-observability-patch.yaml
+configMapGenerator:
+  - name: simplematch-prometheus-config
+    files: [config/prometheus.yml]
+  - name: simplematch-grafana-provisioning
+    files: [config/datasources.yml, config/dashboards.yml]
+  - name: simplematch-grafana-dashboard
+    files: [config/gateway-matching-risk.json]
+  - name: simplematch-otel-collector-config
+    files: [config/collector.yml]
+  - name: simplematch-tempo-config
+    files: [config/tempo.yml]
+  - name: simplematch-otel-tracing-env
+    literals:
+      - SIMPLEMATCH_OTEL_ENABLED=true
+      - MANAGEMENT_TRACING_SAMPLING_PROBABILITY=1.0
+      - MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT=http://simplematch-otel-collector:4318/v1/traces
+      - MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_TIMEOUT=1s
+      - MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_CONNECT_TIMEOUT=200ms
+      - MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_QUEUE_SIZE=128
+      - MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_MAX_BATCH_SIZE=32
+      - MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULE_DELAY=500ms
+      - MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTES=32
+      - MANAGEMENT_OPENTELEMETRY_TRACING_LIMITS_MAX_ATTRIBUTE_VALUE_LENGTH=64
+generatorOptions:
+  disableNameSuffixHash: true

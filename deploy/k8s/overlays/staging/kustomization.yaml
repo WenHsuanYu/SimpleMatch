@@ -3,48 +3,9 @@ kind: Kustomization
 namespace: simplematch-staging
 resources:
   - ../../base
-  - ../network-policy-external.yaml
-  - ../../debezium-kafka-connect.yaml
+components:
+  - ../../components/ha-secure
 patches:
   - path: environment-patch.yaml
-  - path: ../matching-status-resources-patch.yaml
-  - path: ../secure-java-services-patch.yaml
-  - path: ../secure-flyway-jobs-patch.yaml
-    target:
-      group: batch
-      version: v1
-      kind: Job
-      name: .*-flyway
   - path: platform-config-patch.yaml
   - path: kafka-connect-config-patch.yaml
-images:
-  - name: simplematch/account-service
-    newName: registry.example.invalid/simplematch/account-service
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch/risk-service
-    newName: registry.example.invalid/simplematch/risk-service
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch/persistence
-    newName: registry.example.invalid/simplematch/persistence
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch/market-data-projection
-    newName: registry.example.invalid/simplematch/market-data-projection
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch/marketdata-streamer
-    newName: registry.example.invalid/simplematch/marketdata-streamer
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch/query-service
-    newName: registry.example.invalid/simplematch/query-service
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch/flyway-runner
-    newName: registry.example.invalid/simplematch/flyway-runner
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: simplematch-matching
-    newName: registry.example.invalid/simplematch/matching
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: quickfix-gateway
-    newName: registry.example.invalid/simplematch/quickfix-gateway
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  - name: quay.io/debezium/connect
-    newName: registry.example.invalid/simplematch/debezium-connect
-    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
