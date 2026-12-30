@@ -1,0 +1,131 @@
+package com.simplematch.tools.riskmatchinge2e;
+
+import com.simplematch.proto.v1.Side;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+
+/** Parses and groups the stable command-line contract for the deployed RM-1 verifier. */
+record VerifierArguments(
+    Path artifactPath,
+    RiskMatchingScenario.RunIdentity run,
+    ServiceEndpoints services,
+    Side side,
+    Duration timeout) {
+  private static final Duration MAX_TIMEOUT = Duration.ofMinutes(5);
+  private static final Set<String> SUPPORTED_OPTIONS = Set.of(
+      "--artifact-path", "--trading-day", "--account-id", "--run-id",
+      "--side", "--risk-target", "--kafka-bootstrap", "--topic",
+      "--timeout-seconds");
+
+  VerifierArguments {
+    Objects.requireNonNull(artifactPath, "artifact path is required");
+    Objects.requireNonNull(run, "run identity is required");
+    Objects.requireNonNull(services, "service endpoints are required");
+    if (side != Side.SIDE_BUY && side != Side.SIDE_SELL) {
+      throw new IllegalArgumentException("side must be BUY or SELL");
+    }
+    Objects.requireNonNull(timeout, "timeout is required");
+    if (timeout.isZero() || timeout.isNegative() || timeout.compareTo(MAX_TIMEOUT) > 0) {
+      throw new IllegalArgumentException("timeout must be positive and at most 300 seconds");
+    }
+  }
+
+  static VerifierArguments parse(String[] args) {
+    final Map<String, String> values = parsePairs(args);
+    final Path artifactPath = Path.of(required(values, "--artifact-path"));
+    final RiskMatchingScenario.RunIdentity run =
+        new RiskMatchingScenario.RunIdentity(
+            required(values, "--run-id"),
+            LocalDate.parse(required(values, "--trading-day")),
+            UUID.fromString(required(values, "--account-id")));
+    final ServiceEndpoints services =
+        new ServiceEndpoints(
+            values.getOrDefault("--risk-target", ServiceEndpoints.DEFAULT_RISK_TARGET),
+            values.getOrDefault("--kafka-bootstrap", ServiceEndpoints.DEFAULT_KAFKA_BOOTSTRAP),
+            values.getOrDefault("--topic", ServiceEndpoints.DEFAULT_TOPIC));
+    final Duration timeout =
+        Duration.ofSeconds(Long.parseLong(values.getOrDefault("--timeout-seconds", "90")));
+    if (timeout.compareTo(MAX_TIMEOUT) > 0) {
+      throw usage("--timeout-seconds must not exceed 300");
+    }
+    final Side side = parseSide(values.getOrDefault("--side", "BUY"));
+    return new VerifierArguments(artifactPath, run, services, side, timeout);
+  }
+
+  private static Side parseSide(String value) {
+    if (value == null || value.isBlank()) {
+      throw usage("--side must be BUY or SELL");
+    }
+    return switch (value.toUpperCase(Locale.ROOT)) {
+      case "BUY", "SIDE_BUY" -> Side.SIDE_BUY;
+      case "SELL", "SIDE_SELL" -> Side.SIDE_SELL;
+      default -> throw usage("--side must be BUY or SELL");
+    };
+  }
+
+  private static Map<String, String> parsePairs(String[] args) {
+    final Map<String, String> values = new LinkedHashMap<>();
+    for (int index = 0; index < args.length; index++) {
+      final String key = args[index];
+      if (!key.startsWith("--") || index + 1 >= args.length) {
+        throw usage("expected --option value pairs");
+      }
+      if (!SUPPORTED_OPTIONS.contains(key)) {
+        throw usage("unknown option: " + key);
+      }
+      if (values.put(key, args[++index]) != null) {
+        throw usage("duplicate option: " + key);
+      }
+    }
+    return values;
+  }
+
+  private static String required(Map<String, String> values, String key) {
+    final String value = values.get(key);
+    if (value == null || value.isBlank()) {
+      throw usage("missing required option " + key);
+    }
+    return value;
+  }
+
+  private static IllegalArgumentException usage(String reason) {
+    return new IllegalArgumentException(
+        reason
+            + System.lineSeparator()
+            + "Usage: --artifact-path PATH "
+            + "--trading-day YYYY-MM-DD --account-id UUID "
+            + "--run-id ID "
+            + "[--side BUY|SELL] "
+            + "[--risk-target HOST:PORT] "
+            + "[--kafka-bootstrap HOST:PORT] "
+            + "[--topic matching.commands] "
+            + "[--timeout-seconds N]");
+  }
+
+  /** Runtime service endpoints used by the verifier. */
+  record ServiceEndpoints(String riskTarget, String kafkaBootstrap, String topic) {
+    private static final String DEFAULT_RISK_TARGET = "risk-service:50052";
+    private static final String DEFAULT_KAFKA_BOOTSTRAP = "kafka:9092";
+    private static final String DEFAULT_TOPIC = "matching.commands";
+
+    ServiceEndpoints {
+      requireText(riskTarget, "Risk target");
+      requireText(kafkaBootstrap, "Kafka bootstrap");
+      requireText(topic, "topic");
+    }
+  }
+
+  private static String requireText(String value, String field) {
+    if (value == null || value.isBlank()) {
+      throw new IllegalArgumentException(field + " is required");
+    }
+    return value;
+  }
+}

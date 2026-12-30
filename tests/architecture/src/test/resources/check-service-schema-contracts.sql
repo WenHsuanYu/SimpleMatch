@@ -1,0 +1,243 @@
+-- Run against the isolated CI database after all service migrations. All probe rows roll back.
+\set ON_ERROR_STOP on
+BEGIN;
+
+CREATE FUNCTION pg_temp.expect_rejected(statement TEXT, expected_state TEXT) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE actual_state TEXT;
+BEGIN
+    BEGIN
+        EXECUTE statement;
+    EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS actual_state = RETURNED_SQLSTATE;
+        IF actual_state = expected_state THEN
+            RETURN;
+        END IF;
+        RAISE EXCEPTION 'Expected SQLSTATE %, received % for %', expected_state, actual_state, statement;
+    END;
+    RAISE EXCEPTION 'Invalid data was accepted: %', statement;
+END;
+$$;
+
+-- UUID projections accept valid facts and reject malformed identities at the database seam.
+INSERT INTO query_service.order_read_model VALUES (
+    '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002',
+    'XTAI', '2330', 'SIDE_BUY', 'RESTING', 1, repeat('a', 64), 0, 0, 1, DATE '2026-08-11'
+);
+SELECT pg_temp.expect_rejected(
+    'UPDATE query_service.order_read_model SET account_id = ''not-a-uuid''', '22P02');
+SELECT pg_temp.expect_rejected(
+    'UPDATE query_service.order_read_model SET state = ''UNKNOWN''', '23514');
+SELECT pg_temp.expect_rejected(
+    'UPDATE query_service.order_read_model SET source_offset_value = -1', '23514');
+
+INSERT INTO query_service.account_summary_read_model VALUES (
+    '00000000-0000-0000-0000-000000000002', 'ACCOUNT_LIFECYCLE_STATE_REJECTED',
+    0, 0, 'REJECTED', repeat('x', 1024), '00000000-0000-0000-0000-000000000003', 1
+);
+SELECT pg_temp.expect_rejected(
+    'UPDATE query_service.account_summary_read_model SET reserved_notional_units = -1', '23514');
+
+INSERT INTO persistence.trades VALUES (
+    decode(repeat('ab', 20), 'hex'), decode(repeat('cd', 20), 'hex'),
+    '2026-10-15', 'session', 0, 0, 'XTAI', '2330', 1, 10000, 1000
+);
+SELECT pg_temp.expect_rejected('UPDATE persistence.trades SET quantity_shares = 0', '23514');
+SELECT pg_temp.expect_rejected('UPDATE persistence.trades SET executed_at_unix_ms = -1', '23514');
+
+-- Account accepts explicit business identity/day without obsolete scope fields.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT relation, key_definition FROM (VALUES
+            ('account_service.account_limits'::regclass, 'PRIMARY KEY (account_id, trading_day)'),
+            ('account_service.account_positions'::regclass, 'PRIMARY KEY (account_id, symbol)'),
+            ('account_service.account_reservations'::regclass, 'PRIMARY KEY (request_id)'),
+            ('risk_service.admission_journal'::regclass, 'PRIMARY KEY (command_id)')
+        ) AS expected(relation, key_definition)
+        EXCEPT
+        SELECT conrelid, pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'p'
+    ) OR EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE (table_schema, table_name) IN (
+            ('account_service', 'account_limits'), ('account_service', 'account_positions'),
+            ('account_service', 'account_reservations'), ('risk_service', 'admission_journal')
+        ) AND column_name = 'id'
+    ) THEN
+        RAISE EXCEPTION 'Business tables must use their natural primary keys without surrogate IDs';
+    END IF;
+    IF to_regclass('account_service.inbox') IS NOT NULL THEN
+        RAISE EXCEPTION 'Redundant Account execution inbox still exists';
+    END IF;
+END $$;
+
+INSERT INTO account_service.account_limits (
+    account_id, trading_day, currency, limit_total_notional, reserved_notional,
+    utilized_notional, available_notional, updated_at_unix_ms
+) VALUES ('00000000-0000-0000-0000-000000000002', '2026-10-15', 'TWD', 100, 0, 0, 100, 1);
+INSERT INTO account_service.account_reservations (
+    request_id, order_id, account_id, symbol, venue_mic, trading_day,
+    side, quantity, remaining_quantity, limit_price, reserved_notional,
+    status, created_at_unix_ms, updated_at_unix_ms
+) VALUES (
+    '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000002',
+    '2330', 'XTAI', '2026-10-15', 'SIDE_BUY', 1, 1, 1, 1,
+    'RESERVATION_STATUS_ACCEPTED', 1, 1
+);
+SELECT pg_temp.expect_rejected(
+    'UPDATE account_service.account_reservations SET order_id = ''00000000-0000-0000-0000-000000000003''', '23514');
+SELECT pg_temp.expect_rejected(
+    'UPDATE account_service.account_reservations SET request_id = ''not-a-uuid''', '22P02');
+SELECT pg_temp.expect_rejected(
+    'UPDATE account_service.account_reservations SET trading_day = NULL', '23502');
+SELECT pg_temp.expect_rejected(
+    'UPDATE account_service.account_reservations SET venue_mic = ''NONE''', '23514');
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'account_service' AND table_name = 'account_reservations'
+            AND column_name = 'released_at_unix_ms') THEN
+        RAISE EXCEPTION 'Unused Account release timestamp still exists';
+    END IF;
+END $$;
+SELECT pg_temp.expect_rejected(
+    'UPDATE account_service.account_reservations SET created_at_unix_ms = -1', '23514');
+SELECT pg_temp.expect_rejected(
+    'UPDATE account_service.account_reservations SET updated_at_unix_ms = 0', '23514');
+
+-- Risk requires new orders to unify command_id = order_id; cancels carry distinct command_id.
+INSERT INTO risk_service.admission_journal (
+    command_id, order_id, account_id, symbol, venue_mic, side, quantity,
+    order_type, tif, trading_day, sender_comp_id, target_comp_id, cl_ord_id,
+    routing_partition, state, created_at_unix_ms, updated_at_unix_ms,
+    artifact_trading_day, artifact_content_sha256, routing_algorithm_version
+) VALUES (
+    '00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000002', '2330', 'XTAI', 'SIDE_BUY', 1,
+    'CANCEL', 'CANCEL', '2026-10-15', 'CLIENT', 'SERVER', 'cancel-1',
+    0, 'ACCEPTED', 1, 1, '2026-10-15', repeat('a', 64), 'v1'
+);
+SELECT pg_temp.expect_rejected(
+    'UPDATE risk_service.admission_journal SET routing_partition = 15', '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal
+        SET order_type = 'ORDER_TYPE_LIMIT', tif = 'TIME_IN_FORCE_ROD'$sql$, '23514');
+UPDATE risk_service.admission_journal SET order_type = 'ORDER_TYPE_LIMIT',
+    tif = 'TIME_IN_FORCE_ROD', order_id = command_id;
+
+-- External FIX identity remains text; durable quantity and send-state are constrained.
+INSERT INTO quickfix_gateway.fix_delivery_intents (
+    event_id, recipient_order_id, delivery_index, source_partition, source_offset,
+    session_id, order_id, client_order_id, symbol, side, order_quantity, exec_id, exec_type,
+    ord_status, last_quantity, last_price_units, cumulative_quantity, leaves_quantity,
+    average_price_units, text, status, created_at_unix_ms
+) VALUES (
+    decode(repeat('cd', 20), 'hex'),
+    '00000000-0000-0000-0000-000000000001', 0, 0, 0,
+    'FIX.4.4:SERVER->CLIENT', 'O-client-1', 'client-1', '2330', 1, 1, 'exec-1', '0',
+    '0', 0, 0, 0, 1, 0, '', 'PENDING', 1
+);
+SELECT pg_temp.expect_rejected(
+    'UPDATE quickfix_gateway.fix_delivery_intents SET order_quantity = 0', '23514');
+SELECT pg_temp.expect_rejected(
+    'UPDATE quickfix_gateway.fix_delivery_intents SET status = ''SENT''', '23514');
+UPDATE quickfix_gateway.fix_delivery_intents SET status = 'SENT', sent_at_unix_ms = 1;
+SELECT pg_temp.expect_rejected(
+    'UPDATE quickfix_gateway.fix_delivery_intents SET session_id = NULL', '23502');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE quickfix_gateway.fix_delivery_intents SET session_id = ' '$sql$, '23514');
+-- A full session with seven 64-character components exceeds the former 256-character limit.
+UPDATE quickfix_gateway.fix_delivery_intents
+SET session_id = 'FIX.4.4:' || repeat('S', 64) || '/' || repeat('s', 64)
+    || '/' || repeat('L', 64) || '->' || repeat('T', 64) || '/' || repeat('t', 64)
+    || '/' || repeat('R', 64) || ':' || repeat('Q', 64);
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM quickfix_gateway.fix_delivery_intents
+        WHERE length(session_id) > 256 AND session_id =
+            'FIX.4.4:' || repeat('S', 64) || '/' || repeat('s', 64)
+                || '/' || repeat('L', 64) || '->' || repeat('T', 64) || '/' || repeat('t', 64)
+                || '/' || repeat('R', 64) || ':' || repeat('Q', 64)) THEN
+        RAISE EXCEPTION 'Complete FIX session identity did not round-trip';
+    END IF;
+END $$;
+
+-- The database guards state/code shape; applications own nonblank detail validation.
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = 'BAD'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations
+        SET status = 'RESERVATION_STATUS_REJECTED', reserved_notional = 0$sql$, '23514');
+UPDATE account_service.account_reservations
+SET status = 'RESERVATION_STATUS_REJECTED', reserved_notional = 0,
+    reason_code = 'INVALID_ORDER', reason_text = 'Invalid order facts';
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_text = ''$sql$, '23514');
+UPDATE account_service.account_reservations
+SET status = 'RESERVATION_STATUS_RELEASED', remaining_quantity = 0,
+    reason_code = 'RELEASED', reason_text = '';
+
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET state = 'REJECTED'$sql$, '23514');
+UPDATE risk_service.admission_journal
+SET state = 'REJECTED', reason_code = 'INVALID_COMMAND', reason_detail = 'Invalid command facts';
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = ''$sql$, '23514');
+
+-- Rejection codes are ASCII tokens, not arbitrary nonblank Unicode strings.
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = E'\t\n'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = 'invalid_command'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = 'BAD-CODE'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = '1BAD'$sql$, '23514');
+-- PostgreSQL anchors reject trailing line endings; H2's regex engine differs here.
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = E'INVALID\n'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = E'INVALID\r'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_code = NULL$sql$, '23502');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_detail = NULL$sql$, '23502');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE risk_service.admission_journal SET reason_detail = ''$sql$, '23514');
+-- SQL promises nonempty detail only; application constructors reject whitespace-only text.
+UPDATE risk_service.admission_journal SET reason_code = 'A_0', reason_detail = E'\t\n';
+UPDATE risk_service.admission_journal
+SET reason_code = 'INVALID_COMMAND', reason_detail = 'Invalid command facts';
+
+UPDATE account_service.account_reservations
+SET status = 'RESERVATION_STATUS_REJECTED', remaining_quantity = 1,
+    reason_code = 'INVALID_ORDER', reason_text = 'Invalid facts';
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = 'invalid_order'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = 'BAD-CODE'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = '1BAD'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = E'INVALID\n'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = E'INVALID\r'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = NULL$sql$, '23502');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_text = NULL$sql$, '23502');
+UPDATE account_service.account_reservations SET reason_code = 'A_0', reason_text = E'\t\n';
+UPDATE account_service.account_reservations
+SET status = 'RESERVATION_STATUS_ACCEPTED', reason_code = '', reason_text = '';
+-- No reason has exactly one stored representation: the zero-length string.
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_code = E'\t\n'$sql$, '23514');
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_text = ' '$sql$, '23514');
+UPDATE account_service.account_reservations
+SET status = 'RESERVATION_STATUS_APPLIED', remaining_quantity = 0, filled_quantity = quantity;
+SELECT pg_temp.expect_rejected(
+    $sql$UPDATE account_service.account_reservations SET reason_text = E'\t\n'$sql$, '23514');
+-- Release reasons retain their existing freedom, including an empty detail.
+UPDATE account_service.account_reservations
+SET status = 'RESERVATION_STATUS_RELEASED', reason_code = 'caller release reason', reason_text = '';
+
+ROLLBACK;
