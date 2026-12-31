@@ -275,7 +275,16 @@ TEST(MatchingEventEncoderTest, PublishesPinnedOrderExpiredRecord) {
 }
 
 std::vector<MatchingEventRecord> publish_command_sequence() {
-  DeterministicMatchingCore core({instrument()}, kFixtureRestingPerSide, 0);
+  constexpr std::int64_t kFixedTradeTimestampMs = 1'786'410'000'123LL;
+  std::int64_t fixed_time = kFixedTradeTimestampMs;
+  const ExecutionClock fixed_clock{
+      .read = [](void* state) noexcept {
+        return *static_cast<const std::int64_t*>(state);
+      },
+      .context = &fixed_time};
+  DeterministicMatchingCore core(
+      {instrument()}, kFixtureRestingPerSide, 0,
+      MatchingTopologyProfile::kFivePartitions, fixed_clock);
   std::vector<MatchingEventRecord> records;
   const auto publish = [&](const CoreCommand &command, std::int64_t input_offset,
                            std::size_t expected_output_count) {

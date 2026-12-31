@@ -176,8 +176,32 @@ jobs:
           {
             printf 'source_sha=%s run_id=%s attempt=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             date -u
-            kubectl -n "${SIMPLEMATCH_K8S_NAMESPACE}" get pods,jobs,svc -o wide || true
-            kubectl -n "${SIMPLEMATCH_K8S_NAMESPACE}" get events --sort-by=.lastTimestamp | tail -n 50 || true
+            if [[ ! -f "${KUBECONFIG}" ]]; then
+              echo "KUBECONFIG not found: ${KUBECONFIG} (cluster not yet created or kubeconfig missing)"
+            else
+              kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" get pods,jobs,svc,endpoints -o wide || true
+              kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" get events --sort-by=.lastTimestamp | tail -n 80 || true
+              kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" describe pods --field-selector=status.phase!=Succeeded || true
+              kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" logs \
+                -l 'app.kubernetes.io/component in (java-service,connector)' \
+                --all-containers=true --prefix=true --ignore-errors=true --tail=40 --max-log-requests=20 || true
+              kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" logs \
+                -l 'app.kubernetes.io/name in (matching,quickfix-gateway)' \
+                --all-containers=true --prefix=true --ignore-errors=true --tail=40 --max-log-requests=20 || true
+              connect_pod="$(kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" get pods \
+                -l app.kubernetes.io/name=kafka-connect --field-selector=status.phase=Running \
+                -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+              if [[ -n "${connect_pod}" ]]; then
+                echo "=== Debezium connector status (${connect_pod}) ==="
+                probe_rc=0
+                timeout 20s kubectl --request-timeout=15s -n "${SIMPLEMATCH_K8S_NAMESPACE}" exec "${connect_pod}" \
+                  -c kafka-connect -- curl -fsS --max-time 10 "http://localhost:8083/connectors?expand=status" || probe_rc=$?
+                echo
+                echo "kafka-connect probe exit=${probe_rc}"
+              else
+                echo "=== Debezium connector status: no Running kafka-connect pod found ==="
+              fi
+            fi
             df -h "$GITHUB_WORKSPACE" || true
             free -h || true
           } 2>&1 | tee "${diag_file}"

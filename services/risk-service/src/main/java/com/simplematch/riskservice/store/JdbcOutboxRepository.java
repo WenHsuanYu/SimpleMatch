@@ -2,8 +2,9 @@ package com.simplematch.riskservice.store;
 
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import com.simplematch.riskservice.outbox.OutboxRepository;
-import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -75,9 +76,7 @@ public final class JdbcOutboxRepository implements OutboxRepository {
                   .param("aggregateType", aggregateReference.aggregateType())
                   .param("aggregateId", aggregateReference.aggregateId())
                   .param("createdAtUnixMs", eventInfo.createdAtUnixMs())
-                  .param(
-                      "createdAt",
-                      Timestamp.from(Instant.ofEpochMilli(eventInfo.createdAtUnixMs()))));
+                  .param("createdAt", utcTimestamp(eventInfo.createdAtUnixMs())));
     }
     int inserted = 0;
     for (int updated : batch.update()) {
@@ -135,7 +134,11 @@ public final class JdbcOutboxRepository implements OutboxRepository {
         .param("aggregateType", aggregateReference.aggregateType())
         .param("aggregateId", aggregateReference.aggregateId())
         .param("createdAtUnixMs", eventInfo.createdAtUnixMs())
-        .param("createdAt", Timestamp.from(Instant.ofEpochMilli(eventInfo.createdAtUnixMs())))
+        .param("createdAt", utcTimestamp(eventInfo.createdAtUnixMs()))
         .update();
+  }
+
+  private static LocalDateTime utcTimestamp(long unixMs) {
+    return LocalDateTime.ofInstant(Instant.ofEpochMilli(unixMs), ZoneOffset.UTC);
   }
 }

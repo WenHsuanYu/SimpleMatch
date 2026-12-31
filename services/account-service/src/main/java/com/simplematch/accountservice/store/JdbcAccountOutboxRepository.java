@@ -2,8 +2,9 @@ package com.simplematch.accountservice.store;
 
 import com.simplematch.accountservice.authority.AccountLifecycleOutbox;
 import com.simplematch.accountservice.authority.AccountOutboxRepository;
-import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -33,6 +34,6 @@ public class JdbcAccountOutboxRepository implements AccountOutboxRepository {
         event.aggregateReference().aggregateType(),
         event.aggregateReference().aggregateId(),
         event.createdAtUnixMs(),
-        Timestamp.from(Instant.ofEpochMilli(event.createdAtUnixMs())));
+        LocalDateTime.ofInstant(Instant.ofEpochMilli(event.createdAtUnixMs()), ZoneOffset.UTC));
   }
 }

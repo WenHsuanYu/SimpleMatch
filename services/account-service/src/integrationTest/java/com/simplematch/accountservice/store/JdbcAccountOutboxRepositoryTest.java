@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.simplematch.accountservice.authority.AccountLifecycleOutbox;
 import com.simplematch.config.testsupport.PostgresTestDatabase;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.TimeZone;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
@@ -66,6 +70,36 @@ class JdbcAccountOutboxRepositoryTest {
     assertThat(jdbcTemplate.queryForObject(
             "SELECT kafka_partition_id FROM account_service.outbox", Integer.class))
         .isEqualTo(7);
+  }
+
+  @Test
+  void storesUtcCreatedAtRegardlessOfJvmDefaultTimeZone() {
+    final DriverManagerDataSource dataSource = dataSource();
+    final JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+    final UUID eventId = UUID.randomUUID();
+    final long createdAtUnixMs = 1_798_693_381_531L;
+    final TimeZone previous = TimeZone.getDefault();
+    TimeZone.setDefault(TimeZone.getTimeZone("Asia/Taipei"));
+    try {
+      new JdbcAccountOutboxRepository(jdbcTemplate)
+          .insert(
+              new AccountLifecycleOutbox(
+                  new AccountLifecycleOutbox.EventIdentity(eventId),
+                  new AccountLifecycleOutbox.Destination("account.lifecycle", "account-1"),
+                  new AccountLifecycleOutbox.Payload(new byte[] {1, 2}, "event.v1", "{}"),
+                  new AccountLifecycleOutbox.AggregateReference("reservation", "reservation-1"),
+                  createdAtUnixMs));
+
+      final LocalDateTime stored =
+          jdbcTemplate.queryForObject(
+              "SELECT created_at FROM account_service.outbox WHERE event_id = ?",
+              LocalDateTime.class,
+              eventId);
+      assertThat(stored)
+          .isEqualTo(LocalDateTime.ofInstant(Instant.ofEpochMilli(createdAtUnixMs), ZoneOffset.UTC));
+    } finally {
+      TimeZone.setDefault(previous);
+    }
   }
 
   private DriverManagerDataSource dataSource() {

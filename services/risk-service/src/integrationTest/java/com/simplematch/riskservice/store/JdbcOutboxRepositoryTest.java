@@ -7,6 +7,11 @@ import com.simplematch.config.testsupport.PostgresTestDatabase;
 import com.simplematch.proto.v1.matching.MatchingCommand;
 import com.simplematch.riskservice.outbox.OutboxRecord;
 import com.simplematch.riskservice.outbox.OutboxRepository;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.TimeZone;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +23,7 @@ import org.springframework.test.jdbc.JdbcTestUtils;
 
 class JdbcOutboxRepositoryTest {
   private static final String EVENT_ID_ONE = "00000000-0000-7000-8000-000000000001";
+  private static final String EVENT_ID_TWO = "00000000-0000-7000-8000-000000000002";
 
   private JdbcTemplate jdbcTemplate;
   private OutboxRepository repository;
@@ -84,9 +90,40 @@ class JdbcOutboxRepositoryTest {
     assertThat(countRows("outbox")).isEqualTo(1);
   }
 
+  @Test
+  void storesUtcCreatedAtRegardlessOfJvmDefaultTimeZone() {
+    final long singleUnixMs = 1_798_693_381_531L;
+    final long batchUnixMs = 1_798_693_381_999L;
+    final TimeZone previous = TimeZone.getDefault();
+    TimeZone.setDefault(TimeZone.getTimeZone("Asia/Taipei"));
+    try {
+      repository.insert(outboxRecord(EVENT_ID_ONE, singleUnixMs));
+      assertThat(repository.insertAllIfAbsent(List.of(outboxRecord(EVENT_ID_TWO, batchUnixMs))))
+          .isEqualTo(1);
+
+      assertThat(readCreatedAt(EVENT_ID_ONE))
+          .isEqualTo(LocalDateTime.ofInstant(Instant.ofEpochMilli(singleUnixMs), ZoneOffset.UTC));
+      assertThat(readCreatedAt(EVENT_ID_TWO))
+          .isEqualTo(LocalDateTime.ofInstant(Instant.ofEpochMilli(batchUnixMs), ZoneOffset.UTC));
+    } finally {
+      TimeZone.setDefault(previous);
+    }
+  }
+
+  private LocalDateTime readCreatedAt(String eventId) {
+    return jdbcTemplate.queryForObject(
+        "SELECT created_at FROM outbox WHERE command_id = ?",
+        LocalDateTime.class,
+        UUID.fromString(eventId));
+  }
+
   private OutboxRecord outboxRecord(String eventId) {
+    return outboxRecord(eventId, 100L);
+  }
+
+  private OutboxRecord outboxRecord(String eventId, long createdAtUnixMs) {
     return OutboxRecord.create(
-        new OutboxRecord.EventInfo(eventId, 100L),
+        new OutboxRecord.EventInfo(eventId, createdAtUnixMs),
         OutboxRecord.Routing.withPartition("matching.commands", "2330", 7),
         new OutboxRecord.PayloadEnvelope(
             new byte[] {1, 2, 3},
