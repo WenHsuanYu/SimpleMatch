@@ -1,0 +1,20 @@
+id: no-wall-clock-local-date-now
+snapshots:
+  class Example { LocalDate day() { return LocalDate.now(); } }:
+    labels:
+    - source: LocalDate.now()
+      style: primary
+      start: 41
+      end: 56
+  class Example { LocalDate day(Clock clock) { return java.time.LocalDate.now(clock); } }:
+    labels:
+    - source: java.time.LocalDate.now(clock)
+      style: primary
+      start: 52
+      end: 82
+  class Example { LocalDate day(ZoneId zone) { return LocalDate.now(zone); } }:
+    labels:
+    - source: LocalDate.now(zone)
+      style: primary
+      start: 52
+      end: 71

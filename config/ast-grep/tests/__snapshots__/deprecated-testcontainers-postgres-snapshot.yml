@@ -1,0 +1,8 @@
+id: deprecated-testcontainers-postgres
+snapshots:
+  import org.testcontainers.containers.PostgreSQLContainer; class Example {}:
+    labels:
+    - source: import org.testcontainers.containers.PostgreSQLContainer;
+      style: primary
+      start: 0
+      end: 57

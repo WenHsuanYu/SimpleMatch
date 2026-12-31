@@ -1,0 +1,38 @@
+id: deprecated-kafka-mock-consumer-mixed-qualification
+snapshots:
+  class Example { Object f() { return new MockConsumer(org.apache.kafka.clients.consumer.OffsetResetStrategy.NONE); } }:
+    labels:
+    - source: new MockConsumer(org.apache.kafka.clients.consumer.OffsetResetStrategy.NONE)
+      style: primary
+      start: 36
+      end: 112
+  class Example { Object f() { return new MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST); } }:
+    labels:
+    - source: new MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST)
+      style: primary
+      start: 36
+      end: 118
+  ? class Example { Object f() { return new MockConsumer<String, Object>(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST); } }
+  : labels:
+    - source: new MockConsumer<String, Object>(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST)
+      style: primary
+      start: 36
+      end: 130
+  class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer(OffsetResetStrategy.NONE); } }:
+    labels:
+    - source: new org.apache.kafka.clients.consumer.MockConsumer(OffsetResetStrategy.NONE)
+      style: primary
+      start: 36
+      end: 112
+  class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<>(OffsetResetStrategy.EARLIEST); } }:
+    labels:
+    - source: new org.apache.kafka.clients.consumer.MockConsumer<>(OffsetResetStrategy.EARLIEST)
+      style: primary
+      start: 36
+      end: 118
+  ? class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<String, Object>(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST); } }
+  : labels:
+    - source: new org.apache.kafka.clients.consumer.MockConsumer<String, Object>(org.apache.kafka.clients.consumer.OffsetResetStrategy.LATEST)
+      style: primary
+      start: 36
+      end: 164

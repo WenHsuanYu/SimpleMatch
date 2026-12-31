@@ -1,0 +1,14 @@
+id: no-direct-jdbc-driver-manager-in-main
+snapshots:
+  class Example { Object open() throws Exception { return DriverManager.getConnection(url, user, pass); } }:
+    labels:
+    - source: DriverManager.getConnection(url, user, pass)
+      style: primary
+      start: 56
+      end: 100
+  class Example { Object open() throws Exception { return java.sql.DriverManager.getConnection(url); } }:
+    labels:
+    - source: java.sql.DriverManager.getConnection(url)
+      style: primary
+      start: 56
+      end: 97

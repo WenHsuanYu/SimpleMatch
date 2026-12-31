@@ -1,0 +1,44 @@
+id: deprecated-jackson3-as-text
+snapshots:
+  import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText("fallback"); } }:
+    labels:
+    - source: node.asText("fallback")
+      style: primary
+      start: 89
+      end: 112
+    - source: import tools.jackson.databind.JsonNode;
+      style: secondary
+      start: 0
+      end: 39
+    - source: import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText("fallback"); } }
+      style: secondary
+      start: 0
+      end: 117
+  import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText(); } }:
+    labels:
+    - source: node.asText()
+      style: primary
+      start: 89
+      end: 102
+    - source: import tools.jackson.databind.JsonNode;
+      style: secondary
+      start: 0
+      end: 39
+    - source: import tools.jackson.databind.JsonNode; class Example { String f(JsonNode node) { return node.asText(); } }
+      style: secondary
+      start: 0
+      end: 107
+  import tools.jackson.databind.json.JsonMapper; class Example { String f() { return new JsonMapper().readTree("{}").asText(); } }:
+    labels:
+    - source: new JsonMapper().readTree("{}").asText()
+      style: primary
+      start: 83
+      end: 123
+    - source: import tools.jackson.databind.json.JsonMapper;
+      style: secondary
+      start: 0
+      end: 46
+    - source: import tools.jackson.databind.json.JsonMapper; class Example { String f() { return new JsonMapper().readTree("{}").asText(); } }
+      style: secondary
+      start: 0
+      end: 128

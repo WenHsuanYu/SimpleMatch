@@ -1,0 +1,14 @@
+id: no-manual-jdbc-autocommit-in-main
+snapshots:
+  class Example { void run(Connection c) throws Exception { c.setAutoCommit(false); } }:
+    labels:
+    - source: c.setAutoCommit(false)
+      style: primary
+      start: 58
+      end: 80
+  class Example { void run(Connection c) throws Exception { c.setAutoCommit(true); } }:
+    labels:
+    - source: c.setAutoCommit(true)
+      style: primary
+      start: 58
+      end: 79

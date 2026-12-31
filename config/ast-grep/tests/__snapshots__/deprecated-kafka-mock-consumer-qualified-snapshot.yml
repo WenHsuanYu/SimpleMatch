@@ -1,0 +1,8 @@
+id: deprecated-kafka-mock-consumer-qualified
+snapshots:
+  ? class Example { Object f() { return new org.apache.kafka.clients.consumer.MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST); } }
+  : labels:
+    - source: new org.apache.kafka.clients.consumer.MockConsumer<>(org.apache.kafka.clients.consumer.OffsetResetStrategy.EARLIEST)
+      style: primary
+      start: 36
+      end: 152

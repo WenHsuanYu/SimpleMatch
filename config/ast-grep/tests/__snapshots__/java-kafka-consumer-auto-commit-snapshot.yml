@@ -1,0 +1,38 @@
+id: java-kafka-consumer-auto-commit
+snapshots:
+  class Example { Object config() { return Map.of("x", 1, ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true, "y", 2); } }:
+    labels:
+    - source: Map.of("x", 1, ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true, "y", 2)
+      style: primary
+      start: 41
+      end: 111
+  class Example { Object config() { return Map.ofEntries(Map.entry("enable.auto.commit", true)); } }:
+    labels:
+    - source: Map.entry("enable.auto.commit", true)
+      style: primary
+      start: 55
+      end: 92
+  class Example { Object config() { return java.util.Map.of("enable.auto.commit", "true"); } }:
+    labels:
+    - source: java.util.Map.of("enable.auto.commit", "true")
+      style: primary
+      start: 41
+      end: 87
+  class Example { void run() { properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true); } }:
+    labels:
+    - source: properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true)
+      style: primary
+      start: 29
+      end: 91
+  class Example { void run() { properties.put(ENABLE_AUTO_COMMIT_CONFIG, Boolean.TRUE); } }:
+    labels:
+    - source: properties.put(ENABLE_AUTO_COMMIT_CONFIG, Boolean.TRUE)
+      style: primary
+      start: 29
+      end: 84
+  class Example { void run() { properties.setProperty("enable.auto.commit", "TRUE"); } }:
+    labels:
+    - source: properties.setProperty("enable.auto.commit", "TRUE")
+      style: primary
+      start: 29
+      end: 81

@@ -1,0 +1,8 @@
+id: no-raw-jdbc-wildcard-import
+snapshots:
+  import java.sql.*;:
+    labels:
+    - source: import java.sql.*;
+      style: primary
+      start: 0
+      end: 18

@@ -1,0 +1,54 @@
+id: no-raw-jdbc-statement-calls
+snapshots:
+  ? |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var cs = pg.prepareCall("{call my_proc(?)}")) {
+          cs.execute();
+        }
+      }
+    }
+  : labels:
+    - source: pg.prepareCall("{call my_proc(?)}")
+      style: primary
+      start: 79
+      end: 114
+  ? |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var ps = pg.prepareStatement("INSERT INTO t VALUES (?)", Statement.RETURN_GENERATED_KEYS)) {
+          ps.executeUpdate();
+        }
+      }
+    }
+  : labels:
+    - source: pg.prepareStatement("INSERT INTO t VALUES (?)", Statement.RETURN_GENERATED_KEYS)
+      style: primary
+      start: 79
+      end: 159
+  ? |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var ps = pg.prepareStatement("SELECT 1")) {
+          ps.executeQuery();
+        }
+      }
+    }
+  : labels:
+    - source: pg.prepareStatement("SELECT 1")
+      style: primary
+      start: 79
+      end: 110
+  ? |
+    class Example {
+      void run(Connection pg) throws Exception {
+        try (var st = pg.createStatement()) {
+          st.execute("SELECT 1");
+        }
+      }
+    }
+  : labels:
+    - source: pg.createStatement()
+      style: primary
+      start: 79
+      end: 99

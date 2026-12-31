@@ -1,0 +1,14 @@
+id: no-kafka-describe-consumer-groups-all
+snapshots:
+  class Example { Object check(Admin admin, List<String> groups) { return admin.describeConsumerGroups(groups).all(); } }:
+    labels:
+    - source: admin.describeConsumerGroups(groups).all()
+      style: primary
+      start: 72
+      end: 114
+  ? class Example { Object check(Admin admin, List<String> groups, DescribeConsumerGroupsOptions opts) { return admin.describeConsumerGroups(groups, opts).all(); } }
+  : labels:
+    - source: admin.describeConsumerGroups(groups, opts).all()
+      style: primary
+      start: 108
+      end: 156

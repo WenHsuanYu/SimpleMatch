@@ -1,0 +1,32 @@
+id: cpp-kafka-consumer-auto-commit
+snapshots:
+  void run() { config->set("enable.auto.commit", "true", error); }:
+    labels:
+    - source: config->set("enable.auto.commit", "true", error)
+      style: primary
+      start: 13
+      end: 61
+  void run() { config.set("enable.auto.commit", "true", error); }:
+    labels:
+    - source: config.set("enable.auto.commit", "true", error)
+      style: primary
+      start: 13
+      end: 60
+  void run() { rd_kafka_conf_set(config, "enable.auto.commit", "true", error, size); }:
+    labels:
+    - source: rd_kafka_conf_set(config, "enable.auto.commit", "true", error, size)
+      style: primary
+      start: 13
+      end: 81
+  void run() { set_configuration(config, "enable.auto.commit", "true"); }:
+    labels:
+    - source: set_configuration(config, "enable.auto.commit", "true")
+      style: primary
+      start: 13
+      end: 68
+  void run() { set_required_configuration(config, "enable.auto.commit", "true"); }:
+    labels:
+    - source: set_required_configuration(config, "enable.auto.commit", "true")
+      style: primary
+      start: 13
+      end: 77
