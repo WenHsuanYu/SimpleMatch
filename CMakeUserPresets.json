@@ -1,5 +1,5 @@
 {
-  "version": 12,
+  "version": 10,
   "configurePresets": [
     {
       "name": "clang-tidy-local",

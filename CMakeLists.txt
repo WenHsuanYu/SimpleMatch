@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 4.2...4.4)
+cmake_minimum_required(VERSION 4.2)
 project(SimpleMatch LANGUAGES CXX)
 
 include(CTest)

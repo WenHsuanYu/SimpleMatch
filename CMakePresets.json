@@ -1,9 +1,9 @@
 {
-  "version": 12,
+  "version": 10,
   "cmakeMinimumRequired": {
     "major": 4,
-    "minor": 4,
-    "patch": 4
+    "minor": 2,
+    "patch": 0
   },
   "configurePresets": [
     {
@@ -12,7 +12,7 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "warnings": {
-        "author": true,
+        "dev": true,
         "deprecated": true
       },
       "cacheVariables": {
