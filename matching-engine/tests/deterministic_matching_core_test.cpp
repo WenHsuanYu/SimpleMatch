@@ -19,6 +19,7 @@ constexpr auto kCloseBarrierRestingPerSide = 2;
 constexpr auto kFixtureRestingCapacity = 16;
 constexpr auto kFixtureOrderShares = 100;
 constexpr auto kFixtureLimitPriceUnits = 1'000'000;
+constexpr std::int64_t kFixedTradeTimestampMs = 1'786'410'000'123LL;
 
 using test_support::context;
 using test_support::instrument;
@@ -46,7 +47,12 @@ CoreCommand new_order(
 }
 
 DeterministicMatchingCore core() {
-  return DeterministicMatchingCore({instrument()}, kFixtureRestingCapacity, 0);
+  constexpr ExecutionClock kFixedClock{
+      .read = [](void*) noexcept { return kFixedTradeTimestampMs; },
+      .context = nullptr};
+  return DeterministicMatchingCore(
+      {instrument()}, kFixtureRestingCapacity, 0,
+      MatchingTopologyProfile::kFivePartitions, kFixedClock);
 }
 
 TEST(DeterministicMatchingCoreTest,

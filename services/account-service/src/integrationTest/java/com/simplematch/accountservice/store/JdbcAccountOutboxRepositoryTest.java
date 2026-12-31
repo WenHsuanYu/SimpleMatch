@@ -12,6 +12,8 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
@@ -73,6 +75,7 @@ class JdbcAccountOutboxRepositoryTest {
   }
 
   @Test
+  @ResourceLock(Resources.TIME_ZONE)
   void storesUtcCreatedAtRegardlessOfJvmDefaultTimeZone() {
     final DriverManagerDataSource dataSource = dataSource();
     final JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);

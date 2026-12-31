@@ -16,6 +16,8 @@ import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -91,6 +93,7 @@ class JdbcOutboxRepositoryTest {
   }
 
   @Test
+  @ResourceLock(Resources.TIME_ZONE)
   void storesUtcCreatedAtRegardlessOfJvmDefaultTimeZone() {
     final long singleUnixMs = 1_798_693_381_531L;
     final long batchUnixMs = 1_798_693_381_999L;
